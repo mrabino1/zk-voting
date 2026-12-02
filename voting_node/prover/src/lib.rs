@@ -6,9 +6,11 @@
 //! ciphertexts and tallies stay on Baby Jubjub (not handled in this circuit yet; see README).
 
 pub mod circuit;
+pub mod commitment;
 pub mod ecgfp5;
 pub mod ecgfp5_gadget;
 pub mod gadgets;
 pub mod priority;
+pub mod sha256;
 pub mod state;
 pub mod voter;

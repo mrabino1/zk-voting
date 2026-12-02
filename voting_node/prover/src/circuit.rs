@@ -4,10 +4,10 @@
 //! carries a voter proof (`voter.rs`), verified here by recursion and bound to the election.
 //! Aggregation circuit: verifies two proofs of the level below and chains them.
 //!
-//! Public inputs of both (21 elements):
+//! Public inputs of both (29 elements):
 //!   [0..4)   prev state root      [4..8)   new state root
-//!   [8..12)  ops hash in          [12..16) ops hash out
-//!   [16]     batch timestamp      [17..21) domain (chain id and rollup)
+//!   [8..16)  ops chain in         [16..24) ops chain out   (SHA-256, eight 32-bit words)
+//!   [24]     batch timestamp      [25..29) domain (chain id and rollup)
 //! Chaining requires left.new == right.prev, left.opsOut == right.opsIn and equal timestamp
 //! and domain, so a root proof covers one batch's ops, in order, from prev to new.
 
@@ -29,9 +29,10 @@ use crate::voter::{VoterCircuit, MAX_OPTIONS};
 pub const D: usize = 2;
 pub type C = PoseidonGoldilocksConfig;
 pub type Proof = ProofWithPublicInputs<F, C, D>;
-pub const PUBLIC_INPUTS: usize = 21;
+pub const PUBLIC_INPUTS: usize = 29;
 
 use crate::gadgets::*;
+use crate::sha256::{self as sha, OpsWords};
 
 struct SlotTargets {
     active: BoolTarget,
@@ -54,7 +55,7 @@ pub struct ChunkCircuit {
     pub data: CircuitData<F, C, D>,
     slots: Vec<SlotTargets>,
     prev_root: HashOutTarget,
-    ops_in: HashOutTarget,
+    ops_in: OpsWords,
     timestamp: Target,
     domain: HashOutTarget,
     /// A valid voter proof for an unrelated dummy election; fills inactive slots.
@@ -65,7 +66,7 @@ impl ChunkCircuit {
     pub fn build(slots: usize, voter: &VoterCircuit) -> Self {
         let mut b = Builder::new(CircuitConfig::standard_recursion_config());
         let prev_root = b.add_virtual_hash();
-        let ops_in = b.add_virtual_hash();
+        let ops_in: OpsWords = std::array::from_fn(|_| b.add_virtual_target());
         let timestamp = b.add_virtual_target();
         let domain = b.add_virtual_hash();
         let voter_vd = b.constant_verifier_data(&voter.data.verifier_only);
@@ -74,7 +75,7 @@ impl ChunkCircuit {
         let status_open = b.constant(F::from_canonical_u64(STATUS_OPEN));
 
         let mut root = prev_root;
-        let mut ops = ops_in;
+        let mut ops = sha::words_from_values(&mut b, &ops_in);
         let mut slot_targets = Vec::with_capacity(slots);
         for _ in 0..slots {
             let active = b.add_virtual_bool_target_safe();
@@ -174,17 +175,25 @@ impl ChunkCircuit {
             let new_root = root_from(&mut b, new_leaf, &election_bits, &election_siblings);
             root = select_hash(&mut b, active, new_root, root);
 
-            // Ops encoding (`state::ballot_op`): [4 + forced, id, nullifier, commitment, forced].
+            // Ops record (`state::ballot_record`, 70 bytes):
+            // type(4 + forced) id(4) nullifier(32) commitment(32) forced(1).
             let forced = b.add_virtual_bool_target_safe();
-            let mut words = ops.elements.to_vec();
-            let op_type = b.add_const(forced.target, F::from_canonical_u64(crate::state::OP_BALLOT));
-            words.push(op_type);
-            words.push(election_id);
-            words.extend_from_slice(&nullifier);
-            words.extend_from_slice(&commitment.elements);
-            words.push(forced.target);
-            let next_ops = hash_targets(&mut b, words);
-            ops = select_hash(&mut b, active, next_ops, ops);
+            let mut record = sha::const_bytes(&mut b, &[0]);
+            record.truncate(7);
+            record[5] = b._true();
+            record.push(forced);
+            record.extend(sha::be_bits(&mut b, election_id, 32));
+            for &limb in &nullifier {
+                record.extend(sha::be_bits(&mut b, limb, 32));
+            }
+            for e in commitment.elements {
+                record.extend(sha::element_bits(&mut b, e));
+            }
+            record.extend(sha::falses(&mut b, 7));
+            record.push(forced);
+            debug_assert_eq!(record.len(), 8 * crate::state::BALLOT_RECORD_BYTES);
+            let next_ops = sha::append_record(&mut b, &ops, &record);
+            ops = sha::select_words(&mut b, active, &next_ops, &ops);
 
             slot_targets.push(SlotTargets {
                 active,
@@ -206,8 +215,9 @@ impl ChunkCircuit {
 
         b.register_public_inputs(&prev_root.elements);
         b.register_public_inputs(&root.elements);
-        b.register_public_inputs(&ops_in.elements);
-        b.register_public_inputs(&ops.elements);
+        b.register_public_inputs(&ops_in);
+        let ops_out = sha::digest_words(&mut b, &ops);
+        b.register_public_inputs(&ops_out);
         b.register_public_input(timestamp);
         b.register_public_inputs(&domain.elements);
         let data = b.build::<C>();
@@ -224,7 +234,7 @@ impl ChunkCircuit {
         &self,
         domain: Digest,
         prev_root: Digest,
-        ops_in: Digest,
+        ops_in: crate::state::OpsHash,
         timestamp: u64,
         ballots: &[BallotWitness],
     ) -> Result<Proof> {
@@ -232,7 +242,9 @@ impl ChunkCircuit {
         let mut pw = PartialWitness::new();
         pw.set_hash_target(self.domain, domain)?;
         pw.set_hash_target(self.prev_root, prev_root)?;
-        pw.set_hash_target(self.ops_in, ops_in)?;
+        for (t, v) in self.ops_in.iter().zip(sha::ops_from_bytes(&ops_in)) {
+            pw.set_target(*t, v)?;
+        }
         pw.set_target(self.timestamp, F::from_canonical_u64(timestamp))?;
         for (i, t) in self.slots.iter().enumerate() {
             match ballots.get(i) {
@@ -334,18 +346,19 @@ impl AggregationCircuit {
         let r = right.public_inputs.clone();
         for i in 0..4 {
             b.connect(l[4 + i], r[i]);
-            b.connect(l[12 + i], r[8 + i]);
         }
-        b.connect(l[16], r[16]);
-        for i in 17..21 {
+        for i in 0..8 {
+            b.connect(l[16 + i], r[8 + i]);
+        }
+        for i in 24..29 {
             b.connect(l[i], r[i]);
         }
         b.register_public_inputs(&l[0..4]);
         b.register_public_inputs(&r[4..8]);
-        b.register_public_inputs(&l[8..12]);
-        b.register_public_inputs(&r[12..16]);
-        b.register_public_input(l[16]);
-        b.register_public_inputs(&l[17..21]);
+        b.register_public_inputs(&l[8..16]);
+        b.register_public_inputs(&r[16..24]);
+        b.register_public_input(l[24]);
+        b.register_public_inputs(&l[25..29]);
         let data = b.build::<C>();
         Self { data, left, right }
     }
@@ -362,8 +375,8 @@ impl AggregationCircuit {
 pub struct BatchClaim {
     pub prev_root: Digest,
     pub new_root: Digest,
-    pub ops_in: Digest,
-    pub ops_out: Digest,
+    pub ops_in: crate::state::OpsHash,
+    pub ops_out: crate::state::OpsHash,
     pub timestamp: u64,
     pub domain: Digest,
 }
@@ -376,10 +389,10 @@ impl BatchClaim {
         Self {
             prev_root: d(0),
             new_root: d(4),
-            ops_in: d(8),
-            ops_out: d(12),
-            timestamp: pi[16].to_canonical_u64(),
-            domain: d(17),
+            ops_in: sha::ops_to_bytes(&pi[8..16]),
+            ops_out: sha::ops_to_bytes(&pi[16..24]),
+            timestamp: pi[24].to_canonical_u64(),
+            domain: d(25),
         }
     }
 }

@@ -8,6 +8,7 @@ use std::sync::OnceLock;
 use num::bigint::BigUint;
 use plonky2::field::types::Field;
 use zk_voting_prover::circuit::{AggregationCircuit, BatchClaim, ChunkCircuit};
+use zk_voting_prover::commitment::{commitment_of, CommitmentCircuit};
 use zk_voting_prover::ecgfp5::generator;
 use zk_voting_prover::priority::PriorityCircuit;
 use zk_voting_prover::state::*;
@@ -25,8 +26,11 @@ fn circuit() -> &'static PriorityCircuit {
     })
 }
 
+const CHAIN: u32 = 11_155_111;
+const ROLLUP: [u8; 20] = [0xab; 20];
+
 fn domain() -> Digest {
-    hash(&[F::from_canonical_u64(11_155_111)])
+    domain_of(CHAIN, &ROLLUP)
 }
 
 fn person(k: u64) -> ([F; 4], [F; 4]) {
@@ -45,19 +49,19 @@ fn key() -> zk_voting_prover::ecgfp5::Point {
 /// Prove `ops` from `prev`, check the claim against the native root and ops chain.
 fn prove_ops(prev: Digest, after: Digest, ops: &[PriorityWitness]) -> zk_voting_prover::circuit::Proof {
     let c = circuit();
-    let p = c.prove(domain(), prev, zero_digest(), TS, ops).unwrap();
+    let p = c.prove(domain(), prev, OPS_START, TS, ops).unwrap();
     c.data.verify(p.clone()).unwrap();
     let claim = BatchClaim::of(&p);
     assert_eq!(claim.prev_root, prev);
     assert_eq!(claim.new_root, after);
-    let expected = ops.iter().fold(zero_digest(), priority_op);
+    let expected = ops.iter().fold(OPS_START, priority_op);
     assert_eq!(claim.ops_out, expected);
     p
 }
 
 fn proves(prev: Digest, ops: &[PriorityWitness]) -> bool {
     let c = circuit();
-    match catch_unwind(AssertUnwindSafe(|| c.prove(domain(), prev, zero_digest(), TS, ops))) {
+    match catch_unwind(AssertUnwindSafe(|| c.prove(domain(), prev, OPS_START, TS, ops))) {
         Ok(Ok(p)) => c.data.verify(p).is_ok(),
         _ => false,
     }
@@ -68,7 +72,7 @@ fn an_election_lifecycle_proves_and_matches_the_native_state() {
     let mut s = State::new();
     let r0 = s.root();
     let ops = vec![
-        s.create(7, hash(&[F::ONE]), key(), 3, 50, 500).unwrap(),
+        s.create(7, [1u8; 32], key(), 3, 50, 500).unwrap(),
         s.register(7, commitment(1)).unwrap(),
         s.register(7, commitment(2)).unwrap(),
         s.register(7, commitment(3)).unwrap(),
@@ -109,7 +113,7 @@ fn the_priority_lane_joins_a_ballot_lane() {
     let mut s = State::new();
     let r0 = s.root();
     let ops = vec![
-        s.create(7, hash(&[F::ONE]), key(), 3, 50, 500).unwrap(),
+        s.create(7, [1u8; 32], key(), 3, 50, 500).unwrap(),
         s.register(7, commitment(1)).unwrap(),
         s.register(7, commitment(2)).unwrap(),
     ];
@@ -143,13 +147,25 @@ fn the_priority_lane_joins_a_ballot_lane() {
     let claim = BatchClaim::of(&batch);
     assert_eq!(claim.prev_root, r0);
     assert_eq!(claim.new_root, s.root());
-    let expected = ops_step(ops.iter().fold(zero_digest(), priority_op), 7, &ballot.nullifier, ballot.commitment);
+    let expected = ops_step(ops.iter().fold(OPS_START, priority_op), 7, &ballot.nullifier, ballot.commitment);
     assert_eq!(claim.ops_out, expected);
+
+    // The final circuit exposes exactly the commitment L1 computes from the batch.
+    let fin = CommitmentCircuit::build(&join.data);
+    let proof = fin.prove(&batch, 42, CHAIN, &ROLLUP).unwrap();
+    fin.data.verify(proof.clone()).unwrap();
+    println!("commitment circuit: 2^{} rows", fin.data.common.degree_bits());
+    assert_eq!(commitment_of(&proof), batch_commitment(r0, s.root(), 42, TS, CHAIN, &ROLLUP, expected));
+    assert_eq!(commitment_of(&proof)[0] >> 5, 0, "top three bits cleared");
+
+    // The same batch cannot be settled for another deployment.
+    let elsewhere = catch_unwind(AssertUnwindSafe(|| fin.prove(&batch, 42, 1, &ROLLUP)));
+    assert!(!matches!(elsewhere, Ok(Ok(p)) if fin.data.verify(p.clone()).is_ok()));
 }
 
 fn open_election() -> State {
     let mut s = State::new();
-    s.create(7, hash(&[F::ONE]), key(), 3, 50, 500).unwrap();
+    s.create(7, [1u8; 32], key(), 3, 50, 500).unwrap();
     s.register(7, commitment(1)).unwrap();
     s
 }
@@ -209,11 +225,11 @@ fn refuses_hiding_a_registration_from_disqualify() {
 }
 
 #[test]
-fn refuses_closing_with_a_forged_accumulator() {
+fn refuses_closing_with_a_forged_accumulator_digest() {
     let mut s = open_election();
     let root = s.root();
     let mut w = s.close(7).unwrap();
-    w.accumulator[0].0 = w.accumulator[0].0.add(generator());
+    w.leaf.accumulator = hash(&[F::ONE]); // the record would carry a digest the leaf does not hold
     assert!(!proves(root, &[w]));
 }
 
