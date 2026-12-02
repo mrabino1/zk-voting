@@ -1,31 +1,64 @@
 //! NOT FOR PROFIT - civic public good, not a commercial product.
 //!
-//! cargo run --release --bin bench -- [slots per chunk, default 16] [chunks, power of two, default 8]
+//! cargo run --release --bin bench -- [slots per chunk, default 8] [chunks, power of two, default 4]
 //!
-//! Proves `chunks` chunk proofs of `slots` ballots each, then folds them pairwise to one root
-//! proof, and reports sizes and timings on this machine.
+//! Times the voter proof, then proves `chunks` chunk proofs of `slots` ballots each and folds
+//! them pairwise to one root proof. Four voters vote and then revote in turn, which costs the
+//! batch circuit exactly what distinct voters would.
 
 use std::time::Instant;
 
+use num::bigint::BigUint;
 use plonky2::field::types::Field;
 use zk_voting_prover::circuit::{AggregationCircuit, BatchClaim, ChunkCircuit};
+use zk_voting_prover::ecgfp5::generator;
 use zk_voting_prover::state::{hash, ops_step, zero_digest, State, F};
+use zk_voting_prover::voter::*;
 
 fn main() -> anyhow::Result<()> {
     let args: Vec<usize> = std::env::args().skip(1).map(|a| a.parse().expect("numbers")).collect();
-    let slots = *args.first().unwrap_or(&16);
-    let chunks = *args.get(1).unwrap_or(&8);
+    let slots = *args.first().unwrap_or(&8);
+    let chunks = *args.get(1).unwrap_or(&4);
     assert!(chunks.is_power_of_two(), "chunks must be a power of two");
     let ballots = slots * chunks;
     let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
     println!("machine: {threads} threads; {ballots} ballots = {chunks} chunks x {slots} slots");
 
     let t = Instant::now();
-    let chunk = ChunkCircuit::build(slots);
+    let voter = VoterCircuit::build();
+    println!("voter circuit: 2^{} rows, built in {:.2?}", voter.data.common.degree_bits(), t.elapsed());
+
+    let domain = hash(&[F::from_canonical_u64(11_155_111)]);
+    let people: Vec<([F; 4], [F; 4])> = (0..4u64)
+        .map(|k| (std::array::from_fn(|i| F::from_canonical_u64(k * 10 + i as u64 + 1)), [F::from_canonical_u64(k + 99); 4]))
+        .collect();
+    let tree = roll_tree(&people.iter().map(|(t, s)| identity_commitment(*t, *s)).collect::<Vec<_>>());
+    let key = generator().mul(&BigUint::from(4242u32));
+    let mut signed = Vec::new();
+    for (k, (t, s)) in people.iter().enumerate() {
+        let who = VoterSecret { trapdoor: *t, secret: *s, roll_index: k as u32, roll_siblings: tree.siblings(&roll_bits(k as u32)) };
+        let what = VoterStatement {
+            domain,
+            election_id: 1,
+            eligible_root: tree.root(),
+            joint_key: key,
+            option_count: 4,
+            choice: k % 4,
+            randomness: (0..4).map(|i| BigUint::from(77u32 + 3 * k as u32 + i)).collect(),
+        };
+        let t = Instant::now();
+        signed.push(voter.prove(&who, &what)?);
+        if k == 0 {
+            println!("voter proof (4 options, zero-knowledge): {:.2?}", t.elapsed());
+        }
+    }
+
+    let t = Instant::now();
+    let chunk = ChunkCircuit::build(slots, &voter);
     println!("chunk circuit: 2^{} rows, built in {:.2?}", chunk.data.common.degree_bits(), t.elapsed());
 
     let mut state = State::new();
-    state.create_election(1, hash(&[F::ONE]), hash(&[F::TWO]), 0, 10_000);
+    state.create_election(1, hash(&[F::ONE]), election_key(key, 4), tree.root(), 0, 10_000);
     let ts = 5_000;
     let mut proofs = Vec::new();
     let mut ops = zero_digest();
@@ -35,16 +68,14 @@ fn main() -> anyhow::Result<()> {
         let ops_in = ops;
         let mut ws = Vec::new();
         for i in 0..slots {
-            let k = (c * slots + i) as u32 + 1;
-            let n = [k, k.wrapping_mul(0x9e37_79b9), k ^ 0x5555_5555, 1, 2, 3, 4, 0x0abc_def0];
-            let cm = hash(&[F::from_canonical_u32(k), F::ONE]);
-            ws.push(state.apply_ballot(1, n, cm, ts)?);
-            ops = ops_step(ops, 1, &n, cm);
+            let b = &signed[(c * slots + i) % signed.len()];
+            ws.push(state.apply_ballot(b, ts)?);
+            ops = ops_step(ops, b.election_id, &b.nullifier, b.commitment);
         }
         let t = Instant::now();
-        proofs.push(chunk.prove(prev, ops_in, ts, &ws)?);
+        proofs.push(chunk.prove(domain, prev, ops_in, ts, &ws)?);
         if c == 0 {
-            println!("chunk proof: {:.2?} ({:.1} ms/ballot)", t.elapsed(), t.elapsed().as_secs_f64() * 1e3 / slots as f64);
+            println!("chunk proof: {:.2?} ({:.0} ms/ballot)", t.elapsed(), t.elapsed().as_secs_f64() * 1e3 / slots as f64);
         }
     }
     let chunk_total = start.elapsed();
@@ -80,7 +111,7 @@ fn main() -> anyhow::Result<()> {
     let total = chunk_total + agg_total;
     println!("root proof verified; new root matches the native state");
     println!(
-        "sequential on this machine: chunks {chunk_total:.2?} + aggregation {agg_total:.2?} = {total:.2?} -> {:.1} ballots/s",
+        "operator, sequential on this machine: chunks {chunk_total:.2?} + aggregation {agg_total:.2?} = {total:.2?} -> {:.1} ballots/s",
         ballots as f64 / total.as_secs_f64()
     );
     Ok(())

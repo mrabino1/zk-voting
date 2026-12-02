@@ -1,75 +1,122 @@
 //! NOT FOR PROFIT - civic public good, not a commercial product.
-//! End-to-end: native state -> chunk proofs -> aggregation -> claim matches the native state.
+//! End-to-end: voter proofs -> native state -> chunk proofs -> aggregation -> claim matches.
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::OnceLock;
 
+use num::bigint::BigUint;
 use plonky2::field::types::Field;
 use zk_voting_prover::circuit::{AggregationCircuit, BatchClaim, ChunkCircuit, Proof};
+use zk_voting_prover::ecgfp5::{generator, Point};
 use zk_voting_prover::state::{hash, ops_step, zero_digest, BallotWitness, Digest, State, F};
+use zk_voting_prover::voter::*;
 
 const SLOTS: usize = 2;
 const TS: u64 = 1_000;
+const OPTIONS: usize = 3;
 
-fn chunk() -> &'static ChunkCircuit {
-    static C: OnceLock<ChunkCircuit> = OnceLock::new();
-    C.get_or_init(|| ChunkCircuit::build(SLOTS))
+struct World {
+    chunk: ChunkCircuit,
+    domain: Digest,
+    roll_root: Digest,
+    other_roll_root: Digest,
+    key: Point,
+    /// voter 0, voter 1, voter 2, then voter 0 again (a revote), all for election 7.
+    ballots: Vec<SignedBallot>,
+    /// voter 1 for election 9, proved against election 7's roll (stale roll).
+    stale_roll: SignedBallot,
 }
 
-fn commitment(tag: u64) -> Digest {
-    hash(&[F::from_canonical_u64(0xba110 + tag)])
+fn felts(tag: u64) -> [F; 4] {
+    std::array::from_fn(|i| F::from_canonical_u64(tag * 1_000 + i as u64 + 1))
 }
 
-fn nullifier(tag: u32) -> [u32; 8] {
-    [tag, tag.wrapping_mul(2_654_435_761), 7, 0, 0, 0, 0, 0x0fff_ffff]
+fn world() -> &'static World {
+    static W: OnceLock<World> = OnceLock::new();
+    W.get_or_init(|| {
+        let voter = VoterCircuit::build();
+        let chunk = ChunkCircuit::build(SLOTS, &voter);
+        let domain = hash(&[F::from_canonical_u64(11_155_111), F::from_canonical_u64(0xaa)]);
+        let people: Vec<([F; 4], [F; 4])> = (0..4).map(|k| (felts(k), felts(k + 100))).collect();
+        let roll: Vec<Digest> = people.iter().map(|(t, s)| identity_commitment(*t, *s)).collect();
+        let tree = roll_tree(&roll);
+        let other_tree = roll_tree(&roll[..3]);
+        let key = generator().mul(&BigUint::from(4242u32));
+        let ballot = |who: usize, election_id: u32, choice: usize, root: Digest, t: &zk_voting_prover::state::SparseTree| {
+            let secret = VoterSecret {
+                trapdoor: people[who].0,
+                secret: people[who].1,
+                roll_index: who as u32,
+                roll_siblings: t.siblings(&roll_bits(who as u32)),
+            };
+            let statement = VoterStatement {
+                domain,
+                election_id,
+                eligible_root: root,
+                joint_key: key,
+                option_count: OPTIONS,
+                choice,
+                randomness: (0..OPTIONS).map(|i| BigUint::from(1_000 + 10 * who + i + choice)).collect(),
+            };
+            voter.prove(&secret, &statement).unwrap()
+        };
+        let ballots = vec![
+            ballot(0, 7, 0, tree.root(), &tree),
+            ballot(1, 7, 1, tree.root(), &tree),
+            ballot(2, 7, 2, tree.root(), &tree),
+            ballot(0, 7, 2, tree.root(), &tree),
+        ];
+        let stale_roll = ballot(1, 9, 1, tree.root(), &tree);
+        World { chunk, domain, roll_root: tree.root(), other_roll_root: other_tree.root(), key, ballots, stale_roll }
+    })
 }
 
 fn state() -> State {
+    let w = world();
+    let key = election_key(w.key, OPTIONS);
     let mut s = State::new();
-    s.create_election(7, hash(&[F::ONE]), hash(&[F::TWO]), 500, 2_000);
-    s.create_election(1_000_000, hash(&[F::from_canonical_u64(3)]), hash(&[F::from_canonical_u64(4)]), 0, 1_500);
+    s.create_election(7, hash(&[F::ONE]), key, w.roll_root, 500, 2_000);
+    s.create_election(8, hash(&[F::TWO]), key, w.roll_root, 500, 2_000);
+    s.create_election(9, hash(&[F::ONE]), key, w.other_roll_root, 500, 2_000);
     s
 }
 
 /// True only when the prover returns a proof that also verifies.
-fn proves(prev: Digest, ballots: &[BallotWitness], ts: u64) -> bool {
-    let c = chunk();
-    match catch_unwind(AssertUnwindSafe(|| c.prove(prev, zero_digest(), ts, ballots))) {
+fn proves_in(domain: Digest, prev: Digest, ballots: &[BallotWitness], ts: u64) -> bool {
+    let c = &world().chunk;
+    match catch_unwind(AssertUnwindSafe(|| c.prove(domain, prev, zero_digest(), ts, ballots))) {
         Ok(Ok(p)) => c.data.verify(p).is_ok(),
         _ => false,
     }
 }
 
+fn proves(prev: Digest, ballots: &[BallotWitness], ts: u64) -> bool {
+    proves_in(world().domain, prev, ballots, ts)
+}
+
 #[test]
 fn a_batch_proves_aggregates_and_matches_the_native_state() {
+    let w = world();
     let mut s = state();
     let genesis = s.root();
-    let mut witnesses = Vec::new();
-    let mut ops = zero_digest();
-    let ballots = [(7, nullifier(1), commitment(1)), (1_000_000, nullifier(2), commitment(2)),
-        (7, nullifier(3), commitment(3)), (7, nullifier(1), commitment(4))]; // last one is a revote
-    for (id, n, c) in ballots {
-        witnesses.push(s.apply_ballot(id, n, c, TS).unwrap());
-        ops = ops_step(ops, id, &n, c);
-    }
-    assert_eq!(s.leaves[&7].ballot_count, 2, "a revote does not add to the count");
-    assert_eq!(s.leaves[&1_000_000].ballot_count, 1);
-
-    let c = chunk();
+    // Apply the ballots, recording the state root and ops hash at each chunk boundary.
     let mut roots = vec![genesis];
-    let mut chunk_ops = vec![zero_digest()];
-    let mut replay = state();
-    for pair in ballots.chunks(SLOTS) {
-        let mut o = *chunk_ops.last().unwrap();
-        for (id, n, cm) in pair {
-            replay.apply_ballot(*id, *n, *cm, TS).unwrap();
-            o = ops_step(o, *id, n, *cm);
+    let mut o = zero_digest();
+    let mut chunk_ops = vec![o];
+    let mut witnesses = Vec::new();
+    for (i, b) in w.ballots.iter().enumerate() {
+        witnesses.push(s.apply_ballot(b, TS).unwrap());
+        o = ops_step(o, b.election_id, &b.nullifier, b.commitment);
+        if i % SLOTS == SLOTS - 1 {
+            roots.push(s.root());
+            chunk_ops.push(o);
         }
-        roots.push(replay.root());
-        chunk_ops.push(o);
     }
-    let left = c.prove(roots[0], chunk_ops[0], TS, &witnesses[0..2]).unwrap();
-    let right = c.prove(roots[1], chunk_ops[1], TS, &witnesses[2..4]).unwrap();
+    assert_eq!(s.leaves[&7].ballot_count, 3, "the revote does not add to the count");
+
+    let c = &w.chunk;
+    let left = c.prove(w.domain, roots[0], chunk_ops[0], TS, &witnesses[0..2]).unwrap();
+    let right = c.prove(w.domain, roots[1], chunk_ops[1], TS, &witnesses[2..4]).unwrap();
     c.data.verify(left.clone()).unwrap();
     c.data.verify(right.clone()).unwrap();
 
@@ -80,41 +127,24 @@ fn a_batch_proves_aggregates_and_matches_the_native_state() {
     assert_eq!(claim.prev_root, genesis);
     assert_eq!(claim.new_root, s.root());
     assert_eq!(claim.ops_in, zero_digest());
-    assert_eq!(claim.ops_out, ops);
+    assert_eq!(claim.ops_out, chunk_ops[2]);
     assert_eq!(claim.timestamp, TS);
-}
-
-#[test]
-fn aggregation_refuses_proofs_that_do_not_chain() {
-    let mut s = state();
-    let genesis = s.root();
-    let w1 = s.apply_ballot(7, nullifier(1), commitment(1), TS).unwrap();
-    let mid = s.root();
-    let w2 = s.apply_ballot(7, nullifier(2), commitment(2), TS).unwrap();
-    let c = chunk();
-    let first = c.prove(genesis, zero_digest(), TS, &[w1]).unwrap();
-    let ops1 = ops_step(zero_digest(), 7, &nullifier(1), commitment(1));
-    let second = c.prove(mid, ops1, TS, &[w2]).unwrap();
-    let agg = AggregationCircuit::build(&c.data);
-    assert!(agg.prove(&first, &second).is_ok());
-    // Swapped order: first.new != second.prev.
-    let swapped = catch_unwind(AssertUnwindSafe(|| agg.prove(&second, &first)));
-    assert!(!matches!(swapped, Ok(Ok(p)) if agg.data.verify(p.clone()).is_ok()));
+    assert_eq!(claim.domain, w.domain);
 }
 
 #[test]
 fn a_partly_filled_chunk_proves() {
     let mut s = state();
     let genesis = s.root();
-    let w = s.apply_ballot(7, nullifier(9), commitment(9), TS).unwrap();
-    let p = chunk().prove(genesis, zero_digest(), TS, &[w]).unwrap();
+    let w = s.apply_ballot(&world().ballots[1], TS).unwrap();
+    let p = world().chunk.prove(world().domain, genesis, zero_digest(), TS, &[w]).unwrap();
     assert_eq!(BatchClaim::of(&p).new_root, s.root());
 }
 
 #[test]
-fn refuses_a_ballot_after_the_cutoff() {
+fn refuses_a_ballot_outside_the_window() {
     let s = state();
-    let w = s.witness_for(7, nullifier(1), commitment(1));
+    let w = s.witness_for(&world().ballots[0]);
     assert!(proves(s.root(), &[w.clone()], 1_999));
     assert!(!proves(s.root(), &[w.clone()], 2_000));
     assert!(!proves(s.root(), &[w], 499));
@@ -124,15 +154,15 @@ fn refuses_a_ballot_after_the_cutoff() {
 fn refuses_a_ballot_for_a_closed_election() {
     let mut s = state();
     s.close_election(7);
-    let w = s.witness_for(7, nullifier(1), commitment(1));
+    let w = s.witness_for(&world().ballots[0]);
     assert!(!proves(s.root(), &[w], TS));
 }
 
 #[test]
 fn refuses_a_revote_disguised_as_a_first_ballot() {
     let mut s = state();
-    s.apply_ballot(7, nullifier(1), commitment(1), TS).unwrap();
-    let mut w = s.witness_for(7, nullifier(1), commitment(2));
+    s.apply_ballot(&world().ballots[0], TS).unwrap();
+    let mut w = s.witness_for(&world().ballots[3]);
     assert_ne!(w.old_value, zero_digest());
     w.old_value = zero_digest(); // would add 1 to the count
     assert!(!proves(s.root(), &[w], TS));
@@ -141,21 +171,54 @@ fn refuses_a_revote_disguised_as_a_first_ballot() {
 #[test]
 fn refuses_a_forged_election_leaf() {
     let s = state();
-    let mut w = s.witness_for(7, nullifier(1), commitment(1));
+    let mut w = s.witness_for(&world().ballots[0]);
     w.leaf.ballot_count = 1_000;
-    assert!(!proves(s.root(), &[w], TS));
-}
-
-#[test]
-fn refuses_a_zero_commitment() {
-    let s = state();
-    let w = s.witness_for(7, nullifier(1), zero_digest());
     assert!(!proves(s.root(), &[w], TS));
 }
 
 #[test]
 fn refuses_the_wrong_prior_state_root() {
     let s = state();
-    let w = s.witness_for(7, nullifier(1), commitment(1));
+    let w = s.witness_for(&world().ballots[0]);
     assert!(!proves(hash(&[F::ONE]), &[w], TS));
+}
+
+#[test]
+fn refuses_a_ballot_proved_for_another_election() {
+    // Election 8 has the same roll and key, but the voter proof names election 7.
+    let s = state();
+    let w = s.witness_at(8, &world().ballots[0]);
+    assert!(!proves(s.root(), &[w], TS));
+}
+
+#[test]
+fn refuses_a_ballot_proved_against_another_roll() {
+    let s = state();
+    let w = s.witness_for(&world().stale_roll);
+    assert!(!proves(s.root(), &[w], TS));
+}
+
+#[test]
+fn refuses_a_ballot_from_another_deployment() {
+    let s = state();
+    let w = s.witness_for(&world().ballots[0]);
+    assert!(!proves_in(hash(&[F::from_canonical_u64(1)]), s.root(), &[w], TS));
+}
+
+#[test]
+fn aggregation_refuses_proofs_that_do_not_chain() {
+    let w = world();
+    let mut s = state();
+    let genesis = s.root();
+    let w1 = s.apply_ballot(&w.ballots[0], TS).unwrap();
+    let mid = s.root();
+    let w2 = s.apply_ballot(&w.ballots[1], TS).unwrap();
+    let c = &w.chunk;
+    let first = c.prove(w.domain, genesis, zero_digest(), TS, &[w1]).unwrap();
+    let ops1 = ops_step(zero_digest(), 7, &w.ballots[0].nullifier, w.ballots[0].commitment);
+    let second = c.prove(w.domain, mid, ops1, TS, &[w2]).unwrap();
+    let agg = AggregationCircuit::build(&c.data);
+    assert!(agg.prove(&first, &second).is_ok());
+    let swapped = catch_unwind(AssertUnwindSafe(|| agg.prove(&second, &first)));
+    assert!(!matches!(swapped, Ok(Ok(p)) if agg.data.verify(p.clone()).is_ok()));
 }
