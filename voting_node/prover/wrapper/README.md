@@ -1,0 +1,56 @@
+# Groth16 wrapper (Go, gnark)
+
+**NOT FOR PROFIT** - civic public good. Not a commercial product.
+
+Turns a batch's last Plonky2 proof into one BN254 Groth16 proof with **one public input**: the
+253-bit commitment `ZkVotingRollup` gives its batch verifier (`../README.md`, "The L1
+commitment").
+
+```
+batch proof ──► commitment circuit ──► BN254-Poseidon wrap (../src/wrap.rs) ──► this circuit (Groth16)
+  (Plonky2,          (Plonky2,              (Plonky2 with BN254 Merkle            (BN254 R1CS,
+   Goldilocks)        Goldilocks)            hashes, 2^13 rows)                     ~5.6M constraints)
+```
+
+The circuit verifies the wrap proof with a vendored copy of Succinct Labs'
+[gnark-plonky2-verifier](https://github.com/succinctlabs/gnark-plonky2-verifier) v0.1.0
+(`plonky2verifier/`, MIT, licence kept) and checks that the proof's eight 32-bit public words
+recombine to the public commitment. The Plonky2 verifier key is a circuit constant, so no other
+Plonky2 circuit's proof can satisfy it.
+
+## Patches to the vendored verifier
+
+That verifier targets Plonky2 0.1; this repository uses Plonky2 1.1. Three differences, each
+marked `zk-voting patch` in the code:
+
+1. **Transcript.** Plonky2 1.0 absorbs the FRI parameters before anything else
+   (`FriParams::observe`). The Rust side exports the absorbed elements as
+   `fri_params_transcript` in `common_circuit_data.json`; the challenger absorbs them first.
+2. **Root of unity.** `plonky2_field` 1.0 uses `7277203076849721926` as the 2^32-th root of
+   unity (0.1 used `1753635133440165772`).
+3. **Coset generator.** `plonky2_field` 1.0 uses `14293326489335486720` (0.1 used `7`).
+
+With these, the challenges and every gate's constraints match Plonky2 1.1 exactly (checked
+gate by gate while porting), and `go test` solves the circuit for a real batch proof.
+
+## Run
+
+```bash
+go test ./...                           # solves for testdata/batch; refuses a wrong commitment and a tampered proof
+go run . check testdata/batch           # the same, with timings
+go run . setup testdata/batch keys      # UNTRUSTED local Groth16 setup + BatchGroth16Verifier.sol
+go run . prove testdata/batch keys      # Groth16 proof, verified, written to keys/proof.json
+```
+
+`testdata/batch` comes from `cargo run --release --bin wrap_fixture -- wrapper/testdata/batch`
+in `..`.
+
+`setup` is **not a ceremony**: whoever runs it knows the toxic waste and could forge proofs.
+A deployment needs a phase-2 ceremony on this circuit (the repository's ceremony tooling is
+for Circom/snarkjs; gnark has its own MPC setup). `keys/` is ignored by git; the proving key is
+several gigabytes.
+
+gnark's range checks use its commitment extension, so a proof carries, besides the usual
+eight Groth16 coordinates, a commitment point and its proof of knowledge (`proof.json`), and
+the exported Solidity verifier takes them. `IBatchVerifier` (`uint256[8]`) therefore changes to
+take `bytes` in step 6.
