@@ -229,6 +229,11 @@ impl ChunkCircuit {
         self.slots.len()
     }
 
+    /// The valid voter proof that fills inactive slots.
+    pub fn dummy_voter_proof(&self) -> &Proof {
+        &self.dummy_voter_proof
+    }
+
     /// Prove `ballots` (at most `slots`) applied from `prev_root`; unused slots are inactive.
     pub fn prove(
         &self,

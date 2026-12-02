@@ -26,6 +26,8 @@ Lighter's approach, Plonky2 recursion over the Goldilocks field, **all Goldilock
 | `src/sha256.rs` | SHA-256 in-circuit (bit-level), checked against the `sha2` crate |
 | `src/commitment.rs` | The final circuit: verifies a batch proof and exposes the L1 commitment |
 | `src/bn254.rs`, `src/wrap.rs` | BN254 Poseidon Merkle hashing (port of gnark-plonky2-verifier's, checked against iden3's vector) and the last Plonky2 layer, exported as JSON for Go |
+| `src/pipeline.rs` | The whole batch with a fixed shape (default: 4 priority ops, 4 chunks of 8 ballots), so one final circuit and one Groth16 key cover every batch |
+| `src/service.rs`, `src/bin/zkv_prover.rs` | The operator's **prover service**: state, queues and the pipeline behind a JSON-lines protocol on stdin/stdout; `l2/rollup/prover.mjs` is its Node client |
 | `wrapper/` | Go: the Groth16 circuit over BN254 that verifies that last layer, with one public input (see its README) |
 
 ### Voter proof
@@ -144,6 +146,23 @@ per level, so throughput grows with prover machines while latency stays a few se
 5. ~~Groth16 wrap.~~ Done (`wrapper/`; untrusted local setup only, a ceremony is still needed).
 6. Operator, browser, guardian tooling and contracts switched to Goldilocks Poseidon and ecGFp5,
    with L1 verifying a tally proof.
+
+## Prover service
+
+`zkv_prover --chain-id <id> --rollup <0x address> [--state-log file] [--shape 4,8,4]` builds the
+circuits, prints `{"ready": true}` and then answers one JSON request per line:
+
+| Op | Does |
+| --- | --- |
+| `create`, `register`, `disqualify`, `close`, `forced_reject` | queue an L1 priority op (validated against the state plus the queue) |
+| `ballot` | check a voter proof (valid, this deployment, this election, matching ciphertexts) and queue it |
+| `seal` | apply up to one batch (priority ops first), prove it through the BN254 wrap, export the JSON for `wrapper/`, return roots, ops chain, commitment and the op records |
+| `status` | state root, batch count, queue sizes |
+| `voter_prove`, `identity`, `test_key` | test helpers: what a voter's browser and the guardians compute |
+
+Applied ops go to the state log, which a restart replays. A ballot that no longer fits at seal
+time (window over, roll changed) is dropped and reported. `l2/rollup/test/prover.test.mjs`
+runs an election through it (about 2 minutes with a small shape).
 
 ## Run
 

@@ -1,0 +1,423 @@
+//! NOT FOR PROFIT - civic public good, not a commercial product.
+//!
+//! The operator's prover service: the L2 state (Goldilocks Poseidon, ecGFp5 ballots) and the
+//! batch pipeline behind a line-oriented JSON protocol, so the Node operator can drive it as a
+//! child process. One request per line on stdin, one response per line on stdout:
+//!
+//!   {"id": 1, "op": "status"}
+//!   {"id": 2, "op": "create", "election_id": 7, "config": "0x…32 bytes", "joint_key": [10 u64],
+//!                             "option_count": 3, "start": 50, "cutoff": 500}
+//!   {"id": 3, "op": "register", "election_id": 7, "commitment": "0x…32 bytes"}
+//!   {"id": 4, "op": "disqualify", "election_id": 7, "commitment": "0x…", "reason": 3}
+//!   {"id": 5, "op": "close", "election_id": 7}
+//!   {"id": 6, "op": "ballot", "election_id": 7, "nullifier": [8 u32], "ciphertexts": [[[10],[10]],…],
+//!                             "proof": "0x…plonky2 proof bytes", "forced": false}
+//!   {"id": 7, "op": "seal", "batch_number": 1, "timestamp": 100, "out_dir": "batches/1"}
+//!   {"id": 8, "op": "voter_prove", …}     test helper: what a voter's browser computes
+//!
+//! Responses: {"id": n, "ok": true, …} or {"id": n, "ok": false, "error": "…"}.
+//!
+//! Priority ops and ballots are queued and applied at `seal` (priority ops first, in arrival
+//! order, as the batch proves them). A ballot's voter proof is verified on arrival; a ballot
+//! that no longer fits the state at seal time (window over, roll changed) is dropped and
+//! reported. Applied ops are appended to `state_log` so a restart replays the state.
+
+use std::collections::VecDeque;
+use std::fs::OpenOptions;
+use std::io::Write as _;
+use std::path::PathBuf;
+
+use anyhow::{anyhow, bail, ensure, Context, Result};
+use num::bigint::BigUint;
+use plonky2::field::types::{Field, Field64, PrimeField64};
+use serde_json::{json, Value};
+
+use crate::circuit::Proof;
+use crate::ecgfp5::Point;
+use crate::pipeline::{Pipeline, Shape};
+use crate::state::*;
+use crate::voter::{
+    identity_commitment, roll_bits, Ciphertext, SignedBallot, VoterClaim, VoterSecret, VoterStatement,
+};
+
+pub struct Service {
+    pub pipeline: Pipeline,
+    pub state: State,
+    pub chain_id: u32,
+    pub rollup: [u8; 20],
+    pending_priority: VecDeque<Value>,
+    pending_ballots: VecDeque<(SignedBallot, bool)>,
+    log_path: Option<PathBuf>,
+    pub batches: u64,
+}
+
+// ------------------------------------------------------------------- encodings
+
+fn hex32(v: &Value) -> Result<[u8; 32]> {
+    let s = v.as_str().ok_or_else(|| anyhow!("expected a hex string"))?;
+    let b = hex_decode(s)?;
+    b.try_into().map_err(|_| anyhow!("expected 32 bytes"))
+}
+
+pub fn hex_decode(s: &str) -> Result<Vec<u8>> {
+    let s = s.strip_prefix("0x").unwrap_or(s);
+    ensure!(s.len() % 2 == 0, "odd hex length");
+    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).map_err(Into::into)).collect()
+}
+
+pub fn hex_encode(b: &[u8]) -> String {
+    let mut s = String::with_capacity(2 + 2 * b.len());
+    s.push_str("0x");
+    for x in b {
+        s.push_str(&format!("{x:02x}"));
+    }
+    s
+}
+
+fn u64s(v: &Value) -> Result<Vec<u64>> {
+    v.as_array()
+        .ok_or_else(|| anyhow!("expected an array"))?
+        .iter()
+        .map(|x| match x {
+            Value::String(s) => s.parse::<u64>().map_err(Into::into),
+            Value::Number(n) => n.as_u64().ok_or_else(|| anyhow!("bad number")),
+            _ => bail!("expected a number"),
+        })
+        .collect()
+}
+
+fn felt(x: u64) -> Result<F> {
+    ensure!(x < F::ORDER, "not a canonical Goldilocks element");
+    Ok(F::from_canonical_u64(x))
+}
+
+pub fn point_from(v: &Value) -> Result<Point> {
+    let limbs = u64s(v)?;
+    ensure!(limbs.len() == 10, "a point is 10 limbs");
+    let e: Vec<F> = limbs.iter().map(|&x| felt(x)).collect::<Result<_>>()?;
+    let p = Point::Affine {
+        x: plonky2::field::extension::quintic::QuinticExtension(e[..5].try_into().unwrap()),
+        y: plonky2::field::extension::quintic::QuinticExtension(e[5..].try_into().unwrap()),
+    };
+    ensure!(p.on_curve(), "point is not on the curve");
+    Ok(p)
+}
+
+pub fn point_json(p: Point) -> Value {
+    json!(p.limbs().iter().map(|e| e.to_canonical_u64().to_string()).collect::<Vec<_>>())
+}
+
+/// A digest as 32 bytes (4 canonical big-endian elements).
+pub fn digest_from(v: &Value) -> Result<Digest> {
+    let b = hex32(v)?;
+    let e: Vec<F> = (0..4).map(|i| felt(u64::from_be_bytes(b[8 * i..8 * i + 8].try_into().unwrap()))).collect::<Result<_>>()?;
+    Ok(Digest { elements: e.try_into().unwrap() })
+}
+
+fn ciphertexts_from(v: &Value) -> Result<Vec<Ciphertext>> {
+    v.as_array()
+        .ok_or_else(|| anyhow!("ciphertexts must be an array"))?
+        .iter()
+        .map(|pair| {
+            let a = pair.as_array().ok_or_else(|| anyhow!("a ciphertext is [c1, c2]"))?;
+            ensure!(a.len() == 2, "a ciphertext is [c1, c2]");
+            Ok((point_from(&a[0])?, point_from(&a[1])?))
+        })
+        .collect()
+}
+
+fn ciphertexts_json(cts: &[Ciphertext]) -> Value {
+    json!(cts.iter().map(|(a, b)| json!([point_json(*a), point_json(*b)])).collect::<Vec<_>>())
+}
+
+fn field_u64(v: &Value, key: &str) -> Result<u64> {
+    v.get(key).and_then(Value::as_u64).ok_or_else(|| anyhow!("missing or bad `{key}`"))
+}
+
+impl Service {
+    pub fn new(shape: Shape, chain_id: u32, rollup: [u8; 20], log_path: Option<PathBuf>, log: &dyn Fn(&str)) -> Result<Self> {
+        let pipeline = Pipeline::build(shape, log);
+        let mut s = Self {
+            pipeline,
+            state: State::new(),
+            chain_id,
+            rollup,
+            pending_priority: VecDeque::new(),
+            pending_ballots: VecDeque::new(),
+            log_path,
+            batches: 0,
+        };
+        s.replay(log)?;
+        Ok(s)
+    }
+
+    pub fn domain(&self) -> Digest {
+        domain_of(self.chain_id, &self.rollup)
+    }
+
+    fn replay(&mut self, log: &dyn Fn(&str)) -> Result<()> {
+        let Some(path) = self.log_path.clone() else { return Ok(()) };
+        let Ok(text) = std::fs::read_to_string(&path) else { return Ok(()) };
+        let mut n = 0;
+        for line in text.lines().filter(|l| !l.trim().is_empty()) {
+            let v: Value = serde_json::from_str(line)?;
+            match v["op"].as_str() {
+                Some("batch") => self.batches = field_u64(&v, "batch_number")?,
+                Some("ballot") => {
+                    let b = SignedBallot {
+                        election_id: field_u64(&v, "election_id")? as u32,
+                        nullifier: u64s(&v["nullifier"])?.iter().map(|&x| x as u32).collect::<Vec<_>>().try_into().map_err(|_| anyhow!("nullifier"))?,
+                        ciphertexts: ciphertexts_from(&v["ciphertexts"])?,
+                        commitment: digest_from(&v["commitment"])?,
+                        proof: self.dummy_proof(),
+                    };
+                    self.state.apply_ballot(&b, field_u64(&v, "timestamp")?)?;
+                }
+                _ => {
+                    self.apply_priority(&v)?;
+                }
+            }
+            n += 1;
+        }
+        log(&format!("replayed {n} ops from {}; state root {}", path.display(), hex_encode(&digest_bytes(self.state.root()))));
+        Ok(())
+    }
+
+    fn dummy_proof(&self) -> Proof {
+        // Replay does not re-verify voter proofs; the state transition needs none.
+        self.pipeline.chunk.dummy_voter_proof().clone()
+    }
+
+    fn append_log(&self, v: &Value) -> Result<()> {
+        if let Some(path) = &self.log_path {
+            let mut f = OpenOptions::new().create(true).append(true).open(path)?;
+            writeln!(f, "{v}")?;
+        }
+        Ok(())
+    }
+
+    fn apply_priority(&mut self, v: &Value) -> Result<PriorityWitness> {
+        apply_priority(&mut self.state, v)
+    }
+
+    /// Check a voter proof and its binding to this deployment; returns the claim.
+    fn check_ballot(&self, b: &SignedBallot) -> Result<VoterClaim> {
+        self.pipeline.voter.data.verify(b.proof.clone()).context("voter proof does not verify")?;
+        let claim = VoterClaim::of(&b.proof.public_inputs);
+        ensure!(claim.domain == self.domain(), "voter proof is for another deployment");
+        ensure!(claim.election_id == b.election_id, "voter proof is for another election");
+        ensure!(claim.nullifier == b.nullifier, "nullifier differs from the proof");
+        ensure!(claim.commitment == b.commitment, "commitment differs from the proof");
+        ensure!(crate::voter::ballot_commitment(&b.ciphertexts) == b.commitment, "ciphertexts do not match the commitment");
+        Ok(claim)
+    }
+
+    fn ballot_from(&self, v: &Value) -> Result<SignedBallot> {
+        let proof_bytes = hex_decode(v["proof"].as_str().ok_or_else(|| anyhow!("missing proof"))?)?;
+        let proof = Proof::from_bytes(proof_bytes, &self.pipeline.voter.data.common).map_err(|e| anyhow!("bad proof: {e}"))?;
+        let ciphertexts = ciphertexts_from(&v["ciphertexts"])?;
+        Ok(SignedBallot {
+            election_id: field_u64(v, "election_id")? as u32,
+            nullifier: u64s(&v["nullifier"])?.iter().map(|&x| x as u32).collect::<Vec<_>>().try_into().map_err(|_| anyhow!("nullifier is 8 limbs"))?,
+            commitment: crate::voter::ballot_commitment(&ciphertexts),
+            ciphertexts,
+            proof,
+        })
+    }
+
+    pub fn handle(&mut self, req: &Value, log: &dyn Fn(&str)) -> Result<Value> {
+        match req["op"].as_str().unwrap_or("") {
+            "status" => Ok(json!({
+                "state_root": hex_encode(&digest_bytes(self.state.root())),
+                "domain": hex_encode(&digest_bytes(self.domain())),
+                "batches": self.batches,
+                "pending_priority": self.pending_priority.len(),
+                "pending_ballots": self.pending_ballots.len(),
+                "shape": self.pipeline.shape,
+            })),
+            "create" | "register" | "disqualify" | "close" | "forced_reject" => {
+                // Validate against a copy of the state with the queue applied.
+                let mut probe = self.state.clone();
+                for p in self.pending_priority.iter() {
+                    apply_priority(&mut probe, p)?;
+                }
+                apply_priority(&mut probe, req)?;
+                self.pending_priority.push_back(req.clone());
+                Ok(json!({ "queued": self.pending_priority.len() }))
+            }
+            "ballot" => {
+                let b = self.ballot_from(req)?;
+                self.check_ballot(&b)?;
+                let commitment = hex_encode(&digest_bytes(b.commitment));
+                self.pending_ballots.push_back((b, req["forced"].as_bool().unwrap_or(false)));
+                Ok(json!({ "queued": self.pending_ballots.len(), "commitment": commitment }))
+            }
+            "seal" => self.seal(
+                field_u64(req, "batch_number")?,
+                field_u64(req, "timestamp")?,
+                req["out_dir"].as_str().map(PathBuf::from),
+                log,
+            ),
+            "voter_prove" => self.voter_prove(req),
+            // Test helper: the public key s G for a secret s (a stand-in for the guardians' DKG).
+            "test_key" => {
+                let secret: BigUint = req["secret"].as_str().ok_or_else(|| anyhow!("secret"))?.parse()?;
+                Ok(json!({ "joint_key": point_json(crate::ecgfp5::generator().mul(&secret)) }))
+            }
+            "identity" => {
+                let t = u64s(&req["trapdoor"])?;
+                let s = u64s(&req["secret"])?;
+                ensure!(t.len() == 4 && s.len() == 4, "trapdoor and secret are 4 elements each");
+                let f = |v: &[u64]| -> Result<[F; 4]> { Ok([felt(v[0])?, felt(v[1])?, felt(v[2])?, felt(v[3])?]) };
+                Ok(json!({ "commitment": hex_encode(&digest_bytes(identity_commitment(f(&t)?, f(&s)?))) }))
+            }
+            other => bail!("unknown op {other:?}"),
+        }
+    }
+
+    fn seal(&mut self, batch_number: u64, timestamp: u64, out_dir: Option<PathBuf>, log: &dyn Fn(&str)) -> Result<Value> {
+        ensure!(batch_number == self.batches + 1, "next batch is {}", self.batches + 1);
+        let prev = self.state.root();
+        let shape = self.pipeline.shape;
+
+        let mut priority = Vec::new();
+        let mut priority_records = Vec::new();
+        let mut applied = Vec::new();
+        while priority.len() < shape.priority_slots {
+            let Some(op) = self.pending_priority.pop_front() else { break };
+            let w = self.apply_priority(&op)?;
+            priority_records.push(hex_encode(&priority_record(&w)));
+            priority.push(w);
+            applied.push(op);
+        }
+
+        let mut ballots = Vec::new();
+        let mut ballot_records = Vec::new();
+        let mut accepted = Vec::new();
+        let mut dropped = Vec::new();
+        while ballots.len() < shape.max_ballots() {
+            let Some((b, forced)) = self.pending_ballots.pop_front() else { break };
+            let claim = VoterClaim::of(&b.proof.public_inputs);
+            let fits = self.state.leaves.get(&b.election_id).map(|l| {
+                l.eligible_root == claim.eligible_root && l.election_key == claim.election_key
+            });
+            if fits != Some(true) {
+                dropped.push(json!({ "election_id": b.election_id, "nullifier": b.nullifier, "reason": "roll or key changed" }));
+                continue;
+            }
+            match self.state.apply_ballot(&b, timestamp) {
+                Ok(mut w) => {
+                    w.forced = forced;
+                    ballot_records.push(hex_encode(&ballot_record(b.election_id, &b.nullifier, b.commitment, w.forced)));
+                    accepted.push(json!({
+                        "op": "ballot", "election_id": b.election_id, "nullifier": b.nullifier,
+                        "ciphertexts": ciphertexts_json(&b.ciphertexts),
+                        "commitment": hex_encode(&digest_bytes(b.commitment)), "timestamp": timestamp,
+                        "forced": forced,
+                    }));
+                    ballots.push(w);
+                }
+                Err(e) => dropped.push(json!({ "election_id": b.election_id, "nullifier": b.nullifier, "reason": e.to_string() })),
+            }
+        }
+
+        let sealed = self.pipeline.prove(
+            self.chain_id,
+            &self.rollup,
+            batch_number,
+            timestamp,
+            prev,
+            self.state.root(),
+            &priority,
+            &ballots,
+            log,
+        )?;
+        if let Some(dir) = &out_dir {
+            self.pipeline.wrap.export(&sealed.proof, dir)?;
+        }
+        for op in &applied {
+            self.append_log(op)?;
+        }
+        for b in &accepted {
+            self.append_log(b)?;
+        }
+        self.append_log(&json!({ "op": "batch", "batch_number": batch_number }))?;
+        self.batches = batch_number;
+        Ok(json!({
+            "batch_number": batch_number,
+            "timestamp": timestamp,
+            "prev_root": hex_encode(&digest_bytes(sealed.prev_root)),
+            "new_root": hex_encode(&digest_bytes(sealed.new_root)),
+            "ops": hex_encode(&sealed.ops),
+            "commitment": hex_encode(&sealed.commitment),
+            "priority_records": priority_records,
+            "ballot_records": ballot_records,
+            "dropped": dropped,
+            "seconds": sealed.seconds,
+            "out_dir": out_dir.map(|d| d.display().to_string()),
+        }))
+    }
+
+    /// What a voter's browser does: find its roll entry, encrypt the choice, prove.
+    fn voter_prove(&self, v: &Value) -> Result<Value> {
+        let id = field_u64(v, "election_id")? as u32;
+        let t = u64s(&v["trapdoor"])?;
+        let s = u64s(&v["secret"])?;
+        let f = |v: &[u64]| -> Result<[F; 4]> { Ok([felt(v[0])?, felt(v[1])?, felt(v[2])?, felt(v[3])?]) };
+        let (trapdoor, secret) = (f(&t)?, f(&s)?);
+        let leaf = self.state.leaves.get(&id).ok_or_else(|| anyhow!("unknown election"))?;
+        let commitment = identity_commitment(trapdoor, secret);
+        let member = self.state.members[&id].get(&member_bits(commitment));
+        ensure!(member.elements[0] == F::ONE, "not on the roll");
+        let index = member.elements[1].to_canonical_u64() as u32;
+        let (joint_key, option_count) = self.state.keys[&id];
+        let seed = field_u64(v, "seed")?;
+        let randomness = (0..option_count)
+            .map(|i| BigUint::from(seed).pow(7) * 1_000_003u32 + BigUint::from(i as u64 + 17) % crate::ecgfp5::order())
+            .map(|r| r % crate::ecgfp5::order())
+            .collect();
+        let ballot = self.pipeline.voter.prove(
+            &VoterSecret { trapdoor, secret, roll_index: index, roll_siblings: self.state.rolls[&id].siblings(&roll_bits(index)) },
+            &VoterStatement {
+                domain: self.domain(),
+                election_id: id,
+                eligible_root: leaf.eligible_root,
+                joint_key,
+                option_count,
+                choice: field_u64(v, "choice")? as usize,
+                randomness,
+            },
+        )?;
+        Ok(json!({
+            "election_id": id,
+            "nullifier": ballot.nullifier,
+            "ciphertexts": ciphertexts_json(&ballot.ciphertexts),
+            "commitment": hex_encode(&digest_bytes(ballot.commitment)),
+            "proof": hex_encode(&ballot.proof.to_bytes()),
+        }))
+    }
+}
+
+/// Apply one priority op request to a state, returning its witness.
+pub fn apply_priority(state: &mut State, v: &Value) -> Result<PriorityWitness> {
+    let id = field_u64(v, "election_id")? as u32;
+    match v["op"].as_str() {
+        Some("create") => state.create(
+            id,
+            hex32(&v["config"])?,
+            point_from(&v["joint_key"])?,
+            field_u64(v, "option_count")? as usize,
+            field_u64(v, "start")?,
+            field_u64(v, "cutoff")?,
+        ),
+        Some("register") => state.register(id, digest_from(&v["commitment"])?),
+        Some("disqualify") => state.disqualify(id, digest_from(&v["commitment"])?, field_u64(v, "reason")? as u16),
+        Some("close") => state.close(id),
+        Some("forced_reject") => state.forced_reject(
+            id,
+            u64s(&v["nullifier"])?.iter().map(|&x| x as u32).collect::<Vec<_>>().try_into().map_err(|_| anyhow!("nullifier"))?,
+            digest_from(&v["commitment"])?,
+        ),
+        other => bail!("unknown priority op {other:?}"),
+    }
+}
