@@ -1,0 +1,17 @@
+[package]
+name = "zk-voting-prover"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+description = "NOT FOR PROFIT. Plonky2 batch validity prover for the ZK-Voting rollup (experimental)."
+publish = false
+
+[dependencies]
+plonky2 = "1.1.0"
+anyhow = "1"
+
+[profile.test]
+opt-level = 3
+
+[profile.release]
+debug = false

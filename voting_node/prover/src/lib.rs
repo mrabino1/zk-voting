@@ -1,0 +1,9 @@
+//! NOT FOR PROFIT - civic public good, not a commercial product.
+//!
+//! Plonky2 batch validity prover for the ZK-Voting rollup, in the Lighter pattern:
+//! fixed-size chunk circuits prove ballot state transitions, and aggregation circuits fold
+//! chunk proofs pairwise by recursion. Hybrid state: Goldilocks Poseidon trees, while ballot
+//! ciphertexts and tallies stay on Baby Jubjub (not handled in this circuit yet; see README).
+
+pub mod circuit;
+pub mod state;

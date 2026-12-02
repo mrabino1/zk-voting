@@ -37,6 +37,8 @@
     "circuits:all": "node circuits/scripts/proving-path.mjs all",
     "circuits:test": "node circuits/scripts/proving-path.mjs test",
     "circuits:ceremony": "node circuits/scripts/ceremony.mjs",
+    "prover:test": "cd prover && cargo test --release",
+    "prover:bench": "cd prover && cargo run --release --bin bench --",
     "circuits:ceremony:toy": "node --test circuits/scripts/ceremony.test.mjs",
     "dev": "npm run dev -w apps/node",
     "start": "npm run start -w apps/node",
