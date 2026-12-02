@@ -48,9 +48,19 @@ in `..`.
 `setup` is **not a ceremony**: whoever runs it knows the toxic waste and could forge proofs.
 A deployment needs a phase-2 ceremony on this circuit (the repository's ceremony tooling is
 for Circom/snarkjs; gnark has its own MPC setup). `keys/` is ignored by git; the proving key is
-several gigabytes.
+about 1.4 GB.
 
-gnark's range checks use its commitment extension, so a proof carries, besides the usual
-eight Groth16 coordinates, a commitment point and its proof of knowledge (`proof.json`), and
-the exported Solidity verifier takes them. `IBatchVerifier` (`uint256[8]`) therefore changes to
-take `bytes` in step 6.
+gnark's range checks use its commitment extension (BSB22), so a proof carries, besides the eight
+Groth16 coordinates, one commitment point and its proof of knowledge (`proof.json`). The
+exported Solidity verifier (gnark v0.11) takes all three:
+`verifyProof(uint256[8] proof, uint256[2] commitments, uint256[2] commitmentPok, uint256[1] input)`.
+gnark v0.9's template dropped them, which is why the wrapper pins v0.11. `IBatchVerifier`
+(`uint256[8]`) therefore changes to take `bytes` in step 6.
+
+## Measured (4-thread cloud container, 2026-12-02)
+
+| Step | Time | Memory |
+| --- | --- | --- |
+| Compile (5.78M constraints) | 30 s | |
+| Untrusted setup | 11.5 min (once per circuit) | about 10 GB peak; proving key 1.4 GB |
+| Groth16 proof | 36 s | |
