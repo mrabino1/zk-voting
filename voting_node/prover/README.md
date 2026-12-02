@@ -44,6 +44,12 @@ otherwise a revote), the commitment is written, the count updated, the leaf and 
 recomputed, and the op appended to the running ops hash. Inactive slots carry a valid dummy
 voter proof and change nothing.
 
+The slot also updates the election's **encrypted tally**. The accumulator holds one ElGamal sum
+per option, starting at `(G, PK)` (an encryption of 0, so no sum is ever the identity). The
+circuit checks the ballot's ciphertexts against the voter's commitment, and on a revote checks
+the old ciphertexts against the commitment stored under the nullifier, then sets
+`A_i := A_i - old_i + new_i` for each used option. Decryption gives `A2 - s A1 = (votes) G`.
+
 ### Aggregation circuit
 
 Verifies two proofs of the level below and checks they chain (roots, ops hashes, timestamp,
@@ -57,7 +63,7 @@ timestamp domain(4)`.
 | Step | Rows | Time |
 | --- | --- | --- |
 | Voter proof, any option count up to 8 (zero-knowledge) | 2^16 | 7.3 s |
-| Chunk of 8 ballots (8 voter proofs verified) | 2^16 | 6.5 s (0.8 s per ballot) |
+| Chunk of 8 ballots (voter proofs verified, tally updated) | 2^16 | 6.8 s (0.86 s per ballot) |
 | Aggregation of two proofs | 2^14 | 1.5 s |
 
 The voter proof is the browser's cost; phones will be slower than this container, so it is the
@@ -69,8 +75,7 @@ per level, so throughput grows with prover machines while latency stays a few se
 ## Not yet proven (in order)
 
 1. ~~Voter proof verification.~~ Done.
-2. **Accumulator**: add each ballot's ciphertexts to the election's encrypted sum (minus the old
-   vector on a revote).
+2. ~~Accumulator.~~ Done.
 3. Priority ops: CREATE_ELECTION, REGISTER, DISQUALIFY, FORCED_BALLOT, CLOSE.
 4. The L1 batch commitment instead of the Poseidon ops hash.
 5. Groth16 wrap of the root proof so `ZkVotingRollup` can verify it.
@@ -82,6 +87,6 @@ per level, so throughput grows with prover machines while latency stays a few se
 Needs the pinned nightly in `rust-toolchain.toml` (Plonky2 uses `#![feature(specialization)]`).
 
 ```bash
-cargo test --release                      # 26 tests (curve, gadget, voter, batch)
+cargo test --release                      # 29 tests (curve, gadget, voter, batch)
 cargo run --release --bin bench -- 8 4    # slots per chunk, chunks (power of two)
 ```

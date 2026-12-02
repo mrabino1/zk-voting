@@ -58,7 +58,7 @@ fn main() -> anyhow::Result<()> {
     println!("chunk circuit: 2^{} rows, built in {:.2?}", chunk.data.common.degree_bits(), t.elapsed());
 
     let mut state = State::new();
-    state.create_election(1, hash(&[F::ONE]), election_key(key, 4), tree.root(), 0, 10_000);
+    state.create_election(1, hash(&[F::ONE]), key, 4, tree.root(), 0, 10_000);
     let ts = 5_000;
     let mut proofs = Vec::new();
     let mut ops = zero_digest();
