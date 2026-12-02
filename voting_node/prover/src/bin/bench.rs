@@ -32,7 +32,8 @@ fn main() -> anyhow::Result<()> {
     let people: Vec<([F; 4], [F; 4])> = (0..4u64)
         .map(|k| (std::array::from_fn(|i| F::from_canonical_u64(k * 10 + i as u64 + 1)), [F::from_canonical_u64(k + 99); 4]))
         .collect();
-    let tree = roll_tree(&people.iter().map(|(t, s)| identity_commitment(*t, *s)).collect::<Vec<_>>());
+    let roll: Vec<_> = people.iter().map(|(t, s)| identity_commitment(*t, *s)).collect();
+    let tree = roll_tree(&roll);
     let key = generator().mul(&BigUint::from(4242u32));
     let mut signed = Vec::new();
     for (k, (t, s)) in people.iter().enumerate() {
@@ -58,7 +59,7 @@ fn main() -> anyhow::Result<()> {
     println!("chunk circuit: 2^{} rows, built in {:.2?}", chunk.data.common.degree_bits(), t.elapsed());
 
     let mut state = State::new();
-    state.create_election(1, hash(&[F::ONE]), key, 4, tree.root(), 0, 10_000);
+    state.create_election(1, hash(&[F::ONE]), key, 4, &roll, 0, 10_000);
     let ts = 5_000;
     let mut proofs = Vec::new();
     let mut ops = zero_digest();

@@ -20,7 +20,9 @@ Lighter's approach, Plonky2 recursion over the Goldilocks field, **all Goldilock
 | `src/ecgfp5_gadget.rs` | In-circuit curve: GF(p^5) arithmetic, witnessed inverses, point add/double, comb tables for `k G`, a 4-bit windowed `k P` |
 | `src/voter.rs` | The **voter proof** (zero-knowledge, made by the voter) and native ballot helpers |
 | `src/state.rs` | Native state model and witness builder; every rule there is a rule the circuit proves |
-| `src/circuit.rs` | Chunk circuit (ballots, each with its voter proof verified by recursion) and the aggregation circuit |
+| `src/circuit.rs` | Ballot chunk circuit (each ballot's voter proof verified by recursion) and the aggregation circuit (same circuit twice, or a priority lane joined to a ballot lane) |
+| `src/priority.rs` | Priority circuit: CREATE_ELECTION, REGISTER, DISQUALIFY, CLOSE and rejected FORCED_BALLOT |
+| `src/gadgets.rs` | Shared circuit helpers (trees, leaf hash, commitments, comparisons) |
 
 ### Voter proof
 
@@ -50,10 +52,33 @@ circuit checks the ballot's ciphertexts against the voter's commitment, and on a
 the old ciphertexts against the commitment stored under the nullifier, then sets
 `A_i := A_i - old_i + new_i` for each used option. Decryption gives `A2 - s A1 = (votes) G`.
 
+### Priority circuit
+
+Applies L1 queue ops in order, same public inputs as a ballot chunk:
+
+- **CREATE_ELECTION**: the slot in the state tree is empty; the new leaf has the config, window
+  (`start < cutoff`, 32-bit), key (on the curve, 2 to 8 options), an empty roll, members and
+  nullifier tree, the accumulator at `(G, PK)`, no ballots, status open.
+- **REGISTER**: each election also keeps a members tree keyed by commitment. A new commitment is
+  appended to the roll at `rollSize` and marked registered; a known or disqualified one changes
+  nothing, as the operator does today.
+- **DISQUALIFY**: the commitment is marked disqualified; if it was registered, its roll entry
+  becomes 0, so no voter proof can use it.
+- **CLOSE**: status closed; the ops record carries the ballot count and the accumulator.
+- **FORCED_BALLOT, rejected**: only when the election is not open (state unchanged). An accepted
+  forced ballot goes through the ballot lane with its voter proof, recorded as forced.
+
+**Open design issue.** A forced ballot whose voter proof is *invalid* can be neither applied nor
+provably rejected (a proof cannot show that another proof is invalid). Today the operator just
+reports it as rejected. Under validity proofs that request would block the queue, so L1 must
+filter such requests before queueing them (for example a bond the operator can claim by showing
+the payload hash, or the forced path checking something cheaper). This is part of step 6.
+
 ### Aggregation circuit
 
-Verifies two proofs of the level below and checks they chain (roots, ops hashes, timestamp,
-domain). Folding pairwise gives one root proof per batch.
+Verifies two proofs and checks they chain (roots, ops hashes, timestamp, domain). Folding
+ballot chunks pairwise gives a ballot lane; `build_pair` joins the priority lane to it, so a
+batch is one proof: priority ops first, then ballots.
 
 Public inputs of chunk and aggregation proofs: `prevRoot(4) newRoot(4) opsIn(4) opsOut(4)
 timestamp domain(4)`.
@@ -64,6 +89,7 @@ timestamp domain(4)`.
 | --- | --- | --- |
 | Voter proof, any option count up to 8 (zero-knowledge) | 2^16 | 7.3 s |
 | Chunk of 8 ballots (voter proofs verified, tally updated) | 2^16 | 6.8 s (0.86 s per ballot) |
+| Priority circuit, 4 ops | 2^13 | under 1 s |
 | Aggregation of two proofs | 2^14 | 1.5 s |
 
 The voter proof is the browser's cost; phones will be slower than this container, so it is the
@@ -76,7 +102,7 @@ per level, so throughput grows with prover machines while latency stays a few se
 
 1. ~~Voter proof verification.~~ Done.
 2. ~~Accumulator.~~ Done.
-3. Priority ops: CREATE_ELECTION, REGISTER, DISQUALIFY, FORCED_BALLOT, CLOSE.
+3. ~~Priority ops.~~ Done (see the open design issue above).
 4. The L1 batch commitment instead of the Poseidon ops hash.
 5. Groth16 wrap of the root proof so `ZkVotingRollup` can verify it.
 6. Operator, browser, guardian tooling and contracts switched to Goldilocks Poseidon and ecGFp5,
@@ -87,6 +113,6 @@ per level, so throughput grows with prover machines while latency stays a few se
 Needs the pinned nightly in `rust-toolchain.toml` (Plonky2 uses `#![feature(specialization)]`).
 
 ```bash
-cargo test --release                      # 29 tests (curve, gadget, voter, batch)
+cargo test --release                      # 38 tests (curve, gadget, voter, batch, priority)
 cargo run --release --bin bench -- 8 4    # slots per chunk, chunks (power of two)
 ```

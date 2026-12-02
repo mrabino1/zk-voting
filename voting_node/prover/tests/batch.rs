@@ -18,8 +18,7 @@ const OPTIONS: usize = 3;
 struct World {
     chunk: ChunkCircuit,
     domain: Digest,
-    roll_root: Digest,
-    other_roll_root: Digest,
+    roll: Vec<Digest>,
     key: Point,
     /// voter 0, voter 1, voter 2, then voter 0 again (a revote), all for election 7.
     ballots: Vec<SignedBallot>,
@@ -40,7 +39,6 @@ fn world() -> &'static World {
         let people: Vec<([F; 4], [F; 4])> = (0..4).map(|k| (felts(k), felts(k + 100))).collect();
         let roll: Vec<Digest> = people.iter().map(|(t, s)| identity_commitment(*t, *s)).collect();
         let tree = roll_tree(&roll);
-        let other_tree = roll_tree(&roll[..3]);
         let key = generator().mul(&BigUint::from(4242u32));
         let ballot = |who: usize, election_id: u32, choice: usize, root: Digest, t: &zk_voting_prover::state::SparseTree| {
             let secret = VoterSecret {
@@ -67,16 +65,16 @@ fn world() -> &'static World {
             ballot(0, 7, 2, tree.root(), &tree),
         ];
         let stale_roll = ballot(1, 9, 1, tree.root(), &tree);
-        World { chunk, domain, roll_root: tree.root(), other_roll_root: other_tree.root(), key, ballots, stale_roll }
+        World { chunk, domain, roll, key, ballots, stale_roll }
     })
 }
 
 fn state() -> State {
     let w = world();
     let mut s = State::new();
-    s.create_election(7, hash(&[F::ONE]), w.key, OPTIONS, w.roll_root, 500, 2_000);
-    s.create_election(8, hash(&[F::TWO]), w.key, OPTIONS, w.roll_root, 500, 2_000);
-    s.create_election(9, hash(&[F::ONE]), w.key, OPTIONS, w.other_roll_root, 500, 2_000);
+    s.create_election(7, hash(&[F::ONE]), w.key, OPTIONS, &w.roll, 500, 2_000);
+    s.create_election(8, hash(&[F::TWO]), w.key, OPTIONS, &w.roll, 500, 2_000);
+    s.create_election(9, hash(&[F::ONE]), w.key, OPTIONS, &w.roll[..3], 500, 2_000);
     s
 }
 
@@ -255,4 +253,19 @@ fn aggregation_refuses_proofs_that_do_not_chain() {
     assert!(agg.prove(&first, &second).is_ok());
     let swapped = catch_unwind(AssertUnwindSafe(|| agg.prove(&second, &first)));
     assert!(!matches!(swapped, Ok(Ok(p)) if agg.data.verify(p.clone()).is_ok()));
+}
+
+#[test]
+fn an_accepted_forced_ballot_is_recorded_as_forced() {
+    let w = world();
+    let mut s = state();
+    let genesis = s.root();
+    let mut wit = s.apply_ballot(&w.ballots[1], TS).unwrap();
+    wit.forced = true;
+    let p = w.chunk.prove(w.domain, genesis, zero_digest(), TS, &[wit]).unwrap();
+    let claim = BatchClaim::of(&p);
+    assert_eq!(claim.new_root, s.root());
+    let b = &w.ballots[1];
+    assert_eq!(claim.ops_out, zk_voting_prover::state::ballot_op(zero_digest(), 7, &b.nullifier, b.commitment, true));
+    assert_ne!(claim.ops_out, ops_step(zero_digest(), 7, &b.nullifier, b.commitment));
 }
