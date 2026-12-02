@@ -97,6 +97,8 @@ type ProofJSON struct {
 
 func prove(dir, keys string) {
 	f := loadFixture(dir)
+	w, err := frontend.NewWitness(f.assignment(), ecc.BN254.ScalarField())
+	must(err)
 	cs := compile(f)
 	pk := groth16.NewProvingKey(ecc.BN254)
 	pkf, err := os.Open(filepath.Join(keys, "batch.pk"))
@@ -109,8 +111,6 @@ func prove(dir, keys string) {
 	_, err = vk.ReadFrom(vkf)
 	must(err)
 
-	w, err := frontend.NewWitness(f.assignment(), ecc.BN254.ScalarField())
-	must(err)
 	t := time.Now()
 	proof, err := groth16.Prove(cs, pk, w)
 	must(err)
