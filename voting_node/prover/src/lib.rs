@@ -5,6 +5,8 @@
 //! chunk proofs pairwise by recursion. Hybrid state: Goldilocks Poseidon trees, while ballot
 //! ciphertexts and tallies stay on Baby Jubjub (not handled in this circuit yet; see README).
 
+pub mod bn254;
+mod bn254_constants;
 pub mod circuit;
 pub mod commitment;
 pub mod ecgfp5;
@@ -14,3 +16,4 @@ pub mod priority;
 pub mod sha256;
 pub mod state;
 pub mod voter;
+pub mod wrap;

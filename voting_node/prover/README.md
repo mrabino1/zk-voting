@@ -25,6 +25,8 @@ Lighter's approach, Plonky2 recursion over the Goldilocks field, **all Goldilock
 | `src/gadgets.rs` | Shared circuit helpers (trees, leaf hash, commitments, comparisons) |
 | `src/sha256.rs` | SHA-256 in-circuit (bit-level), checked against the `sha2` crate |
 | `src/commitment.rs` | The final circuit: verifies a batch proof and exposes the L1 commitment |
+| `src/bn254.rs`, `src/wrap.rs` | BN254 Poseidon Merkle hashing (port of gnark-plonky2-verifier's, checked against iden3's vector) and the last Plonky2 layer, exported as JSON for Go |
+| `wrapper/` | Go: the Groth16 circuit over BN254 that verifies that last layer, with one public input (see its README) |
 
 ### Voter proof
 
@@ -139,7 +141,7 @@ per level, so throughput grows with prover machines while latency stays a few se
 2. ~~Accumulator.~~ Done.
 3. ~~Priority ops.~~ Done (see the open design issue above).
 4. ~~The L1 batch commitment.~~ Done (spec above; the contract adopts it in step 6).
-5. Groth16 wrap of the root proof so `ZkVotingRollup` can verify it.
+5. ~~Groth16 wrap.~~ Done (`wrapper/`; untrusted local setup only, a ceremony is still needed).
 6. Operator, browser, guardian tooling and contracts switched to Goldilocks Poseidon and ecGFp5,
    with L1 verifying a tally proof.
 
@@ -148,6 +150,7 @@ per level, so throughput grows with prover machines while latency stays a few se
 Needs the pinned nightly in `rust-toolchain.toml` (Plonky2 uses `#![feature(specialization)]`).
 
 ```bash
-cargo test --release                      # 40 tests (curve, gadgets, SHA-256, voter, batch, priority, commitment)
+cargo test --release                      # 42 tests (curve, gadgets, SHA-256, BN254 Poseidon, voter, batch, priority, commitment)
+cargo run --release --bin wrap_fixture -- wrapper/testdata/batch   # a real batch through the BN254 wrap, for wrapper/
 cargo run --release --bin bench -- 8 4    # slots per chunk, chunks (power of two)
 ```
