@@ -131,7 +131,10 @@ Groth16 ballot proofs inside the batch needs a recursion-capable prover (Lighter
 see [`docs/proposals/batch-validity-circuit.md`](../../docs/proposals/batch-validity-circuit.md) for the options and a
 recommended path.
 Until that circuit and its ceremony exist, deployments run with `MockBatchVerifier`, which
-the contract accepts only on chain id 31337.
+the contract accepts only where `mockVerifierAllowed(chainid)` is true: the local chain (31337)
+and, as **trusted settlement**, the Sepolia (11155111) and Hoodi (560048) testnets
+(`script/DeployTrustedTestnet.s.sol`). There the operator is trusted for every state root, and
+`trustedSettlement()` reports it. Mainnet and every other chain refuse a mock verifier.
 
 ## Priority queue and desert mode
 

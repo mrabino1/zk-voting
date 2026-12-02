@@ -8,7 +8,7 @@ const path = require("node:path");
 const { test } = require("node:test");
 const { privateKeyToAccount } = require("viem/accounts");
 
-const { ANVIL_DEV_KEYS, assertKeyAllowedOnChain, isAnvilDevKey, readDeployment } = require("..");
+const { ANVIL_DEV_KEYS, assertKeyAllowedOnChain, isAnvilDevKey, mockSettlementAllowed, readDeployment } = require("..");
 
 test("the Anvil dev keys are the ten public mnemonic accounts", () => {
   assert.equal(ANVIL_DEV_KEYS.length, 10);
@@ -39,4 +39,9 @@ test("readDeployment reads DeployLocal output and returns null when absent", () 
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("mock settlement is allowed only on the local chain and the trusted testnets", () => {
+  for (const id of [31337, "31337", 11155111, 560048]) assert.equal(mockSettlementAllowed(id), true, String(id));
+  for (const id of [1, 10, 8453, 17000, 0, undefined]) assert.equal(mockSettlementAllowed(id), false, String(id));
 });

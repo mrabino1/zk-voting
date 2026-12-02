@@ -144,6 +144,7 @@ interface IZkVotingRollup {
     error NotRegistrar();
     error NotOfficer();
     error ZeroAddress();
+    /// @dev A mock batch verifier outside `mockVerifierAllowed` (local chain, Sepolia, Hoodi).
     error MockVerifierOnLocalChainOnly();
 
     error JurisdictionExists();

@@ -104,7 +104,9 @@ if (allowDegraded(process.env)) {
     return env[name];
   };
 
-  const { assertKeyAllowedOnChain, readDeployment } = createRequire(import.meta.url)('../../packages/chain-client/index.js');
+  const { assertKeyAllowedOnChain, mockSettlementAllowed, readDeployment } = createRequire(import.meta.url)(
+    '../../packages/chain-client/index.js'
+  );
   const allowMockProofs = env.ZK_VOTING_ALLOW_MOCK_PROOFS === '1';
   let chainId = env.L1_CHAIN_ID ? Number(env.L1_CHAIN_ID) : null;
 
@@ -135,7 +137,7 @@ if (allowDegraded(process.env)) {
     } catch (err) {
       refuse(err.message);
     }
-    if (allowMockProofs && chainId !== 31337) refuse('ZK_VOTING_ALLOW_MOCK_PROOFS is for chain 31337 only');
+    if (allowMockProofs && !mockSettlementAllowed(chainId)) refuse('ZK_VOTING_ALLOW_MOCK_PROOFS is only for the local chain (31337) and trusted testnets (Sepolia 11155111, Hoodi 560048)');
 
     const l1 = createL1({ rpcUrl, chainId, rollup: need('ROLLUP_ADDRESS'), privateKey: need('OPERATOR_PRIVATE_KEY') });
     let operator;

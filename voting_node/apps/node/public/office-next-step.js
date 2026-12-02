@@ -241,7 +241,7 @@
     NotRegistrar: "This node's key is not the registrar for this election on L1.",
     NotOfficer: "This node's key is not the disqualification officer for this election on L1.",
     ZeroAddress: "An address was empty.",
-    MockVerifierOnLocalChainOnly: "The mock verifier is only allowed on a local test chain.",
+    MockVerifierOnLocalChainOnly: "The mock verifier is only allowed on a local test chain or a trusted testnet (Sepolia, Hoodi).",
     JurisdictionExists: "That jurisdiction already exists on L1.",
     UnknownJurisdiction: "L1 does not know this jurisdiction. Check JURISDICTION settings.",
     UnknownElection: "L1 does not know this election.",

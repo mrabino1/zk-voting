@@ -20,11 +20,25 @@ contract GovernanceTest is RollupTest {
         assertEq(desert.emptyStateRoot(), StateTree.emptyRoot());
     }
 
-    function test_MockVerifierOnlyOnLocalChain() public {
-        vm.chainId(1);
-        MockBatchVerifier mock = new MockBatchVerifier();
-        vm.expectRevert(IZkVotingRollup.MockVerifierOnLocalChainOnly.selector);
-        new ZkVotingRollup(governor, mock, desert);
+    function test_MockVerifierRefusedOnMainnetAndOtherChains() public {
+        uint256[4] memory refused = [uint256(1), 10, 8453, 17000];
+        for (uint256 i; i < refused.length; ++i) {
+            vm.chainId(refused[i]);
+            MockBatchVerifier mock = new MockBatchVerifier();
+            vm.expectRevert(IZkVotingRollup.MockVerifierOnLocalChainOnly.selector);
+            new ZkVotingRollup(governor, mock, desert);
+        }
+    }
+
+    function test_MockVerifierAllowedOnLocalChainAndTestnets() public {
+        uint256[3] memory allowed = [uint256(31337), 11155111, 560048];
+        for (uint256 i; i < allowed.length; ++i) {
+            vm.chainId(allowed[i]);
+            ZkVotingRollup r = new ZkVotingRollup(governor, new MockBatchVerifier(), desert);
+            assertTrue(r.trustedSettlement());
+            assertTrue(r.mockVerifierAllowed(allowed[i]));
+        }
+        assertFalse(rollup.mockVerifierAllowed(1));
     }
 
     function test_ConstructorRejectsZeroAddresses() public {
