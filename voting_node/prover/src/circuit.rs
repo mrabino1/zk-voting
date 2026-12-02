@@ -1,14 +1,15 @@
 //! NOT FOR PROFIT - civic public good, not a commercial product.
 //!
-//! Chunk circuit: applies up to `slots` BALLOT ops to the state root, in order.
+//! Chunk circuit: applies up to `slots` BALLOT ops to the state root, in order. Each ballot
+//! carries a voter proof (`voter.rs`), verified here by recursion and bound to the election.
 //! Aggregation circuit: verifies two proofs of the level below and chains them.
 //!
-//! Public inputs of both (17 elements):
+//! Public inputs of both (21 elements):
 //!   [0..4)   prev state root      [4..8)   new state root
 //!   [8..12)  ops hash in          [12..16) ops hash out
-//!   [16]     batch timestamp
-//! Chaining requires left.new == right.prev, left.opsOut == right.opsIn and equal timestamps,
-//! so a root proof covers one batch's ops, in order, from prev to new.
+//!   [16]     batch timestamp      [17..21) domain (chain id and rollup)
+//! Chaining requires left.new == right.prev, left.opsOut == right.opsIn and equal timestamp
+//! and domain, so a root proof covers one batch's ops, in order, from prev to new.
 
 use anyhow::Result;
 use plonky2::field::types::Field;
@@ -21,14 +22,13 @@ use plonky2::plonk::circuit_data::{CircuitConfig, CircuitData};
 use plonky2::plonk::config::PoseidonGoldilocksConfig;
 use plonky2::plonk::proof::{ProofWithPublicInputs, ProofWithPublicInputsTarget};
 
-use crate::state::{
-    zero_digest, BallotWitness, Digest, F, ELECTION_DEPTH, NULLIFIER_DEPTH, NULLIFIER_LIMBS, STATUS_OPEN,
-};
+use crate::state::{zero_digest, BallotWitness, Digest, F, ELECTION_DEPTH, NULLIFIER_DEPTH, STATUS_OPEN};
+use crate::voter::VoterCircuit;
 
 pub const D: usize = 2;
 pub type C = PoseidonGoldilocksConfig;
 pub type Proof = ProofWithPublicInputs<F, C, D>;
-pub const PUBLIC_INPUTS: usize = 17;
+pub const PUBLIC_INPUTS: usize = 21;
 
 type Builder = CircuitBuilder<F, D>;
 
@@ -77,6 +77,7 @@ fn root_from(b: &mut Builder, leaf: HashOutTarget, bits: &[BoolTarget], siblings
 
 struct LeafTargets {
     config: HashOutTarget,
+    election_key: HashOutTarget,
     eligible_root: HashOutTarget,
     nullifier_root: HashOutTarget,
     accumulator: HashOutTarget,
@@ -90,6 +91,7 @@ impl LeafTargets {
     fn new(b: &mut Builder) -> Self {
         Self {
             config: b.add_virtual_hash(),
+            election_key: b.add_virtual_hash(),
             eligible_root: b.add_virtual_hash(),
             nullifier_root: b.add_virtual_hash(),
             accumulator: b.add_virtual_hash(),
@@ -101,8 +103,8 @@ impl LeafTargets {
     }
 
     fn hash_with(&self, b: &mut Builder, nullifier_root: HashOutTarget, ballot_count: Target) -> HashOutTarget {
-        let mut v = Vec::with_capacity(20);
-        for d in [self.config, self.eligible_root, nullifier_root, self.accumulator] {
+        let mut v = Vec::with_capacity(24);
+        for d in [self.config, self.election_key, self.eligible_root, nullifier_root, self.accumulator] {
             v.extend_from_slice(&d.elements);
         }
         v.extend([ballot_count, self.status, self.start_time, self.cutoff_time]);
@@ -115,10 +117,9 @@ struct SlotTargets {
     election_id: Target,
     leaf: LeafTargets,
     election_siblings: Vec<HashOutTarget>,
-    nullifier: Vec<Target>,
     old_value: HashOutTarget,
     nullifier_siblings: Vec<HashOutTarget>,
-    commitment: HashOutTarget,
+    voter_proof: ProofWithPublicInputsTarget<D>,
 }
 
 pub struct ChunkCircuit {
@@ -127,14 +128,23 @@ pub struct ChunkCircuit {
     prev_root: HashOutTarget,
     ops_in: HashOutTarget,
     timestamp: Target,
+    domain: HashOutTarget,
+    /// A valid voter proof for an unrelated dummy election; fills inactive slots.
+    dummy_voter_proof: Proof,
+}
+
+fn hash_slice(pi: &[Target], at: usize) -> HashOutTarget {
+    HashOutTarget { elements: [pi[at], pi[at + 1], pi[at + 2], pi[at + 3]] }
 }
 
 impl ChunkCircuit {
-    pub fn build(slots: usize) -> Self {
+    pub fn build(slots: usize, voter: &VoterCircuit) -> Self {
         let mut b = Builder::new(CircuitConfig::standard_recursion_config());
         let prev_root = b.add_virtual_hash();
         let ops_in = b.add_virtual_hash();
         let timestamp = b.add_virtual_target();
+        let domain = b.add_virtual_hash();
+        let voter_vd = b.constant_verifier_data(&voter.data.verifier_only);
         b.range_check(timestamp, 32);
         let one = b.one();
         let status_open = b.constant(F::from_canonical_u64(STATUS_OPEN));
@@ -147,10 +157,20 @@ impl ChunkCircuit {
             let election_id = b.add_virtual_target();
             let leaf = LeafTargets::new(&mut b);
             let election_siblings: Vec<_> = (0..ELECTION_DEPTH).map(|_| b.add_virtual_hash()).collect();
-            let nullifier = b.add_virtual_targets(NULLIFIER_LIMBS);
             let old_value = b.add_virtual_hash();
             let nullifier_siblings: Vec<_> = (0..NULLIFIER_DEPTH).map(|_| b.add_virtual_hash()).collect();
-            let commitment = b.add_virtual_hash();
+
+            // The voter proof is valid, and (when active) is for this deployment, this election,
+            // its roll and its key. Its nullifier and commitment are the ones applied below.
+            let voter_proof = b.add_virtual_proof_with_pis(&voter.data.common);
+            b.verify_proof::<C>(&voter_proof, &voter_vd, &voter.data.common);
+            let vpi = voter_proof.public_inputs.clone();
+            assert_hash_eq_if(&mut b, active, hash_slice(&vpi, 0), domain);
+            assert_eq_if(&mut b, active, vpi[4], election_id);
+            assert_hash_eq_if(&mut b, active, hash_slice(&vpi, 5), leaf.eligible_root);
+            assert_hash_eq_if(&mut b, active, hash_slice(&vpi, 21), leaf.election_key);
+            let nullifier: Vec<Target> = vpi[9..17].to_vec();
+            let commitment = hash_slice(&vpi, 17);
 
             // The election leaf is in the current state.
             let election_bits = b.split_le(election_id, ELECTION_DEPTH);
@@ -199,10 +219,9 @@ impl ChunkCircuit {
                 election_id,
                 leaf,
                 election_siblings,
-                nullifier,
                 old_value,
                 nullifier_siblings,
-                commitment,
+                voter_proof,
             });
         }
 
@@ -211,8 +230,10 @@ impl ChunkCircuit {
         b.register_public_inputs(&ops_in.elements);
         b.register_public_inputs(&ops.elements);
         b.register_public_input(timestamp);
+        b.register_public_inputs(&domain.elements);
         let data = b.build::<C>();
-        Self { data, slots: slot_targets, prev_root, ops_in, timestamp }
+        let dummy_voter_proof = dummy_voter_proof(voter);
+        Self { data, slots: slot_targets, prev_root, ops_in, timestamp, domain, dummy_voter_proof }
     }
 
     pub fn slots(&self) -> usize {
@@ -220,28 +241,57 @@ impl ChunkCircuit {
     }
 
     /// Prove `ballots` (at most `slots`) applied from `prev_root`; unused slots are inactive.
-    pub fn prove(&self, prev_root: Digest, ops_in: Digest, timestamp: u64, ballots: &[BallotWitness]) -> Result<Proof> {
+    pub fn prove(
+        &self,
+        domain: Digest,
+        prev_root: Digest,
+        ops_in: Digest,
+        timestamp: u64,
+        ballots: &[BallotWitness],
+    ) -> Result<Proof> {
         anyhow::ensure!(ballots.len() <= self.slots.len(), "too many ballots for this chunk");
         let mut pw = PartialWitness::new();
+        pw.set_hash_target(self.domain, domain)?;
         pw.set_hash_target(self.prev_root, prev_root)?;
         pw.set_hash_target(self.ops_in, ops_in)?;
         pw.set_target(self.timestamp, F::from_canonical_u64(timestamp))?;
         for (i, t) in self.slots.iter().enumerate() {
             match ballots.get(i) {
                 Some(w) => set_slot(&mut pw, t, true, w)?,
-                None => set_slot(&mut pw, t, false, &empty_witness())?,
+                None => set_slot(&mut pw, t, false, &empty_witness(&self.dummy_voter_proof))?,
             }
         }
         self.data.prove(pw)
     }
 }
 
-fn empty_witness() -> BallotWitness {
+/// A valid voter proof for a one-voter dummy election (id 0, domain zero).
+fn dummy_voter_proof(voter: &VoterCircuit) -> Proof {
+    use crate::ecgfp5::generator;
+    use crate::voter::{identity_commitment, roll_bits, roll_tree, VoterSecret, VoterStatement};
+    let one = [F::ONE; 4];
+    let tree = roll_tree(&[identity_commitment(one, one)]);
+    let who = VoterSecret { trapdoor: one, secret: one, roll_index: 0, roll_siblings: tree.siblings(&roll_bits(0)) };
+    let what = VoterStatement {
+        domain: zero_digest(),
+        election_id: 0,
+        eligible_root: tree.root(),
+        // Small multiples of G would hit the exceptional cases of affine addition.
+        joint_key: generator().mul(&num::BigUint::from(0xD0_11A2_u64)),
+        option_count: 2,
+        choice: 0,
+        randomness: vec![num::BigUint::from(0x5EED_0001_u64), num::BigUint::from(0x5EED_0002_u64)],
+    };
+    voter.prove(&who, &what).expect("dummy voter proof").proof
+}
+
+fn empty_witness(dummy: &Proof) -> BallotWitness {
     let z = zero_digest();
     BallotWitness {
         election_id: 0,
         leaf: crate::state::ElectionLeaf {
             config: z,
+            election_key: z,
             eligible_root: z,
             nullifier_root: z,
             accumulator: z,
@@ -251,10 +301,11 @@ fn empty_witness() -> BallotWitness {
             cutoff_time: 0,
         },
         election_siblings: vec![z; ELECTION_DEPTH],
-        nullifier: [0; NULLIFIER_LIMBS],
+        nullifier: [0; crate::state::NULLIFIER_LIMBS],
         old_value: z,
         nullifier_siblings: vec![z; NULLIFIER_DEPTH],
         commitment: z,
+        voter_proof: dummy.clone(),
     }
 }
 
@@ -263,6 +314,7 @@ fn set_slot(pw: &mut PartialWitness<F>, t: &SlotTargets, active: bool, w: &Ballo
     pw.set_target(t.election_id, F::from_canonical_u32(w.election_id))?;
     let l = &w.leaf;
     pw.set_hash_target(t.leaf.config, l.config)?;
+    pw.set_hash_target(t.leaf.election_key, l.election_key)?;
     pw.set_hash_target(t.leaf.eligible_root, l.eligible_root)?;
     pw.set_hash_target(t.leaf.nullifier_root, l.nullifier_root)?;
     pw.set_hash_target(t.leaf.accumulator, l.accumulator)?;
@@ -273,14 +325,11 @@ fn set_slot(pw: &mut PartialWitness<F>, t: &SlotTargets, active: bool, w: &Ballo
     for (s, v) in t.election_siblings.iter().zip(&w.election_siblings) {
         pw.set_hash_target(*s, *v)?;
     }
-    for (s, v) in t.nullifier.iter().zip(&w.nullifier) {
-        pw.set_target(*s, F::from_canonical_u32(*v))?;
-    }
     pw.set_hash_target(t.old_value, w.old_value)?;
     for (s, v) in t.nullifier_siblings.iter().zip(&w.nullifier_siblings) {
         pw.set_hash_target(*s, *v)?;
     }
-    pw.set_hash_target(t.commitment, w.commitment)?;
+    pw.set_proof_with_pis_target(&t.voter_proof, &w.voter_proof)?;
     Ok(())
 }
 
@@ -306,11 +355,15 @@ impl AggregationCircuit {
             b.connect(l[12 + i], r[8 + i]);
         }
         b.connect(l[16], r[16]);
+        for i in 17..21 {
+            b.connect(l[i], r[i]);
+        }
         b.register_public_inputs(&l[0..4]);
         b.register_public_inputs(&r[4..8]);
         b.register_public_inputs(&l[8..12]);
         b.register_public_inputs(&r[12..16]);
         b.register_public_input(l[16]);
+        b.register_public_inputs(&l[17..21]);
         let data = b.build::<C>();
         Self { data, left, right }
     }
@@ -330,6 +383,7 @@ pub struct BatchClaim {
     pub ops_in: Digest,
     pub ops_out: Digest,
     pub timestamp: u64,
+    pub domain: Digest,
 }
 
 impl BatchClaim {
@@ -337,6 +391,13 @@ impl BatchClaim {
         use plonky2::field::types::PrimeField64;
         let pi = &proof.public_inputs;
         let d = |i: usize| Digest { elements: [pi[i], pi[i + 1], pi[i + 2], pi[i + 3]] };
-        Self { prev_root: d(0), new_root: d(4), ops_in: d(8), ops_out: d(12), timestamp: pi[16].to_canonical_u64() }
+        Self {
+            prev_root: d(0),
+            new_root: d(4),
+            ops_in: d(8),
+            ops_out: d(12),
+            timestamp: pi[16].to_canonical_u64(),
+            domain: d(17),
+        }
     }
 }

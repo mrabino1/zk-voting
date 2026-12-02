@@ -5,8 +5,9 @@
 //!
 //! - State tree: sparse Merkle tree of depth 32 keyed by election id (bit i picks the side at
 //!   level i, from the leaves). Empty leaf is the zero digest.
-//! - Election leaf: Poseidon(config(4), eligibleRoot(4), nullifierRoot(4), accumulator(4),
-//!   ballotCount, status, startTime, cutoffTime), 20 Goldilocks elements.
+//! - Election leaf: Poseidon(config(4), electionKey(4), eligibleRoot(4), nullifierRoot(4),
+//!   accumulator(4), ballotCount, status, startTime, cutoffTime), 24 Goldilocks elements.
+//!   electionKey = Poseidon(joint key, option count), as the voter proof exposes it.
 //! - Nullifier tree per election: depth 256, keyed by the 254-bit nullifier as eight 32-bit
 //!   limbs (little-endian). The value is the ballot commitment (zero means unused).
 //! - Node hash: Poseidon(left(4) || right(4)), plonky2 `hash_no_pad`.
@@ -106,6 +107,7 @@ impl SparseTree {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ElectionLeaf {
     pub config: Digest,
+    pub election_key: Digest,
     pub eligible_root: Digest,
     pub nullifier_root: Digest,
     pub accumulator: Digest,
@@ -117,8 +119,8 @@ pub struct ElectionLeaf {
 
 impl ElectionLeaf {
     pub fn fields(&self) -> Vec<F> {
-        let mut v = Vec::with_capacity(20);
-        for d in [self.config, self.eligible_root, self.nullifier_root, self.accumulator] {
+        let mut v = Vec::with_capacity(24);
+        for d in [self.config, self.election_key, self.eligible_root, self.nullifier_root, self.accumulator] {
             v.extend_from_slice(&d.elements);
         }
         for x in [self.ballot_count, self.status, self.start_time, self.cutoff_time] {
@@ -133,6 +135,7 @@ impl ElectionLeaf {
 }
 
 /// Everything the chunk circuit needs to apply one BALLOT op, taken from the pre-state.
+/// The nullifier and commitment come from the voter proof's public inputs.
 #[derive(Clone, Debug)]
 pub struct BallotWitness {
     pub election_id: u32,
@@ -142,6 +145,7 @@ pub struct BallotWitness {
     pub old_value: Digest,
     pub nullifier_siblings: Vec<Digest>,
     pub commitment: Digest,
+    pub voter_proof: crate::circuit::Proof,
 }
 
 /// One BALLOT op appended to the running ops hash, exactly as the circuit does.
@@ -181,10 +185,19 @@ impl State {
     }
 
     /// CREATE_ELECTION (a priority op; proven by a later circuit, applied natively here).
-    pub fn create_election(&mut self, id: u32, config: Digest, eligible_root: Digest, start: u64, cutoff: u64) {
+    pub fn create_election(
+        &mut self,
+        id: u32,
+        config: Digest,
+        election_key: Digest,
+        eligible_root: Digest,
+        start: u64,
+        cutoff: u64,
+    ) {
         let tree = SparseTree::new(NULLIFIER_DEPTH);
         let leaf = ElectionLeaf {
             config,
+            election_key,
             eligible_root,
             nullifier_root: tree.root(),
             accumulator: zero_digest(),
@@ -204,15 +217,11 @@ impl State {
         self.put(id, leaf);
     }
 
-    /// Apply a BALLOT op at batch time `timestamp`, returning the witness for the circuit.
+    /// Apply a voter's BALLOT op at batch time `timestamp`, returning the circuit witness.
     /// A revote (nullifier already used) replaces the commitment and leaves the count.
-    pub fn apply_ballot(
-        &mut self,
-        election_id: u32,
-        nullifier: [u32; NULLIFIER_LIMBS],
-        commitment: Digest,
-        timestamp: u64,
-    ) -> Result<BallotWitness> {
+    /// The voter proof is checked by the circuit, not here.
+    pub fn apply_ballot(&mut self, ballot: &crate::voter::SignedBallot, timestamp: u64) -> Result<BallotWitness> {
+        let (election_id, nullifier, commitment) = (ballot.election_id, ballot.nullifier, ballot.commitment);
         let Some(&leaf) = self.leaves.get(&election_id) else { bail!("unknown election") };
         if leaf.status != STATUS_OPEN {
             bail!("election not open");
@@ -223,7 +232,7 @@ impl State {
         if commitment == zero_digest() {
             bail!("zero commitment");
         }
-        let witness = self.witness_for(election_id, nullifier, commitment);
+        let witness = self.witness_for(ballot);
         let tree = self.nullifiers.get_mut(&election_id).unwrap();
         let bits = nullifier_bits(&nullifier);
         let is_new = tree.get(&bits) == zero_digest();
@@ -237,7 +246,13 @@ impl State {
 
     /// The witness for a ballot against the current state, without checking or applying it.
     /// Tests use it to build ballots the circuit must refuse.
-    pub fn witness_for(&self, election_id: u32, nullifier: [u32; NULLIFIER_LIMBS], commitment: Digest) -> BallotWitness {
+    pub fn witness_for(&self, ballot: &crate::voter::SignedBallot) -> BallotWitness {
+        self.witness_at(ballot.election_id, ballot)
+    }
+
+    /// As `witness_for`, but against another election's leaf (tests: a misdirected ballot).
+    pub fn witness_at(&self, election_id: u32, ballot: &crate::voter::SignedBallot) -> BallotWitness {
+        let (nullifier, commitment) = (ballot.nullifier, ballot.commitment);
         let leaf = self.leaves[&election_id];
         let tree = &self.nullifiers[&election_id];
         let bits = nullifier_bits(&nullifier);
@@ -249,6 +264,7 @@ impl State {
             old_value: tree.get(&bits),
             nullifier_siblings: tree.siblings(&bits),
             commitment,
+            voter_proof: ballot.proof.clone(),
         }
     }
 }

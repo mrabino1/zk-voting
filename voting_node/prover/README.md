@@ -2,74 +2,86 @@
 
 **NOT FOR PROFIT** - civic public good. Not a commercial product.
 
-**Status: experimental, not wired into the operator or L1.** This is the first piece of option B
-in [`docs/proposals/batch-validity-circuit.md`](../../docs/proposals/batch-validity-circuit.md):
-Lighter's approach, Plonky2 recursion over the Goldilocks field, with the **hybrid** state
-chosen on 2026-12-02:
+**Status: experimental, not wired into the operator or L1 yet.** This is option B of
+[`docs/proposals/batch-validity-circuit.md`](../../docs/proposals/batch-validity-circuit.md):
+Lighter's approach, Plonky2 recursion over the Goldilocks field, **all Goldilocks** (chosen
+2026-12-02):
 
-- L2 state trees (elections, nullifiers, later the roll) use **Goldilocks Poseidon**, which is
-  native and cheap in Plonky2.
-- Ballots and tallies stay **exponential ElGamal on Baby Jubjub**, so the guardian DKG and the L1
-  result check (`BabyJub.sol`, `finalizeResult`) do not change.
+- L2 state trees (elections, rolls, nullifiers) use Goldilocks Poseidon.
+- Ballots are exponential ElGamal on **ecGFp5** (Pornin, ePrint 2022/274), a curve over
+  GF(p^5) that is native to Plonky2. L1 will verify a tally proof rather than checking the
+  guardians' decryption on Baby Jubjub itself (step 6).
 
-## What it proves today
+## Pieces
 
-`ChunkCircuit(slots)` applies up to `slots` BALLOT ops to the state root, in order. For each:
+| File | Job |
+| --- | --- |
+| `src/ecgfp5.rs` | Native curve: GF(p^5) square root, affine group law, the prime group order n (tested: prime, inside the Hasse bound, kills the generator and random points), a derived generator |
+| `src/ecgfp5_gadget.rs` | In-circuit curve: GF(p^5) arithmetic, witnessed inverses, point add/double, comb tables for `k G`, a 4-bit windowed `k P` |
+| `src/voter.rs` | The **voter proof** (zero-knowledge, made by the voter) and native ballot helpers |
+| `src/state.rs` | Native state model and witness builder; every rule there is a rule the circuit proves |
+| `src/circuit.rs` | Chunk circuit (ballots, each with its voter proof verified by recursion) and the aggregation circuit |
 
-1. The election leaf is in the state tree (depth 32, keyed by election id).
-2. The election is open and `start <= timestamp < cutoff`.
-3. The ballot commitment is non-zero.
-4. The nullifier's current value is proven in the election's nullifier tree (depth 256, the
-   254-bit nullifier as eight 32-bit limbs). Zero means a first ballot (count + 1); otherwise it
-   is a revote (count unchanged).
-5. The commitment is written, the leaf is updated, and the new state root is computed.
-6. The op is appended to a running ops hash (the pubdata commitment).
+### Voter proof
 
-`AggregationCircuit` verifies two proofs of the level below and checks they chain
-(`left.newRoot == right.prevRoot`, `left.opsOut == right.opsIn`, same timestamp). Folding
-pairwise gives one root proof for a batch.
+Public: domain (chain and rollup), election id, eligible root, nullifier (eight 32-bit limbs),
+ballot commitment, election key = Poseidon(joint key, option count).
 
-Public inputs of every proof: `prevRoot(4) newRoot(4) opsIn(4) opsOut(4) timestamp`.
+It proves, without revealing who or what:
 
-`src/state.rs` is the native model and witness builder; every rule there is a rule the circuit
-proves.
+1. `Poseidon(trapdoor, secret)` is in the election's roll (depth 20).
+2. The nullifier is the canonical 32-bit split of `Poseidon(secret, election id, domain)`.
+3. For each option `i < count` (2 to 8): `c1 = r_i G`, `c2 = m_i G + r_i PK`, with `m` one-hot,
+   and the joint key on the curve.
+4. The commitment is `Poseidon(count, c1 and c2 of each option, zeros past the count)`.
 
-## Not yet proven (in order)
+### Chunk circuit
 
-1. **Voter proof verification.** Eligibility (roll membership without revealing which entry) and
-   the one-hot ballot are the voter's proof, made in the browser and verified recursively here.
-2. **Accumulator update.** Adding each ballot's Baby Jubjub ciphertexts to the election's sum
-   (minus the old vector on a revote) needs non-native BN254 arithmetic in-circuit.
-3. Priority ops: CREATE_ELECTION, REGISTER, DISQUALIFY, FORCED_BALLOT, CLOSE.
-4. The L1 commitment (sha256 of pubdata, or blobs) instead of the Poseidon ops hash.
-5. **Groth16 wrap** of the root proof (gnark) so `ZkVotingRollup` can verify it with the existing
-   `IBatchVerifier` (one public input). This step needs a phase-2 ceremony for the wrapper circuit.
-6. Switch the operator's trees (`l2/rollup/trees.mjs`) and `StateTree.sol` / `DesertVerifier` to
-   Goldilocks Poseidon. That is a contract change for the maintainers.
+For each active slot: verify the voter proof and bind it to this deployment, this election, the
+election's roll and its key; then the election is open, `start <= timestamp < cutoff`, the
+nullifier's old value is proven in the election's nullifier tree (zero means a first ballot,
+otherwise a revote), the commitment is written, the count updated, the leaf and state root
+recomputed, and the op appended to the running ops hash. Inactive slots carry a valid dummy
+voter proof and change nothing.
+
+### Aggregation circuit
+
+Verifies two proofs of the level below and checks they chain (roots, ops hashes, timestamp,
+domain). Folding pairwise gives one root proof per batch.
+
+Public inputs of chunk and aggregation proofs: `prevRoot(4) newRoot(4) opsIn(4) opsOut(4)
+timestamp domain(4)`.
 
 ## Measured (4-thread cloud container, 2026-12-02)
 
-| Circuit | Rows | Prove |
+| Step | Rows | Time |
 | --- | --- | --- |
-| Chunk, 16 ballots | 2^14 | 1.5 s |
-| Chunk, 64 ballots | 2^16 | 6.6 s |
-| Chunk, 128 ballots | 2^17 | 12.6 s |
-| Aggregation (2 proofs) | 2^14 | 1.5 s |
+| Voter proof, any option count up to 8 (zero-knowledge) | 2^16 | 7.3 s |
+| Chunk of 8 ballots (8 voter proofs verified) | 2^16 | 6.5 s (0.8 s per ballot) |
+| Aggregation of two proofs | 2^14 | 1.5 s |
 
-About **100 ms of proving per ballot** on 4 threads, about 1,000 rows per ballot. Most of that is
-the depth-256 nullifier path, proved twice (old and new). An indexed nullifier tree of depth ~32
-would cut it about 4x. These figures leave out items 1 and 2 above, which will add to the
-per-ballot cost.
+The voter proof is the browser's cost; phones will be slower than this container, so it is the
+next thing to shrink (a circuit sized to the election's option count would roughly halve it for
+2 to 4 options). On the operator side, verifying each voter proof is about 0.7 of the 0.8 s per
+ballot. Chunks prove in parallel on separate machines, and the aggregation tree adds about 1.5 s
+per level, so throughput grows with prover machines while latency stays a few seconds per level.
 
-Throughput grows with provers: chunks prove in parallel on separate machines, and the
-aggregation tree adds about 1.5 s per level (log2 of the chunk count). Proof latency sets how
-long until settlement, not how many ballots fit in a block.
+## Not yet proven (in order)
+
+1. ~~Voter proof verification.~~ Done.
+2. **Accumulator**: add each ballot's ciphertexts to the election's encrypted sum (minus the old
+   vector on a revote).
+3. Priority ops: CREATE_ELECTION, REGISTER, DISQUALIFY, FORCED_BALLOT, CLOSE.
+4. The L1 batch commitment instead of the Poseidon ops hash.
+5. Groth16 wrap of the root proof so `ZkVotingRollup` can verify it.
+6. Operator, browser, guardian tooling and contracts switched to Goldilocks Poseidon and ecGFp5,
+   with L1 verifying a tally proof.
 
 ## Run
 
 Needs the pinned nightly in `rust-toolchain.toml` (Plonky2 uses `#![feature(specialization)]`).
 
 ```bash
-cargo test --release                              # 9 tests
-cargo run --release --bin bench -- 16 8           # slots per chunk, chunks (power of two)
+cargo test --release                      # 26 tests (curve, gadget, voter, batch)
+cargo run --release --bin bench -- 8 4    # slots per chunk, chunks (power of two)
 ```

@@ -65,7 +65,7 @@ Two smaller costs:
 | C. Groth16 voter proofs, aggregated (SnarkPack) | Circom/Groth16 (existing tooling) | Circom batch circuit for transitions only; voter proofs aggregated separately | Groth16 verifier + an aggregate verifier (O(log n) pairings) | Phase-2 ceremonies for both circuits | No mature EVM aggregate verifier |
 | D. Voter proofs verified on L1 one by one | Circom/Groth16 | Circom transitions only | ~230k gas per ballot | Ceremony | 6,000 ballots ≈ 1.4 B gas. Ruled out |
 
-**Decision (2026-12-02): B, hybrid.** The maintainer chose Lighter's approach (Plonky2) over A, to avoid the Aztec toolchain. State trees move to Goldilocks Poseidon; ballots and tallies stay on Baby Jubjub so the guardian and L1 result checks are unchanged. The first piece is [`voting_node/prover`](../../voting_node/prover/README.md). The original recommendation follows.
+**Decision (2026-12-02): B, all Goldilocks.** The maintainer chose Lighter's approach (Plonky2) over A, to avoid the Aztec toolchain. State trees use Goldilocks Poseidon and ballots move to ecGFp5 (a Goldilocks-native curve); a first hybrid design that kept Baby Jubjub ballots was dropped because proving their validity non-natively costs tens of seconds per ballot. L1 will verify a tally proof instead of checking guardian decryption on Baby Jubjub. The first piece is [`voting_node/prover`](../../voting_node/prover/README.md). The original recommendation follows.
 
 **Recommendation (superseded): A.** It keeps every existing hash and curve, it needs no trusted-setup ceremony
 (today's biggest unscheduled dependency), and it has a maintained path to an Ethereum verifier.
