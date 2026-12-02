@@ -1,0 +1,73 @@
+// NOT FOR PROFIT — civic public good, not a commercial product.
+// The operator driving the Rust prover service end to end: create an election, register a
+// roll, take two voters' ballots (made as their browsers would), prove both batches through
+// the BN254 wrap, then restart from the state log and get the same state root.
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+import { DEFAULT_BINARY, startProver } from '../prover.mjs';
+
+const skip = existsSync(DEFAULT_BINARY) ? false : 'zkv_prover not built (cd voting_node/prover && cargo build --release)';
+const opts = { chainId: 11155111, rollup: `0x${'ab'.repeat(20)}`, shape: [4, 2, 2] };
+
+test('an election runs through the prover service and the state log replays', { skip, timeout: 1_800_000 }, async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'zkv-prover-'));
+  const stateLog = path.join(dir, 'state.log');
+  const prover = await startProver({ ...opts, stateLog });
+  try {
+    const { joint_key } = await prover.request('test_key', { secret: '424242' });
+    const voters = [
+      { trapdoor: [1, 2, 3, 4], secret: [5, 6, 7, 8] },
+      { trapdoor: [11, 12, 13, 14], secret: [15, 16, 17, 18] },
+    ];
+    await prover.create({ election_id: 7, config: `0x${'09'.repeat(32)}`, joint_key, option_count: 3, start: 50, cutoff: 500 });
+    for (const v of voters) {
+      const { commitment } = await prover.request('identity', v);
+      await prover.register(7, commitment);
+    }
+    // Validation happens on arrival: a second CREATE for the same id is refused.
+    await assert.rejects(
+      prover.create({ election_id: 7, config: `0x${'09'.repeat(32)}`, joint_key, option_count: 3, start: 50, cutoff: 500 }),
+      /exists/,
+    );
+
+    const b1 = await prover.seal(1, 100, path.join(dir, 'batch-1'));
+    assert.equal(b1.priority_records.length, 3);
+    assert.match(b1.commitment, /^0x[0-9a-f]{64}$/);
+    assert.ok(existsSync(path.join(dir, 'batch-1', 'proof_with_public_inputs.json')));
+
+    for (const [i, v] of voters.entries()) {
+      const ballot = await prover.request('voter_prove', { election_id: 7, ...v, choice: i + 1, seed: 1000 + i });
+      const { id, ok, ...b } = ballot;
+      await prover.ballot(b);
+    }
+    // A tampered ballot is refused on arrival.
+    const bad = await prover.request('voter_prove', { election_id: 7, ...voters[0], choice: 0, seed: 7 });
+    const { id: _i, ok: _o, ...tampered } = bad;
+    tampered.ciphertexts = [...tampered.ciphertexts].reverse();
+    await assert.rejects(prover.ballot(tampered), /commitment/);
+
+    const b2 = await prover.seal(2, 200, path.join(dir, 'batch-2'));
+    assert.equal(b2.ballot_records.length, 2);
+    assert.equal(b2.prev_root, b1.new_root);
+    assert.deepEqual(b2.dropped, []);
+    const before = await prover.status();
+    assert.equal(before.batches, 2);
+    await prover.stop();
+
+    const again = await startProver({ ...opts, stateLog });
+    try {
+      const after = await again.status();
+      assert.equal(after.state_root, before.state_root);
+      assert.equal(after.batches, 2);
+    } finally {
+      await again.stop();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
