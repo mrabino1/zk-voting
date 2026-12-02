@@ -19,6 +19,7 @@ lcov.info
 
 # Circom / snarkjs
 circuits/build/
+circuits/noir/*/target/
 circuits/pot*.ptau
 *.zkey
 *.wtns

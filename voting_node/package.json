@@ -37,6 +37,8 @@
     "circuits:all": "node circuits/scripts/proving-path.mjs all",
     "circuits:test": "node circuits/scripts/proving-path.mjs test",
     "circuits:ceremony": "node circuits/scripts/ceremony.mjs",
+    "circuits:noir:vectors": "node circuits/noir/scripts/voter-vectors.mjs",
+    "circuits:noir:test": "node circuits/noir/scripts/voter-vectors.mjs --check && cd circuits/noir/voter && nargo test",
     "circuits:ceremony:toy": "node --test circuits/scripts/ceremony.test.mjs",
     "dev": "npm run dev -w apps/node",
     "start": "npm run start -w apps/node",
