@@ -73,11 +73,10 @@ fn world() -> &'static World {
 
 fn state() -> State {
     let w = world();
-    let key = election_key(w.key, OPTIONS);
     let mut s = State::new();
-    s.create_election(7, hash(&[F::ONE]), key, w.roll_root, 500, 2_000);
-    s.create_election(8, hash(&[F::TWO]), key, w.roll_root, 500, 2_000);
-    s.create_election(9, hash(&[F::ONE]), key, w.other_roll_root, 500, 2_000);
+    s.create_election(7, hash(&[F::ONE]), w.key, OPTIONS, w.roll_root, 500, 2_000);
+    s.create_election(8, hash(&[F::TWO]), w.key, OPTIONS, w.roll_root, 500, 2_000);
+    s.create_election(9, hash(&[F::ONE]), w.key, OPTIONS, w.other_roll_root, 500, 2_000);
     s
 }
 
@@ -130,6 +129,41 @@ fn a_batch_proves_aggregates_and_matches_the_native_state() {
     assert_eq!(claim.ops_out, chunk_ops[2]);
     assert_eq!(claim.timestamp, TS);
     assert_eq!(claim.domain, w.domain);
+
+    // The proven root commits to the accumulator; it decrypts to the final votes
+    // (voter 0 revoted from option 0 to option 2).
+    let secret = BigUint::from(4242u32);
+    let acc = &s.accumulators[&7];
+    let counts: Vec<Point> = acc[..OPTIONS].iter().map(|(a1, a2)| a2.sub(a1.mul(&secret))).collect();
+    let g = generator();
+    assert_eq!(counts, vec![Point::Infinity, g, g.double()]);
+}
+
+#[test]
+fn refuses_ciphertexts_other_than_the_committed_ones() {
+    let s = state();
+    let mut w = s.witness_for(&world().ballots[0]);
+    w.ciphertexts.swap(0, 1);
+    assert!(!proves(s.root(), &[w], TS));
+}
+
+#[test]
+fn refuses_a_revote_that_subtracts_the_wrong_old_ballot() {
+    let mut s = state();
+    s.apply_ballot(&world().ballots[0], TS).unwrap();
+    let mut w = s.witness_for(&world().ballots[3]);
+    // Pretend the old ballot was voter 1's.
+    let other = &world().ballots[1].ciphertexts;
+    w.old_ciphertexts[..OPTIONS].copy_from_slice(other);
+    assert!(!proves(s.root(), &[w], TS));
+}
+
+#[test]
+fn refuses_a_forged_accumulator() {
+    let s = state();
+    let mut w = s.witness_for(&world().ballots[0]);
+    w.accumulator[0].1 = w.accumulator[0].1.add(generator());
+    assert!(!proves(s.root(), &[w], TS));
 }
 
 #[test]

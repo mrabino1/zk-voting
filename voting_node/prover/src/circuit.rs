@@ -22,8 +22,11 @@ use plonky2::plonk::circuit_data::{CircuitConfig, CircuitData};
 use plonky2::plonk::config::PoseidonGoldilocksConfig;
 use plonky2::plonk::proof::{ProofWithPublicInputs, ProofWithPublicInputsTarget};
 
-use crate::state::{zero_digest, BallotWitness, Digest, F, ELECTION_DEPTH, NULLIFIER_DEPTH, STATUS_OPEN};
-use crate::voter::VoterCircuit;
+use crate::ecgfp5_gadget::{self as ec, PointTarget};
+use crate::state::{
+    filler, zero_digest, BallotWitness, Digest, F, ELECTION_DEPTH, NULLIFIER_DEPTH, STATUS_OPEN,
+};
+use crate::voter::{VoterCircuit, MAX_OPTIONS};
 
 pub const D: usize = 2;
 pub type C = PoseidonGoldilocksConfig;
@@ -102,9 +105,15 @@ impl LeafTargets {
         }
     }
 
-    fn hash_with(&self, b: &mut Builder, nullifier_root: HashOutTarget, ballot_count: Target) -> HashOutTarget {
+    fn hash_with(
+        &self,
+        b: &mut Builder,
+        nullifier_root: HashOutTarget,
+        accumulator: HashOutTarget,
+        ballot_count: Target,
+    ) -> HashOutTarget {
         let mut v = Vec::with_capacity(24);
-        for d in [self.config, self.election_key, self.eligible_root, nullifier_root, self.accumulator] {
+        for d in [self.config, self.election_key, self.eligible_root, nullifier_root, accumulator] {
             v.extend_from_slice(&d.elements);
         }
         v.extend([ballot_count, self.status, self.start_time, self.cutoff_time]);
@@ -120,6 +129,39 @@ struct SlotTargets {
     old_value: HashOutTarget,
     nullifier_siblings: Vec<HashOutTarget>,
     voter_proof: ProofWithPublicInputsTarget<D>,
+    joint_key: PointTarget,
+    option_count: Target,
+    options: Vec<BoolTarget>,
+    ciphertexts: Vec<(PointTarget, PointTarget)>,
+    old_ciphertexts: Vec<(PointTarget, PointTarget)>,
+    accumulator: Vec<(PointTarget, PointTarget)>,
+}
+
+fn virtual_ciphertexts(b: &mut Builder) -> Vec<(PointTarget, PointTarget)> {
+    (0..MAX_OPTIONS).map(|_| (ec::add_virtual_point(b), ec::add_virtual_point(b))).collect()
+}
+
+/// Poseidon(count, each used option's c1 and c2 limbs, zeros past the count): the voter
+/// proof's ballot commitment.
+fn commitment_of(
+    b: &mut Builder,
+    count: Target,
+    options: &[BoolTarget],
+    cts: &[(PointTarget, PointTarget)],
+) -> HashOutTarget {
+    let zero = b.zero();
+    let mut words = vec![count];
+    for (on, (c1, c2)) in options.iter().zip(cts) {
+        for w in c1.limbs().into_iter().chain(c2.limbs()) {
+            words.push(b.select(*on, w, zero));
+        }
+    }
+    hash_targets(b, words)
+}
+
+fn accumulator_of(b: &mut Builder, acc: &[(PointTarget, PointTarget)]) -> HashOutTarget {
+    let words = acc.iter().flat_map(|(a1, a2)| a1.limbs().into_iter().chain(a2.limbs())).collect();
+    hash_targets(b, words)
 }
 
 pub struct ChunkCircuit {
@@ -174,7 +216,7 @@ impl ChunkCircuit {
 
             // The election leaf is in the current state.
             let election_bits = b.split_le(election_id, ELECTION_DEPTH);
-            let old_leaf = leaf.hash_with(&mut b, leaf.nullifier_root, leaf.ballot_count);
+            let old_leaf = leaf.hash_with(&mut b, leaf.nullifier_root, leaf.accumulator, leaf.ballot_count);
             let computed = root_from(&mut b, old_leaf, &election_bits, &election_siblings);
             assert_hash_eq_if(&mut b, active, computed, root);
 
@@ -200,10 +242,60 @@ impl ChunkCircuit {
             assert_hash_eq_if(&mut b, active, computed, leaf.nullifier_root);
             let is_new = is_zero_hash(&mut b, old_value);
 
+            // The election's key and option count, as the voter proof's election key binds them.
+            let joint_key = ec::add_virtual_point(&mut b);
+            let option_count = b.add_virtual_target();
+            let options: Vec<BoolTarget> = (0..MAX_OPTIONS).map(|_| b.add_virtual_bool_target_safe()).collect();
+            let mut used = b.zero();
+            for i in 0..MAX_OPTIONS {
+                if i + 1 < MAX_OPTIONS {
+                    let not_prev = b.not(options[i]);
+                    let gap = b.mul(options[i + 1].target, not_prev.target);
+                    b.assert_zero(gap);
+                }
+                used = b.add(used, options[i].target);
+            }
+            b.connect(used, option_count);
+            let mut key_words = joint_key.limbs().to_vec();
+            key_words.push(option_count);
+            let key = hash_targets(&mut b, key_words);
+            assert_hash_eq_if(&mut b, active, key, leaf.election_key);
+
+            // The ciphertexts are the ones the voter committed to; on a revote, the old ones are
+            // the ones stored under this nullifier.
+            let ciphertexts = virtual_ciphertexts(&mut b);
+            let old_ciphertexts = virtual_ciphertexts(&mut b);
+            let new_commitment = commitment_of(&mut b, option_count, &options, &ciphertexts);
+            assert_hash_eq_if(&mut b, active, new_commitment, commitment);
+            let not_new = b.not(is_new);
+            let revote = b.and(active, not_new);
+            let old_commitment = commitment_of(&mut b, option_count, &options, &old_ciphertexts);
+            assert_hash_eq_if(&mut b, revote, old_commitment, old_value);
+
+            // Accumulator: A_i - old_i (on a revote) + new_i, for each used option.
+            let accumulator = virtual_ciphertexts(&mut b);
+            let acc_hash = accumulator_of(&mut b, &accumulator);
+            assert_hash_eq_if(&mut b, active, acc_hash, leaf.accumulator);
+            let mut next_acc = Vec::with_capacity(MAX_OPTIONS);
+            for i in 0..MAX_OPTIONS {
+                let mut pair = [accumulator[i].0, accumulator[i].1];
+                let olds = [old_ciphertexts[i].0, old_ciphertexts[i].1];
+                let news = [ciphertexts[i].0, ciphertexts[i].1];
+                for k in 0..2 {
+                    let neg_old = ec::point_neg(&mut b, olds[k]);
+                    let minus = ec::point_add(&mut b, pair[k], neg_old);
+                    let base = ec::point_select(&mut b, revote, minus, pair[k]);
+                    let plus = ec::point_add(&mut b, base, news[k]);
+                    pair[k] = ec::point_select(&mut b, options[i], plus, pair[k]);
+                }
+                next_acc.push((pair[0], pair[1]));
+            }
+            let new_acc_hash = accumulator_of(&mut b, &next_acc);
+
             // Store the commitment, count a first ballot, and write the leaf back.
             let new_nullifier_root = root_from(&mut b, commitment, &nullifier_bits, &nullifier_siblings);
             let new_count = b.add(leaf.ballot_count, is_new.target);
-            let new_leaf = leaf.hash_with(&mut b, new_nullifier_root, new_count);
+            let new_leaf = leaf.hash_with(&mut b, new_nullifier_root, new_acc_hash, new_count);
             let new_root = root_from(&mut b, new_leaf, &election_bits, &election_siblings);
             root = select_hash(&mut b, active, new_root, root);
 
@@ -222,6 +314,12 @@ impl ChunkCircuit {
                 old_value,
                 nullifier_siblings,
                 voter_proof,
+                joint_key,
+                option_count,
+                options,
+                ciphertexts,
+                old_ciphertexts,
+                accumulator,
             });
         }
 
@@ -306,6 +404,11 @@ fn empty_witness(dummy: &Proof) -> BallotWitness {
         nullifier_siblings: vec![z; NULLIFIER_DEPTH],
         commitment: z,
         voter_proof: dummy.clone(),
+        joint_key: filler(900),
+        option_count: 2,
+        ciphertexts: (0..MAX_OPTIONS as u64).map(|i| (filler(300 + 2 * i), filler(301 + 2 * i))).collect(),
+        old_ciphertexts: (0..MAX_OPTIONS as u64).map(|i| (filler(400 + 2 * i), filler(401 + 2 * i))).collect(),
+        accumulator: (0..MAX_OPTIONS as u64).map(|i| (filler(500 + 2 * i), filler(501 + 2 * i))).collect(),
     }
 }
 
@@ -330,6 +433,21 @@ fn set_slot(pw: &mut PartialWitness<F>, t: &SlotTargets, active: bool, w: &Ballo
         pw.set_hash_target(*s, *v)?;
     }
     pw.set_proof_with_pis_target(&t.voter_proof, &w.voter_proof)?;
+    ec::set_point(pw, &t.joint_key, w.joint_key)?;
+    pw.set_target(t.option_count, F::from_canonical_usize(w.option_count))?;
+    for (i, on) in t.options.iter().enumerate() {
+        pw.set_bool_target(*on, i < w.option_count)?;
+    }
+    for (targets, values) in [
+        (&t.ciphertexts, &w.ciphertexts),
+        (&t.old_ciphertexts, &w.old_ciphertexts),
+        (&t.accumulator, &w.accumulator),
+    ] {
+        for ((t1, t2), (v1, v2)) in targets.iter().zip(values.iter()) {
+            ec::set_point(pw, t1, *v1)?;
+            ec::set_point(pw, t2, *v2)?;
+        }
+    }
     Ok(())
 }
 
