@@ -23,6 +23,8 @@ Lighter's approach, Plonky2 recursion over the Goldilocks field, **all Goldilock
 | `src/circuit.rs` | Ballot chunk circuit (each ballot's voter proof verified by recursion) and the aggregation circuit (same circuit twice, or a priority lane joined to a ballot lane) |
 | `src/priority.rs` | Priority circuit: CREATE_ELECTION, REGISTER, DISQUALIFY, CLOSE and rejected FORCED_BALLOT |
 | `src/gadgets.rs` | Shared circuit helpers (trees, leaf hash, commitments, comparisons) |
+| `src/sha256.rs` | SHA-256 in-circuit (bit-level), checked against the `sha2` crate |
+| `src/commitment.rs` | The final circuit: verifies a batch proof and exposes the L1 commitment |
 
 ### Voter proof
 
@@ -80,19 +82,52 @@ Verifies two proofs and checks they chain (roots, ops hashes, timestamp, domain)
 ballot chunks pairwise gives a ballot lane; `build_pair` joins the priority lane to it, so a
 batch is one proof: priority ops first, then ballots.
 
-Public inputs of chunk and aggregation proofs: `prevRoot(4) newRoot(4) opsIn(4) opsOut(4)
-timestamp domain(4)`.
+Public inputs of chunk, priority and aggregation proofs: `prevRoot(4) newRoot(4) opsIn(8)
+opsOut(8) timestamp domain(4)`; the ops chain is SHA-256, as eight 32-bit words.
+
+### The L1 commitment (what `ZkVotingRollup` must compute in step 6)
+
+Every op adds a fixed-layout record to a SHA-256 chain, `ops = sha256(ops || record)`, starting
+at 32 zero bytes. L1 rebuilds the records from pubdata as it parses them. Integers are
+big-endian; a Goldilocks element is 8 bytes; a digest is its 4 elements (32 bytes); a nullifier
+is its 8 limbs as 4 bytes each; a point is its 10 elements (80 bytes).
+
+| Record | Bytes | Layout |
+| --- | --- | --- |
+| BALLOT / accepted FORCED_BALLOT | 70 | `type(0x04 or 0x05) id(4) nullifier(32) commitment(32) forced(1)` |
+| CREATE_ELECTION | 134 | `0x01 id(4) configHash(32) start(8) cutoff(8) options(1) jointKey(80)` |
+| REGISTER (one per commitment) | 134 | `0x02 id(4) commitment(32)` then zeros |
+| DISQUALIFY | 134 | `0x03 id(4) commitment(32) reason(2)` then zeros |
+| CLOSE | 134 | `0x06 id(4) ballotCount(4) accumulatorDigest(32)` then zeros |
+| FORCED_BALLOT rejected | 134 | `0x05 id(4) nullifier(32) commitment(32) accepted(1)=0` then zeros |
+
+Within a batch the priority ops come first, then the ballots. The final proof exposes, as eight
+32-bit words,
+
+```
+commitment = sha256(prevRoot(32) newRoot(32) batchNumber(8) timestamp(8) chainId(8)
+                    rollup(20) ops(32)) & (2^253 - 1)
+```
+
+and it checks the ops chain started at zero and the batch's domain is
+`Poseidon(chainId, rollup as five 32-bit limbs)`, so a proof cannot be replayed on another
+deployment. CLOSE records the accumulator's digest; the operator publishes the 16 points for
+the guardians, and the tally proof (step 6) checks them against that digest.
+`state::batch_commitment` is the reference implementation.
 
 ## Measured (4-thread cloud container, 2026-12-02)
 
 | Step | Rows | Time |
 | --- | --- | --- |
 | Voter proof, any option count up to 8 (zero-knowledge) | 2^16 | 7.3 s |
-| Chunk of 8 ballots (voter proofs verified, tally updated) | 2^16 | 6.8 s (0.86 s per ballot) |
-| Priority circuit, 4 ops | 2^13 | under 1 s |
+| Chunk of 8 ballots (voter proofs, tally, SHA-256 records) | 2^17 | 13.6 s (1.7 s per ballot) |
+| Priority circuit, 4 ops | 2^16 | about 6 s |
 | Aggregation of two proofs | 2^14 | 1.5 s |
+| Final commitment circuit | 2^14 | about 2 s |
 
-The voter proof is the browser's cost; phones will be slower than this container, so it is the
+The SHA-256 records doubled the per-ballot cost (two compressions per ballot). Hashing a
+chunk's records in one message, or posting pubdata as EIP-4844 blobs, would cut that. The
+voter proof is the browser's cost; phones will be slower than this container, so it is the
 next thing to shrink (a circuit sized to the election's option count would roughly halve it for
 2 to 4 options). On the operator side, verifying each voter proof is about 0.7 of the 0.8 s per
 ballot. Chunks prove in parallel on separate machines, and the aggregation tree adds about 1.5 s
@@ -103,7 +138,7 @@ per level, so throughput grows with prover machines while latency stays a few se
 1. ~~Voter proof verification.~~ Done.
 2. ~~Accumulator.~~ Done.
 3. ~~Priority ops.~~ Done (see the open design issue above).
-4. The L1 batch commitment instead of the Poseidon ops hash.
+4. ~~The L1 batch commitment.~~ Done (spec above; the contract adopts it in step 6).
 5. Groth16 wrap of the root proof so `ZkVotingRollup` can verify it.
 6. Operator, browser, guardian tooling and contracts switched to Goldilocks Poseidon and ecGFp5,
    with L1 verifying a tally proof.
@@ -113,6 +148,6 @@ per level, so throughput grows with prover machines while latency stays a few se
 Needs the pinned nightly in `rust-toolchain.toml` (Plonky2 uses `#![feature(specialization)]`).
 
 ```bash
-cargo test --release                      # 38 tests (curve, gadget, voter, batch, priority)
+cargo test --release                      # 40 tests (curve, gadgets, SHA-256, voter, batch, priority, commitment)
 cargo run --release --bin bench -- 8 4    # slots per chunk, chunks (power of two)
 ```

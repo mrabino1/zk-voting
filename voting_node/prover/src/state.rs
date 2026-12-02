@@ -210,7 +210,7 @@ pub struct PriorityWitness {
     pub leaf: ElectionLeaf,
     pub election_siblings: Vec<Digest>,
     // CREATE
-    pub config: Digest,
+    pub config: [u32; 8],
     pub joint_key: Point,
     pub option_count: usize,
     pub start: u64,
@@ -255,7 +255,7 @@ impl PriorityWitness {
             election_id: 0,
             leaf: ElectionLeaf::zero(),
             election_siblings: vec![z; ELECTION_DEPTH],
-            config: z,
+            config: [0; 8],
             joint_key: filler(700),
             option_count: 2,
             start: 0,
@@ -296,65 +296,155 @@ pub struct BallotWitness {
     pub accumulator: Accumulator,
 }
 
-pub const OP_CREATE: u64 = 1;
-pub const OP_REGISTER: u64 = 2;
-pub const OP_DISQUALIFY: u64 = 3;
-pub const OP_BALLOT: u64 = 4;
-pub const OP_FORCED: u64 = 5;
-pub const OP_CLOSE: u64 = 6;
+pub const OP_CREATE: u8 = 1;
+pub const OP_REGISTER: u8 = 2;
+pub const OP_DISQUALIFY: u8 = 3;
+pub const OP_BALLOT: u8 = 4;
+pub const OP_FORCED: u8 = 5;
+pub const OP_CLOSE: u8 = 6;
 
-/// Append one op's words to the running ops hash: ops' = Poseidon(ops, words).
-pub fn ops_append(ops: Digest, words: &[F]) -> Digest {
-    let mut v = ops.elements.to_vec();
-    v.extend_from_slice(words);
+/// Running SHA-256 chain over op records: ops' = sha256(ops || record), starting at zero.
+/// L1 recomputes it from pubdata with the sha256 precompile.
+pub type OpsHash = [u8; 32];
+pub const OPS_START: OpsHash = [0; 32];
+pub const BALLOT_RECORD_BYTES: usize = 70;
+pub const PRIORITY_RECORD_BYTES: usize = 134;
+
+pub fn sha256(bytes: &[u8]) -> [u8; 32] {
+    use sha2::Digest as _;
+    sha2::Sha256::digest(bytes).into()
+}
+
+pub fn ops_append(ops: OpsHash, record: &[u8]) -> OpsHash {
+    let mut v = ops.to_vec();
+    v.extend_from_slice(record);
+    sha256(&v)
+}
+
+/// A canonical Goldilocks element as 8 big-endian bytes.
+pub fn element_bytes(e: F) -> [u8; 8] {
+    e.to_canonical_u64().to_be_bytes()
+}
+
+pub fn digest_bytes(d: Digest) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    for (i, e) in d.elements.iter().enumerate() {
+        out[8 * i..8 * i + 8].copy_from_slice(&element_bytes(*e));
+    }
+    out
+}
+
+pub fn limb_bytes(limbs: &[u32]) -> Vec<u8> {
+    limbs.iter().flat_map(|l| l.to_be_bytes()).collect()
+}
+
+/// L1's 32-byte config hash as eight big-endian 32-bit limbs, and its leaf digest.
+pub fn config_limbs(config: &[u8; 32]) -> [u32; 8] {
+    std::array::from_fn(|i| u32::from_be_bytes(config[4 * i..4 * i + 4].try_into().unwrap()))
+}
+
+pub fn config_digest(config: &[u8; 32]) -> Digest {
+    hash(&config_limbs(config).map(F::from_canonical_u32))
+}
+
+/// BALLOT / accepted FORCED_BALLOT record (70 bytes):
+/// type(4 + forced) id(4) nullifier(32) commitment(32) forced(1).
+pub fn ballot_record(election_id: u32, nullifier: &[u32; NULLIFIER_LIMBS], commitment: Digest, forced: bool) -> Vec<u8> {
+    let mut v = vec![OP_BALLOT + forced as u8];
+    v.extend_from_slice(&election_id.to_be_bytes());
+    v.extend(limb_bytes(nullifier));
+    v.extend_from_slice(&digest_bytes(commitment));
+    v.push(forced as u8);
+    debug_assert_eq!(v.len(), BALLOT_RECORD_BYTES);
+    v
+}
+
+pub fn ballot_op(ops: OpsHash, election_id: u32, nullifier: &[u32; NULLIFIER_LIMBS], commitment: Digest, forced: bool) -> OpsHash {
+    ops_append(ops, &ballot_record(election_id, nullifier, commitment, forced))
+}
+
+/// Priority record (134 bytes): type(1) id(4) body(129), the body zero-padded.
+/// CREATE: config(32) start(8) cutoff(8) options(1) jointKey(80).
+/// REGISTER: commitment(32). DISQUALIFY: commitment(32) reason(2).
+/// CLOSE: ballotCount(4) accumulatorDigest(32).
+/// FORCED_BALLOT rejected: nullifier(32) commitment(32) accepted(1) = 0.
+pub fn priority_record(w: &PriorityWitness) -> Vec<u8> {
+    let mut v = Vec::with_capacity(PRIORITY_RECORD_BYTES);
+    match w.kind {
+        PriorityKind::Create => {
+            v.push(OP_CREATE);
+            v.extend_from_slice(&w.election_id.to_be_bytes());
+            v.extend(limb_bytes(&w.config));
+            v.extend_from_slice(&w.start.to_be_bytes());
+            v.extend_from_slice(&w.cutoff.to_be_bytes());
+            v.push(w.option_count as u8);
+            for e in w.joint_key.limbs() {
+                v.extend_from_slice(&element_bytes(e));
+            }
+        }
+        PriorityKind::Register => {
+            v.push(OP_REGISTER);
+            v.extend_from_slice(&w.election_id.to_be_bytes());
+            v.extend_from_slice(&digest_bytes(w.commitment));
+        }
+        PriorityKind::Disqualify => {
+            v.push(OP_DISQUALIFY);
+            v.extend_from_slice(&w.election_id.to_be_bytes());
+            v.extend_from_slice(&digest_bytes(w.commitment));
+            v.extend_from_slice(&(w.reason as u16).to_be_bytes());
+        }
+        PriorityKind::Close => {
+            v.push(OP_CLOSE);
+            v.extend_from_slice(&w.election_id.to_be_bytes());
+            v.extend_from_slice(&(w.leaf.ballot_count as u32).to_be_bytes());
+            v.extend_from_slice(&digest_bytes(w.leaf.accumulator));
+        }
+        PriorityKind::ForcedReject => {
+            v.push(OP_FORCED);
+            v.extend_from_slice(&w.election_id.to_be_bytes());
+            v.extend(limb_bytes(&w.nullifier));
+            v.extend_from_slice(&digest_bytes(w.commitment));
+            v.push(0);
+        }
+    }
+    v.resize(PRIORITY_RECORD_BYTES, 0);
+    v
+}
+
+pub fn priority_op(ops: OpsHash, w: &PriorityWitness) -> OpsHash {
+    ops_append(ops, &priority_record(w))
+}
+
+/// The deployment domain: Poseidon(chain id, rollup address as five big-endian 32-bit limbs).
+pub fn domain_of(chain_id: u32, rollup: &[u8; 20]) -> Digest {
+    let mut v = vec![F::from_canonical_u32(chain_id)];
+    v.extend((0..5).map(|i| F::from_canonical_u32(u32::from_be_bytes(rollup[4 * i..4 * i + 4].try_into().unwrap()))));
     hash(&v)
 }
 
-/// A BALLOT (or accepted FORCED_BALLOT): [4 + forced, id, nullifier(8), commitment(4), forced].
-pub fn ballot_op(ops: Digest, election_id: u32, nullifier: &[u32; NULLIFIER_LIMBS], commitment: Digest, forced: bool) -> Digest {
-    let mut v = vec![F::from_canonical_u64(OP_BALLOT + forced as u64), F::from_canonical_u32(election_id)];
-    v.extend(nullifier.iter().map(|&l| F::from_canonical_u32(l)));
-    v.extend_from_slice(&commitment.elements);
-    v.push(F::from_bool(forced));
-    ops_append(ops, &v)
-}
-
-/// A priority op's record in the ops hash, exactly as `priority.rs` writes it.
-pub fn priority_op(ops: Digest, w: &PriorityWitness) -> Digest {
-    let u = F::from_canonical_u64;
-    let id = F::from_canonical_u32(w.election_id);
-    let mut v = Vec::new();
-    match w.kind {
-        PriorityKind::Create => {
-            v.extend([u(OP_CREATE), id]);
-            v.extend_from_slice(&w.config.elements);
-            v.extend([u(w.start), u(w.cutoff), F::from_canonical_usize(w.option_count)]);
-            v.extend_from_slice(&w.joint_key.limbs());
-        }
-        PriorityKind::Register => {
-            v.extend([u(OP_REGISTER), id]);
-            v.extend_from_slice(&w.commitment.elements);
-        }
-        PriorityKind::Disqualify => {
-            v.extend([u(OP_DISQUALIFY), id]);
-            v.extend_from_slice(&w.commitment.elements);
-            v.push(u(w.reason));
-        }
-        PriorityKind::Close => {
-            v.extend([u(OP_CLOSE), id, u(w.leaf.ballot_count)]);
-            for (a1, a2) in &w.accumulator {
-                v.extend_from_slice(&a1.limbs());
-                v.extend_from_slice(&a2.limbs());
-            }
-        }
-        PriorityKind::ForcedReject => {
-            v.extend([u(OP_FORCED), id]);
-            v.extend(w.nullifier.iter().map(|&l| F::from_canonical_u32(l)));
-            v.extend_from_slice(&w.commitment.elements);
-            v.push(F::ZERO);
-        }
-    }
-    ops_append(ops, &v)
+/// The value `ZkVotingRollup` passes to the batch verifier:
+/// sha256(prevRoot(32) newRoot(32) batchNumber(8) timestamp(8) chainId(8) rollup(20) ops(32))
+/// with the top three bits cleared (below the BN254 scalar field).
+pub fn batch_commitment(
+    prev: Digest,
+    new: Digest,
+    batch_number: u64,
+    timestamp: u64,
+    chain_id: u32,
+    rollup: &[u8; 20],
+    ops: OpsHash,
+) -> [u8; 32] {
+    let mut v = Vec::with_capacity(140);
+    v.extend_from_slice(&digest_bytes(prev));
+    v.extend_from_slice(&digest_bytes(new));
+    v.extend_from_slice(&batch_number.to_be_bytes());
+    v.extend_from_slice(&timestamp.to_be_bytes());
+    v.extend_from_slice(&(chain_id as u64).to_be_bytes());
+    v.extend_from_slice(rollup);
+    v.extend_from_slice(&ops);
+    let mut c = sha256(&v);
+    c[0] &= 0x1f;
+    c
 }
 
 /// Roots of an empty roll (depth 20) and an empty members / nullifier tree (depth 256).
@@ -364,7 +454,7 @@ pub fn empty_roots() -> (Digest, Digest, Digest) {
 }
 
 /// An L2 BALLOT op appended to the running ops hash, exactly as the circuit does.
-pub fn ops_step(ops: Digest, election_id: u32, nullifier: &[u32; NULLIFIER_LIMBS], commitment: Digest) -> Digest {
+pub fn ops_step(ops: OpsHash, election_id: u32, nullifier: &[u32; NULLIFIER_LIMBS], commitment: Digest) -> OpsHash {
     ballot_op(ops, election_id, nullifier, commitment, false)
 }
 
@@ -416,7 +506,7 @@ impl State {
     pub fn create(
         &mut self,
         id: u32,
-        config: Digest,
+        config: [u8; 32],
         joint_key: Point,
         option_count: usize,
         start: u64,
@@ -429,7 +519,7 @@ impl State {
             bail!("bad election config");
         }
         let mut w = self.priority_witness(PriorityKind::Create, id);
-        w.config = config;
+        w.config = config_limbs(&config);
         w.joint_key = joint_key;
         w.option_count = option_count;
         w.start = start;
@@ -439,7 +529,7 @@ impl State {
         let members = SparseTree::new(NULLIFIER_DEPTH);
         let acc = empty_accumulator(joint_key);
         let leaf = ElectionLeaf {
-            config,
+            config: config_digest(&config),
             election_key: election_key(joint_key, option_count),
             eligible_root: roll.root(),
             members_root: members.root(),
@@ -465,7 +555,7 @@ impl State {
     pub fn create_election(
         &mut self,
         id: u32,
-        config: Digest,
+        config: [u8; 32],
         joint_key: Point,
         option_count: usize,
         roll: &[Digest],

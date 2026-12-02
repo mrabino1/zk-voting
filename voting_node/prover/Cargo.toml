@@ -10,6 +10,7 @@ publish = false
 plonky2 = "1.1.0"
 anyhow = "1"
 num = "0.4"
+sha2 = "0.10"
 
 [profile.test]
 opt-level = 3

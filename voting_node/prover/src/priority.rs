@@ -25,6 +25,7 @@ use plonky2::plonk::circuit_data::{CircuitConfig, CircuitData};
 use crate::circuit::{Proof, C, D};
 use crate::ecgfp5_gadget::{self as ec, PointTarget};
 use crate::gadgets::*;
+use crate::sha256::{self as sha, OpsWords};
 use crate::state::{
     empty_roots, zero_digest, PriorityKind, PriorityWitness, Digest, F, ELECTION_DEPTH, NULLIFIER_DEPTH,
     NULLIFIER_LIMBS, OP_CLOSE, OP_CREATE, OP_DISQUALIFY, OP_FORCED, OP_REGISTER, ROLL_DEPTH, STATUS_CLOSED,
@@ -45,7 +46,7 @@ struct PrioritySlot {
     election_id: Target,
     leaf: LeafTargets,
     election_siblings: Vec<HashOutTarget>,
-    config: HashOutTarget,
+    config: [Target; 8],
     joint_key: PointTarget,
     option_count: Target,
     options: Vec<BoolTarget>,
@@ -58,14 +59,13 @@ struct PrioritySlot {
     roll_old: HashOutTarget,
     roll_siblings: Vec<HashOutTarget>,
     nullifier: Vec<Target>,
-    accumulator: CiphertextTargets,
 }
 
 pub struct PriorityCircuit {
     pub data: CircuitData<F, C, D>,
     slots: Vec<PrioritySlot>,
     prev_root: HashOutTarget,
-    ops_in: HashOutTarget,
+    ops_in: OpsWords,
     timestamp: Target,
     domain: HashOutTarget,
 }
@@ -78,7 +78,7 @@ impl PriorityCircuit {
     pub fn build(slots: usize) -> Self {
         let mut b = Builder::new(CircuitConfig::standard_recursion_config());
         let prev_root = b.add_virtual_hash();
-        let ops_in = b.add_virtual_hash();
+        let ops_in: OpsWords = std::array::from_fn(|_| b.add_virtual_target());
         let timestamp = b.add_virtual_target();
         b.range_check(timestamp, 32);
         let domain = b.add_virtual_hash();
@@ -90,7 +90,7 @@ impl PriorityCircuit {
         let g = ec::generator_target(&mut b);
 
         let mut root = prev_root;
-        let mut ops = ops_in;
+        let mut ops = sha::words_from_values(&mut b, &ops_in);
         let mut targets = Vec::with_capacity(slots);
         for _ in 0..slots {
             let kind: [BoolTarget; 5] = std::array::from_fn(|_| b.add_virtual_bool_target_safe());
@@ -117,8 +117,10 @@ impl PriorityCircuit {
             let needs_present = or(&mut b, needs_present, forced_reject);
             assert_eq_if(&mut b, needs_present, is_present.target, one);
 
-            // CREATE
-            let config = b.add_virtual_hash();
+            // CREATE (the config is L1's 32-byte config hash as eight 32-bit limbs)
+            let config: [Target; 8] = std::array::from_fn(|_| b.add_virtual_target());
+            let config_bits: Vec<BoolTarget> = config.iter().flat_map(|&l| sha::be_bits(&mut b, l, 32)).collect();
+            let config_digest = hash_targets(&mut b, config.to_vec());
             let joint_key = ec::add_virtual_point(&mut b);
             ec::assert_on_curve(&mut b, joint_key);
             let option_count = b.add_virtual_target();
@@ -134,7 +136,7 @@ impl PriorityCircuit {
             let init: CiphertextTargets = (0..MAX_OPTIONS).map(|_| (g, joint_key)).collect();
             let init_acc = accumulator_of(&mut b, &init);
             let created = LeafTargets {
-                config,
+                config: config_digest,
                 election_key: key,
                 eligible_root: constant_hash(&mut b, empty_roll),
                 members_root: constant_hash(&mut b, empty_members),
@@ -201,10 +203,7 @@ impl PriorityCircuit {
             let dq_leaf = LeafTargets { eligible_root: dq_eligible, members_root: members_root_new, ..leaf }.hash(&mut b);
             let dq_root = root_from(&mut b, dq_leaf, &ebits, &election_siblings);
 
-            // CLOSE
-            let accumulator = virtual_ciphertexts(&mut b);
-            let acc_hash = accumulator_of(&mut b, &accumulator);
-            assert_hash_eq_if(&mut b, close, acc_hash, leaf.accumulator);
+            // CLOSE (the record carries the leaf's accumulator digest)
             let closed = b.constant(F::from_canonical_u64(STATUS_CLOSED));
             let close_leaf = LeafTargets { status: closed, ..leaf }.hash(&mut b);
             let close_root = root_from(&mut b, close_leaf, &ebits, &election_siblings);
@@ -225,40 +224,58 @@ impl PriorityCircuit {
             next = select_hash(&mut b, close, close_root, next);
             root = next;
 
-            // Ops records (`state::priority_op`).
-            let c = |b: &mut Builder, v: u64| b.constant(F::from_canonical_u64(v));
-            let mut w_create = vec![c(&mut b, OP_CREATE), election_id];
-            w_create.extend_from_slice(&config.elements);
-            w_create.extend([start, cutoff, option_count]);
-            w_create.extend_from_slice(&joint_key.limbs());
-            let mut w_register = vec![c(&mut b, OP_REGISTER), election_id];
-            w_register.extend_from_slice(&commitment.elements);
-            let mut w_disqualify = vec![c(&mut b, OP_DISQUALIFY), election_id];
-            w_disqualify.extend_from_slice(&commitment.elements);
-            w_disqualify.push(reason);
-            let mut w_close = vec![c(&mut b, OP_CLOSE), election_id, leaf.ballot_count];
-            for (a1, a2) in &accumulator {
-                w_close.extend_from_slice(&a1.limbs());
-                w_close.extend_from_slice(&a2.limbs());
+            // Ops record (`state::priority_record`, 134 bytes): type(1) id(4) body(129).
+            let body_bits = 8 * (crate::state::PRIORITY_RECORD_BYTES - 5);
+            let pad = |b: &mut Builder, mut v: Vec<BoolTarget>| {
+                let n = body_bits - v.len();
+                v.extend(sha::falses(b, n));
+                v
+            };
+            let commitment_bits: Vec<BoolTarget> =
+                commitment.elements.iter().flat_map(|&e| sha::element_bits(&mut b, e)).collect();
+            let mut body_create = config_bits.clone();
+            body_create.extend(sha::falses(&mut b, 32));
+            body_create.extend(sha::be_bits(&mut b, start, 32));
+            body_create.extend(sha::falses(&mut b, 32));
+            body_create.extend(sha::be_bits(&mut b, cutoff, 32));
+            body_create.extend(sha::be_bits(&mut b, option_count, 8));
+            for e in joint_key.limbs() {
+                body_create.extend(sha::element_bits(&mut b, e));
             }
-            let mut w_forced = vec![c(&mut b, OP_FORCED), election_id];
-            w_forced.extend_from_slice(&nullifier);
-            w_forced.extend_from_slice(&commitment.elements);
-            w_forced.push(zero);
-            let mut next_ops = ops;
-            for (flag, words) in [
-                (create, w_create),
-                (register, w_register),
-                (disqualify, w_disqualify),
-                (close, w_close),
-                (forced_reject, w_forced),
-            ] {
-                let mut v = ops.elements.to_vec();
-                v.extend(words);
-                let h = hash_targets(&mut b, v);
-                next_ops = select_hash(&mut b, flag, h, next_ops);
+            let body_register = pad(&mut b, commitment_bits.clone());
+            let mut body_disqualify = commitment_bits.clone();
+            body_disqualify.extend(sha::be_bits(&mut b, reason, 16));
+            let body_disqualify = pad(&mut b, body_disqualify);
+            let mut body_close = sha::be_bits(&mut b, leaf.ballot_count, 32);
+            for e in leaf.accumulator.elements {
+                body_close.extend(sha::element_bits(&mut b, e));
             }
-            ops = next_ops;
+            let body_close = pad(&mut b, body_close);
+            let mut body_forced: Vec<BoolTarget> = Vec::new();
+            for &l in &nullifier {
+                body_forced.extend(sha::be_bits(&mut b, l, 32));
+            }
+            body_forced.extend(commitment_bits.iter().copied());
+            let body_forced = pad(&mut b, body_forced);
+            let bodies = [body_create, body_register, body_disqualify, body_close, body_forced];
+            let types = [OP_CREATE, OP_REGISTER, OP_DISQUALIFY, OP_CLOSE, OP_FORCED];
+            // Exactly one kind (or none) is set, so a weighted sum of the kinds' bits is a bit.
+            let mut type_value = b.zero();
+            for (flag, t) in kind.iter().zip(types) {
+                type_value = b.mul_const_add(F::from_canonical_u8(t), flag.target, type_value);
+            }
+            let mut record = sha::be_bits(&mut b, type_value, 8);
+            record.extend(sha::be_bits(&mut b, election_id, 32));
+            for i in 0..body_bits {
+                let mut bit = b.zero();
+                for (flag, body) in kind.iter().zip(&bodies) {
+                    bit = b.mul_add(flag.target, body[i].target, bit);
+                }
+                record.push(BoolTarget::new_unsafe(bit));
+            }
+            let next_ops = sha::append_record(&mut b, &ops, &record);
+            let any_kind = BoolTarget::new_unsafe(any);
+            ops = sha::select_words(&mut b, any_kind, &next_ops, &ops);
 
             targets.push(PrioritySlot {
                 kind,
@@ -278,14 +295,14 @@ impl PriorityCircuit {
                 roll_old,
                 roll_siblings,
                 nullifier,
-                accumulator,
             });
         }
 
         b.register_public_inputs(&prev_root.elements);
         b.register_public_inputs(&root.elements);
-        b.register_public_inputs(&ops_in.elements);
-        b.register_public_inputs(&ops.elements);
+        b.register_public_inputs(&ops_in);
+        let ops_out = sha::digest_words(&mut b, &ops);
+        b.register_public_inputs(&ops_out);
         b.register_public_input(timestamp);
         b.register_public_inputs(&domain.elements);
         let data = b.build::<C>();
@@ -300,7 +317,7 @@ impl PriorityCircuit {
         &self,
         domain: Digest,
         prev_root: Digest,
-        ops_in: Digest,
+        ops_in: crate::state::OpsHash,
         timestamp: u64,
         ops: &[PriorityWitness],
     ) -> Result<Proof> {
@@ -308,7 +325,9 @@ impl PriorityCircuit {
         let mut pw = PartialWitness::new();
         pw.set_hash_target(self.domain, domain)?;
         pw.set_hash_target(self.prev_root, prev_root)?;
-        pw.set_hash_target(self.ops_in, ops_in)?;
+        for (t, v) in self.ops_in.iter().zip(sha::ops_from_bytes(&ops_in)) {
+            pw.set_target(*t, v)?;
+        }
         pw.set_target(self.timestamp, F::from_canonical_u64(timestamp))?;
         let idle = PriorityWitness::filler(PriorityKind::Create);
         for (i, t) in self.slots.iter().enumerate() {
@@ -324,7 +343,9 @@ impl PriorityCircuit {
             for (s, v) in t.election_siblings.iter().zip(&w.election_siblings) {
                 pw.set_hash_target(*s, *v)?;
             }
-            pw.set_hash_target(t.config, w.config)?;
+            for (s, v) in t.config.iter().zip(w.config) {
+                pw.set_target(*s, F::from_canonical_u32(v))?;
+            }
             ec::set_point(&mut pw, &t.joint_key, w.joint_key)?;
             pw.set_target(t.option_count, F::from_canonical_usize(w.option_count))?;
             for (i, on) in t.options.iter().enumerate() {
@@ -345,7 +366,6 @@ impl PriorityCircuit {
             for (s, v) in t.nullifier.iter().zip(&w.nullifier) {
                 pw.set_target(*s, F::from_canonical_u32(*v))?;
             }
-            set_ciphertexts(&mut pw, &t.accumulator, &w.accumulator)?;
         }
         self.data.prove(pw)
     }

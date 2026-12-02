@@ -12,7 +12,7 @@ use num::bigint::BigUint;
 use plonky2::field::types::Field;
 use zk_voting_prover::circuit::{AggregationCircuit, BatchClaim, ChunkCircuit};
 use zk_voting_prover::ecgfp5::generator;
-use zk_voting_prover::state::{hash, ops_step, zero_digest, State, F};
+use zk_voting_prover::state::{hash, ops_step, State, F, OPS_START};
 use zk_voting_prover::voter::*;
 
 fn main() -> anyhow::Result<()> {
@@ -59,10 +59,10 @@ fn main() -> anyhow::Result<()> {
     println!("chunk circuit: 2^{} rows, built in {:.2?}", chunk.data.common.degree_bits(), t.elapsed());
 
     let mut state = State::new();
-    state.create_election(1, hash(&[F::ONE]), key, 4, &roll, 0, 10_000);
+    state.create_election(1, [1u8; 32], key, 4, &roll, 0, 10_000);
     let ts = 5_000;
     let mut proofs = Vec::new();
-    let mut ops = zero_digest();
+    let mut ops = OPS_START;
     let start = Instant::now();
     for c in 0..chunks {
         let prev = state.root();

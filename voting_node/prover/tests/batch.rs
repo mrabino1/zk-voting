@@ -8,7 +8,7 @@ use num::bigint::BigUint;
 use plonky2::field::types::Field;
 use zk_voting_prover::circuit::{AggregationCircuit, BatchClaim, ChunkCircuit, Proof};
 use zk_voting_prover::ecgfp5::{generator, Point};
-use zk_voting_prover::state::{hash, ops_step, zero_digest, BallotWitness, Digest, State, F};
+use zk_voting_prover::state::{hash, ops_step, zero_digest, BallotWitness, Digest, State, F, OPS_START};
 use zk_voting_prover::voter::*;
 
 const SLOTS: usize = 2;
@@ -72,16 +72,16 @@ fn world() -> &'static World {
 fn state() -> State {
     let w = world();
     let mut s = State::new();
-    s.create_election(7, hash(&[F::ONE]), w.key, OPTIONS, &w.roll, 500, 2_000);
-    s.create_election(8, hash(&[F::TWO]), w.key, OPTIONS, &w.roll, 500, 2_000);
-    s.create_election(9, hash(&[F::ONE]), w.key, OPTIONS, &w.roll[..3], 500, 2_000);
+    s.create_election(7, [1u8; 32], w.key, OPTIONS, &w.roll, 500, 2_000);
+    s.create_election(8, [2u8; 32], w.key, OPTIONS, &w.roll, 500, 2_000);
+    s.create_election(9, [1u8; 32], w.key, OPTIONS, &w.roll[..3], 500, 2_000);
     s
 }
 
 /// True only when the prover returns a proof that also verifies.
 fn proves_in(domain: Digest, prev: Digest, ballots: &[BallotWitness], ts: u64) -> bool {
     let c = &world().chunk;
-    match catch_unwind(AssertUnwindSafe(|| c.prove(domain, prev, zero_digest(), ts, ballots))) {
+    match catch_unwind(AssertUnwindSafe(|| c.prove(domain, prev, OPS_START, ts, ballots))) {
         Ok(Ok(p)) => c.data.verify(p).is_ok(),
         _ => false,
     }
@@ -98,7 +98,7 @@ fn a_batch_proves_aggregates_and_matches_the_native_state() {
     let genesis = s.root();
     // Apply the ballots, recording the state root and ops hash at each chunk boundary.
     let mut roots = vec![genesis];
-    let mut o = zero_digest();
+    let mut o = OPS_START;
     let mut chunk_ops = vec![o];
     let mut witnesses = Vec::new();
     for (i, b) in w.ballots.iter().enumerate() {
@@ -123,7 +123,7 @@ fn a_batch_proves_aggregates_and_matches_the_native_state() {
     let claim = BatchClaim::of(&root);
     assert_eq!(claim.prev_root, genesis);
     assert_eq!(claim.new_root, s.root());
-    assert_eq!(claim.ops_in, zero_digest());
+    assert_eq!(claim.ops_in, OPS_START);
     assert_eq!(claim.ops_out, chunk_ops[2]);
     assert_eq!(claim.timestamp, TS);
     assert_eq!(claim.domain, w.domain);
@@ -169,7 +169,7 @@ fn a_partly_filled_chunk_proves() {
     let mut s = state();
     let genesis = s.root();
     let w = s.apply_ballot(&world().ballots[1], TS).unwrap();
-    let p = world().chunk.prove(world().domain, genesis, zero_digest(), TS, &[w]).unwrap();
+    let p = world().chunk.prove(world().domain, genesis, OPS_START, TS, &[w]).unwrap();
     assert_eq!(BatchClaim::of(&p).new_root, s.root());
 }
 
@@ -246,8 +246,8 @@ fn aggregation_refuses_proofs_that_do_not_chain() {
     let mid = s.root();
     let w2 = s.apply_ballot(&w.ballots[1], TS).unwrap();
     let c = &w.chunk;
-    let first = c.prove(w.domain, genesis, zero_digest(), TS, &[w1]).unwrap();
-    let ops1 = ops_step(zero_digest(), 7, &w.ballots[0].nullifier, w.ballots[0].commitment);
+    let first = c.prove(w.domain, genesis, OPS_START, TS, &[w1]).unwrap();
+    let ops1 = ops_step(OPS_START, 7, &w.ballots[0].nullifier, w.ballots[0].commitment);
     let second = c.prove(w.domain, mid, ops1, TS, &[w2]).unwrap();
     let agg = AggregationCircuit::build(&c.data);
     assert!(agg.prove(&first, &second).is_ok());
@@ -262,10 +262,10 @@ fn an_accepted_forced_ballot_is_recorded_as_forced() {
     let genesis = s.root();
     let mut wit = s.apply_ballot(&w.ballots[1], TS).unwrap();
     wit.forced = true;
-    let p = w.chunk.prove(w.domain, genesis, zero_digest(), TS, &[wit]).unwrap();
+    let p = w.chunk.prove(w.domain, genesis, OPS_START, TS, &[wit]).unwrap();
     let claim = BatchClaim::of(&p);
     assert_eq!(claim.new_root, s.root());
     let b = &w.ballots[1];
-    assert_eq!(claim.ops_out, zk_voting_prover::state::ballot_op(zero_digest(), 7, &b.nullifier, b.commitment, true));
-    assert_ne!(claim.ops_out, ops_step(zero_digest(), 7, &b.nullifier, b.commitment));
+    assert_eq!(claim.ops_out, zk_voting_prover::state::ballot_op(OPS_START, 7, &b.nullifier, b.commitment, true));
+    assert_ne!(claim.ops_out, ops_step(OPS_START, 7, &b.nullifier, b.commitment));
 }
