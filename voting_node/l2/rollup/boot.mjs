@@ -16,7 +16,7 @@ const loadL1 = () => import('./l1.mjs');
 const loadOperator = () => import('./operator.mjs');
 
 const require = createRequire(import.meta.url);
-const { assertKeyAllowedOnChain, readDeployment } = require('../../packages/chain-client/index.js');
+const { assertKeyAllowedOnChain, mockSettlementAllowed, readDeployment } = require('../../packages/chain-client/index.js');
 
 const SECRET_ENV = ['OPERATOR_PRIVATE_KEY', 'ROLLUP_PRIVATE_KEY', 'DEPLOYER_PRIVATE_KEY', 'L2_BALLOT_TOKEN', 'L1_RPC_AUTH_TOKEN'];
 
@@ -158,8 +158,8 @@ export async function initOperator(env, deps) {
   }
 
   const allowMockProofs = env.ZK_VOTING_ALLOW_MOCK_PROOFS === '1';
-  if (allowMockProofs && chainId !== 31337) {
-    throw fail('ZK_VOTING_ALLOW_MOCK_PROOFS is for chain 31337 only', 'mock_proofs_refused');
+  if (allowMockProofs && !mockSettlementAllowed(chainId)) {
+    throw fail('ZK_VOTING_ALLOW_MOCK_PROOFS is only for the local chain (31337) and trusted testnets (Sepolia 11155111, Hoodi 560048)', 'mock_proofs_refused');
   }
 
   const l1 = await deps.createL1({ rpcUrl: env.L1_RPC, chainId, rollup: env.ROLLUP_ADDRESS, privateKey, env });

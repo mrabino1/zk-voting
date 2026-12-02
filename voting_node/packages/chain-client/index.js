@@ -85,6 +85,17 @@ const ANVIL_DEV_KEYS = Object.freeze([
 
 const LOCAL_CHAIN_ID = 31337;
 
+/**
+ * Chains where the rollup may settle against MockBatchVerifier, matching
+ * `ZkVotingRollup.mockVerifierAllowed`: the local chain, Sepolia and Hoodi. On a testnet
+ * this is TRUSTED settlement (no validity proof), never a binding election.
+ */
+const TRUSTED_SETTLEMENT_CHAIN_IDS = Object.freeze([LOCAL_CHAIN_ID, 11155111, 560048]);
+
+function mockSettlementAllowed(chainId) {
+  return TRUSTED_SETTLEMENT_CHAIN_IDS.includes(Number(chainId));
+}
+
 function isAnvilDevKey(key) {
   const k = String(key || "").trim().toLowerCase();
   return ANVIL_DEV_KEYS.includes(k.startsWith("0x") ? k : `0x${k}`);
@@ -132,6 +143,8 @@ module.exports = {
   decodeElectionInfo,
   ANVIL_DEV_KEYS,
   LOCAL_CHAIN_ID,
+  TRUSTED_SETTLEMENT_CHAIN_IDS,
+  mockSettlementAllowed,
   isAnvilDevKey,
   assertKeyAllowedOnChain,
   readDeployment,

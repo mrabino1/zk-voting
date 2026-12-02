@@ -93,7 +93,7 @@ contract ZkVotingRollup is IZkVotingRollup {
         {
             revert ZeroAddress();
         }
-        if (batchVerifier_.isMock() && block.chainid != 31337) revert MockVerifierOnLocalChainOnly();
+        if (batchVerifier_.isMock() && !mockVerifierAllowed(block.chainid)) revert MockVerifierOnLocalChainOnly();
         governor = governor_;
         batchVerifier = batchVerifier_;
         desertVerifier = desertVerifier_;
@@ -112,6 +112,20 @@ contract ZkVotingRollup is IZkVotingRollup {
         storedBatchHashes[0] = keccak256(abi.encode(genesis));
         emit BatchCommitted(0, root, bytes32(0));
         emit BatchExecuted(0, root);
+    }
+
+    /// @notice Chains where a mock batch verifier may settle: the local chain (31337) and the
+    ///         public Ethereum testnets Sepolia (11155111) and Hoodi (560048). On a testnet this is
+    ///         TRUSTED settlement: batches are accepted without a validity proof, so the operator
+    ///         is trusted for the state root. Never mainnet or any other chain.
+    function mockVerifierAllowed(uint256 chainId) public pure returns (bool) {
+        return chainId == 31337 || chainId == 11155111 || chainId == 560048;
+    }
+
+    /// @notice True when batches settle without a validity proof (a mock batch verifier).
+    ///         Interfaces must label such a deployment as trusted, not as a validity rollup.
+    function trustedSettlement() external view returns (bool) {
+        return batchVerifier.isMock();
     }
 
     // =============================================================== governance
