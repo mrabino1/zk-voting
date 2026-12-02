@@ -11,14 +11,17 @@
 package main
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"golang.org/x/crypto/sha3"
 	"math/big"
 	"os"
 	"path/filepath"
 	"time"
 
 	"github.com/consensys/gnark-crypto/ecc"
+	"github.com/consensys/gnark/backend"
 	"github.com/consensys/gnark/backend/groth16"
 	groth16bn254 "github.com/consensys/gnark/backend/groth16/bn254"
 	"github.com/consensys/gnark/constraint"
@@ -112,29 +115,33 @@ func prove(dir, keys string) {
 	must(err)
 
 	t := time.Now()
-	proof, err := groth16.Prove(cs, pk, w)
+	// The exported Solidity verifier hashes the commitment to a field element with keccak256 mod r.
+	proof, err := groth16.Prove(cs, pk, w, backend.WithProverHashToFieldFunction(sha3.NewLegacyKeccak256()))
 	must(err)
 	fmt.Println("Groth16 proof in", time.Since(t).Round(time.Second))
 	pub, err := w.Public()
 	must(err)
-	must(groth16.Verify(proof, vk, pub))
+	must(groth16.Verify(proof, vk, pub, backend.WithVerifierHashToFieldFunction(sha3.NewLegacyKeccak256())))
 	fmt.Println("verified against the commitment", f.Commitment)
 
-	p := proof.(*groth16bn254.Proof)
+	// gnark's own Solidity encoding: Ar, Bs, Krs (256 bytes), a 4-byte commitment count, the
+	// commitment points (64 bytes each), then the commitments' proof of knowledge (64 bytes).
+	raw := proof.(*groth16bn254.Proof).MarshalSolidity()
+	word := func(b []byte) string { return new(big.Int).SetBytes(b).String() }
 	out := ProofJSON{Commitment: f.Commitment.String()}
-	coords := []*big.Int{
-		p.Ar.X.BigInt(new(big.Int)), p.Ar.Y.BigInt(new(big.Int)),
-		p.Bs.X.A1.BigInt(new(big.Int)), p.Bs.X.A0.BigInt(new(big.Int)),
-		p.Bs.Y.A1.BigInt(new(big.Int)), p.Bs.Y.A0.BigInt(new(big.Int)),
-		p.Krs.X.BigInt(new(big.Int)), p.Krs.Y.BigInt(new(big.Int)),
+	for i := 0; i < 8; i++ {
+		out.Proof[i] = word(raw[32*i : 32*i+32])
 	}
-	for i, c := range coords {
-		out.Proof[i] = c.String()
+	n := int(binary.BigEndian.Uint32(raw[256:260]))
+	at := 260
+	for i := 0; i < 2*n; i++ {
+		out.Commitments = append(out.Commitments, word(raw[at:at+32]))
+		at += 32
 	}
-	for _, c := range p.Commitments {
-		out.Commitments = append(out.Commitments, c.X.BigInt(new(big.Int)).String(), c.Y.BigInt(new(big.Int)).String())
+	out.CommitmentPok = [2]string{word(raw[at : at+32]), word(raw[at+32 : at+64])}
+	if at+64 != len(raw) {
+		panic("unexpected Solidity proof encoding")
 	}
-	out.CommitmentPok = [2]string{p.CommitmentPok.X.BigInt(new(big.Int)).String(), p.CommitmentPok.Y.BigInt(new(big.Int)).String()}
 	b, _ := json.MarshalIndent(out, "", "  ")
 	must(os.WriteFile(filepath.Join(keys, "proof.json"), b, 0o644))
 	fmt.Println("wrote", filepath.Join(keys, "proof.json"))

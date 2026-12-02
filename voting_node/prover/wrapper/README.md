@@ -64,3 +64,10 @@ gnark v0.9's template dropped them, which is why the wrapper pins v0.11. `IBatch
 | Compile (5.78M constraints) | 30 s | |
 | Untrusted setup | 11.5 min (once per circuit) | about 10 GB peak; proving key 1.4 GB |
 | Groth16 proof | 36 s | |
+| On-chain `verifyProof` (Foundry, exported verifier, real batch proof) | 343,248 gas | |
+
+The on-chain check deployed the exported `BatchGroth16Verifier.sol` and verified `keys/proof.json`;
+a wrong commitment and a tampered proof both revert. The verifier hashes the commitment point
+to a field element with keccak256 mod r, so `prove` uses Keccak-256 as gnark's hash-to-field
+(gnark's own warning about SHA-256 does not match its v0.11 template). `proof.json` is gnark's
+`MarshalSolidity` encoding split into the contract's arguments.
