@@ -14,10 +14,8 @@
 use anyhow::Result;
 use plonky2::field::types::Field;
 use plonky2::hash::hash_types::HashOutTarget;
-use plonky2::hash::poseidon::PoseidonHash;
 use plonky2::iop::target::{BoolTarget, Target};
 use plonky2::iop::witness::{PartialWitness, WitnessWrite};
-use plonky2::plonk::circuit_builder::CircuitBuilder;
 use plonky2::plonk::circuit_data::{CircuitConfig, CircuitData};
 use plonky2::plonk::config::PoseidonGoldilocksConfig;
 use plonky2::plonk::proof::{ProofWithPublicInputs, ProofWithPublicInputsTarget};
@@ -33,96 +31,11 @@ pub type C = PoseidonGoldilocksConfig;
 pub type Proof = ProofWithPublicInputs<F, C, D>;
 pub const PUBLIC_INPUTS: usize = 21;
 
-type Builder = CircuitBuilder<F, D>;
-
-fn hash_targets(b: &mut Builder, inputs: Vec<Target>) -> HashOutTarget {
-    b.hash_n_to_hash_no_pad::<PoseidonHash>(inputs)
-}
-
-fn select_hash(b: &mut Builder, cond: BoolTarget, x: HashOutTarget, y: HashOutTarget) -> HashOutTarget {
-    let elements = std::array::from_fn(|i| b.select(cond, x.elements[i], y.elements[i]));
-    HashOutTarget { elements }
-}
-
-/// x == y whenever cond is set.
-fn assert_eq_if(b: &mut Builder, cond: BoolTarget, x: Target, y: Target) {
-    let d = b.sub(x, y);
-    let m = b.mul(cond.target, d);
-    b.assert_zero(m);
-}
-
-fn assert_hash_eq_if(b: &mut Builder, cond: BoolTarget, x: HashOutTarget, y: HashOutTarget) {
-    for i in 0..4 {
-        assert_eq_if(b, cond, x.elements[i], y.elements[i]);
-    }
-}
-
-fn is_zero_hash(b: &mut Builder, h: HashOutTarget) -> BoolTarget {
-    let zero = b.zero();
-    let mut all = b._true();
-    for e in h.elements {
-        let z = b.is_equal(e, zero);
-        all = b.and(all, z);
-    }
-    all
-}
-
-/// Root of a sparse tree from a leaf: bit i picks the side at level i, from the leaves.
-fn root_from(b: &mut Builder, leaf: HashOutTarget, bits: &[BoolTarget], siblings: &[HashOutTarget]) -> HashOutTarget {
-    let mut h = leaf;
-    for (bit, sib) in bits.iter().zip(siblings) {
-        let mut v: Vec<Target> = (0..4).map(|i| b.select(*bit, sib.elements[i], h.elements[i])).collect();
-        v.extend((0..4).map(|i| b.select(*bit, h.elements[i], sib.elements[i])));
-        h = hash_targets(b, v);
-    }
-    h
-}
-
-struct LeafTargets {
-    config: HashOutTarget,
-    election_key: HashOutTarget,
-    eligible_root: HashOutTarget,
-    nullifier_root: HashOutTarget,
-    accumulator: HashOutTarget,
-    ballot_count: Target,
-    status: Target,
-    start_time: Target,
-    cutoff_time: Target,
-}
-
-impl LeafTargets {
-    fn new(b: &mut Builder) -> Self {
-        Self {
-            config: b.add_virtual_hash(),
-            election_key: b.add_virtual_hash(),
-            eligible_root: b.add_virtual_hash(),
-            nullifier_root: b.add_virtual_hash(),
-            accumulator: b.add_virtual_hash(),
-            ballot_count: b.add_virtual_target(),
-            status: b.add_virtual_target(),
-            start_time: b.add_virtual_target(),
-            cutoff_time: b.add_virtual_target(),
-        }
-    }
-
-    fn hash_with(
-        &self,
-        b: &mut Builder,
-        nullifier_root: HashOutTarget,
-        accumulator: HashOutTarget,
-        ballot_count: Target,
-    ) -> HashOutTarget {
-        let mut v = Vec::with_capacity(24);
-        for d in [self.config, self.election_key, self.eligible_root, nullifier_root, accumulator] {
-            v.extend_from_slice(&d.elements);
-        }
-        v.extend([ballot_count, self.status, self.start_time, self.cutoff_time]);
-        hash_targets(b, v)
-    }
-}
+use crate::gadgets::*;
 
 struct SlotTargets {
     active: BoolTarget,
+    forced: BoolTarget,
     election_id: Target,
     leaf: LeafTargets,
     election_siblings: Vec<HashOutTarget>,
@@ -132,36 +45,9 @@ struct SlotTargets {
     joint_key: PointTarget,
     option_count: Target,
     options: Vec<BoolTarget>,
-    ciphertexts: Vec<(PointTarget, PointTarget)>,
-    old_ciphertexts: Vec<(PointTarget, PointTarget)>,
-    accumulator: Vec<(PointTarget, PointTarget)>,
-}
-
-fn virtual_ciphertexts(b: &mut Builder) -> Vec<(PointTarget, PointTarget)> {
-    (0..MAX_OPTIONS).map(|_| (ec::add_virtual_point(b), ec::add_virtual_point(b))).collect()
-}
-
-/// Poseidon(count, each used option's c1 and c2 limbs, zeros past the count): the voter
-/// proof's ballot commitment.
-fn commitment_of(
-    b: &mut Builder,
-    count: Target,
-    options: &[BoolTarget],
-    cts: &[(PointTarget, PointTarget)],
-) -> HashOutTarget {
-    let zero = b.zero();
-    let mut words = vec![count];
-    for (on, (c1, c2)) in options.iter().zip(cts) {
-        for w in c1.limbs().into_iter().chain(c2.limbs()) {
-            words.push(b.select(*on, w, zero));
-        }
-    }
-    hash_targets(b, words)
-}
-
-fn accumulator_of(b: &mut Builder, acc: &[(PointTarget, PointTarget)]) -> HashOutTarget {
-    let words = acc.iter().flat_map(|(a1, a2)| a1.limbs().into_iter().chain(a2.limbs())).collect();
-    hash_targets(b, words)
+    ciphertexts: CiphertextTargets,
+    old_ciphertexts: CiphertextTargets,
+    accumulator: CiphertextTargets,
 }
 
 pub struct ChunkCircuit {
@@ -173,10 +59,6 @@ pub struct ChunkCircuit {
     domain: HashOutTarget,
     /// A valid voter proof for an unrelated dummy election; fills inactive slots.
     dummy_voter_proof: Proof,
-}
-
-fn hash_slice(pi: &[Target], at: usize) -> HashOutTarget {
-    HashOutTarget { elements: [pi[at], pi[at + 1], pi[at + 2], pi[at + 3]] }
 }
 
 impl ChunkCircuit {
@@ -216,7 +98,7 @@ impl ChunkCircuit {
 
             // The election leaf is in the current state.
             let election_bits = b.split_le(election_id, ELECTION_DEPTH);
-            let old_leaf = leaf.hash_with(&mut b, leaf.nullifier_root, leaf.accumulator, leaf.ballot_count);
+            let old_leaf = leaf.hash(&mut b);
             let computed = root_from(&mut b, old_leaf, &election_bits, &election_siblings);
             assert_hash_eq_if(&mut b, active, computed, root);
 
@@ -236,8 +118,7 @@ impl ChunkCircuit {
             assert_eq_if(&mut b, active, zero_commitment.target, zero);
 
             // The nullifier's current value is old_value; a zero value is a first ballot.
-            let nullifier_bits: Vec<BoolTarget> =
-                nullifier.iter().flat_map(|&limb| b.split_le(limb, 32)).collect();
+            let nullifier_bits = limb_bits(&mut b, &nullifier);
             let computed = root_from(&mut b, old_value, &nullifier_bits, &nullifier_siblings);
             assert_hash_eq_if(&mut b, active, computed, leaf.nullifier_root);
             let is_new = is_zero_hash(&mut b, old_value);
@@ -245,20 +126,8 @@ impl ChunkCircuit {
             // The election's key and option count, as the voter proof's election key binds them.
             let joint_key = ec::add_virtual_point(&mut b);
             let option_count = b.add_virtual_target();
-            let options: Vec<BoolTarget> = (0..MAX_OPTIONS).map(|_| b.add_virtual_bool_target_safe()).collect();
-            let mut used = b.zero();
-            for i in 0..MAX_OPTIONS {
-                if i + 1 < MAX_OPTIONS {
-                    let not_prev = b.not(options[i]);
-                    let gap = b.mul(options[i + 1].target, not_prev.target);
-                    b.assert_zero(gap);
-                }
-                used = b.add(used, options[i].target);
-            }
-            b.connect(used, option_count);
-            let mut key_words = joint_key.limbs().to_vec();
-            key_words.push(option_count);
-            let key = hash_targets(&mut b, key_words);
+            let options = option_prefix(&mut b, option_count);
+            let key = election_key_of(&mut b, joint_key, option_count);
             assert_hash_eq_if(&mut b, active, key, leaf.election_key);
 
             // The ciphertexts are the ones the voter committed to; on a revote, the old ones are
@@ -295,19 +164,31 @@ impl ChunkCircuit {
             // Store the commitment, count a first ballot, and write the leaf back.
             let new_nullifier_root = root_from(&mut b, commitment, &nullifier_bits, &nullifier_siblings);
             let new_count = b.add(leaf.ballot_count, is_new.target);
-            let new_leaf = leaf.hash_with(&mut b, new_nullifier_root, new_acc_hash, new_count);
+            let new_leaf = LeafTargets {
+                nullifier_root: new_nullifier_root,
+                accumulator: new_acc_hash,
+                ballot_count: new_count,
+                ..leaf
+            }
+            .hash(&mut b);
             let new_root = root_from(&mut b, new_leaf, &election_bits, &election_siblings);
             root = select_hash(&mut b, active, new_root, root);
 
+            // Ops encoding (`state::ballot_op`): [4 + forced, id, nullifier, commitment, forced].
+            let forced = b.add_virtual_bool_target_safe();
             let mut words = ops.elements.to_vec();
+            let op_type = b.add_const(forced.target, F::from_canonical_u64(crate::state::OP_BALLOT));
+            words.push(op_type);
             words.push(election_id);
             words.extend_from_slice(&nullifier);
             words.extend_from_slice(&commitment.elements);
+            words.push(forced.target);
             let next_ops = hash_targets(&mut b, words);
             ops = select_hash(&mut b, active, next_ops, ops);
 
             slot_targets.push(SlotTargets {
                 active,
+                forced,
                 election_id,
                 leaf,
                 election_siblings,
@@ -387,22 +268,13 @@ fn empty_witness(dummy: &Proof) -> BallotWitness {
     let z = zero_digest();
     BallotWitness {
         election_id: 0,
-        leaf: crate::state::ElectionLeaf {
-            config: z,
-            election_key: z,
-            eligible_root: z,
-            nullifier_root: z,
-            accumulator: z,
-            ballot_count: 0,
-            status: 0,
-            start_time: 0,
-            cutoff_time: 0,
-        },
+        leaf: crate::state::ElectionLeaf::zero(),
         election_siblings: vec![z; ELECTION_DEPTH],
         nullifier: [0; crate::state::NULLIFIER_LIMBS],
         old_value: z,
         nullifier_siblings: vec![z; NULLIFIER_DEPTH],
         commitment: z,
+        forced: false,
         voter_proof: dummy.clone(),
         joint_key: filler(900),
         option_count: 2,
@@ -414,17 +286,9 @@ fn empty_witness(dummy: &Proof) -> BallotWitness {
 
 fn set_slot(pw: &mut PartialWitness<F>, t: &SlotTargets, active: bool, w: &BallotWitness) -> Result<()> {
     pw.set_bool_target(t.active, active)?;
+    pw.set_bool_target(t.forced, w.forced)?;
     pw.set_target(t.election_id, F::from_canonical_u32(w.election_id))?;
-    let l = &w.leaf;
-    pw.set_hash_target(t.leaf.config, l.config)?;
-    pw.set_hash_target(t.leaf.election_key, l.election_key)?;
-    pw.set_hash_target(t.leaf.eligible_root, l.eligible_root)?;
-    pw.set_hash_target(t.leaf.nullifier_root, l.nullifier_root)?;
-    pw.set_hash_target(t.leaf.accumulator, l.accumulator)?;
-    pw.set_target(t.leaf.ballot_count, F::from_canonical_u64(l.ballot_count))?;
-    pw.set_target(t.leaf.status, F::from_canonical_u64(l.status))?;
-    pw.set_target(t.leaf.start_time, F::from_canonical_u64(l.start_time))?;
-    pw.set_target(t.leaf.cutoff_time, F::from_canonical_u64(l.cutoff_time))?;
+    t.leaf.set(pw, &w.leaf)?;
     for (s, v) in t.election_siblings.iter().zip(&w.election_siblings) {
         pw.set_hash_target(*s, *v)?;
     }
@@ -438,16 +302,9 @@ fn set_slot(pw: &mut PartialWitness<F>, t: &SlotTargets, active: bool, w: &Ballo
     for (i, on) in t.options.iter().enumerate() {
         pw.set_bool_target(*on, i < w.option_count)?;
     }
-    for (targets, values) in [
-        (&t.ciphertexts, &w.ciphertexts),
-        (&t.old_ciphertexts, &w.old_ciphertexts),
-        (&t.accumulator, &w.accumulator),
-    ] {
-        for ((t1, t2), (v1, v2)) in targets.iter().zip(values.iter()) {
-            ec::set_point(pw, t1, *v1)?;
-            ec::set_point(pw, t2, *v2)?;
-        }
-    }
+    set_ciphertexts(pw, &t.ciphertexts, &w.ciphertexts)?;
+    set_ciphertexts(pw, &t.old_ciphertexts, &w.old_ciphertexts)?;
+    set_ciphertexts(pw, &t.accumulator, &w.accumulator)?;
     Ok(())
 }
 
@@ -460,12 +317,19 @@ pub struct AggregationCircuit {
 impl AggregationCircuit {
     /// Verifies two proofs of `inner` (a chunk circuit or an aggregation level) and chains them.
     pub fn build(inner: &CircuitData<F, C, D>) -> Self {
+        Self::build_pair(inner, inner)
+    }
+
+    /// Verifies a proof of `left` then a proof of `right` and chains them: for example the
+    /// priority lane of a batch followed by its ballot lane.
+    pub fn build_pair(left_inner: &CircuitData<F, C, D>, right_inner: &CircuitData<F, C, D>) -> Self {
         let mut b = Builder::new(CircuitConfig::standard_recursion_config());
-        let left = b.add_virtual_proof_with_pis(&inner.common);
-        let right = b.add_virtual_proof_with_pis(&inner.common);
-        let vd = b.constant_verifier_data(&inner.verifier_only);
-        b.verify_proof::<C>(&left, &vd, &inner.common);
-        b.verify_proof::<C>(&right, &vd, &inner.common);
+        let left = b.add_virtual_proof_with_pis(&left_inner.common);
+        let right = b.add_virtual_proof_with_pis(&right_inner.common);
+        let left_vd = b.constant_verifier_data(&left_inner.verifier_only);
+        let right_vd = b.constant_verifier_data(&right_inner.verifier_only);
+        b.verify_proof::<C>(&left, &left_vd, &left_inner.common);
+        b.verify_proof::<C>(&right, &right_vd, &right_inner.common);
         let l = left.public_inputs.clone();
         let r = right.public_inputs.clone();
         for i in 0..4 {

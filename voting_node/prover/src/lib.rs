@@ -8,5 +8,7 @@
 pub mod circuit;
 pub mod ecgfp5;
 pub mod ecgfp5_gadget;
+pub mod gadgets;
+pub mod priority;
 pub mod state;
 pub mod voter;
