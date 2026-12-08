@@ -9,7 +9,6 @@ import {BabyJub} from "../src/libraries/BabyJub.sol";
 import {Ops} from "../src/libraries/Ops.sol";
 import {PoseidonT3} from "../src/libraries/PoseidonT3.sol";
 import {StateTree} from "../src/libraries/StateTree.sol";
-import {Groth16Verifier} from "../src/verifiers/Groth16Verifier.sol";
 
 /// @notice Pins the hashes and encodings the L2 (`voting_node/l2/rollup`) must reproduce.
 ///         `voting_node/l2/rollup/test/vectors.test.mjs` checks the same numbers.
@@ -137,39 +136,4 @@ contract LibrariesTest is Test {
         vm.expectRevert(Ops.MalformedPubdata.selector);
         this.sizeAt(truncated, 0);
     }
-
-    // ---------------------------------------------------------------- Groth16
-
-    function test_Groth16RejectsAnEmptyKeyAndBadProofs() public {
-        Groth16Verifier.VerifyingKey memory vk;
-        vm.expectRevert(Groth16Verifier.EmptyVerifyingKey.selector);
-        new Groth16Verifier(vk);
-
-        // beta, gamma and delta must be real G2 points: left at zero they are the point at
-        // infinity, every pairing term with them is 1, and the "pairing fails" check passes.
-        vk.alpha = [uint256(1), 2];
-        vk.beta = G2_GENERATOR;
-        vk.gamma = G2_GENERATOR;
-        vk.delta = G2_GENERATOR;
-        vk.ic0 = [uint256(1), 2];
-        vk.ic1 = [uint256(1), 2];
-        Groth16Verifier v = new Groth16Verifier(vk);
-        assertFalse(v.isMock());
-        assertEq(v.verifyingKeyHash(), keccak256(abi.encode(vk)));
-        uint256[8] memory p;
-        assertFalse(v.verifyProof(p, BabyJub.P), "public input outside the field");
-        p[0] = type(uint256).max;
-        assertFalse(v.verifyProof(p, 1), "coordinate outside the base field");
-        p[0] = 1;
-        p[1] = 2;
-        assertFalse(v.verifyProof(p, 1), "pairing fails");
-    }
-
-    /// @dev The BN254 G2 generator in EIP-197 order `(x1, x0, y1, y0)`.
-    uint256[4] internal G2_GENERATOR = [
-        11559732032986387107991004021392285783925812861821192530917403151452391805634,
-        10857046999023057135944570762232829481370756359578518086990519993285655852781,
-        4082367875863433681332203403145435568316851327593401208105741076214120093531,
-        8495653923123431417604973247489272438418190587263600148770280649306958101930
-    ];
 }

@@ -189,7 +189,9 @@ interface IZkVotingRollup {
 
     function commitBatch(StoredBatchInfo calldata last, CommitBatchInfo calldata next) external;
 
-    function verifyBatch(StoredBatchInfo calldata batch, uint256[8] calldata proof) external;
+    /// @param proof The batch's last-layer proof, for `batchVerifier` (`FriBatchVerifier`:
+    ///        159,528 bytes from the prover service's `seal`).
+    function verifyBatch(StoredBatchInfo calldata batch, bytes calldata proof) external;
 
     function executeBatches(StoredBatchInfo[] calldata batches, bytes[] calldata onchainOps) external;
 

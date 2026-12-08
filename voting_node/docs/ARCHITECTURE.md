@@ -25,7 +25,7 @@ disagrees with the code, the code wins and this file is overdue.
 
 | Component | What it is | State |
 | --- | --- | --- |
-| **ZkVotingRollup** (`../smart-contracts/src`) | The one L1 contract: jurisdictions, elections, guardian keys (Feldman DKG over Baby Jubjub), priority queue, batch chain, desert mode, threshold decryption of the final sum. Libraries `Guardians`, `Ops`, `StateTree`, `BabyJub`, `PoseidonT3`; verifiers `Groth16Verifier`, `DesertVerifier`, `MockBatchVerifier` (31337 only). | L1 storage |
+| **ZkVotingRollup** (`../smart-contracts/src`) | The one L1 contract: jurisdictions, elections, guardian keys (Feldman DKG over Baby Jubjub), priority queue, batch chain, desert mode, threshold decryption of the final sum. Libraries `Guardians`, `Ops`, `StateTree`, `BabyJub`, `PoseidonT3`; verifiers `FriBatchVerifier` and `FriForcedBallotVerifier` (direct FRI, no BN254), `DesertVerifier`, `MockBatchVerifier` (local chain and trusted testnets). | L1 storage |
 | **L2 operator** (`l2/rollup`) | Follows the priority queue, checks ballot proofs, builds batches (pubdata byte for byte as the contract parses it), commits, verifies and executes them; serves receipts and the desert proof. | `rollup-operator.json` on `l2-data` |
 | **Node** (`apps/node`) | Express 4 API + vanilla JS pages. Identity, registration, back office, CMS, polls, explorer, outcomes. For civic votes: publishes, syncs the roll, relays guardian messages and ballots, closes and finalizes on a tick (`ROLLUP_TICK_SECONDS`). | Postgres (`DATABASE_URL`) or JSON under `DATA_DIR` |
 | **Shared crypto** (`apps/node/public/ballot-crypto.js`) | Exponential ElGamal on Baby Jubjub, ballot proofs, guardian messages; used by the browser, the Node, the operator and the guardian CLI. | — |

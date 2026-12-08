@@ -165,7 +165,7 @@ voting_node/
   docs/                 operator docs; docs/self-hosting is served at /docs
   docker-compose.yml    node, l2, db, and the local-l1 profile (l1, l1-deploy)
 ../smart-contracts/     ZkVotingRollup, libraries (Guardians, Ops, StateTree, BabyJub, PoseidonT3),
-                        verifiers (Groth16, Desert, Mock), Foundry tests
+                        verifiers (FRI, Desert, Mock), Foundry tests
 ```
 
 The Node talks to the rollup. It is never a second, private source of a civic vote's truth.

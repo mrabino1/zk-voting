@@ -6,12 +6,12 @@ pragma solidity 0.8.24;
 import {IBatchVerifier} from "../interfaces/IBatchVerifier.sol";
 
 /// @title MockBatchVerifier
-/// @notice Accepts any proof whose first word is non-zero. Development and trusted testnet
+/// @notice Accepts any proof whose first byte is non-zero. Development and trusted testnet
 ///         settlement only: `ZkVotingRollup` refuses a mock verifier outside
 ///         `mockVerifierAllowed` (the local chain, Sepolia and Hoodi).
 contract MockBatchVerifier is IBatchVerifier {
-    function verifyProof(uint256[8] calldata proof, uint256) external pure returns (bool) {
-        return proof[0] != 0;
+    function verifyProof(bytes calldata proof, uint256) external pure returns (bool) {
+        return proof.length != 0 && proof[0] != 0;
     }
 
     function isMock() external pure returns (bool) {

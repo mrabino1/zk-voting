@@ -79,7 +79,10 @@ export async function startProver({ chainId, rollup, stateLog, shape, binary = D
     disqualify: (electionId, commitment, reason) => request('disqualify', { election_id: electionId, commitment, reason }),
     close: (electionId) => request('close', { election_id: electionId }),
     ballot: (b) => request('ballot', b),
+    /** Prove the queued ops; `proof` (0x hex) is what `ZkVotingRollup.verifyBatch` takes. */
     seal: (batchNumber, timestamp, outDir) => request('seal', { batch_number: batchNumber, timestamp, out_dir: outDir }),
+    /** A ballot's proof for L1's forced-ballot path (`FriForcedBallotVerifier`). */
+    forceProve: (b) => request('force_prove', b),
     async stop() {
       child.stdin.end();
       return exited;

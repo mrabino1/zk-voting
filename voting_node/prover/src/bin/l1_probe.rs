@@ -3,9 +3,9 @@
 //! cargo run --release --bin l1_probe [-- <out.json>]
 //!
 //! Measures what a direct (hash-only) L1 verifier would have to check. It proves a one-op batch
-//! through the commitment circuit, as `wrap_fixture` does, then re-proves the commitment proof in
-//! a last layer whose Merkle trees and transcript use Keccak-256 (the EVM's native hash) instead
-//! of the BN254 Poseidon of `wrap.rs`. For each FRI setting it reports the proof size, the prover
+//! through the commitment circuit, then re-proves the commitment proof in a last layer whose
+//! Merkle trees and transcript use Keccak-256 (the EVM's native hash). It chose the setting
+//! `keccak_wrap.rs` uses (`johnson128-r8`). For each FRI setting it reports the proof size, the prover
 //! time, and how much hashing and field arithmetic a verifier does, so the Solidity gas probes in
 //! `smart-contracts/test/gas/` can turn those counts into gas. See
 //! `docs/proposals/L1-PROOF-VERIFICATION.md`.
