@@ -1,0 +1,11 @@
+{
+  "chain_id": 11155111,
+  "claim": "0x1de37afc9ff04c894d6b5903a85da849d49838e3f5c5088f4638086903248d61",
+  "claim_decimal": "13518995716423794714277587327696864321239073281299234282084998390352837905761",
+  "commitment": "0x22fc07b14ddf9ca7039f87eca805e2c13b3b0267fb57c0632431cf38eb661038",
+  "election_id": 1,
+  "election_key": "0x47c69bd5c4c8eb041742f51b734de6710fb68e7c7d770f5b5e4fafb83b86046d",
+  "eligible_root": "0x2968265d28b0c7dc0edd9ad1ecbbc19bdae52c90d63fee701dfa50fe4f696202",
+  "nullifier": "0x6aa6ecb388803010bae059e92675d97e287b9ed6f0ae34258a0cfe1dee3c24e8",
+  "rollup": "0xabababababababababababababababababababab"
+}

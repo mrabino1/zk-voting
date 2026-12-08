@@ -2,80 +2,115 @@
 //!
 //! cargo run --release --bin l1_fixture [-- <out dir>]
 //!
-//! Proves two one-op batches (CREATE_ELECTION) through the commitment circuit and the Keccak
-//! last layer (`keccak_wrap.rs`), and writes what `FriBatchVerifier`'s tests read:
-//! `proof<n>.bin`, `commitment<n>.txt` (decimal) and `trace<n>.json` (the verifier's
-//! intermediate values) for n = 1, 2. It also regenerates
-//! `smart-contracts/src/verifiers/fri/FriBatchVerifierConstants.sol`, the circuit's verifying key.
+//! Runs the operator's prover service (default shape, so the production circuits) through a
+//! small election and writes what the contracts' tests read, for n = 1, 2:
+//!
+//! - `proof<n>.bin`, `commitment<n>.txt` (decimal), `trace<n>.json`: batch n's last-layer proof,
+//!   the commitment it proves, and the verifier's intermediate values. Batch 1 creates an
+//!   election and registers two voters; batch 2 carries one ballot.
+//! - `forced1.bin`, `forced1.json`, `forced_trace1.json`: a forced ballot's last-layer proof,
+//!   the claim fields `forceBallot` takes, and its trace.
+//!
+//! It also regenerates `smart-contracts/src/verifiers/fri/FriBatchVerifierConstants.sol`, the
+//! batch and forced-ballot verifying keys.
 
 use std::path::PathBuf;
-use std::time::Instant;
 
+use anyhow::{anyhow, Result};
 use num::bigint::BigUint;
-use zk_voting_prover::commitment::{commitment_of, CommitmentCircuit};
-use zk_voting_prover::ecgfp5::generator;
-use zk_voting_prover::keccak_wrap::KeccakWrapCircuit;
-use zk_voting_prover::priority::PriorityCircuit;
-use zk_voting_prover::state::{batch_commitment, domain_of, priority_op, State, OPS_START};
+use serde_json::{json, Value};
+use zk_voting_prover::keccak_wrap::solidity_constants;
+use zk_voting_prover::pipeline::Shape;
+use zk_voting_prover::service::{hex_decode, Service};
 
-fn main() -> anyhow::Result<()> {
+pub const CHAIN_ID: u32 = 11_155_111;
+pub const ROLLUP: [u8; 20] = [0xab; 20];
+
+fn call(s: &mut Service, req: Value) -> Result<Value> {
+    let log = |m: &str| println!("  {m}");
+    s.handle(&req, &log).map_err(|e| anyhow!("{}: {e}", req["op"]))
+}
+
+fn main() -> Result<()> {
     let out = PathBuf::from(
         std::env::args()
             .nth(1)
             .unwrap_or_else(|| "../../smart-contracts/test/fixtures/l1".into()),
     );
-    let (chain, rollup) = (11_155_111u32, [0xab; 20]);
-    let domain = domain_of(chain, &rollup);
-    let priority = PriorityCircuit::build(1);
-    let fin = CommitmentCircuit::build(&priority.data);
-    let wrap = KeccakWrapCircuit::build(&fin.data);
     std::fs::create_dir_all(&out)?;
+    let log = |m: &str| println!("{m}");
+    let mut s = Service::new(Shape::DEFAULT, CHAIN_ID, ROLLUP, None, &log)?;
 
-    // (election id, timestamp, batch number, election key scalar)
-    for (i, (election, ts, batch_number, key)) in [(1u32, 100u64, 7u64, 31_337u32), (2, 250, 8, 4_242)]
-        .into_iter()
-        .enumerate()
-    {
-        let mut s = State::new();
-        let prev = s.root();
-        let op = s.create(election, [9; 32], generator().mul(&BigUint::from(key)), 3, 50, 500)?;
-        let lane = priority.prove(domain, prev, OPS_START, ts, &[op.clone()])?;
-        let fin_proof = fin.prove(&lane, batch_number, chain, &rollup)?;
-        let expected = batch_commitment(
-            prev,
-            s.root(),
-            batch_number,
-            ts,
-            chain,
-            &rollup,
-            priority_op(OPS_START, &op),
-        );
-        assert_eq!(commitment_of(&fin_proof), expected);
-
-        let t = Instant::now();
-        let proof = wrap.prove(&fin_proof)?;
-        wrap.data.verify(proof.clone())?;
-        println!(
-            "Keccak last layer: 2^{} rows, proved in {:.2?}",
-            wrap.data.common.degree_bits(),
-            t.elapsed()
-        );
-
-        let bytes = wrap.encode(&proof)?;
-        let n = i + 1;
-        std::fs::write(out.join(format!("proof{n}.bin")), &bytes)?;
+    let key = call(&mut s, json!({ "op": "test_key", "secret": "31337" }))?["joint_key"].clone();
+    let voters = [
+        ([1u64, 2, 3, 4], [5u64, 6, 7, 8]),
+        ([9u64, 10, 11, 12], [13u64, 14, 15, 16]),
+    ];
+    call(
+        &mut s,
+        json!({ "op": "create", "election_id": 1, "config": format!("0x{}", "09".repeat(32)),
+                "joint_key": key, "option_count": 3, "start": 50, "cutoff": 500 }),
+    )?;
+    for (t, sec) in voters {
+        let c = call(&mut s, json!({ "op": "identity", "trapdoor": t, "secret": sec }))?["commitment"].clone();
+        call(&mut s, json!({ "op": "register", "election_id": 1, "commitment": c }))?;
+    }
+    let batch = |s: &mut Service, n: u64, ts: u64| -> Result<()> {
+        let r = call(s, json!({ "op": "seal", "batch_number": n, "timestamp": ts }))?;
+        let proof = hex_decode(r["proof"].as_str().unwrap())?;
+        let commitment = hex_decode(r["commitment"].as_str().unwrap())?;
+        std::fs::write(out.join(format!("proof{n}.bin")), &proof)?;
         std::fs::write(
             out.join(format!("commitment{n}.txt")),
-            format!("{}\n", BigUint::from_bytes_be(&expected)),
+            format!("{}\n", BigUint::from_bytes_be(&commitment)),
         )?;
+        let trace = s.pipeline.wrap.trace(s.last_l1_proof.as_ref().unwrap())?;
         std::fs::write(
             out.join(format!("trace{n}.json")),
-            serde_json::to_string_pretty(&wrap.trace(&proof)?)? + "\n",
+            serde_json::to_string_pretty(&trace)? + "\n",
         )?;
-        println!("wrote proof{n}.bin ({} bytes)", bytes.len());
-    }
+        println!(
+            "wrote proof{n}.bin ({} bytes, {:.1} s)",
+            proof.len(),
+            r["seconds"].as_f64().unwrap_or(0.0)
+        );
+        Ok(())
+    };
+    batch(&mut s, 1, 100)?;
+
+    let vote = |s: &mut Service, who: usize, choice: u64| {
+        let (t, sec) = voters[who];
+        call(
+            s,
+            json!({ "op": "voter_prove", "election_id": 1, "trapdoor": t, "secret": sec,
+                        "choice": choice, "seed": 7 + who as u64 }),
+        )
+    };
+    let mut ballot = vote(&mut s, 0, 2)?;
+    ballot["op"] = json!("ballot");
+    call(&mut s, ballot)?;
+    batch(&mut s, 2, 250)?;
+
+    let mut forced = vote(&mut s, 1, 1)?;
+    forced["op"] = json!("force_prove");
+    let r = call(&mut s, forced)?;
+    let proof = hex_decode(r["proof"].as_str().unwrap())?;
+    std::fs::write(out.join("forced1.bin"), &proof)?;
+    let mut claim = r.clone();
+    claim.as_object_mut().unwrap().remove("proof");
+    claim["chain_id"] = json!(CHAIN_ID);
+    claim["rollup"] = json!(format!("0x{}", "ab".repeat(20)));
+    claim["claim_decimal"] = json!(BigUint::from_bytes_be(&hex_decode(r["claim"].as_str().unwrap())?).to_string());
+    std::fs::write(out.join("forced1.json"), serde_json::to_string_pretty(&claim)? + "\n")?;
+    let wrap = &s.pipeline.forced.wrap;
+    std::fs::write(
+        out.join("forced_trace1.json"),
+        serde_json::to_string_pretty(&wrap.trace(s.last_l1_proof.as_ref().unwrap())?)? + "\n",
+    )?;
+    println!("wrote forced1.bin ({} bytes)", proof.len());
+
     let sol = PathBuf::from("../../smart-contracts/src/verifiers/fri/FriBatchVerifierConstants.sol");
-    std::fs::write(&sol, wrap.solidity_constants()?)?;
+    std::fs::write(&sol, solidity_constants(&s.pipeline.wrap, &s.pipeline.forced.wrap)?)?;
     println!("wrote {} and {}", out.display(), sol.display());
     Ok(())
 }

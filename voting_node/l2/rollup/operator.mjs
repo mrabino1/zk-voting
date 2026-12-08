@@ -12,7 +12,8 @@ import { batchCommitment, buildBatch } from './batch.mjs';
 import { OP, decodeRequest, fromHex, toHex } from './pubdata.mjs';
 import { RollupState } from './state.mjs';
 
-const MOCK_PROOF = [1n, 0n, 0n, 0n, 0n, 0n, 0n, 0n];
+/** Bytes `MockBatchVerifier` accepts (a non-zero first byte); a real proof is the prover's last layer. */
+const MOCK_PROOF = '0x01';
 const MAX_BALLOTS_PER_BATCH = 256;
 const MAX_REQUESTS_PER_BATCH = 64;
 /** Seconds before an election's cutoff by which its held ballots are always sealed. */
@@ -28,7 +29,8 @@ export class Operator {
    *        verifies the voter's eligibility proof. Without one, only mock eligibility is
    *        accepted, and only when `allowMockProofs` is set.
    * @param {boolean} [opts.allowMockProofs]
-   * @param {(batch) => Promise<bigint[]>} [opts.prove] batch prover. Defaults to the mock
+   * @param {(batch) => Promise<string>} [opts.prove] batch prover, returning the proof as 0x hex
+   *        (`FriBatchVerifier`: the prover service's `seal` proof). Defaults to the mock
    *        proof, which only a mock L1 verifier accepts.
    * @param {number} [opts.batchMaxWaitSeconds] how long ballots may wait for a fuller batch.
    *        0 seals every tick. A batch is also sealed when it is full, when a priority request

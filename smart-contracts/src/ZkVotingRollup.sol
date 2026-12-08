@@ -400,7 +400,7 @@ contract ZkVotingRollup is IZkVotingRollup {
     }
 
     /// @inheritdoc IZkVotingRollup
-    function verifyBatch(StoredBatchInfo calldata batch, uint256[8] calldata proof) external notDesert {
+    function verifyBatch(StoredBatchInfo calldata batch, bytes calldata proof) external notDesert {
         uint64 number = totalBatchesVerified + 1;
         if (batch.batchNumber != number || number > totalBatchesCommitted) revert BatchNotCommitted();
         if (_hash(batch) != storedBatchHashes[number]) revert BadStoredBatch();

@@ -18,8 +18,8 @@
     "inputs": [
       {
         "name": "proof",
-        "type": "uint256[8]",
-        "internalType": "uint256[8]"
+        "type": "bytes",
+        "internalType": "bytes"
       },
       {
         "name": "",

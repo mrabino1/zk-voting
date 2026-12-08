@@ -1,15 +1,16 @@
 //! NOT FOR PROFIT - civic public good, not a commercial product.
 //!
-//! The whole batch pipeline with a fixed shape, so that one final circuit (and so one Groth16
-//! key on L1) covers every batch:
+//! The whole batch pipeline with a fixed shape, so that one final circuit (and so one verifying
+//! key on L1, `FriBatchVerifier`) covers every batch:
 //!
 //!   priority lane (one circuit of `priority_slots`)  ─┐
 //!   ballot lane (`ballot_chunks` chunks of `ballot_slots`, folded pairwise) ─┴─ join
-//!       → commitment circuit → BN254-Poseidon wrap
+//!       → commitment circuit → Keccak last layer (`keccak_wrap.rs`, verified on L1)
 //!
 //! Unused slots and whole chunks are inactive and change nothing. `seal` applies the ops to
 //! the native state (priority ops first, then ballots), proves every piece and returns the
-//! wrap proof with the commitment L1 will check.
+//! last-layer proof with the commitment L1 will check. `forced` proves forced ballots for L1
+//! (`forced.rs`) with a last layer of the same shape.
 
 use std::time::Instant;
 
@@ -22,7 +23,8 @@ use crate::state::{
     ballot_op, batch_commitment, domain_of, priority_op, BallotWitness, Digest, OpsHash, PriorityWitness, OPS_START,
 };
 use crate::voter::VoterCircuit;
-use crate::wrap::{WrapCircuit, WrapProof};
+use crate::forced::ForcedBallotProver;
+use crate::keccak_wrap::{KeccakWrapCircuit, L1Proof};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Shape {
@@ -49,7 +51,8 @@ pub struct Pipeline {
     pub ballot_levels: Vec<AggregationCircuit>,
     pub join: AggregationCircuit,
     pub commitment: CommitmentCircuit,
-    pub wrap: WrapCircuit,
+    pub wrap: KeccakWrapCircuit,
+    pub forced: ForcedBallotProver,
 }
 
 /// What a sealed batch proves, and the proof of it.
@@ -58,7 +61,7 @@ pub struct SealedBatch {
     pub new_root: Digest,
     pub ops: OpsHash,
     pub commitment: [u8; 32],
-    pub proof: WrapProof,
+    pub proof: L1Proof,
     pub seconds: f64,
 }
 
@@ -79,9 +82,10 @@ impl Pipeline {
         let lane = ballot_levels.last().map(|a| &a.data).unwrap_or(&chunk.data);
         let join = AggregationCircuit::build_pair(&priority.data, lane);
         let commitment = CommitmentCircuit::build(&join.data);
-        let wrap = WrapCircuit::build(&commitment.data);
+        let wrap = KeccakWrapCircuit::build(&commitment.data);
+        let forced = ForcedBallotProver::build(&voter);
         log(&format!("circuits built in {:.1?} (shape {shape:?})", t.elapsed()));
-        Self { shape, voter, priority, chunk, ballot_levels, join, commitment, wrap }
+        Self { shape, voter, priority, chunk, ballot_levels, join, commitment, wrap, forced }
     }
 
     /// Prove a batch whose witnesses were produced, in order, by `State` from `prev_root`:

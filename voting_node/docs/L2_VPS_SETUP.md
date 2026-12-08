@@ -2,9 +2,10 @@
 
 **NOT FOR PROFIT** — civic public good. Not a commercial product.
 
-> **Not possible yet.** A public deploy needs the batch circuit's verifying key from a completed
-> trusted-setup ceremony (`BATCH_VK`). The batch circuit is not built, so there is no key. The
-> steps below are what the deploy will look like; the scripts refuse to run without that key.
+> **Not possible yet.** The batch verifier exists (`FriBatchVerifier`: direct FRI verification,
+> no ceremony), but the rollup still computes the v1 batch commitment while the prover proves
+> the v2 one, so `Deploy.s.sol` refuses every chain but the local one until the v2 contracts
+> land (`docs/proposals/ROLLUP-V2.md`). The steps below are what the deploy will look like.
 > Everything you need today runs on the local chain in Docker Compose.
 
 There is **one** ZkVotingRollup per public chain, shared by every jurisdiction. A fork does not
@@ -14,12 +15,12 @@ deploy its own; it asks the governor for a jurisdiction on the shared deployment
 
 ```bash
 cd voting_node
-GOVERNOR=0x…multisig BATCH_VK=path/to/verification_key.json \
+GOVERNOR=0x…multisig \
   ./scripts/deploy.sh --target public --rpc-url "$L1_RPC" --account deployer --sender 0x… --yes --verify
 ```
 
 `scripts/deploy.sh` runs `smart-contracts/script/Deploy.s.sol`: it deploys `DesertVerifier`,
-`Groth16Verifier` (with `BATCH_VK`) and `ZkVotingRollup(governor, verifier, desert)`, and writes
+`FriBatchVerifier` and `ZkVotingRollup(governor, verifier, desert)`, and writes
 `smart-contracts/deployments/<chainId>.json`. It refuses to redeploy when `ROLLUP_ADDRESS` or a
 record with code already exists (`--force` overrides and splits the chain of record), and needs
 `--yes` on mainnet. `npm run deploy:l1 -- --verify` checks the deployed code and prints the `.env`

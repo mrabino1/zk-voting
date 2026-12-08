@@ -112,8 +112,9 @@ Batches go through the same steps as zkSync Lite and Lighter:
                       ‖ priorityOpsHash ‖ onchainOpsHash) & (2²⁵³ − 1)
   ```
 
-- `verifyBatch(StoredBatchInfo batch, uint256[8] proof)`, anyone. It runs the Groth16 batch verifier on
-  the single public input `commitment`.
+- `verifyBatch(StoredBatchInfo batch, bytes proof)`, anyone. It runs the batch verifier
+  (`FriBatchVerifier`, direct FRI verification; BN254 Groth16 is insecure and was dropped) on
+  the single public value `commitment`.
 - `executeBatches(StoredBatchInfo[] batches, bytes[] onchainOps)`, anyone, for proven batches in
   order. It pops their priority requests, applies their CLOSE responses (storing the final
   accumulator and ballot count) and advances `executedStateRoot`.

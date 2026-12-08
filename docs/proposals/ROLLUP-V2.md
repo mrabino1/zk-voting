@@ -44,9 +44,10 @@ commitment = sha256(prevRoot(32) newRoot(32) batchNumber(8) timestamp(8) chainId
 State roots are Goldilocks digests: 4 canonical elements, 8 bytes each, big-endian (32 bytes).
 `commitBatch` rebuilds every record from pubdata while parsing it (one sha256 precompile call
 per record), checks priority records against the queue, and stores the commitment.
-`verifyBatch(batch, bytes proof)` calls `IBatchVerifier.verify(bytes proof, uint256 commitment)`;
-the production verifier is the gnark Groth16 verifier from `voting_node/prover/wrapper`
-(`proof` = 8 + 2 + 2 words: proof, commitment point, its proof of knowledge).
+`verifyBatch(batch, bytes proof)` calls `IBatchVerifier.verifyProof(bytes proof, uint256 commitment)`;
+the production verifier is `FriBatchVerifier`, which checks the prover's Keccak last layer
+directly (159,528 bytes; [`L1-PROOF-VERIFICATION.md`](./L1-PROOF-VERIFICATION.md)). The gnark
+Groth16 wrapper this paragraph first named was BN254 and is deleted.
 
 ## 3. Records
 
@@ -102,11 +103,20 @@ request's calldata; the record carries its Poseidon digest, which the circuit re
 
 ## 5. Forced ballots
 
-`forceBallot(id, claim, ciphertexts, groth16Proof)`: the voter's Plonky2 proof wrapped in a
-second, small Groth16 circuit whose one public input is `sha256(claim) & (2^253 − 1)`, where
-`claim` is the voter proof's public inputs (domain, election, eligible root, nullifier,
-commitment, election key). L1 verifies it (about 350–400k gas, paid by the caller), checks the
-domain is its own, and queues FORCED_BALLOT with the claim and a digest of the ciphertexts.
+> **Amended 2026-12-08:** the proof is no longer Groth16 (BN254 is insecure). As built
+> (`voting_node/prover/src/forced.rs`, `FriForcedBallotVerifier.sol`, `ForcedBallotClaim.sol`):
+> the voter proof is re-proved to expose `claim = sha256(chainId(8) rollup(20) electionId(4)
+> eligibleRoot(32) nullifier(32) commitment(32) electionKey(32)) & (2^253 − 1)`, and wrapped in
+> a Keccak last layer of the batch's shape. The circuit checks the voter proof's domain is
+> Poseidon(chainId, rollup), so L1 rebuilds the claim from `block.chainid` and its own address
+> instead of checking a domain. L1 verifies it with `FriVerifier`'s code under its own key
+> (about 10M gas with calldata, paid by the caller). The prover service's `force_prove` makes
+> the proof. The text below is otherwise unchanged.
+
+`forceBallot(id, claim, ciphertexts, proof)`: the voter's Plonky2 proof wrapped so that its one
+public value is `sha256(claim) & (2^253 − 1)`, where `claim` is the voter proof's public inputs
+(domain, election, eligible root, nullifier, commitment, election key). L1 verifies it, checks
+the domain is its own, and queues FORCED_BALLOT with the claim and a digest of the ciphertexts.
 Only valid ballots reach the queue, so none can block it. The batch applies the ballot when the
 election is open and the claim matches the leaf (roll, key); otherwise it records
 `accepted = 0`, which the circuit proves from the leaf. Wrapping takes a desktop-class machine
@@ -128,14 +138,16 @@ proven state, but its result needs the operator's accumulator points, so it may 
 - `Pubdata` (external library): record parsing, the sha256 ops chain, queue matching.
 - `Committee` (external library): guardian deadlines, disputes, exclusions, the qualified set.
 - `GoldilocksPoseidon` (library) and `DesertVerifier`.
-- `BatchGroth16Verifier` + an `IBatchVerifier` adapter; `VoterGroth16Verifier` for forced ballots.
+- `FriBatchVerifier` for batches and `FriForcedBallotVerifier` for forced ballots (one
+  `FriVerifier` code, two keys; built). The Groth16 verifiers first planned here were BN254.
 - `MockBatchVerifier` stays for local chains and trusted testnets (`mockVerifierAllowed`).
 
 ## 8. Order of work
 
 1. Prover: split CREATE/KEY; GUARDIAN_COMMIT, SHARE_REVEAL, KEY, DECRYPT_SHARE, TALLY ops in
    the priority circuit; native guardian helpers. Tests against native reference code.
-2. Prover: voter-proof Groth16 wrapper (second key) for forced ballots.
+2. ~~Prover: voter-proof wrapper (second key) for forced ballots.~~ Done as a Keccak last layer
+   (`src/forced.rs`), not Groth16.
 3. Contracts: the layout above, with Foundry tests that settle real proofs from the prover.
 4. Operator: v2 mode on the prover service, posting v2 pubdata; full-stack test on Anvil.
 5. Node app and guardian tools on ecGFp5; browser voter proof (WASM).
