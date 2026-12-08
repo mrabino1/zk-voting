@@ -28,7 +28,8 @@ Lighter's approach, Plonky2 recursion over the Goldilocks field, **all Goldilock
 | `src/bn254.rs`, `src/wrap.rs` | BN254 Poseidon Merkle hashing (port of gnark-plonky2-verifier's, checked against iden3's vector) and the last Plonky2 layer, exported as JSON for Go |
 | `src/pipeline.rs` | The whole batch with a fixed shape (default: 4 priority ops, 4 chunks of 8 ballots), so one final circuit and one Groth16 key cover every batch |
 | `src/service.rs`, `src/bin/zkv_prover.rs` | The operator's **prover service**: state, queues and the pipeline behind a JSON-lines protocol on stdin/stdout; `l2/rollup/prover.mjs` is its Node client |
-| `wrapper/` | Go: the Groth16 circuit over BN254 that verifies that last layer, with one public input (see its README) |
+| `src/bin/l1_probe.rs` | Measures a Keccak last layer for direct L1 verification at several FRI settings (`docs/proposals/L1-PROOF-VERIFICATION.md`) |
+| `wrapper/` | Go: the Groth16 circuit over BN254 that verifies that last layer, with one public input (see its README). **BN254 is insecure: tests only** |
 
 ### Voter proof
 
@@ -143,7 +144,9 @@ per level, so throughput grows with prover machines while latency stays a few se
 2. ~~Accumulator.~~ Done.
 3. ~~Priority ops.~~ Done (see the open design issue above).
 4. ~~The L1 batch commitment.~~ Done (spec above; the contract adopts it in step 6).
-5. ~~Groth16 wrap.~~ Done (`wrapper/`; untrusted local setup only, a ceremony is still needed).
+5. ~~Groth16 wrap.~~ Done (`wrapper/`), but **BN254 is now insecure** (Ethereum Foundation,
+   2026-12-06): the wrap is for tests only. The L1 verifier is being chosen again in
+   [`docs/proposals/L1-PROOF-VERIFICATION.md`](../../docs/proposals/L1-PROOF-VERIFICATION.md).
 6. Operator, browser, guardian tooling and contracts switched to Goldilocks Poseidon and ecGFp5,
    with L1 verifying a tally proof.
 

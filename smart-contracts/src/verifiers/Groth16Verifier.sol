@@ -6,6 +6,9 @@ pragma solidity 0.8.24;
 import {IBatchVerifier} from "../interfaces/IBatchVerifier.sol";
 
 /// @title Groth16Verifier
+/// @custom:security BN254 is insecure (Ethereum Foundation, 2026-12-06), including against
+///         classical attackers: this verifier can accept a forged proof. Local tests only;
+///         see docs/audit/2026-12-06-bn254-advisory.md.
 /// @notice Groth16 over BN254 for a circuit with exactly one public input (the batch
 ///         commitment). The verifying key is fixed at deployment and cannot change.
 /// @dev Same check as snarkjs `verifier_groth16.sol`:

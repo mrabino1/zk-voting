@@ -15,10 +15,17 @@ import {Groth16Verifier} from "../src/verifiers/Groth16Verifier.sol";
 ///
 ///         GOVERNOR=0x… BATCH_VK=path/to/verification_key.json \
 ///         forge script script/Deploy.s.sol --rpc-url $RPC --private-key $KEY --broadcast
+///
+///         BN254 is insecure (Ethereum Foundation, 2026-12-06), including against classical
+///         attackers, so `Groth16Verifier` can accept a forged proof. This script refuses every
+///         chain but the local one (31337) unless ALLOW_INSECURE_BN254=true is set, for a
+///         throwaway test only. See docs/audit/2026-12-06-bn254-advisory.md.
 contract Deploy is Script {
     error WrongPublicInputCount();
+    error Bn254Insecure();
 
     function run() external returns (ZkVotingRollup rollup) {
+        if (block.chainid != 31337 && !vm.envOr("ALLOW_INSECURE_BN254", false)) revert Bn254Insecure();
         address governor = vm.envAddress("GOVERNOR");
         Groth16Verifier.VerifyingKey memory vk = _readKey(vm.readFile(vm.envString("BATCH_VK")));
 

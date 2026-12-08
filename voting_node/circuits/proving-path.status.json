@@ -1,6 +1,8 @@
 {
   "nfp": true,
   "status": "in-progress",
+  "bn254": "insecure",
+  "bn254Advisory": "docs/audit/2026-12-06-bn254-advisory.md",
   "ceremony": "not-done",
   "hashSchemeSelected": "zk-voting.hash.poseidon-bn254-x5-t3-v1",
   "hashSchemeUnitTests": "zk-voting.hash.keccak-dev-v1",
@@ -9,5 +11,5 @@
   "groth16Fixture": "circuits/fixtures/untrusted (Vote(4), untrusted local setup)",
   "phase2Tooling": "circuits/scripts/ceremony.mjs",
   "mockVerifierDefault": true,
-  "note": "Poseidon(2) matches the vote circuit, proof-helpers, the browser poseidon.js helper, and Solidity PoseidonHasher. The committed Groth16 fixture is an untrusted local Vote(4) setup, not a ceremony. Phase-2 contribute/verify/beacon/export scripts exist (docs/CEREMONY.md). Running them, including the CI toy transcript, does not complete a ceremony. Foundry unit tests still use MockVerifier and KeccakHasher. Do not use these keys for a binding election."
+  "note": "BN254 is insecure, including against classical attackers (Ethereum Foundation, 2026-12-06): every Groth16 proof here is forgeable, so this path is retired and no ceremony should be held. See docs/audit/2026-12-06-bn254-advisory.md. Poseidon(2) matches the vote circuit, proof-helpers, the browser poseidon.js helper, and Solidity PoseidonHasher. The committed Groth16 fixture is an untrusted local Vote(4) setup, not a ceremony. Phase-2 contribute/verify/beacon/export scripts exist (docs/CEREMONY.md). Running them, including the CI toy transcript, does not complete a ceremony. Foundry unit tests still use MockVerifier and KeccakHasher. Do not use these keys for a binding election."
 }

@@ -44,6 +44,8 @@ local reads OPERATOR, CLERK and JURISDICTION_ID (all optional; DeployLocal.s.sol
 public needs GOVERNOR (the governance address, ideally a multisig) and BATCH_VK (the
 batch circuit's snarkjs verification_key.json from a completed ceremony). The batch
 circuit is not built yet, so there is no BATCH_VK to deploy with today.
+BN254 is insecure (Ethereum Foundation, 2026-12-06): Deploy.s.sol refuses public chains
+unless ALLOW_INSECURE_BN254=true. See docs/audit/2026-12-06-bn254-advisory.md.
 USAGE
 }
 

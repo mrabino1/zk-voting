@@ -2,6 +2,12 @@
 
 **NOT FOR PROFIT** - civic public good. Not a commercial product.
 
+> **BN254 is insecure (Ethereum Foundation, 2026-12-06), including against classical attackers.**
+> A Groth16 proof from this wrapper is forgeable, so it must not settle a real election. Keep it
+> for tests only and do not run a ceremony for it. See
+> [`docs/audit/2026-12-06-bn254-advisory.md`](../../../docs/audit/2026-12-06-bn254-advisory.md) and the replacement options in
+> [`docs/proposals/L1-PROOF-VERIFICATION.md`](../../../docs/proposals/L1-PROOF-VERIFICATION.md).
+
 Turns a batch's last Plonky2 proof into one BN254 Groth16 proof with **one public input**: the
 253-bit commitment `ZkVotingRollup` gives its batch verifier (`../README.md`, "The L1
 commitment").
