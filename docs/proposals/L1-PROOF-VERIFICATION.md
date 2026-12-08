@@ -2,7 +2,8 @@
 
 **NOT FOR PROFIT** — civic public good, not a commercial product.
 
-Status: **proposal, 2026-12-08, awaiting a decision.** It replaces the BN254 Groth16 verifier
+Status: **A chosen by the maintainer, 2026-12-08** (`johnson128-r8`); being implemented, see
+§6. §5 (defence in depth) still needs a decision. It replaces the BN254 Groth16 verifier
 of [ROLLUP-V2](./ROLLUP-V2.md) §2, §5 and §7, withdrawn by
 [the BN254 advisory](../audit/2026-12-06-bn254-advisory.md). Nothing else in ROLLUP-V2 changes.
 
@@ -129,12 +130,19 @@ swapped. Proposed, not implemented (contract changes need the maintainer's appro
    verifier and carry state over from the last executed root, the same path as desert mode.
 3. **Proof submission by the operator only** during the first deployments, as SP1 suggests.
 
-## 6. Order of work, if A is chosen
+## 6. Order of work
 
-1. Prover: a `KeccakWrap` layer (from `l1_probe`) with fixed FRI parameters and a JSON/ABI
-   export of the proof; replace `wrap.rs` and `wrapper/`.
-2. Contracts: `FriBatchVerifier` (Plonky2 verifier in Solidity, Keccak, Goldilocks extension
-   field) behind `IBatchVerifier.verify(bytes, uint256)`, with Foundry tests on real proofs and
-   a measured gas figure to replace the estimate above.
-3. Forced ballots on the same verifier.
-4. Delete the BN254 wrapper, `bn254.rs`, `Groth16Verifier.sol` and the v1 circom path.
+1. ~~Prover: a Keccak last layer with fixed FRI parameters and an export of the proof.~~ Done:
+   `voting_node/prover/src/keccak_wrap.rs` (`johnson128-r8`, 32-byte Keccak digests), proof
+   encoded as 159,528 bytes. `wrap.rs` and `wrapper/` go in step 5.
+2. ~~Contracts: `FriBatchVerifier`.~~ Done: `smart-contracts/src/verifiers/fri/` (Plonky2 1.1's
+   verifier for this one circuit shape, gates and FRI in Yul). `test/FriBatchVerifier.t.sol`
+   checks the public-input hash, every Fiat-Shamir challenge and all 123 gate constraints
+   against the prover's own values, accepts two real proofs, and rejects tampered ones.
+   **Measured: about 7.5M gas of execution plus about 2.55M of calldata, about 10.1M per batch**,
+   inside the estimate above and under the 16.7M transaction cap. By phase: public-input hash
+   0.18M, transcript 1.3M, vanishing polynomial and gates 1.4M, FRI (28 queries) 4.2M.
+3. Switch the pipeline, the prover service and `ZkVotingRollup` to it: `IBatchVerifier`
+   becomes `verifyProof(bytes, uint256)`.
+4. Forced ballots on the same verifier.
+5. Delete the BN254 wrapper, `bn254.rs`, `Groth16Verifier.sol` and the v1 circom path.
