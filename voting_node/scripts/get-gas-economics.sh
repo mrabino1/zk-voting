@@ -42,8 +42,9 @@ Gas measurements:
   --guardians N        guardians                             (GUARDIANS, default 3)
   --threshold K        guardians needed to decrypt           (THRESHOLD, default a majority)
   --options N          options on the ballot                 (OPTIONS, default 2)
-  --groth16-gas N      gas for a real batch proof, once per batch
-                       (GROTH16_EXTRA_GAS, default 250000; 0 to hide).
+  --proof-gas N        gas for a real batch proof, once per batch
+                       (PROOF_EXTRA_GAS, default 10100000: FriBatchVerifier,
+                       ~7.5M execution + ~2.55M calldata; 0 to hide).
                        Tests use a mock verifier.
   --record FILE        deployment record from scripts/deploy.sh for measured
                        deploy gas (DEPLOYMENTS_FILE; default
@@ -73,7 +74,7 @@ VOTERS="${VOTERS:-1000}"
 BALLOTS="${BALLOTS:-}"
 HOURS="${HOURS:-12}"
 BATCHES="${BATCHES:-}"
-GROTH16="${GROTH16_EXTRA_GAS:-250000}"
+GROTH16="${PROOF_EXTRA_GAS:-10100000}"
 GUARDIANS="${GUARDIANS:-3}"
 THRESHOLD="${THRESHOLD:-}"
 OPTIONS="${OPTIONS:-2}"
@@ -99,7 +100,7 @@ while [[ $# -gt 0 ]]; do
     --threshold) THRESHOLD="${2:?$1 needs a value}"; shift 2 ;;
     --options) OPTIONS="${2:?$1 needs a value}"; shift 2 ;;
     --max-wait) MAX_WAIT="${2:?$1 needs a value}"; shift 2 ;;
-    --groth16-gas) GROTH16="${2:?$1 needs a value}"; shift 2 ;;
+    --proof-gas) GROTH16="${2:?$1 needs a value}"; shift 2 ;;
     --record) RECORD="${2:?$1 needs a value}"; shift 2 ;;
     --out-dir) OUT_DIR="${2:?$1 needs a value}"; shift 2 ;;
     --build) BUILD=1; shift ;;

@@ -4,7 +4,7 @@
 #
 # Targets:
 #   local   DeployLocal.s.sol  rollup + MockBatchVerifier + a sample jurisdiction on Anvil (31337)
-#   public  Deploy.s.sol       rollup + Groth16 batch verifier from a ceremony key (deploy ONCE)
+#   public  Deploy.s.sol       rollup + FriBatchVerifier (deploy ONCE; local chain until v2)
 #
 # The forge script writes the deployment record (smart-contracts/deployments/local.json or
 # deployments/<chainId>.json). This wrapper adds the one-time guard, the signer, the mainnet
@@ -41,11 +41,11 @@ Usage: $(basename "$0") [--target local|public] [options] [-- extra forge args]
 
 local runs script/DeployLocal.s.sol; public runs script/Deploy.s.sol.
 local reads OPERATOR, CLERK and JURISDICTION_ID (all optional; DeployLocal.s.sol).
-public needs GOVERNOR (the governance address, ideally a multisig) and BATCH_VK (the
-batch circuit's snarkjs verification_key.json from a completed ceremony). The batch
-circuit is not built yet, so there is no BATCH_VK to deploy with today.
-BN254 is insecure (Ethereum Foundation, 2026-12-06): Deploy.s.sol refuses public chains
-unless ALLOW_INSECURE_BN254=true. See docs/audit/2026-12-06-bn254-advisory.md.
+public needs GOVERNOR (the governance address, ideally a multisig). It deploys
+FriBatchVerifier, which checks the prover's proofs directly with FRI (no ceremony, no
+BN254; its verifying key is compiled in). Deploy.s.sol refuses every chain but the local
+one (31337) until the v2 contracts land: this rollup still computes the v1 batch
+commitment, so no real proof could verify (docs/proposals/ROLLUP-V2.md).
 USAGE
 }
 
@@ -88,7 +88,6 @@ esac
 
 if [[ "$TARGET" == public ]]; then
   [[ -n "${GOVERNOR:-}" ]] || die "--target public needs GOVERNOR (the governance address)"
-  [[ -n "${BATCH_VK:-}" && -f "${BATCH_VK:-}" ]] || die "--target public needs BATCH_VK, the batch circuit's verification_key.json (the circuit is not built yet)"
 fi
 
 need forge "$FOUNDRY_HINT"

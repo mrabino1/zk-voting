@@ -13,7 +13,10 @@
 //!   {"id": 6, "op": "ballot", "election_id": 7, "nullifier": [8 u32], "ciphertexts": [[[10],[10]],…],
 //!                             "proof": "0x…plonky2 proof bytes", "forced": false}
 //!   {"id": 7, "op": "seal", "batch_number": 1, "timestamp": 100, "out_dir": "batches/1"}
-//!   {"id": 8, "op": "voter_prove", …}     test helper: what a voter's browser computes
+//!                             → roots, ops, commitment, "proof": "0x…" (L1 last layer, also
+//!                               written to out_dir/proof.bin), records
+//!   {"id": 8, "op": "force_prove", <ballot fields>}  → the claim and "proof" for L1's forceBallot
+//!   {"id": 9, "op": "voter_prove", …}     test helper: what a voter's browser computes
 //!
 //! Responses: {"id": n, "ok": true, …} or {"id": n, "ok": false, "error": "…"}.
 //!
@@ -49,6 +52,8 @@ pub struct Service {
     pending_ballots: VecDeque<(SignedBallot, bool)>,
     log_path: Option<PathBuf>,
     pub batches: u64,
+    /// The last-layer proof of the last `seal` or `force_prove` (fixtures trace it).
+    pub last_l1_proof: Option<crate::keccak_wrap::L1Proof>,
 }
 
 // ------------------------------------------------------------------- encodings
@@ -146,6 +151,7 @@ impl Service {
             pending_ballots: VecDeque::new(),
             log_path,
             batches: 0,
+            last_l1_proof: None,
         };
         s.replay(log)?;
         Ok(s)
@@ -258,6 +264,7 @@ impl Service {
                 req["out_dir"].as_str().map(PathBuf::from),
                 log,
             ),
+            "force_prove" => self.force_prove(req, log),
             "voter_prove" => self.voter_prove(req),
             // Test helper: the public key s G for a secret s (a stand-in for the guardians' DKG).
             "test_key" => {
@@ -332,9 +339,11 @@ impl Service {
             &ballots,
             log,
         )?;
-        if let Some(dir) = &out_dir {
-            self.pipeline.wrap.export(&sealed.proof, dir)?;
-        }
+        let proof = match &out_dir {
+            Some(dir) => self.pipeline.wrap.export(&sealed.proof, dir)?,
+            None => self.pipeline.wrap.encode(&sealed.proof)?,
+        };
+        self.last_l1_proof = Some(sealed.proof);
         for op in &applied {
             self.append_log(op)?;
         }
@@ -350,6 +359,7 @@ impl Service {
             "new_root": hex_encode(&digest_bytes(sealed.new_root)),
             "ops": hex_encode(&sealed.ops),
             "commitment": hex_encode(&sealed.commitment),
+            "proof": hex_encode(&proof),
             "priority_records": priority_records,
             "ballot_records": ballot_records,
             "dropped": dropped,
@@ -359,6 +369,27 @@ impl Service {
     }
 
     /// What a voter's browser does: find its roll entry, encrypt the choice, prove.
+    /// A forced ballot's L1 proof: the voter proof re-proved through `forced.rs` and the Keccak
+    /// last layer, with the claim fields `ZkVotingRollup.forceBallot` takes.
+    fn force_prove(&mut self, req: &Value, log: &dyn Fn(&str)) -> Result<Value> {
+        let b = self.ballot_from(req)?;
+        let claim = self.check_ballot(&b)?;
+        let t = std::time::Instant::now();
+        let (proof, value) = self.pipeline.forced.prove(&b.proof, self.chain_id, &self.rollup)?;
+        log(&format!("forced ballot proved in {:.1?}", t.elapsed()));
+        let encoded = self.pipeline.forced.wrap.encode(&proof)?;
+        self.last_l1_proof = Some(proof);
+        Ok(json!({
+            "election_id": claim.election_id,
+            "eligible_root": hex_encode(&digest_bytes(claim.eligible_root)),
+            "nullifier": hex_encode(&claim.nullifier.iter().flat_map(|l| l.to_be_bytes()).collect::<Vec<_>>()),
+            "commitment": hex_encode(&digest_bytes(claim.commitment)),
+            "election_key": hex_encode(&digest_bytes(claim.election_key)),
+            "claim": hex_encode(&value),
+            "proof": hex_encode(&encoded),
+        }))
+    }
+
     fn voter_prove(&self, v: &Value) -> Result<Value> {
         let id = field_u64(v, "election_id")? as u32;
         let t = u64s(&v["trapdoor"])?;

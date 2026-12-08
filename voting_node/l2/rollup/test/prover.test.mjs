@@ -1,17 +1,20 @@
 // NOT FOR PROFIT — civic public good, not a commercial product.
 // The operator driving the Rust prover service end to end: create an election, register a
-// roll, take two voters' ballots (made as their browsers would), prove both batches through
-// the BN254 wrap, then restart from the state log and get the same state root.
+// roll, take two voters' ballots (made as their browsers would), prove both batches down to
+// the Keccak last layer L1 verifies (`FriBatchVerifier`), prove a forced ballot for L1, then
+// restart from the state log and get the same state root.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { DEFAULT_BINARY, startProver } from '../prover.mjs';
 
 const skip = existsSync(DEFAULT_BINARY) ? false : 'zkv_prover not built (cd voting_node/prover && cargo build --release)';
+/** `FriVerifier.PROOF_LENGTH`. */
+const PROOF_BYTES = 159_528;
 const opts = { chainId: 11155111, rollup: `0x${'ab'.repeat(20)}`, shape: [4, 2, 2] };
 
 test('an election runs through the prover service and the state log replays', { skip, timeout: 1_800_000 }, async () => {
@@ -38,7 +41,8 @@ test('an election runs through the prover service and the state log replays', { 
     const b1 = await prover.seal(1, 100, path.join(dir, 'batch-1'));
     assert.equal(b1.priority_records.length, 3);
     assert.match(b1.commitment, /^0x[0-9a-f]{64}$/);
-    assert.ok(existsSync(path.join(dir, 'batch-1', 'proof_with_public_inputs.json')));
+    assert.equal(b1.proof.length, 2 + 2 * PROOF_BYTES);
+    assert.equal(readFileSync(path.join(dir, 'batch-1', 'proof.bin')).toString('hex'), b1.proof.slice(2));
 
     for (const [i, v] of voters.entries()) {
       const ballot = await prover.request('voter_prove', { election_id: 7, ...v, choice: i + 1, seed: 1000 + i });
@@ -50,6 +54,16 @@ test('an election runs through the prover service and the state log replays', { 
     const { id: _i, ok: _o, ...tampered } = bad;
     tampered.ciphertexts = [...tampered.ciphertexts].reverse();
     await assert.rejects(prover.ballot(tampered), /commitment/);
+
+    // A forced ballot's proof for L1: the claim fields `forceBallot` takes, and the proof.
+    const late = await prover.request('voter_prove', { election_id: 7, ...voters[1], choice: 0, seed: 9 });
+    const { id: _j, ok: _k, ...lateBallot } = late;
+    const forced = await prover.request('force_prove', lateBallot);
+    assert.equal(forced.election_id, 7);
+    assert.equal(forced.commitment, late.commitment);
+    assert.match(forced.claim, /^0x[0-9a-f]{64}$/);
+    assert.ok(parseInt(forced.claim.slice(2, 3), 16) < 2, 'claim below 2^253');
+    assert.equal(forced.proof.length, 2 + 2 * PROOF_BYTES);
 
     const b2 = await prover.seal(2, 200, path.join(dir, 'batch-2'));
     assert.equal(b2.ballot_records.length, 2);

@@ -424,7 +424,7 @@ pub fn domain_of(chain_id: u32, rollup: &[u8; 20]) -> Digest {
 
 /// The value `ZkVotingRollup` passes to the batch verifier:
 /// sha256(prevRoot(32) newRoot(32) batchNumber(8) timestamp(8) chainId(8) rollup(20) ops(32))
-/// with the top three bits cleared (below the BN254 scalar field).
+/// with the top three bits cleared (a 253-bit value, as `FriBatchVerifier` takes it).
 pub fn batch_commitment(
     prev: Digest,
     new: Digest,

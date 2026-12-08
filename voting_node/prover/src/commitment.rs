@@ -70,7 +70,7 @@ impl CommitmentCircuit {
         }
         let digest = sha::sha256(&mut b, &msg);
         let mut words = sha::digest_words(&mut b, &digest);
-        // Clear the top three bits so the value is below the BN254 scalar field.
+        // Clear the top three bits: L1 takes a 253-bit commitment (`FriBatchVerifier`).
         words[0] = b.le_sum(digest[0][..29].iter());
         b.register_public_inputs(&words);
         let data = b.build::<C>();

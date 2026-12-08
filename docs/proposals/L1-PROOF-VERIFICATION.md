@@ -2,8 +2,8 @@
 
 **NOT FOR PROFIT** — civic public good, not a commercial product.
 
-Status: **A chosen by the maintainer, 2026-12-08** (`johnson128-r8`); being implemented, see
-§6. §5 (defence in depth) still needs a decision. It replaces the BN254 Groth16 verifier
+Status: **A chosen by the maintainer, 2026-12-08** (`johnson128-r8`); implemented, see §6.
+§5 (defence in depth) still needs a decision. It replaces the BN254 Groth16 verifier
 of [ROLLUP-V2](./ROLLUP-V2.md) §2, §5 and §7, withdrawn by
 [the BN254 advisory](../audit/2026-12-06-bn254-advisory.md). Nothing else in ROLLUP-V2 changes.
 
@@ -134,7 +134,7 @@ swapped. Proposed, not implemented (contract changes need the maintainer's appro
 
 1. ~~Prover: a Keccak last layer with fixed FRI parameters and an export of the proof.~~ Done:
    `voting_node/prover/src/keccak_wrap.rs` (`johnson128-r8`, 32-byte Keccak digests), proof
-   encoded as 159,528 bytes. `wrap.rs` and `wrapper/` go in step 5.
+   encoded as 159,528 bytes.
 2. ~~Contracts: `FriBatchVerifier`.~~ Done: `smart-contracts/src/verifiers/fri/` (Plonky2 1.1's
    verifier for this one circuit shape, gates and FRI in Yul). `test/FriBatchVerifier.t.sol`
    checks the public-input hash, every Fiat-Shamir challenge and all 123 gate constraints
@@ -142,7 +142,21 @@ swapped. Proposed, not implemented (contract changes need the maintainer's appro
    **Measured: about 7.5M gas of execution plus about 2.55M of calldata, about 10.1M per batch**,
    inside the estimate above and under the 16.7M transaction cap. By phase: public-input hash
    0.18M, transcript 1.3M, vanishing polynomial and gates 1.4M, FRI (28 queries) 4.2M.
-3. Switch the pipeline, the prover service and `ZkVotingRollup` to it: `IBatchVerifier`
-   becomes `verifyProof(bytes, uint256)`.
-4. Forced ballots on the same verifier.
-5. Delete the BN254 wrapper, `bn254.rs`, `Groth16Verifier.sol` and the v1 circom path.
+3. ~~Switch the pipeline, the prover service and `ZkVotingRollup` to it.~~ Done:
+   `IBatchVerifier.verifyProof(bytes, uint256)` and `ZkVotingRollup.verifyBatch(batch, bytes)`;
+   the pipeline ends in the Keccak last layer and the service's `seal` returns the proof bytes
+   (`l2/rollup/prover.mjs`); `script/Deploy.s.sol` deploys `FriBatchVerifier`. The fixtures now
+   come from the service with the default shape, so the compiled-in key is the production one.
+   What this does not do: the rollup still computes the v1 batch commitment, which is not the
+   one the prover proves (ROLLUP-V2 §2), so no real batch can settle until the v2 contracts land
+   (ROLLUP-V2 step 3). `Deploy.s.sol` is local-only until then.
+4. ~~Forced ballots on the same verifier.~~ Done: `voting_node/prover/src/forced.rs` re-proves a
+   voter proof to expose one claim value (ROLLUP-V2 §5, amended) and wraps it in a last layer of
+   the batch's shape; `FriForcedBallotVerifier` is `FriVerifier` with that key and
+   `ForcedBallotClaim.sol` rebuilds the claim on L1. Measured: about 7.7M gas of execution plus
+   2.55M of calldata; the service's `force_prove` makes the proof in about 20 s. `forceBallot`
+   itself is v1 (it queues a payload hash) and switches with the v2 contracts.
+5. ~~Delete the BN254 wrapper, `bn254.rs`, `Groth16Verifier.sol`.~~ Done, with `wrap.rs`,
+   `wrap_fixture` and the `ark-bn254` dependency. Not deleted: the v1 circom path. The running
+   app still makes and checks v1 voter proofs with it (off chain); it goes when the browser
+   moves to the Plonky2 voter proof (ROLLUP-V2 §1).

@@ -24,7 +24,7 @@ function run(cmd, args, env = {}) {
 test('deploy.sh --help documents the local and public targets', () => {
   const r = run('bash', [DEPLOY, '--help']);
   assert.equal(r.status, 0);
-  for (const word of ['--target local\\|public', 'DeployLocal.s.sol', 'Deploy.s.sol', 'GOVERNOR', 'BATCH_VK', '--verify', '--dry-run']) {
+  for (const word of ['--target local\\|public', 'DeployLocal.s.sol', 'Deploy.s.sol', 'GOVERNOR', 'FriBatchVerifier', '--verify', '--dry-run']) {
     assert.match(r.stdout, new RegExp(word));
   }
 });
@@ -35,12 +35,10 @@ test('deploy.sh rejects an unknown target before touching any RPC', () => {
   assert.match(r.stderr + r.stdout, /--target must be local or public/);
 });
 
-test('deploy.sh public needs GOVERNOR and BATCH_VK before touching any RPC', () => {
+test('deploy.sh public needs GOVERNOR before touching any RPC', () => {
   const r = run('bash', [DEPLOY, '--target', 'public', '--rpc-url', 'http://127.0.0.1:1']);
   assert.notEqual(r.status, 0);
   assert.match(r.stderr + r.stdout, /needs GOVERNOR/);
-  const vk = run('bash', [DEPLOY, '--target', 'public', '--rpc-url', 'http://127.0.0.1:1'], { GOVERNOR: `0x${'11'.repeat(20)}` });
-  assert.match(vk.stderr + vk.stdout, /needs BATCH_VK/);
 });
 
 test('verify_targets.py maps CREATE2 children to artifacts and splits constructor args', () => {
