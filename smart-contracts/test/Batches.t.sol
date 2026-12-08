@@ -138,7 +138,9 @@ contract BatchesTest is RollupTest {
         rollup.verifyBatch(b2, proof());
 
         vm.expectRevert(IZkVotingRollup.InvalidProof.selector);
-        rollup.verifyBatch(b1, [uint256(0), 0, 0, 0, 0, 0, 0, 0]);
+        rollup.verifyBatch(b1, hex"00");
+        vm.expectRevert(IZkVotingRollup.InvalidProof.selector);
+        rollup.verifyBatch(b1, "");
 
         b1.stateRoot = bytes32(uint256(5));
         vm.expectRevert(IZkVotingRollup.BadStoredBatch.selector);

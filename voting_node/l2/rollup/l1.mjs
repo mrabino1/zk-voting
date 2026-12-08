@@ -125,7 +125,7 @@ export function createL1({ rpcUrl, chainId, rollup, privateKey, env = process.en
       return { receipt, commitment: BigInt(ev.args.commitment) };
     },
 
-    verifyBatch: (batch, proof) => send('verifyBatch', [storedForAbi(batch), proof.map(BigInt)]),
+    verifyBatch: (batch, proof) => send('verifyBatch', [storedForAbi(batch), proof]),
     executeBatches: (batches, ops) => send('executeBatches', [batches.map(storedForAbi), ops]),
     isMockVerifier: async () => {
       const verifier = await read('batchVerifier');

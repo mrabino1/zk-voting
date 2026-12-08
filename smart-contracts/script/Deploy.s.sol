@@ -7,31 +7,29 @@ import {Script, console2} from "forge-std/Script.sol";
 
 import {ZkVotingRollup} from "../src/ZkVotingRollup.sol";
 import {DesertVerifier} from "../src/verifiers/DesertVerifier.sol";
-import {Groth16Verifier} from "../src/verifiers/Groth16Verifier.sol";
+import {FriBatchVerifier} from "../src/verifiers/fri/FriBatchVerifier.sol";
 
-/// @notice Public-chain deploy. Needs the batch circuit's verifying key from a completed
-///         ceremony, as snarkjs `verification_key.json` (one public input). There is no mock
-///         path here: the rollup itself refuses a mock verifier outside chain 31337.
+/// @notice Deploy with the real batch verifier: `FriBatchVerifier`, which checks the prover's
+///         last layer directly with FRI (hashes only, no ceremony, no BN254; see
+///         docs/proposals/L1-PROOF-VERIFICATION.md). Its verifying key is compiled in, from
+///         `voting_node/prover` (`cargo run --release --bin l1_fixture`).
 ///
-///         GOVERNOR=0x… BATCH_VK=path/to/verification_key.json \
-///         forge script script/Deploy.s.sol --rpc-url $RPC --private-key $KEY --broadcast
+///         GOVERNOR=0x… forge script script/Deploy.s.sol --rpc-url $RPC --private-key $KEY --broadcast
 ///
-///         BN254 is insecure (Ethereum Foundation, 2026-12-06), including against classical
-///         attackers, so `Groth16Verifier` can accept a forged proof. This script refuses every
-///         chain but the local one (31337) unless ALLOW_INSECURE_BN254=true is set, for a
-///         throwaway test only. See docs/audit/2026-12-06-bn254-advisory.md.
+///         Local chain (31337) only for now. This rollup still computes the v1 batch commitment,
+///         and the prover proves the v2 one (docs/proposals/ROLLUP-V2.md §2): on a public chain
+///         no batch could verify and the rollup would end in desert mode. Public chains wait
+///         for the v2 contracts; trusted testnets use `DeployTrustedTestnet.s.sol`.
 contract Deploy is Script {
-    error WrongPublicInputCount();
-    error Bn254Insecure();
+    error V2ContractsNeeded();
 
     function run() external returns (ZkVotingRollup rollup) {
-        if (block.chainid != 31337 && !vm.envOr("ALLOW_INSECURE_BN254", false)) revert Bn254Insecure();
+        if (block.chainid != 31337) revert V2ContractsNeeded();
         address governor = vm.envAddress("GOVERNOR");
-        Groth16Verifier.VerifyingKey memory vk = _readKey(vm.readFile(vm.envString("BATCH_VK")));
 
         vm.startBroadcast();
         DesertVerifier desert = new DesertVerifier();
-        Groth16Verifier verifier = new Groth16Verifier(vk);
+        FriBatchVerifier verifier = new FriBatchVerifier();
         rollup = new ZkVotingRollup(governor, verifier, desert);
         vm.stopBroadcast();
 
@@ -44,23 +42,5 @@ contract Deploy is Script {
         string memory out = vm.serializeAddress(json, "rollup", address(rollup));
         vm.writeJson(out, string.concat("deployments/", vm.toString(block.chainid), ".json"));
         console2.log("ZkVotingRollup", address(rollup));
-    }
-
-    /// @dev snarkjs G2 points are `[[x0, x1], [y0, y1], [1, 0]]`; EIP-197 wants `(x1, x0, y1, y0)`.
-    function _readKey(string memory raw) internal pure returns (Groth16Verifier.VerifyingKey memory vk) {
-        if (vm.parseJsonUint(raw, ".nPublic") != 1) revert WrongPublicInputCount();
-        vk.alpha = [vm.parseJsonUint(raw, ".vk_alpha_1[0]"), vm.parseJsonUint(raw, ".vk_alpha_1[1]")];
-        vk.beta = _g2(raw, ".vk_beta_2");
-        vk.gamma = _g2(raw, ".vk_gamma_2");
-        vk.delta = _g2(raw, ".vk_delta_2");
-        vk.ic0 = [vm.parseJsonUint(raw, ".IC[0][0]"), vm.parseJsonUint(raw, ".IC[0][1]")];
-        vk.ic1 = [vm.parseJsonUint(raw, ".IC[1][0]"), vm.parseJsonUint(raw, ".IC[1][1]")];
-    }
-
-    function _g2(string memory raw, string memory key) internal pure returns (uint256[4] memory p) {
-        p[0] = vm.parseJsonUint(raw, string.concat(key, "[0][1]"));
-        p[1] = vm.parseJsonUint(raw, string.concat(key, "[0][0]"));
-        p[2] = vm.parseJsonUint(raw, string.concat(key, "[1][1]"));
-        p[3] = vm.parseJsonUint(raw, string.concat(key, "[1][0]"));
     }
 }

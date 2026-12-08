@@ -353,8 +353,8 @@ abstract contract RollupTest is Test {
         pendingOnchainOps.push(onchain);
     }
 
-    function proof() internal pure returns (uint256[8] memory p) {
-        p[0] = 1;
+    function proof() internal pure returns (bytes memory) {
+        return hex"01";
     }
 
     function verify(IZkVotingRollup.StoredBatchInfo memory b) internal {

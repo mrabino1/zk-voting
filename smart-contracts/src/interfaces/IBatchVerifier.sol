@@ -3,11 +3,12 @@ pragma solidity 0.8.24;
 
 // NOT FOR PROFIT — civic public good, not a commercial product.
 
-/// @notice Validity-proof verifier for one L2 batch. The single public input is the batch
-///         commitment computed by `ZkVotingRollup.commitBatch`.
+/// @notice Validity-proof verifier with one public value below 2^253: for batches, the batch
+///         commitment computed by `ZkVotingRollup.commitBatch`; for forced ballots, the claim
+///         `ForcedBallotClaim.claim` computes.
 interface IBatchVerifier {
-    /// @param proof Groth16 `(a.x, a.y, b.x1, b.x0, b.y1, b.y0, c.x, c.y)`.
-    function verifyProof(uint256[8] calldata proof, uint256 commitment) external view returns (bool);
+    /// @param proof The prover's last-layer proof (`FriVerifier`: `KeccakWrapCircuit::encode`).
+    function verifyProof(bytes calldata proof, uint256 commitment) external view returns (bool);
 
     /// @notice True for a verifier that accepts proofs it did not check.
     function isMock() external view returns (bool);

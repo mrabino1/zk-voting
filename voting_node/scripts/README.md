@@ -74,17 +74,19 @@ keys. Never fund them on a real network.
 ```bash
 ./scripts/deploy.sh --target local                       # Anvil; unlocked dev account, no key needed
 ./scripts/deploy.sh --target local --dry-run             # simulate only
-GOVERNOR=0x… BATCH_VK=verification_key.json \
+GOVERNOR=0x… \
   ./scripts/deploy.sh --target public --account deployer --sender 0x… --yes --verify
 ```
 
 | Target | Forge script | Deploys |
 | --- | --- | --- |
 | `local` (default) | `DeployLocal.s.sol` | ZkVotingRollup with `MockBatchVerifier` and a sample jurisdiction on chain 31337. Reads `OPERATOR`, `CLERK`, `JURISDICTION_ID` (optional). |
-| `public` | `Deploy.s.sol` | `DesertVerifier`, `Groth16Verifier` (from `BATCH_VK`) and ZkVotingRollup with `GOVERNOR`. **Deploy once per chain.** |
+| `public` | `Deploy.s.sol` | `DesertVerifier`, `FriBatchVerifier` and ZkVotingRollup with `GOVERNOR`. **Deploy once per chain.** |
 
-`public` needs the batch circuit's verifying key from a completed ceremony. The batch circuit is
-not built, so there is no `BATCH_VK` today.
+`FriBatchVerifier` checks the prover's proofs directly with FRI: no ceremony, no BN254, and its
+verifying key is compiled in (`voting_node/prover`, `l1_fixture`). `Deploy.s.sol` refuses every
+chain but the local one until the v2 contracts land: this rollup still computes the v1 batch
+commitment, so no real proof could verify (`docs/proposals/ROLLUP-V2.md`).
 
 | Variable | Flag | Meaning |
 | --- | --- | --- |
@@ -122,7 +124,7 @@ L1_RPC=<node> ./scripts/get-gas-economics.sh --measure --voters 10000 --ballots 
 | `BATCHES` | `--batches` | unset: shows the range from full 256-ballot batches to one per max wait |
 | `GUARDIANS` / `THRESHOLD` | `--guardians` / `--threshold` | 3 / a majority |
 | `OPTIONS` | `--options` | 2 |
-| `GROTH16_EXTRA_GAS` | `--groth16-gas` | 250000 per batch, an allowance for the real batch proof |
+| `PROOF_EXTRA_GAS` | `--proof-gas` | 10100000 per batch: `FriBatchVerifier` (about 7.5M execution plus 2.55M calldata) |
 | `MAX_WAIT` | `--max-wait` | 600, the operator's `L2_BATCH_MAX_WAIT_SECONDS` |
 | `GAS_MATCH_CONTRACT` | `--match-contract` | all tests except fuzz |
 | | `--ops-filter RE` | also list every measured function matching `RE` |

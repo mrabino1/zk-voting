@@ -340,8 +340,8 @@ def print_scenarios(ops, voters, ballots, hours, batches, groth16, guardians, th
         _line("election total, most batches", fixed + high * per_batch, gwei, usd)
 
     print()
-    print(f"Batch cost includes {groth16:,} gas for a real batch proof (--groth16-gas; the tests use a")
-    print("mock verifier and the batch circuit is not built, so that figure is an allowance).")
+    print(f"Batch cost includes {groth16:,} gas for a real batch proof (--proof-gas: FriBatchVerifier,")
+    print("measured on the prover's proofs; the tests use a mock verifier).")
     print(f"Decryption shares and the result check were measured at {MEASURED_OPTIONS} options and are scaled")
     print("linearly to the option count. Registration is the enqueue cost only; the operator then")
     print("carries those requests in batches already counted above.")
