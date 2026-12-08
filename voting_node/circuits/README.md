@@ -4,6 +4,11 @@
 
 Circom 2 circuits for ZK-Voting. The vote hasher is **Poseidon(2)** (`zk-voting.hash.poseidon-bn254-x5-t3-v1`), the circomlib bn254 parameter set, vendored as t=3 constants (not a full circomlib checkout). Hash versions: [`HASH_SCHEME.md`](./HASH_SCHEME.md).
 
+> **Retired: BN254 is insecure** (Ethereum Foundation, 2026-12-06), including against classical
+> attackers, so every Groth16 proof from these circuits is forgeable. Do not hold a ceremony for
+> them. See [`docs/audit/2026-12-06-bn254-advisory.md`](../../docs/audit/2026-12-06-bn254-advisory.md). The v2 prover is
+> `voting_node/prover` (Plonky2).
+
 **Proving path status: in progress.** Poseidon matches Circom, JS, the browser helper, and `PoseidonHasher`. A committed **untrusted** Vote(4) Groth16 fixture can be verified. There is **no** published ceremony. `MockVerifier` remains the Foundry unit-test default. Do not use the local keys for a binding election.
 
 | File | Job |

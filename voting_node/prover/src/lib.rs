@@ -12,6 +12,7 @@ pub mod commitment;
 pub mod ecgfp5;
 pub mod ecgfp5_gadget;
 pub mod gadgets;
+pub mod keccak_wrap;
 pub mod pipeline;
 pub mod priority;
 pub mod service;

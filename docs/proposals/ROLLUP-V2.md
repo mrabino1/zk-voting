@@ -1,0 +1,145 @@
+# Proposal: ZkVotingRollup v2 (Plonky2 validity proofs, ecGFp5 ballots)
+
+**NOT FOR PROFIT** — civic public good, not a commercial product.
+
+Status: **spec, 2026-12-02, approved direction; implementation in progress.** It turns the
+prover in `voting_node/prover` (steps 1–6.1, merged) into a deployable rollup. It replaces
+`smart-contracts/docs/ROLLUP.md` where they differ, once implemented. Decisions taken by the
+maintainer on 2026-12-02: Lighter's approach (Plonky2, Groth16 wrap), all Goldilocks (ecGFp5
+ballots), guardian checks proved in the batch, forced ballots checked on L1 when submitted.
+
+> **Amended 2026-12-08: BN254 is insecure** (Ethereum Foundation, 2026-12-06), including against
+> classical attackers. Every "Groth16" below meant Groth16 over BN254 and is withdrawn: the batch
+> verifier and the forced-ballot verifier are chosen again in
+> [`L1-PROOF-VERIFICATION.md`](./L1-PROOF-VERIFICATION.md). The rest of this spec (Goldilocks
+> state, ecGFp5 ballots, the commitment, records, guardian ops) is unaffected. See
+> [`docs/audit/2026-12-06-bn254-advisory.md`](../audit/2026-12-06-bn254-advisory.md).
+
+## 1. What changes and why
+
+| | v1 (today) | v2 |
+| --- | --- | --- |
+| State hash | Poseidon over BN254 | Goldilocks Poseidon (Plonky2's) |
+| Ballot curve | Baby Jubjub | ecGFp5 (native to Plonky2) |
+| Batch proof | `MockBatchVerifier` (none exists) | Plonky2 batch → Groth16, one public input |
+| Guardian ceremony checks | on L1 (Baby Jubjub maths in Solidity) | in the batch proof; L1 keeps deadlines and bookkeeping |
+| Result check | on L1 (`finalizeResult`, Chaum-Pedersen on Baby Jubjub) | in the batch proof (a TALLY op); L1 stores the proven counts |
+| Forced ballot | payload hash queued; operator self-reports validity | voter proof checked on L1 (Groth16) before queueing |
+| Guardian identity | Baby Jubjub key, Schnorr-signed calls | Ethereum address (`msg.sender`, or EIP-712 signature for relayed calls) |
+
+ecGFp5 arithmetic costs millions of gas in the EVM, so nothing on L1 touches the curve. L1 keeps
+everything that is time, money or authority (deadlines, roles, the queue, bonds, desert mode)
+and checks one Groth16 proof per batch (343,248 gas measured).
+
+## 2. Batch commitment
+
+As implemented in `voting_node/prover/src/commitment.rs` and `state::batch_commitment`:
+
+```
+ops_0 = 0^32;  ops_{i+1} = sha256(ops_i || record_i)          (records in pubdata order)
+commitment = sha256(prevRoot(32) newRoot(32) batchNumber(8) timestamp(8) chainId(8)
+                    rollup(20) ops(32)) & (2^253 - 1)
+```
+
+State roots are Goldilocks digests: 4 canonical elements, 8 bytes each, big-endian (32 bytes).
+`commitBatch` rebuilds every record from pubdata while parsing it (one sha256 precompile call
+per record), checks priority records against the queue, and stores the commitment.
+`verifyBatch(batch, bytes proof)` calls `IBatchVerifier.verify(bytes proof, uint256 commitment)`;
+the production verifier is the gnark Groth16 verifier from `voting_node/prover/wrapper`
+(`proof` = 8 + 2 + 2 words: proof, commitment point, its proof of knowledge).
+
+## 3. Records
+
+Integers big-endian; a digest 32 bytes; a nullifier 8 × 4 bytes; an ecGFp5 point 10 × 8 bytes.
+Ballot records are 70 bytes; priority records 134 bytes (zero-padded body).
+
+| Type | Record | Source |
+| --- | --- | --- |
+| `0x01` CREATE_ELECTION | `id(4) configHash(32) start(8) cutoff(8) options(1)` | priority (`createElection`) |
+| `0x02` REGISTER | `id(4) commitment(32)` (one record per commitment) | priority |
+| `0x03` DISQUALIFY | `id(4) commitment(32) reason(2)` | priority |
+| `0x04` BALLOT | `id(4) nullifier(32) commitment(32) 0x00` | L2 |
+| `0x05` FORCED_BALLOT | `id(4) nullifier(32) commitment(32) accepted(1)` | priority |
+| `0x06` CLOSE | `id(4) ballotCount(4) accumulatorDigest(32)` | priority |
+| `0x07` GUARDIAN_COMMIT | `id(4) guardian(1) commitmentsDigest(32)` | priority |
+| `0x08` SHARE_REVEAL | `id(4) dealer(1) recipient(1) share(40) ok(1)` | priority |
+| `0x09` KEY | `id(4) qualified(2) jointKey(80)` | priority |
+| `0x0a` DECRYPT_SHARE | `id(4) guardian(1) sharesDigest(32)` | priority |
+| `0x0b` TALLY | `id(4) subset(2) counts(4 × 8)` | priority |
+
+CREATE no longer carries a key: the election leaf starts in status KEYGEN and KEY sets its
+election key and opens it. (The prover's current CREATE record still carries the key; step 6.3
+splits it.) The full ecGFp5 data of GUARDIAN_COMMIT and DECRYPT_SHARE travels in the L1
+request's calldata; the record carries its Poseidon digest, which the circuit recomputes.
+
+## 4. Guardian ceremony (k-of-n Feldman, as v1, checked in the batch)
+
+1. **Commit.** Guardian `i` (an L1 address listed in the election config) calls
+   `commitGuardian(id, C_{i,0..k-1}, pok)`. L1 checks the sender, the window and the sizes, and
+   queues GUARDIAN_COMMIT with the points. The circuit checks each point is on the curve and
+   in the prime-order subgroup (`n · P = O` is avoided by checking `P = 2 Q` for a witnessed
+   `Q`), and the Schnorr proof of knowledge of `a_{i,0}` (Poseidon challenge), then folds the
+   commitments into the leaf's committee digest.
+2. **Shares** go off chain, encrypted to the recipient (ECDH on ecGFp5), as in v1.
+3. **Disputes.** A recipient calls `openShareDispute(id, dealer)`; the dealer must call
+   `revealShare(id, recipient, share)` within `REVEAL_WINDOW`, which queues SHARE_REVEAL. The
+   circuit checks `share · G = Σ_t recipient^t · C_{dealer,t}` and records `ok`. A dealer who
+   does not reveal in time, or whose reveal is not ok, is excluded on L1 (when the reveal record
+   executes, or when the window expires).
+4. **Key.** After the complaint window, `finalizeKey(id)` queues KEY with the qualified set
+   (a bitmask L1 knows). The circuit computes `PK = Σ_{i qualified} C_{i,0}`, writes the
+   election key `Poseidon(PK, options)` into the leaf and opens it. The KEY record carries `PK`,
+   so L1 and browsers learn it from the batch.
+5. **Decryption.** After CLOSE executes, guardian `j` calls `postDecryptionShares(id, D_j, π_j)`
+   with `D_{j,o} = s_j · A1_o` and Chaum-Pedersen proofs; L1 queues DECRYPT_SHARE. The circuit
+   recomputes `PK_j = Σ_i Σ_t j^t C_{i,t}` from the committee digest's preimage, checks the
+   proofs against the leaf's accumulator, and folds the shares into the leaf.
+6. **Tally.** `finalizeResult(id, subset)` (anyone, once `k` shares are in) queues TALLY. The
+   circuit uses witnessed `E_j = λ_j D_j` and checks `den_j · E_j = num_j · D_j` with the small
+   integers `λ_j = num_j / den_j`, then `A2_o − Σ E_{j,o} = m_o · G` for 32-bit counts `m_o`
+   summing to the ballot count. When the batch executes, L1 stores the counts and the result
+   hash. Below `minBallots` L1 never queues TALLY (status `Withheld`), as in v1.
+
+## 5. Forced ballots
+
+`forceBallot(id, claim, ciphertexts, groth16Proof)`: the voter's Plonky2 proof wrapped in a
+second, small Groth16 circuit whose one public input is `sha256(claim) & (2^253 − 1)`, where
+`claim` is the voter proof's public inputs (domain, election, eligible root, nullifier,
+commitment, election key). L1 verifies it (about 350–400k gas, paid by the caller), checks the
+domain is its own, and queues FORCED_BALLOT with the claim and a digest of the ciphertexts.
+Only valid ballots reach the queue, so none can block it. The batch applies the ballot when the
+election is open and the claim matches the leaf (roll, key); otherwise it records
+`accepted = 0`, which the circuit proves from the leaf. Wrapping takes a desktop-class machine
+for a minute or two: helpers or a public proving service can do it without learning anything
+the voter proof hides.
+
+## 6. Desert mode
+
+`DesertVerifier` checks an election leaf against `executedStateRoot` with Goldilocks Poseidon
+in Solidity (width-12 permutation, about 30 rounds; a depth-32 path is a few million gas, paid
+once per election by whoever closes it). As in v1, an open election can be closed from the last
+proven state, but its result needs the operator's accumulator points, so it may stay `Halted`.
+
+## 7. Contract layout
+
+`ZkVotingRollup` is 22.5 KB today, close to the 24 KB limit. v2 splits it:
+
+- `ZkVotingRollup`: roles, queue, batches, desert mode, election status and results.
+- `Pubdata` (external library): record parsing, the sha256 ops chain, queue matching.
+- `Committee` (external library): guardian deadlines, disputes, exclusions, the qualified set.
+- `GoldilocksPoseidon` (library) and `DesertVerifier`.
+- `BatchGroth16Verifier` + an `IBatchVerifier` adapter; `VoterGroth16Verifier` for forced ballots.
+- `MockBatchVerifier` stays for local chains and trusted testnets (`mockVerifierAllowed`).
+
+## 8. Order of work
+
+1. Prover: split CREATE/KEY; GUARDIAN_COMMIT, SHARE_REVEAL, KEY, DECRYPT_SHARE, TALLY ops in
+   the priority circuit; native guardian helpers. Tests against native reference code.
+2. Prover: voter-proof Groth16 wrapper (second key) for forced ballots.
+3. Contracts: the layout above, with Foundry tests that settle real proofs from the prover.
+4. Operator: v2 mode on the prover service, posting v2 pubdata; full-stack test on Anvil.
+5. Node app and guardian tools on ecGFp5; browser voter proof (WASM).
+6. Switch `test/unstable` deployments to v2; keep v1 only for existing local data.
+
+~~Ceremonies still needed before any binding election: the batch Groth16 key and the voter
+wrapper key (phase 2 on fixed circuits).~~ Withdrawn with BN254 (see the note at the top).
