@@ -123,6 +123,24 @@ election is open and the claim matches the leaf (roll, key); otherwise it record
 for a minute or two: helpers or a public proving service can do it without learning anything
 the voter proof hides.
 
+**Open point (2026-12-08), to decide before `forceBallot` is built.** As built, the prover
+rejects a forced ballot only when the election is not open; it does not yet prove the reject
+when the claim's eligible root or election key differ from the leaf, or when the ballot is
+outside the voting window. A voter could then force a ballot for a stale roll that no batch can
+apply or reject, and stall the queue into desert mode. Proposed: (1) the priority circuit
+rejects unless the election is open, `start ≤ ts < cutoff` and the claim's root and key equal
+the leaf's; the reject record carries `nullifier commitment eligibleRoot electionKey
+accepted(1)` (129 bytes, the whole body); (2) the ballot lane applies an accepted forced ballot
+without re-verifying the voter proof, since L1 verified it; (3) L1 checks that the ciphertexts
+it queues hash to the claim's commitment, which needs Goldilocks Poseidon on L1 (about 180k gas
+a permutation: roughly 1.4M gas at 3 options, 3.6M at 8). Without (3) the operator could be
+handed ciphertexts that do not match the proven commitment.
+
+**Transaction size.** A last-layer proof is 159,528 bytes, above the 128 KB limit geth and
+reth put on transactions in their public pools. `verifyBatch` and `forceBallot` must go to a
+builder directly (private submission) unless the proof shrinks: the `conj128-r8` FRI setting
+roughly halves it at a higher proving cost.
+
 ## 6. Desert mode
 
 `DesertVerifier` checks an election leaf against `executedStateRoot` with Goldilocks Poseidon
@@ -149,6 +167,14 @@ proven state, but its result needs the operator's accumulator points, so it may 
 2. ~~Prover: voter-proof wrapper (second key) for forced ballots.~~ Done as a Keccak last layer
    (`src/forced.rs`), not Groth16.
 3. Contracts: the layout above, with Foundry tests that settle real proofs from the prover.
+   **In progress.** First slice (`smart-contracts/src/v2/ZkVotingRollupV2.sol`, not for
+   deployment): CREATE with the joint key, REGISTER and DISQUALIFY before the start, CLOSE after
+   the cutoff, L2 ballots, commit/verify/execute/revert and entering desert mode. L1 rebuilds the
+   §2 commitment from the records alone. `test/v2/ZkVotingRollupV2EndToEnd.t.sol` replays an
+   election the prover service ran (`l1_fixture`, `rollup_v2.json`) and settles its three
+   batches with their real proofs through `FriBatchVerifier`. Not yet: forced ballots (see the
+   open point below), the guardian ceremony and TALLY (waits on step 1), desert exits
+   (`DesertVerifier`), the library split.
 4. Operator: v2 mode on the prover service, posting v2 pubdata; full-stack test on Anvil.
 5. Node app and guardian tools on ecGFp5; browser voter proof (WASM).
 6. Switch `test/unstable` deployments to v2; keep v1 only for existing local data.

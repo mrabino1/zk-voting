@@ -3,13 +3,15 @@
 //! cargo run --release --bin l1_fixture [-- <out dir>]
 //!
 //! Runs the operator's prover service (default shape, so the production circuits) through a
-//! small election and writes what the contracts' tests read, for n = 1, 2:
+//! small election and writes what the contracts' tests read, for n = 1, 2, 3:
 //!
 //! - `proof<n>.bin`, `commitment<n>.txt` (decimal), `trace<n>.json`: batch n's last-layer proof,
 //!   the commitment it proves, and the verifier's intermediate values. Batch 1 creates an
 //!   election and registers two voters; batch 2 carries one ballot.
 //! - `forced1.bin`, `forced1.json`, `forced_trace1.json`: a forced ballot's last-layer proof,
 //!   the claim fields `forceBallot` takes, and its trace.
+//! - Batch 3 closes the election after its cutoff. `rollup_v2.json` holds the L1
+//!   requests and the three batches' records and roots, for `ZkVotingRollupV2`'s end-to-end test.
 //!
 //! It also regenerates `smart-contracts/src/verifiers/fri/FriBatchVerifierConstants.sol`, the
 //! batch and forced-ballot verifying keys.
@@ -51,11 +53,14 @@ fn main() -> Result<()> {
         json!({ "op": "create", "election_id": 1, "config": format!("0x{}", "09".repeat(32)),
                 "joint_key": key, "option_count": 3, "start": 50, "cutoff": 500 }),
     )?;
+    let genesis = call(&mut s, json!({ "op": "status" }))?["state_root"].clone();
+    let mut registered = Vec::new();
     for (t, sec) in voters {
         let c = call(&mut s, json!({ "op": "identity", "trapdoor": t, "secret": sec }))?["commitment"].clone();
         call(&mut s, json!({ "op": "register", "election_id": 1, "commitment": c }))?;
+        registered.push(c);
     }
-    let batch = |s: &mut Service, n: u64, ts: u64| -> Result<()> {
+    let batch = |s: &mut Service, n: u64, ts: u64| -> Result<Value> {
         let r = call(s, json!({ "op": "seal", "batch_number": n, "timestamp": ts }))?;
         let proof = hex_decode(r["proof"].as_str().unwrap())?;
         let commitment = hex_decode(r["commitment"].as_str().unwrap())?;
@@ -74,9 +79,20 @@ fn main() -> Result<()> {
             proof.len(),
             r["seconds"].as_f64().unwrap_or(0.0)
         );
-        Ok(())
+        let keep = [
+            "batch_number",
+            "timestamp",
+            "prev_root",
+            "new_root",
+            "commitment",
+            "priority_records",
+            "ballot_records",
+        ];
+        Ok(Value::Object(
+            keep.iter().map(|k| (k.to_string(), r[*k].clone())).collect(),
+        ))
     };
-    batch(&mut s, 1, 100)?;
+    let b1 = batch(&mut s, 1, 100)?;
 
     let vote = |s: &mut Service, who: usize, choice: u64| {
         let (t, sec) = voters[who];
@@ -89,7 +105,7 @@ fn main() -> Result<()> {
     let mut ballot = vote(&mut s, 0, 2)?;
     ballot["op"] = json!("ballot");
     call(&mut s, ballot)?;
-    batch(&mut s, 2, 250)?;
+    let b2 = batch(&mut s, 2, 250)?;
 
     let mut forced = vote(&mut s, 1, 1)?;
     forced["op"] = json!("force_prove");
@@ -108,6 +124,23 @@ fn main() -> Result<()> {
         serde_json::to_string_pretty(&wrap.trace(s.last_l1_proof.as_ref().unwrap())?)? + "\n",
     )?;
     println!("wrote forced1.bin ({} bytes)", proof.len());
+
+    // Batch 3 closes the election after its cutoff (500).
+    call(&mut s, json!({ "op": "close", "election_id": 1 }))?;
+    let b3 = batch(&mut s, 3, 600)?;
+    // What `ZkVotingRollupV2`'s end-to-end test replays: the L1 requests, then the batches.
+    let v2 = json!({
+        "chain_id": CHAIN_ID,
+        "rollup": format!("0x{}", "ab".repeat(20)),
+        "genesis_root": genesis,
+        "election": { "id": 1, "config": format!("0x{}", "09".repeat(32)), "start": 50, "cutoff": 500,
+                      "options": 3, "joint_key": key },
+        "registered": registered,
+        "batch1": b1,
+        "batch2": b2,
+        "batch3": b3,
+    });
+    std::fs::write(out.join("rollup_v2.json"), serde_json::to_string_pretty(&v2)? + "\n")?;
 
     let sol = PathBuf::from("../../smart-contracts/src/verifiers/fri/FriBatchVerifierConstants.sol");
     std::fs::write(&sol, solidity_constants(&s.pipeline.wrap, &s.pipeline.forced.wrap)?)?;
