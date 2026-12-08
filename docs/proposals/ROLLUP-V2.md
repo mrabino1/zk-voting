@@ -8,6 +8,13 @@ prover in `voting_node/prover` (steps 1–6.1, merged) into a deployable rollup.
 maintainer on 2026-12-02: Lighter's approach (Plonky2, Groth16 wrap), all Goldilocks (ecGFp5
 ballots), guardian checks proved in the batch, forced ballots checked on L1 when submitted.
 
+> **Amended 2026-12-08: BN254 is insecure** (Ethereum Foundation, 2026-12-06), including against
+> classical attackers. Every "Groth16" below meant Groth16 over BN254 and is withdrawn: the batch
+> verifier and the forced-ballot verifier are chosen again in
+> [`L1-PROOF-VERIFICATION.md`](./L1-PROOF-VERIFICATION.md). The rest of this spec (Goldilocks
+> state, ecGFp5 ballots, the commitment, records, guardian ops) is unaffected. See
+> [`docs/audit/2026-12-06-bn254-advisory.md`](../audit/2026-12-06-bn254-advisory.md).
+
 ## 1. What changes and why
 
 | | v1 (today) | v2 |
@@ -134,5 +141,5 @@ proven state, but its result needs the operator's accumulator points, so it may 
 5. Node app and guardian tools on ecGFp5; browser voter proof (WASM).
 6. Switch `test/unstable` deployments to v2; keep v1 only for existing local data.
 
-Ceremonies still needed before any binding election: the batch Groth16 key and the voter
-wrapper key (phase 2 on fixed circuits).
+~~Ceremonies still needed before any binding election: the batch Groth16 key and the voter
+wrapper key (phase 2 on fixed circuits).~~ Withdrawn with BN254 (see the note at the top).
