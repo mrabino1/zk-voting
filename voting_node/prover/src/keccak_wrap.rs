@@ -266,10 +266,13 @@ pub fn solidity_constants(batch: &KeccakWrapCircuit, forced: &KeccakWrapCircuit)
     ] {
         let vo = &w.data.verifier_only;
         out += &format!("    /// @dev The {what} last layer's circuit digest.\n");
-        out += &format!(
-            "    bytes32 internal constant {name}_CIRCUIT_DIGEST = 0x{};\n",
-            hex(&vo.circuit_digest.0)
-        );
+        // As `forge fmt` writes it: one line if it fits in 120 columns.
+        let line = format!("    bytes32 internal constant {name}_CIRCUIT_DIGEST = 0x{};", hex(&vo.circuit_digest.0));
+        out += &if line.len() <= 120 {
+            line + "\n"
+        } else {
+            format!("    bytes32 internal constant {name}_CIRCUIT_DIGEST =\n        0x{};\n", hex(&vo.circuit_digest.0))
+        };
         out += "    /// @dev Its constants/sigmas Merkle cap: 16 digests of 32 bytes.\n";
         out += &format!(
             "    bytes internal constant {name}_SIGMAS_CAP =\n        hex\"{}\";\n",

@@ -1,8 +1,9 @@
 // NOT FOR PROFIT — civic public good, not a commercial product.
 // The operator driving the Rust prover service end to end: create an election, register a
 // roll, take two voters' ballots (made as their browsers would), prove both batches down to
-// the Keccak last layer L1 verifies (`FriBatchVerifier`), prove a forced ballot for L1, then
-// restart from the state log and get the same state root.
+// the Keccak last layer L1 verifies (`FriBatchVerifier`), prove a forced ballot for L1, apply
+// it from the L1 queue (and reject one proved against another roll), then restart from the
+// state log and get the same state root.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -69,15 +70,27 @@ test('an election runs through the prover service and the state log replays', { 
     assert.equal(b2.ballot_records.length, 2);
     assert.equal(b2.prev_root, b1.new_root);
     assert.deepEqual(b2.dropped, []);
+
+    // L1 queued the forced ballot (`ForcedBallotQueued`) and one claiming another roll: the
+    // first is applied in the ballot lane, the second rejected in the priority lane.
+    const queued = { election_id: 7, nullifier: forced.nullifier_limbs, ciphertexts: forced.ciphertexts };
+    await prover.forced({ ...queued, eligible_root: forced.eligible_root });
+    await prover.forced({ ...queued, eligible_root: `0x${'00'.repeat(31)}01` });
+    const b3 = await prover.seal(3, 300, path.join(dir, 'batch-3'));
+    assert.equal(b3.ballot_records.length, 1);
+    assert.match(b3.ballot_records[0], /^0x05/);
+    assert.match(b3.ballot_records[0], /01$/);
+    assert.equal(b3.priority_records.length, 1);
+    assert.match(b3.priority_records[0], /^0x05/);
     const before = await prover.status();
-    assert.equal(before.batches, 2);
+    assert.equal(before.batches, 3);
     await prover.stop();
 
     const again = await startProver({ ...opts, stateLog });
     try {
       const after = await again.status();
       assert.equal(after.state_root, before.state_root);
-      assert.equal(after.batches, 2);
+      assert.equal(after.batches, 3);
     } finally {
       await again.stop();
     }
