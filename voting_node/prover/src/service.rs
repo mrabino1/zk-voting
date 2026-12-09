@@ -11,7 +11,10 @@
 //!   {"id": 4, "op": "disqualify", "election_id": 7, "commitment": "0x…", "reason": 3}
 //!   {"id": 5, "op": "close", "election_id": 7}
 //!   {"id": 6, "op": "ballot", "election_id": 7, "nullifier": [8 u32], "ciphertexts": [[[10],[10]],…],
-//!                             "proof": "0x…plonky2 proof bytes", "forced": false}
+//!                             "proof": "0x…plonky2 proof bytes"}
+//!   {"id": 10, "op": "forced", "election_id": 7, "nullifier": [8 u32], "eligible_root": "0x…",
+//!                             "ciphertexts": […]}   an L1 forced ballot (`ForcedBallotQueued`),
+//!                             queued with the priority ops in L1 order
 //!   {"id": 7, "op": "seal", "batch_number": 1, "timestamp": 100, "out_dir": "batches/1"}
 //!                             → roots, ops, commitment, "proof": "0x…" (L1 last layer, also
 //!                               written to out_dir/proof.bin), records
@@ -21,7 +24,11 @@
 //! Responses: {"id": n, "ok": true, …} or {"id": n, "ok": false, "error": "…"}.
 //!
 //! Priority ops and ballots are queued and applied at `seal` (priority ops first, in arrival
-//! order, as the batch proves them). A ballot's voter proof is verified on arrival; a ballot
+//! order, as the batch proves them). A forced ballot is applied in the ballot lane (before
+//! the L2 ballots) when the election is open and it was proved against the election's roll,
+//! and is rejected in the priority lane otherwise. A batch ends before a priority op that
+//! touches an election with a forced ballot accepted in that batch, since the ballot lane
+//! runs after the priority lane. A ballot's voter proof is verified on arrival; a ballot
 //! that no longer fits the state at seal time (window over, roll changed) is dropped and
 //! reported. Applied ops are appended to `state_log` so a restart replays the state.
 
@@ -49,7 +56,7 @@ pub struct Service {
     pub chain_id: u32,
     pub rollup: [u8; 20],
     pending_priority: VecDeque<Value>,
-    pending_ballots: VecDeque<(SignedBallot, bool)>,
+    pending_ballots: VecDeque<SignedBallot>,
     log_path: Option<PathBuf>,
     pub batches: u64,
     /// The last-layer proof of the last `seal` or `force_prove` (fixtures trace it).
@@ -135,6 +142,12 @@ fn ciphertexts_json(cts: &[Ciphertext]) -> Value {
     json!(cts.iter().map(|(a, b)| json!([point_json(*a), point_json(*b)])).collect::<Vec<_>>())
 }
 
+fn nullifier_from(v: &Value) -> Result<[u32; NULLIFIER_LIMBS]> {
+    let limbs = u64s(v)?;
+    ensure!(limbs.iter().all(|&x| x <= u32::MAX as u64), "nullifier limbs are 32-bit");
+    limbs.iter().map(|&x| x as u32).collect::<Vec<_>>().try_into().map_err(|_| anyhow!("nullifier is 8 limbs"))
+}
+
 fn field_u64(v: &Value, key: &str) -> Result<u64> {
     v.get(key).and_then(Value::as_u64).ok_or_else(|| anyhow!("missing or bad `{key}`"))
 }
@@ -179,6 +192,10 @@ impl Service {
                     };
                     self.state.apply_ballot(&b, field_u64(&v, "timestamp")?)?;
                 }
+                Some("forced_accepted") => {
+                    let (b, root) = self.forced_from(&v)?;
+                    self.state.apply_forced(&b, root)?;
+                }
                 _ => {
                     self.apply_priority(&v)?;
                 }
@@ -187,6 +204,21 @@ impl Service {
         }
         log(&format!("replayed {n} ops from {}; state root {}", path.display(), hex_encode(&digest_bytes(self.state.root()))));
         Ok(())
+    }
+
+    /// A forced ballot request as a ballot with the dummy voter proof, and its claimed root.
+    fn forced_from(&self, v: &Value) -> Result<(SignedBallot, Digest)> {
+        let ciphertexts = ciphertexts_from(&v["ciphertexts"])?;
+        Ok((
+            SignedBallot {
+                election_id: field_u64(v, "election_id")? as u32,
+                nullifier: nullifier_from(&v["nullifier"])?,
+                commitment: crate::voter::ballot_commitment(&ciphertexts),
+                ciphertexts,
+                proof: self.dummy_proof(),
+            },
+            digest_from(&v["eligible_root"])?,
+        ))
     }
 
     fn dummy_proof(&self) -> Proof {
@@ -241,10 +273,18 @@ impl Service {
                 "pending_ballots": self.pending_ballots.len(),
                 "shape": self.pipeline.shape,
             })),
-            "create" | "register" | "disqualify" | "close" | "forced_reject" => {
+            "forced" => {
+                let (b, _) = self.forced_from(req)?;
+                ensure!(self.state.leaves.contains_key(&b.election_id)
+                    || self.pending_priority.iter().any(|p| p["op"] == "create" && p["election_id"] == req["election_id"]),
+                    "unknown election");
+                self.pending_priority.push_back(req.clone());
+                Ok(json!({ "queued": self.pending_priority.len(), "commitment": hex_encode(&digest_bytes(b.commitment)) }))
+            }
+            "create" | "register" | "disqualify" | "close" => {
                 // Validate against a copy of the state with the queue applied.
                 let mut probe = self.state.clone();
-                for p in self.pending_priority.iter() {
+                for p in self.pending_priority.iter().filter(|p| p["op"] != "forced") {
                     apply_priority(&mut probe, p)?;
                 }
                 apply_priority(&mut probe, req)?;
@@ -255,7 +295,7 @@ impl Service {
                 let b = self.ballot_from(req)?;
                 self.check_ballot(&b)?;
                 let commitment = hex_encode(&digest_bytes(b.commitment));
-                self.pending_ballots.push_back((b, req["forced"].as_bool().unwrap_or(false)));
+                self.pending_ballots.push_back(b);
                 Ok(json!({ "queued": self.pending_ballots.len(), "commitment": commitment }))
             }
             "seal" => self.seal(
@@ -290,8 +330,30 @@ impl Service {
         let mut priority = Vec::new();
         let mut priority_records = Vec::new();
         let mut applied = Vec::new();
-        while priority.len() < shape.priority_slots {
-            let Some(op) = self.pending_priority.pop_front() else { break };
+        // Forced ballots to apply in the ballot lane, and the elections they touch.
+        let mut forced = Vec::new();
+        let mut touched = std::collections::HashSet::new();
+        while let Some(op) = self.pending_priority.pop_front() {
+            let id = field_u64(&op, "election_id")? as u32;
+            if op["op"] == "forced" {
+                let (b, root) = self.forced_from(&op)?;
+                if self.state.forced_applies(id, root) {
+                    if forced.len() == shape.max_ballots() {
+                        self.pending_priority.push_front(op);
+                        break;
+                    }
+                    touched.insert(id);
+                    forced.push((b, root, op));
+                    continue;
+                }
+            } else if touched.contains(&id) {
+                self.pending_priority.push_front(op);
+                break;
+            }
+            if priority.len() == shape.priority_slots {
+                self.pending_priority.push_front(op);
+                break;
+            }
             let w = self.apply_priority(&op)?;
             priority_records.push(hex_encode(&priority_record(&w)));
             priority.push(w);
@@ -302,8 +364,16 @@ impl Service {
         let mut ballot_records = Vec::new();
         let mut accepted = Vec::new();
         let mut dropped = Vec::new();
+        for (b, root, op) in forced {
+            let w = self.state.apply_forced(&b, root)?;
+            ballot_records.push(hex_encode(&ballot_record(b.election_id, &b.nullifier, ballot_field(&w), true)));
+            let mut entry = op.clone();
+            entry["op"] = json!("forced_accepted");
+            accepted.push(entry);
+            ballots.push(w);
+        }
         while ballots.len() < shape.max_ballots() {
-            let Some((b, forced)) = self.pending_ballots.pop_front() else { break };
+            let Some(b) = self.pending_ballots.pop_front() else { break };
             let claim = VoterClaim::of(&b.proof.public_inputs);
             let fits = self.state.leaves.get(&b.election_id).map(|l| {
                 l.eligible_root == claim.eligible_root && l.election_key == claim.election_key
@@ -313,14 +383,12 @@ impl Service {
                 continue;
             }
             match self.state.apply_ballot(&b, timestamp) {
-                Ok(mut w) => {
-                    w.forced = forced;
-                    ballot_records.push(hex_encode(&ballot_record(b.election_id, &b.nullifier, b.commitment, w.forced)));
+                Ok(w) => {
+                    ballot_records.push(hex_encode(&ballot_record(b.election_id, &b.nullifier, b.commitment, false)));
                     accepted.push(json!({
                         "op": "ballot", "election_id": b.election_id, "nullifier": b.nullifier,
                         "ciphertexts": ciphertexts_json(&b.ciphertexts),
                         "commitment": hex_encode(&digest_bytes(b.commitment)), "timestamp": timestamp,
-                        "forced": forced,
                     }));
                     ballots.push(w);
                 }
@@ -385,6 +453,8 @@ impl Service {
             "nullifier": hex_encode(&claim.nullifier.iter().flat_map(|l| l.to_be_bytes()).collect::<Vec<_>>()),
             "commitment": hex_encode(&digest_bytes(claim.commitment)),
             "election_key": hex_encode(&digest_bytes(claim.election_key)),
+            "nullifier_limbs": claim.nullifier,
+            "ciphertexts": ciphertexts_json(&b.ciphertexts),
             "claim": hex_encode(&value),
             "proof": hex_encode(&encoded),
         }))
@@ -444,10 +514,12 @@ pub fn apply_priority(state: &mut State, v: &Value) -> Result<PriorityWitness> {
         Some("register") => state.register(id, digest_from(&v["commitment"])?),
         Some("disqualify") => state.disqualify(id, digest_from(&v["commitment"])?, field_u64(v, "reason")? as u16),
         Some("close") => state.close(id),
-        Some("forced_reject") => state.forced_reject(
+        // A forced ballot that reaches the priority lane is a rejection.
+        Some("forced") => state.forced_reject(
             id,
-            u64s(&v["nullifier"])?.iter().map(|&x| x as u32).collect::<Vec<_>>().try_into().map_err(|_| anyhow!("nullifier"))?,
-            digest_from(&v["commitment"])?,
+            nullifier_from(&v["nullifier"])?,
+            crate::voter::ballot_commitment(&ciphertexts_from(&v["ciphertexts"])?),
+            digest_from(&v["eligible_root"])?,
         ),
         other => bail!("unknown priority op {other:?}"),
     }

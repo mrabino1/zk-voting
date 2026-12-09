@@ -122,7 +122,7 @@ impl Pipeline {
             let part = &ballots[start..end];
             let p = self.chunk.prove(domain, root, ops, timestamp, part)?;
             for w in part {
-                ops = ballot_op(ops, w.election_id, &w.nullifier, w.commitment, w.forced);
+                ops = ballot_op(ops, w.election_id, &w.nullifier, crate::state::ballot_field(w), w.forced);
             }
             let claim = crate::circuit::BatchClaim::of(&p);
             ensure!(claim.ops_out == ops, "ballot ops chain mismatch in chunk {c}");

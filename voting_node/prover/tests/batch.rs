@@ -255,17 +255,57 @@ fn aggregation_refuses_proofs_that_do_not_chain() {
     assert!(!matches!(swapped, Ok(Ok(p)) if agg.data.verify(p.clone()).is_ok()));
 }
 
+/// A forced ballot as the operator applies it: L1 checked its voter proof, so the slot takes
+/// the dummy proof and the claim.
+fn forced(b: &SignedBallot) -> SignedBallot {
+    SignedBallot { proof: world().chunk.dummy_voter_proof().clone(), ..b.clone() }
+}
+
 #[test]
 fn an_accepted_forced_ballot_is_recorded_as_forced() {
     let w = world();
     let mut s = state();
     let genesis = s.root();
-    let mut wit = s.apply_ballot(&w.ballots[1], TS).unwrap();
-    wit.forced = true;
+    let roll = s.leaves[&7].eligible_root;
+    let wit = s.apply_forced(&forced(&w.ballots[1]), roll).unwrap();
     let p = w.chunk.prove(w.domain, genesis, OPS_START, TS, &[wit]).unwrap();
     let claim = BatchClaim::of(&p);
     assert_eq!(claim.new_root, s.root());
     let b = &w.ballots[1];
-    assert_eq!(claim.ops_out, zk_voting_prover::state::ballot_op(OPS_START, 7, &b.nullifier, b.commitment, true));
+    let binding = zk_voting_prover::state::forced_binding(b.commitment, roll);
+    assert_eq!(claim.ops_out, zk_voting_prover::state::ballot_op(OPS_START, 7, &b.nullifier, binding, true));
     assert_ne!(claim.ops_out, ops_step(OPS_START, 7, &b.nullifier, b.commitment));
+}
+
+#[test]
+fn a_forced_ballot_needs_no_voting_window() {
+    // L1 queued it inside the window; the batch may come after the cutoff.
+    let w = world();
+    let mut s = state();
+    let genesis = s.root();
+    let roll = s.leaves[&7].eligible_root;
+    let wit = s.apply_forced(&forced(&w.ballots[1]), roll).unwrap();
+    assert!(proves(genesis, &[wit], 5_000));
+}
+
+#[test]
+fn refuses_a_forced_ballot_proved_against_another_roll() {
+    let w = world();
+    let mut s = state();
+    let genesis = s.root();
+    let roll = s.leaves[&7].eligible_root;
+    assert!(s.apply_forced(&forced(&w.ballots[1]), hash(&[F::ONE])).is_err());
+    let mut wit = s.apply_forced(&forced(&w.ballots[1]), roll).unwrap();
+    wit.claim_root = hash(&[F::ONE]);
+    assert!(!proves(genesis, &[wit], TS));
+}
+
+#[test]
+fn refuses_an_l2_ballot_with_the_dummy_proof() {
+    // Without the forced flag the slot checks the voter proof's claim.
+    let w = world();
+    let mut s = state();
+    let genesis = s.root();
+    let wit = s.apply_ballot(&forced(&w.ballots[1]), TS).unwrap();
+    assert!(!proves(genesis, &[wit], TS));
 }

@@ -123,7 +123,38 @@ election is open and the claim matches the leaf (roll, key); otherwise it record
 for a minute or two: helpers or a public proving service can do it without learning anything
 the voter proof hides.
 
+**As built (2026-12-09).** The gap found on 2026-12-08 (a forced ballot for a stale roll
+could be neither applied nor rejected, stalling the queue) is closed as follows:
+
+- `forceBallot(id, eligibleRoot, nullifier, ciphertexts, proof)`, during the voting window
+  only: L1 computes the ballot commitment from the ciphertexts (Goldilocks Poseidon,
+  `GoldilocksPoseidon.sol`) and takes the election key it computed at CREATE, rebuilds the
+  claim, and verifies the proof. It queues FORCED with `binding = Poseidon(commitment ||
+  eligibleRoot)` and emits the ciphertexts for the operator. About 4M gas, plus the FRI check
+  (about 10M) and the proof's calldata.
+- The batch either applies the ballot in the ballot lane (record type 5, forced byte 1, the
+  binding in the commitment field) or rejects it in the priority lane (type 5, accepted byte
+  0, same binding). The priority circuit rejects only if the election is not open or the
+  claimed root differs from the leaf's roll. The chunk circuit applies an accepted one
+  without its voter proof (L1 checked it; the slot verifies the dummy proof), checks the
+  claimed root against the leaf and the ciphertexts against the commitment, and skips the
+  window check (L1 queued it inside the window).
+- L1 consumes the queue in order: a forced request not rejected in place by the next
+  priority record must appear, in order, in the ballot lane. The operator ends a batch before
+  any priority op on an election with a forced ballot accepted in that batch, since the
+  ballot lane runs after the priority lane.
+
+**Transaction size.** A last-layer proof is 159,528 bytes, above the 128 KB limit geth and
+reth put on transactions in their public pools. `verifyBatch` and `forceBallot` must go to a
+builder directly (private submission) unless the proof shrinks: the `conj128-r8` FRI setting
+roughly halves it at a higher proving cost.
+
 ## 6. Desert mode
+
+> **Built 2026-12-09** as `ZkVotingRollupV2.desertExit(id, present, leaf, siblings)`: a
+> Poseidon path from the election's leaf (or an empty slot) to `executedStateRoot`, about
+> 6.4M gas. A present leaf closes the election with its ballot count and accumulator digest;
+> an empty slot (its CREATE never ran) cancels it.
 
 `DesertVerifier` checks an election leaf against `executedStateRoot` with Goldilocks Poseidon
 in Solidity (width-12 permutation, about 30 rounds; a depth-32 path is a few million gas, paid
@@ -149,6 +180,15 @@ proven state, but its result needs the operator's accumulator points, so it may 
 2. ~~Prover: voter-proof wrapper (second key) for forced ballots.~~ Done as a Keccak last layer
    (`src/forced.rs`), not Groth16.
 3. Contracts: the layout above, with Foundry tests that settle real proofs from the prover.
+   **In progress.** `smart-contracts/src/v2/ZkVotingRollupV2.sol` (not for deployment yet):
+   CREATE with the joint key, REGISTER and DISQUALIFY before the start, CLOSE after the
+   cutoff, L2 ballots, forced ballots (§5), commit/verify/execute/revert, desert mode and
+   desert exits (§6). L1 rebuilds the §2 commitment from the records alone.
+   `test/v2/ZkVotingRollupV2EndToEnd.t.sol` replays an election the prover service ran
+   (`l1_fixture`, `rollup_v2.json`), with a real forced ballot, and settles its four batches
+   with their real proofs through `FriBatchVerifier` and `FriForcedBallotVerifier`. Not yet:
+   the guardian ceremony and TALLY (waits on step 1), the library split (the contract is
+   still well under 24 KB).
 4. Operator: v2 mode on the prover service, posting v2 pubdata; full-stack test on Anvil.
 5. Node app and guardian tools on ecGFp5; browser voter proof (WASM).
 6. Switch `test/unstable` deployments to v2; keep v1 only for existing local data.
