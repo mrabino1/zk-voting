@@ -2,7 +2,7 @@
 # ZK-Voting L2 operator: follows ZkVotingRollup on L1, accepts ballots, settles batches.
 # Build from the voting_node directory so the shared modules can be copied.
 
-FROM node:24.22.3-bookworm-slim
+FROM node:24.24.0-bookworm-slim
 ENV NODE_ENV=production \
     L2_RPC_HOST=0.0.0.0 \
     L2_RPC_PORT=8546 \
