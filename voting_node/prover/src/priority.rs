@@ -11,8 +11,10 @@
 //!   rollSize and marked [1, index]; a known or disqualified one changes nothing.
 //! - DISQUALIFY: the commitment is marked [2]; if it was registered, its roll entry becomes 0.
 //! - CLOSE: status := closed; the ops record carries the ballot count and the accumulator.
-//! - FORCED_BALLOT rejected: the election is not open (state unchanged). An accepted forced
-//!   ballot goes through the ballot lane with its voter proof.
+//! - FORCED_BALLOT rejected: the election is not open, or the ballot was proved against
+//!   another roll than the leaf's (state unchanged). The record carries the nullifier and
+//!   Poseidon(commitment || claimed root), as L1 queued them. An accepted forced ballot goes
+//!   through the ballot lane.
 //! Or inactive (no kind): nothing changes.
 
 use anyhow::Result;
@@ -59,6 +61,7 @@ struct PrioritySlot {
     roll_old: HashOutTarget,
     roll_siblings: Vec<HashOutTarget>,
     nullifier: Vec<Target>,
+    claim_root: HashOutTarget,
 }
 
 pub struct PriorityCircuit {
@@ -208,10 +211,16 @@ impl PriorityCircuit {
             let close_leaf = LeafTargets { status: closed, ..leaf }.hash(&mut b);
             let close_root = root_from(&mut b, close_leaf, &ebits, &election_siblings);
 
-            // FORCED_BALLOT rejected: the election is not open.
+            // FORCED_BALLOT rejected: not (open and proved against the leaf's roll).
             let open = b.constant(F::from_canonical_u64(STATUS_OPEN));
             let is_open = b.is_equal(leaf.status, open);
-            assert_eq_if(&mut b, forced_reject, is_open.target, zero);
+            let claim_root = b.add_virtual_hash();
+            let same_roll = hashes_equal(&mut b, claim_root, leaf.eligible_root);
+            let must_apply = b.and(is_open, same_roll);
+            assert_eq_if(&mut b, forced_reject, must_apply.target, zero);
+            let mut bound = commitment.elements.to_vec();
+            bound.extend_from_slice(&claim_root.elements);
+            let binding = hash_targets(&mut b, bound);
             let nullifier = b.add_virtual_targets(NULLIFIER_LIMBS);
             for &l in &nullifier {
                 b.range_check(l, 32);
@@ -255,7 +264,9 @@ impl PriorityCircuit {
             for &l in &nullifier {
                 body_forced.extend(sha::be_bits(&mut b, l, 32));
             }
-            body_forced.extend(commitment_bits.iter().copied());
+            for e in binding.elements {
+                body_forced.extend(sha::element_bits(&mut b, e));
+            }
             let body_forced = pad(&mut b, body_forced);
             let bodies = [body_create, body_register, body_disqualify, body_close, body_forced];
             let types = [OP_CREATE, OP_REGISTER, OP_DISQUALIFY, OP_CLOSE, OP_FORCED];
@@ -295,6 +306,7 @@ impl PriorityCircuit {
                 roll_old,
                 roll_siblings,
                 nullifier,
+                claim_root,
             });
         }
 
@@ -366,6 +378,7 @@ impl PriorityCircuit {
             for (s, v) in t.nullifier.iter().zip(&w.nullifier) {
                 pw.set_target(*s, F::from_canonical_u32(*v))?;
             }
+            pw.set_hash_target(t.claim_root, w.claim_root)?;
         }
         self.data.prove(pw)
     }

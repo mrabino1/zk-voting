@@ -6,12 +6,14 @@ pragma solidity 0.8.24;
 import {Test} from "forge-std/Test.sol";
 
 import {FriBatchVerifier} from "../../src/verifiers/fri/FriBatchVerifier.sol";
+import {FriForcedBallotVerifier} from "../../src/verifiers/fri/FriForcedBallotVerifier.sol";
 import {IZkVotingRollupV2} from "../../src/v2/IZkVotingRollupV2.sol";
 import {ZkVotingRollupV2} from "../../src/v2/ZkVotingRollupV2.sol";
 
 /// @dev Replays the election the prover service ran (`l1_fixture`, `rollup_v2.json`): the L1
-///      requests, then the three batches, each committed from its records alone, verified with
-///      its real proof (`proof<n>.bin`) and executed. The rollup sits at the address the
+///      requests (create, register, a forced ballot with its real proof `forced1.bin`, close),
+///      then the four batches, each committed from its records alone, verified with its real
+///      proof (`proof<n>.bin`) and executed. The rollup sits at the address the
 ///      prover used (0xab…ab) on Sepolia's chain id, so the commitments L1 rebuilds are the
 ///      ones the proofs prove.
 contract ZkVotingRollupV2EndToEndTest is Test {
@@ -27,8 +29,11 @@ contract ZkVotingRollupV2EndToEndTest is Test {
         json = vm.readFile(string.concat(DIR, "rollup_v2.json"));
         vm.chainId(vm.parseJsonUint(json, ".chain_id"));
         address at = vm.parseJsonAddress(json, ".rollup");
-        FriBatchVerifier verifier = new FriBatchVerifier();
-        deployCodeTo("ZkVotingRollupV2.sol:ZkVotingRollupV2", abi.encode(governor, verifier), at);
+        deployCodeTo(
+            "ZkVotingRollupV2.sol:ZkVotingRollupV2",
+            abi.encode(governor, new FriBatchVerifier(), new FriForcedBallotVerifier()),
+            at
+        );
         rollup = ZkVotingRollupV2(at);
         vm.startPrank(governor);
         rollup.setOperator(operator, true);
@@ -51,17 +56,70 @@ contract ZkVotingRollupV2EndToEndTest is Test {
 
         last = _settle(last, "batch2", "");
 
+        // The second voter's ballot, forced through L1 with its real proof; batch 3 applies it.
+        vm.warp(260);
+        uint256 g = gasleft();
+        _force(id);
+        emit log_named_uint("forceBallot gas", g - gasleft());
+        last = _settle(last, "batch3", "");
+        assertEq(rollup.openPriorityRequests(), 0);
+
         vm.warp(550);
         rollup.closeElection(id);
-        bytes[] memory closes = vm.parseJsonBytesArray(json, ".batch3.priority_records");
-        last = _settle(last, "batch3", closes[0]);
+        bytes[] memory closes = vm.parseJsonBytesArray(json, ".batch4.priority_records");
+        last = _settle(last, "batch4", closes[0]);
 
         IZkVotingRollupV2.Election memory e = rollup.election(id);
         assertEq(uint8(e.status), uint8(IZkVotingRollupV2.Status.Closed));
-        assertEq(e.ballotCount, 1);
+        assertEq(e.ballotCount, 2);
         assertEq(e.accumulatorDigest, _bytes32(closes[0], 9));
-        assertEq(rollup.executedStateRoot(), vm.parseJsonBytes32(json, ".batch3.new_root"));
-        assertEq(rollup.totalBatchesExecuted(), 3);
+        assertEq(rollup.executedStateRoot(), vm.parseJsonBytes32(json, ".batch4.new_root"));
+        assertEq(rollup.totalBatchesExecuted(), 4);
+    }
+
+    /// L1 rebuilds the prover's commitment from the ciphertexts and the key it stored.
+    function test_forcedBallotMatchesTheProver() public {
+        uint32 id = _requests();
+        vm.warp(260);
+        uint64 requestId = _force(id);
+        (bytes32 h,, uint8 t) = rollup.priorityRequests(requestId);
+        assertEq(t, 5);
+        bytes[] memory records = vm.parseJsonBytesArray(json, ".batch3.ballot_records");
+        bytes memory record = records[0];
+        bytes memory prefix = new bytes(69);
+        for (uint256 i; i < 69; ++i) {
+            prefix[i] = record[i];
+        }
+        assertEq(h, keccak256(prefix));
+        // Another eligible root (say, a stale roll) has no proof.
+        string[] memory limbs = vm.parseJsonStringArray(json, ".forced.ciphertexts");
+        uint64[] memory cts = new uint64[](limbs.length);
+        for (uint256 i; i < limbs.length; ++i) {
+            cts[i] = uint64(vm.parseUint(limbs[i]));
+        }
+        bytes memory proof = vm.readFileBinary(string.concat(DIR, "forced1.bin"));
+        bytes32 nullifier = vm.parseJsonBytes32(json, ".forced.nullifier");
+        vm.expectRevert(IZkVotingRollupV2.InvalidProof.selector);
+        rollup.forceBallot(id, bytes32(uint256(1)), nullifier, cts, proof);
+        // Other ciphertexts do not hash to the proven commitment.
+        cts[0] += 1;
+        vm.expectRevert(IZkVotingRollupV2.InvalidProof.selector);
+        rollup.forceBallot(id, vm.parseJsonBytes32(json, ".forced.eligible_root"), nullifier, cts, proof);
+    }
+
+    function _force(uint32 id) internal returns (uint64) {
+        string[] memory limbs = vm.parseJsonStringArray(json, ".forced.ciphertexts");
+        uint64[] memory cts = new uint64[](limbs.length);
+        for (uint256 i; i < limbs.length; ++i) {
+            cts[i] = uint64(vm.parseUint(limbs[i]));
+        }
+        return rollup.forceBallot(
+            id,
+            vm.parseJsonBytes32(json, ".forced.eligible_root"),
+            vm.parseJsonBytes32(json, ".forced.nullifier"),
+            cts,
+            vm.readFileBinary(string.concat(DIR, "forced1.bin"))
+        );
     }
 
     /// A batch proof settles only the commitment it was made for.
@@ -122,6 +180,7 @@ contract ZkVotingRollupV2EndToEndTest is Test {
         vm.warp(next.timestamp);
 
         uint64 number = last.batchNumber + 1;
+        uint64 before = rollup.totalCommittedPriorityRequests();
         vm.recordLogs();
         vm.prank(operator);
         rollup.commitBatch(last, next);
@@ -133,7 +192,7 @@ contract ZkVotingRollupV2EndToEndTest is Test {
         s = IZkVotingRollupV2.StoredBatch({
             batchNumber: number,
             timestamp: next.timestamp,
-            priorityOperations: uint64(next.priorityRecords.length / 134),
+            priorityOperations: rollup.totalCommittedPriorityRequests() - before,
             stateRoot: next.newStateRoot,
             onchainOpsHash: chained,
             commitment: commitment

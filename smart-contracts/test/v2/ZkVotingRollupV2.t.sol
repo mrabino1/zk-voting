@@ -118,7 +118,7 @@ contract ZkVotingRollupV2Test is V2Base {
     function setUp() public {
         vm.warp(1000);
         mock = new MockBatchVerifier();
-        rollup = new ZkVotingRollupV2(governor, mock);
+        rollup = new ZkVotingRollupV2(governor, mock, mock);
         vm.startPrank(governor);
         rollup.setOperator(operator, true);
         rollup.setClerk(clerk, true);
@@ -133,7 +133,7 @@ contract ZkVotingRollupV2Test is V2Base {
     function test_mockVerifierRefusedOnMainnet() public {
         vm.chainId(1);
         vm.expectRevert(IZkVotingRollupV2.MockVerifierOnTestChainsOnly.selector);
-        new ZkVotingRollupV2(governor, mock);
+        new ZkVotingRollupV2(governor, mock, mock);
     }
 
     function test_createQueuesTheProversRecord() public {
@@ -288,10 +288,10 @@ contract ZkVotingRollupV2Test is V2Base {
             abi.encodePacked(_createRecord(id, CONFIG, 2000, 3000, 3, _key()), _registerRecord(id, ALICE));
         vm.expectRevert(IZkVotingRollupV2.MissingPriorityOps.selector);
         rollup.commitBatch(last, next);
-        // A forced ballot record in the ballot lane (not supported yet).
+        // A forced ballot record in the ballot lane that L1 never queued.
         next.priorityRecords = "";
         next.ballotRecords = abi.encodePacked(uint8(5), id, bytes32(0), ALICE, uint8(1));
-        vm.expectRevert(IZkVotingRollupV2.BadRecords.selector);
+        vm.expectRevert(IZkVotingRollupV2.PriorityOpMismatch.selector);
         rollup.commitBatch(last, next);
         vm.stopPrank();
     }

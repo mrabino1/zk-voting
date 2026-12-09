@@ -100,7 +100,7 @@ fn an_election_lifecycle_proves_and_matches_the_native_state() {
     let ops = vec![
         s.disqualify(7, commitment(9), 3).unwrap(), // never registered
         s.close(7).unwrap(),
-        s.forced_reject(7, [5; 8], hash(&[F::TWO])).unwrap(),
+        s.forced_reject(7, [5; 8], hash(&[F::TWO]), hash(&[F::ONE])).unwrap(),
     ];
     prove_ops(r2, s.root(), &ops);
     assert_eq!(s.leaves[&7].status, STATUS_CLOSED);
@@ -239,5 +239,27 @@ fn refuses_rejecting_a_forced_ballot_while_the_election_is_open() {
     let mut w = s.priority_witness(PriorityKind::ForcedReject, 7);
     w.nullifier = [5; 8];
     w.commitment = hash(&[F::TWO]);
+    w.claim_root = s.leaves[&7].eligible_root; // proved against the election's own roll
     assert!(!proves(s.root(), &[w]));
+}
+
+#[test]
+fn rejects_a_forced_ballot_proved_against_another_roll() {
+    let mut s = open_election();
+    let root = s.root();
+    let stale = hash(&[F::from_canonical_u64(77)]);
+    let w = s.forced_reject(7, [5; 8], hash(&[F::TWO]), stale).unwrap();
+    assert_eq!(s.root(), root);
+    let p = prove_ops(root, root, &[w.clone()]);
+    let record = zk_voting_prover::state::priority_record(&w);
+    assert_eq!(record[0], 5);
+    assert_eq!(
+        &record[37..69],
+        &zk_voting_prover::state::digest_bytes(zk_voting_prover::state::forced_binding(hash(&[F::TWO]), stale))
+    );
+    assert_eq!(zk_voting_prover::circuit::BatchClaim::of(&p).ops_out, zk_voting_prover::state::priority_op(OPS_START, &w));
+    // The same reject with the binding of another root does not prove.
+    let mut forged = w;
+    forged.claim_root = s.leaves[&7].eligible_root;
+    assert!(!proves(root, &[forged]));
 }

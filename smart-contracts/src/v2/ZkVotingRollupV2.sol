@@ -4,6 +4,8 @@ pragma solidity 0.8.24;
 // NOT FOR PROFIT — civic public good, not a commercial product.
 
 import {IBatchVerifier} from "../interfaces/IBatchVerifier.sol";
+import {ForcedBallotClaim} from "../libraries/ForcedBallotClaim.sol";
+import {GoldilocksPoseidon as Poseidon} from "../libraries/GoldilocksPoseidon.sol";
 import {IZkVotingRollupV2} from "./IZkVotingRollupV2.sol";
 
 /// @title ZkVotingRollupV2
@@ -19,12 +21,18 @@ import {IZkVotingRollupV2} from "./IZkVotingRollupV2.sol";
 ///
 ///         as voting_node/prover (`state::batch_commitment`, `commitment.rs`) proves it.
 ///
-/// @dev FIRST SLICE, NOT FOR DEPLOYMENT. Built: elections created with their joint key (the
-///      prover's CREATE still carries it), registration and disqualification before the start,
-///      CLOSE after the cutoff, L2 ballots, the batch life cycle (commit, verify, execute,
-///      revert) and entering desert mode. Not built yet (ROLLUP-V2 §4–§6): forced ballots (no
-///      censorship escape for ballots yet), the guardian ceremony and the TALLY result, desert
-///      exits (a Goldilocks Poseidon `DesertVerifier`), and jurisdictions.
+///         Forced ballots: a voter the operator ignores calls `forceBallot` with a proof of their
+///         ballot (`FriForcedBallotVerifier`) and its ciphertexts. L1 queues it; the batch must
+///         either apply it in the ballot lane (record type 5, forced byte 1) or, in the
+///         priority lane, prove it rejected (the election is not open, or the ballot was proved
+///         against another roll). Both records carry Poseidon(commitment || eligibleRoot), so
+///         they match only the request L1 verified.
+///
+/// @dev NOT FOR DEPLOYMENT YET. Built: elections created with their joint key (the prover's
+///      CREATE still carries it), registration and disqualification before the start, CLOSE
+///      after the cutoff, L2 and forced ballots, the batch life cycle (commit, verify, execute,
+///      revert), desert mode and desert exits. Not built yet (ROLLUP-V2 §4): the guardian
+///      ceremony and the TALLY result, and jurisdictions.
 contract ZkVotingRollupV2 is IZkVotingRollupV2 {
     /// @notice An L1 request must be in an executed batch within this time, or desert mode opens.
     uint256 public constant PRIORITY_EXPIRATION = 3 days;
@@ -41,7 +49,12 @@ contract ZkVotingRollupV2 is IZkVotingRollupV2 {
     uint8 internal constant OP_REGISTER = 2;
     uint8 internal constant OP_DISQUALIFY = 3;
     uint8 internal constant OP_BALLOT = 4;
+    uint8 internal constant OP_FORCED = 5;
     uint8 internal constant OP_CLOSE = 6;
+    /// The part of a FORCED record L1 matches: type(1) id(4) nullifier(32) binding(32).
+    uint256 internal constant FORCED_PREFIX_BYTES = 69;
+    /// A ballot commitment hashes the option count and eight options' 20 limbs.
+    uint256 internal constant COMMITMENT_INPUTS = 1 + 20 * 8;
     uint256 internal constant PRIORITY_RECORD_BYTES = 134;
     uint256 internal constant BALLOT_RECORD_BYTES = 70;
 
@@ -49,6 +62,8 @@ contract ZkVotingRollupV2 is IZkVotingRollupV2 {
     uint256 internal constant COMMITMENT_MASK = (uint256(1) << 253) - 1;
 
     IBatchVerifier public immutable batchVerifier;
+    /// @notice Checks forced ballots' proofs (`FriForcedBallotVerifier`).
+    IBatchVerifier public immutable forcedBallotVerifier;
 
     address public governor;
     address public pendingGovernor;
@@ -88,11 +103,17 @@ contract ZkVotingRollupV2 is IZkVotingRollupV2 {
         _;
     }
 
-    constructor(address governor_, IBatchVerifier batchVerifier_) {
-        if (governor_ == address(0) || address(batchVerifier_) == address(0)) revert ZeroAddress();
-        if (batchVerifier_.isMock() && !mockVerifierAllowed(block.chainid)) revert MockVerifierOnTestChainsOnly();
+    constructor(address governor_, IBatchVerifier batchVerifier_, IBatchVerifier forcedBallotVerifier_) {
+        if (
+            governor_ == address(0) || address(batchVerifier_) == address(0)
+                || address(forcedBallotVerifier_) == address(0)
+        ) revert ZeroAddress();
+        if ((batchVerifier_.isMock() || forcedBallotVerifier_.isMock()) && !mockVerifierAllowed(block.chainid)) {
+            revert MockVerifierOnTestChainsOnly();
+        }
         governor = governor_;
         batchVerifier = batchVerifier_;
+        forcedBallotVerifier = forcedBallotVerifier_;
         executedStateRoot = EMPTY_STATE_ROOT;
         StoredBatch memory genesis = StoredBatch({
             batchNumber: 0,
@@ -160,10 +181,13 @@ contract ZkVotingRollupV2 is IZkVotingRollupV2 {
             revert BadElectionConfig();
         }
         bytes memory key;
+        uint256[] memory keyInputs = new uint256[](11);
         for (uint256 i; i < 10; ++i) {
             if (jointKey[i] >= GOLDILOCKS) revert BadElectionConfig();
             key = abi.encodePacked(key, jointKey[i]);
+            keyInputs[i] = jointKey[i];
         }
+        keyInputs[10] = optionCount;
         electionId = ++electionCount;
         _elections[electionId] = Election({
             status: Status.Open,
@@ -173,7 +197,8 @@ contract ZkVotingRollupV2 is IZkVotingRollupV2 {
             ballotCount: 0,
             clerk: msg.sender,
             configHash: configHash,
-            accumulatorDigest: bytes32(0)
+            accumulatorDigest: bytes32(0),
+            electionKey: Poseidon.toBytes32(Poseidon.hashNoPad(keyInputs))
         });
         emit ElectionCreated(electionId, configHash, startTime, cutoffTime, optionCount);
         // type(1) id(4) config(32) start(8) cutoff(8) options(1) jointKey(80): 134 bytes.
@@ -219,6 +244,41 @@ contract ZkVotingRollupV2 is IZkVotingRollupV2 {
         _enqueue(OP_CLOSE, abi.encodePacked(OP_CLOSE, electionId), true);
     }
 
+    /// @notice Force a ballot the operator ignores. `proof` is the ballot's forced-ballot proof
+    ///         (the prover service's `force_prove`), for this rollup and chain. `ciphertexts` are
+    ///         the ballot's ElGamal pairs, ten limbs a point, `optionCount` pairs: L1 checks they
+    ///         hash to the proven commitment, so the operator gets the ballot it must apply.
+    ///         Only during the voting window; the caller pays (about 14M gas plus calldata).
+    function forceBallot(
+        uint32 electionId,
+        bytes32 eligibleRoot,
+        bytes32 nullifier,
+        uint64[] calldata ciphertexts,
+        bytes calldata proof
+    ) external notDesert returns (uint64 requestId) {
+        Election storage e = _election(electionId);
+        if (e.status != Status.Open) revert WrongStatus(e.status);
+        if (block.timestamp < e.startTime) revert TooEarly();
+        if (block.timestamp >= e.cutoffTime) revert TooLate();
+        if (!_isDigest(eligibleRoot)) revert BadInput();
+        bytes32 commitment = _ballotCommitment(e.optionCount, ciphertexts);
+        uint256 claim = ForcedBallotClaim.claim(
+            block.chainid,
+            address(this),
+            ForcedBallotClaim.Claim({
+                electionId: electionId,
+                eligibleRoot: eligibleRoot,
+                nullifier: nullifier,
+                commitment: commitment,
+                electionKey: e.electionKey
+            })
+        );
+        if (!forcedBallotVerifier.verifyProof(proof, claim)) revert InvalidProof();
+        bytes32 binding = Poseidon.node(commitment, eligibleRoot);
+        requestId = _enqueue(OP_FORCED, abi.encodePacked(OP_FORCED, electionId, nullifier, binding), true);
+        emit ForcedBallotQueued(requestId, electionId, nullifier, eligibleRoot, commitment, ciphertexts);
+    }
+
     // =================================================================== batches
 
     function commitBatch(StoredBatch calldata last, NewBatch calldata next) external onlyOperator notDesert {
@@ -229,8 +289,7 @@ contract ZkVotingRollupV2 is IZkVotingRollupV2 {
                 || next.timestamp + MAX_TIMESTAMP_LAG < block.timestamp
         ) revert BadTimestamp();
 
-        (uint64 priorityOps, bytes32 ops, bytes32 onchainOpsHash) = _priorityLane(next.priorityRecords);
-        ops = _ballotLane(next.ballotRecords, ops);
+        (uint64 priorityOps, bytes32 ops, bytes32 onchainOpsHash) = _lanes(next.priorityRecords, next.ballotRecords);
         bytes32 commitment = bytes32(
             uint256(
                 sha256(
@@ -311,7 +370,7 @@ contract ZkVotingRollupV2 is IZkVotingRollupV2 {
     // ===================================================================== desert
 
     /// @notice Anyone may freeze the rollup once the oldest request has expired unexecuted.
-    ///         (Desert exits, which close elections from `executedStateRoot`, are not built yet.)
+    ///         Elections are then settled from `executedStateRoot` with `desertExit`.
     function activateDesertMode() external notDesert {
         uint64 first = firstPriorityRequestId;
         if (first == totalPriorityRequests || block.timestamp <= priorityRequests[first].expiration) {
@@ -319,6 +378,48 @@ contract ZkVotingRollupV2 is IZkVotingRollupV2 {
         }
         desertMode = true;
         emit DesertModeActivated(first);
+    }
+
+    /// @notice In desert mode, settle an election from the last executed state: a Merkle path
+    ///         of its leaf (29 elements, `state::ElectionLeaf::fields`) to `executedStateRoot`.
+    ///         The leaf's ballot count and accumulator digest become final, as a CLOSE would make
+    ///         them (the tally still needs the accumulator's points, which only L2 holds). If the
+    ///         path shows an empty slot (`present` false), the election never reached L2 and is
+    ///         cancelled. Anyone may call it, once per election; about 7M gas.
+    /// @param siblings The path's sibling digests, from the leaf level up (bit i of the id
+    ///        puts the node on the right at level i).
+    function desertExit(uint32 electionId, bool present, uint64[29] calldata leaf, bytes32[32] calldata siblings)
+        external
+    {
+        if (!desertMode) revert NotDesertMode();
+        Election storage e = _election(electionId);
+        if (e.status == Status.Closed || e.status == Status.Cancelled) revert WrongStatus(e.status);
+        bytes32 h;
+        if (present) {
+            uint256[] memory fields = new uint256[](29);
+            for (uint256 i; i < 29; ++i) {
+                if (leaf[i] >= GOLDILOCKS) revert BadStateProof();
+                fields[i] = leaf[i];
+            }
+            h = Poseidon.toBytes32(Poseidon.hashNoPad(fields));
+        }
+        for (uint256 level; level < 32; ++level) {
+            h = (electionId >> level) & 1 == 1 ? Poseidon.node(siblings[level], h) : Poseidon.node(h, siblings[level]);
+        }
+        if (h != executedStateRoot) revert BadStateProof();
+        if (present) {
+            // Leaf fields: config 0..4, key 4..8, roll 8..12, members 12..16, nullifiers
+            // 16..20, accumulator 20..24, rollSize 24, ballotCount 25, status 26, start 27,
+            // cutoff 28.
+            e.ballotCount = uint32(leaf[25]);
+            e.accumulatorDigest =
+                bytes32((uint256(leaf[20]) << 192) | (uint256(leaf[21]) << 128) | (uint256(leaf[22]) << 64) | leaf[23]);
+            e.status = Status.Closed;
+            emit ElectionClosed(electionId, e.ballotCount, e.accumulatorDigest);
+        } else {
+            e.status = Status.Cancelled;
+        }
+        emit DesertExit(electionId, e.status);
     }
 
     // ====================================================================== views
@@ -343,41 +444,88 @@ contract ZkVotingRollupV2 is IZkVotingRollupV2 {
         emit PriorityRequestQueued(id, opType, record, expiration);
     }
 
-    /// @dev Each priority record must be the next queued request, in order. A CLOSE record
-    ///      matches on its type and id; the rest is L2's response (ballot count, accumulator).
-    function _priorityLane(bytes calldata records)
+    /// @dev Both lanes against the queue. The batch consumes the queue's oldest requests in
+    ///      order. Each priority record must be the next one; a CLOSE matches on its type and
+    ///      id (the rest is L2's response). A forced request is either rejected in place by a
+    ///      priority record (type 5, accepted byte 0) or, if the next priority record is not
+    ///      its rejection, accepted: it must then appear in the ballot lane (type 5, forced
+    ///      byte 1), accepted ones in queue order. Accepted forced requests after the last
+    ///      priority record are taken from the queue as the ballot lane meets them.
+    function _lanes(bytes calldata priority, bytes calldata ballots)
         internal
         view
         returns (uint64 count, bytes32 ops, bytes32 onchainOpsHash)
     {
-        if (records.length % PRIORITY_RECORD_BYTES != 0) revert BadRecords();
+        if (priority.length % PRIORITY_RECORD_BYTES != 0 || ballots.length % BALLOT_RECORD_BYTES != 0) {
+            revert BadRecords();
+        }
         uint64 cursor = totalCommittedPriorityRequests;
-        for (uint256 o; o < records.length; o += PRIORITY_RECORD_BYTES) {
-            bytes calldata record = records[o:o + PRIORITY_RECORD_BYTES];
-            if (cursor >= totalPriorityRequests) revert MissingPriorityOps();
-            PriorityRequest storage r = priorityRequests[cursor];
+        uint64 end = totalPriorityRequests;
+        bytes32[] memory accepted = new bytes32[](ballots.length / BALLOT_RECORD_BYTES);
+        uint256 nAccepted;
+        for (uint256 o; o < priority.length; o += PRIORITY_RECORD_BYTES) {
+            bytes calldata record = priority[o:o + PRIORITY_RECORD_BYTES];
             uint8 opType = uint8(record[0]);
-            bytes32 h = opType == OP_CLOSE ? keccak256(record[0:5]) : keccak256(record);
+            // Forced requests before this record that it does not reject were accepted.
+            while (true) {
+                if (cursor >= end) revert MissingPriorityOps();
+                PriorityRequest storage q = priorityRequests[cursor];
+                if (q.opType != OP_FORCED) break;
+                if (opType == OP_FORCED && keccak256(record[0:FORCED_PREFIX_BYTES]) == q.recordHash) break;
+                if (nAccepted == accepted.length) revert BadRecords();
+                accepted[nAccepted++] = q.recordHash;
+                ++cursor;
+            }
+            PriorityRequest storage r = priorityRequests[cursor];
+            bytes32 h;
+            if (opType == OP_CLOSE) h = keccak256(record[0:5]);
+            else if (opType == OP_FORCED) h = keccak256(record[0:FORCED_PREFIX_BYTES]);
+            else h = keccak256(record);
             if (r.opType != opType || h != r.recordHash) revert PriorityOpMismatch();
+            if (opType == OP_FORCED && uint8(record[FORCED_PREFIX_BYTES]) != 0) revert BadRecords();
             if (opType == OP_CLOSE) onchainOpsHash = keccak256(abi.encode(onchainOpsHash, keccak256(record)));
             ops = sha256(abi.encodePacked(ops, record));
-            unchecked {
-                ++cursor;
-                ++count;
-            }
+            ++cursor;
         }
-    }
 
-    /// @dev L2 ballots. Their validity is the circuit's; L1 only chains them.
-    function _ballotLane(bytes calldata records, bytes32 ops) internal pure returns (bytes32) {
-        if (records.length % BALLOT_RECORD_BYTES != 0) revert BadRecords();
-        for (uint256 o; o < records.length; o += BALLOT_RECORD_BYTES) {
-            bytes calldata record = records[o:o + BALLOT_RECORD_BYTES];
-            // type(1) = 4, id(4) nullifier(32) commitment(32) forced(1) = 0
-            if (uint8(record[0]) != OP_BALLOT || uint8(record[69]) != 0) revert BadRecords();
+        uint256 next;
+        for (uint256 o; o < ballots.length; o += BALLOT_RECORD_BYTES) {
+            bytes calldata record = ballots[o:o + BALLOT_RECORD_BYTES];
+            uint8 opType = uint8(record[0]);
+            uint8 forced = uint8(record[69]);
+            if (opType == OP_BALLOT) {
+                if (forced != 0) revert BadRecords();
+            } else if (opType == OP_FORCED && forced == 1) {
+                bytes32 h = keccak256(record[0:FORCED_PREFIX_BYTES]);
+                if (next < nAccepted) {
+                    if (accepted[next++] != h) revert PriorityOpMismatch();
+                } else {
+                    if (cursor >= end) revert MissingPriorityOps();
+                    PriorityRequest storage r = priorityRequests[cursor];
+                    if (r.opType != OP_FORCED || r.recordHash != h) revert PriorityOpMismatch();
+                    ++cursor;
+                }
+            } else {
+                revert BadRecords();
+            }
             ops = sha256(abi.encodePacked(ops, record));
         }
-        return ops;
+        if (next != nAccepted) revert MissingPriorityOps();
+        count = cursor - totalCommittedPriorityRequests;
+    }
+
+    /// @dev `voter::ballot_commitment`: Poseidon(optionCount, each option's c1 then c2 limbs,
+    ///      zeros for the options past `optionCount`).
+    function _ballotCommitment(uint8 optionCount, uint64[] calldata ciphertexts) internal pure returns (bytes32) {
+        uint256 n = ciphertexts.length;
+        if (n != 20 * uint256(optionCount)) revert BadCiphertexts();
+        uint256[] memory inputs = new uint256[](COMMITMENT_INPUTS);
+        inputs[0] = optionCount;
+        for (uint256 i; i < n; ++i) {
+            if (ciphertexts[i] >= GOLDILOCKS) revert BadCiphertexts();
+            inputs[i + 1] = ciphertexts[i];
+        }
+        return Poseidon.toBytes32(Poseidon.hashNoPad(inputs));
     }
 
     /// @dev CLOSE records: type(1) id(4) ballotCount(4) accumulatorDigest(32), zero padded.

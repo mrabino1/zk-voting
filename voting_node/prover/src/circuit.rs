@@ -2,6 +2,11 @@
 //!
 //! Chunk circuit: applies up to `slots` BALLOT ops to the state root, in order. Each ballot
 //! carries a voter proof (`voter.rs`), verified here by recursion and bound to the election.
+//! An accepted forced ballot (from the L1 queue) was proved on L1 (`forced.rs`): its slot
+//! verifies the dummy voter proof instead and takes the claim (nullifier, commitment,
+//! eligible root) as witnesses. Its record carries Poseidon(commitment || eligible root) in
+//! the commitment field, so L1 matches it to the request it verified; L1 also checked the
+//! domain, the election key and the voting window, so the slot skips those checks.
 //! Aggregation circuit: verifies two proofs of the level below and chains them.
 //!
 //! Public inputs of both (29 elements):
@@ -43,6 +48,9 @@ struct SlotTargets {
     old_value: HashOutTarget,
     nullifier_siblings: Vec<HashOutTarget>,
     voter_proof: ProofWithPublicInputsTarget<D>,
+    forced_nullifier: Vec<Target>,
+    forced_commitment: HashOutTarget,
+    claim_root: HashOutTarget,
     joint_key: PointTarget,
     option_count: Target,
     options: Vec<BoolTarget>,
@@ -87,15 +95,24 @@ impl ChunkCircuit {
 
             // The voter proof is valid, and (when active) is for this deployment, this election,
             // its roll and its key. Its nullifier and commitment are the ones applied below.
+            // A forced slot takes them from the L1 claim instead (bound by its record).
+            let forced = b.add_virtual_bool_target_safe();
+            let not_forced = b.not(forced);
+            let l2 = b.and(active, not_forced);
             let voter_proof = b.add_virtual_proof_with_pis(&voter.data.common);
             b.verify_proof::<C>(&voter_proof, &voter_vd, &voter.data.common);
             let vpi = voter_proof.public_inputs.clone();
-            assert_hash_eq_if(&mut b, active, hash_slice(&vpi, 0), domain);
-            assert_eq_if(&mut b, active, vpi[4], election_id);
-            assert_hash_eq_if(&mut b, active, hash_slice(&vpi, 5), leaf.eligible_root);
-            assert_hash_eq_if(&mut b, active, hash_slice(&vpi, 21), leaf.election_key);
-            let nullifier: Vec<Target> = vpi[9..17].to_vec();
-            let commitment = hash_slice(&vpi, 17);
+            assert_hash_eq_if(&mut b, l2, hash_slice(&vpi, 0), domain);
+            assert_eq_if(&mut b, l2, vpi[4], election_id);
+            assert_hash_eq_if(&mut b, l2, hash_slice(&vpi, 21), leaf.election_key);
+            let forced_nullifier = b.add_virtual_targets(crate::state::NULLIFIER_LIMBS);
+            let forced_commitment = b.add_virtual_hash();
+            let claim_root = b.add_virtual_hash();
+            let nullifier: Vec<Target> =
+                (0..8).map(|i| b.select(forced, forced_nullifier[i], vpi[9 + i])).collect();
+            let commitment = select_hash(&mut b, forced, forced_commitment, hash_slice(&vpi, 17));
+            let roll = select_hash(&mut b, forced, claim_root, hash_slice(&vpi, 5));
+            assert_hash_eq_if(&mut b, active, roll, leaf.eligible_root);
 
             // The election leaf is in the current state.
             let election_bits = b.split_le(election_id, ELECTION_DEPTH);
@@ -103,14 +120,14 @@ impl ChunkCircuit {
             let computed = root_from(&mut b, old_leaf, &election_bits, &election_siblings);
             assert_hash_eq_if(&mut b, active, computed, root);
 
-            // Open, and start <= timestamp < cutoff (all 32-bit).
+            // Open, and (L2 ballots) start <= timestamp < cutoff (all 32-bit).
             assert_eq_if(&mut b, active, leaf.status, status_open);
             let since_start = b.sub(timestamp, leaf.start_time);
-            let since_start = b.mul(active.target, since_start);
+            let since_start = b.mul(l2.target, since_start);
             b.range_check(since_start, 32);
             let to_cutoff = b.sub(leaf.cutoff_time, timestamp);
             let to_cutoff = b.sub(to_cutoff, one);
-            let to_cutoff = b.mul(active.target, to_cutoff);
+            let to_cutoff = b.mul(l2.target, to_cutoff);
             b.range_check(to_cutoff, 32);
 
             // The commitment is non-zero (zero means "unused" in the nullifier tree).
@@ -176,8 +193,11 @@ impl ChunkCircuit {
             root = select_hash(&mut b, active, new_root, root);
 
             // Ops record (`state::ballot_record`, 70 bytes):
-            // type(4 + forced) id(4) nullifier(32) commitment(32) forced(1).
-            let forced = b.add_virtual_bool_target_safe();
+            // type(4 + forced) id(4) nullifier(32) commitment field(32) forced(1).
+            let mut bound = commitment.elements.to_vec();
+            bound.extend_from_slice(&roll.elements);
+            let binding = hash_targets(&mut b, bound);
+            let field = select_hash(&mut b, forced, binding, commitment);
             let mut record = sha::const_bytes(&mut b, &[0]);
             record.truncate(7);
             record[5] = b._true();
@@ -186,7 +206,7 @@ impl ChunkCircuit {
             for &limb in &nullifier {
                 record.extend(sha::be_bits(&mut b, limb, 32));
             }
-            for e in commitment.elements {
+            for e in field.elements {
                 record.extend(sha::element_bits(&mut b, e));
             }
             record.extend(sha::falses(&mut b, 7));
@@ -204,6 +224,9 @@ impl ChunkCircuit {
                 old_value,
                 nullifier_siblings,
                 voter_proof,
+                forced_nullifier,
+                forced_commitment,
+                claim_root,
                 joint_key,
                 option_count,
                 options,
@@ -292,6 +315,7 @@ fn empty_witness(dummy: &Proof) -> BallotWitness {
         nullifier_siblings: vec![z; NULLIFIER_DEPTH],
         commitment: z,
         forced: false,
+        claim_root: z,
         voter_proof: dummy.clone(),
         joint_key: filler(900),
         option_count: 2,
@@ -314,6 +338,11 @@ fn set_slot(pw: &mut PartialWitness<F>, t: &SlotTargets, active: bool, w: &Ballo
         pw.set_hash_target(*s, *v)?;
     }
     pw.set_proof_with_pis_target(&t.voter_proof, &w.voter_proof)?;
+    for (s, v) in t.forced_nullifier.iter().zip(&w.nullifier) {
+        pw.set_target(*s, F::from_canonical_u32(*v))?;
+    }
+    pw.set_hash_target(t.forced_commitment, w.commitment)?;
+    pw.set_hash_target(t.claim_root, w.claim_root)?;
     ec::set_point(pw, &t.joint_key, w.joint_key)?;
     pw.set_target(t.option_count, F::from_canonical_usize(w.option_count))?;
     for (i, on) in t.options.iter().enumerate() {

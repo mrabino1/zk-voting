@@ -11,8 +11,11 @@ interface IZkVotingRollupV2 {
         Open,
         /// CLOSE queued, waiting for a batch.
         Closing,
-        /// CLOSE executed: the ballot count and accumulator digest are final.
-        Closed
+        /// CLOSE executed (or, in desert mode, the election closed from the last proven
+        /// state): the ballot count and accumulator digest are final.
+        Closed,
+        /// Desert mode: the last proven state never held the election (its CREATE never ran).
+        Cancelled
     }
 
     struct Election {
@@ -25,6 +28,8 @@ interface IZkVotingRollupV2 {
         bytes32 configHash;
         /// Poseidon digest of the final ElGamal sums (ecGFp5), from the CLOSE record.
         bytes32 accumulatorDigest;
+        /// Poseidon(joint key, option count): the election key voter proofs commit to.
+        bytes32 electionKey;
     }
 
     struct PriorityRequest {
@@ -72,6 +77,17 @@ interface IZkVotingRollupV2 {
     event BatchExecuted(uint64 indexed batchNumber, bytes32 stateRoot);
     event BatchesReverted(uint64 lastBatch);
     event DesertModeActivated(uint64 expiredRequestId);
+    /// @notice A forced ballot, verified and queued. The operator applies `ciphertexts` (each
+    ///         option's two ecGFp5 points, ten limbs each) or proves why it rejects them.
+    event ForcedBallotQueued(
+        uint64 indexed requestId,
+        uint32 indexed electionId,
+        bytes32 nullifier,
+        bytes32 eligibleRoot,
+        bytes32 commitment,
+        uint64[] ciphertexts
+    );
+    event DesertExit(uint32 indexed electionId, Status status);
 
     error ZeroAddress();
     error NotGovernor();
@@ -97,4 +113,7 @@ interface IZkVotingRollupV2 {
     error OnchainOpsMismatch();
     error CannotRevertExecuted();
     error NoExpiredRequest();
+    error NotDesertMode();
+    error BadCiphertexts();
+    error BadStateProof();
 }

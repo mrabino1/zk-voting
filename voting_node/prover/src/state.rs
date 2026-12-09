@@ -224,6 +224,8 @@ pub struct PriorityWitness {
     pub roll_old: Digest,
     pub roll_siblings: Vec<Digest>,
     pub nullifier: [u32; NULLIFIER_LIMBS],
+    /// FORCED_BALLOT: the eligible root the voter proved against (L1's claim).
+    pub claim_root: Digest,
     // CLOSE
     pub accumulator: Accumulator,
 }
@@ -268,6 +270,7 @@ impl PriorityWitness {
             roll_old: z,
             roll_siblings: vec![z; ROLL_DEPTH],
             nullifier: [0; NULLIFIER_LIMBS],
+            claim_root: z,
             accumulator: (0..MAX_OPTIONS as u64).map(|i| (filler(600 + 2 * i), filler(601 + 2 * i))).collect(),
         }
     }
@@ -284,8 +287,11 @@ pub struct BallotWitness {
     pub old_value: Digest,
     pub nullifier_siblings: Vec<Digest>,
     pub commitment: Digest,
-    /// An accepted FORCED_BALLOT from the L1 queue rather than an L2 ballot.
+    /// An accepted FORCED_BALLOT from the L1 queue rather than an L2 ballot. Its voter proof
+    /// was checked on L1, so the slot takes a dummy proof and these claim values instead.
     pub forced: bool,
+    /// The eligible root the ballot was proved against (the leaf's, for an L2 ballot).
+    pub claim_root: Digest,
     pub voter_proof: crate::circuit::Proof,
     pub joint_key: Point,
     pub option_count: usize,
@@ -348,7 +354,8 @@ pub fn config_digest(config: &[u8; 32]) -> Digest {
 }
 
 /// BALLOT / accepted FORCED_BALLOT record (70 bytes):
-/// type(4 + forced) id(4) nullifier(32) commitment(32) forced(1).
+/// type(4 + forced) id(4) nullifier(32) commitment(32) forced(1). For a forced ballot the
+/// commitment field holds `forced_binding(commitment, eligibleRoot)` (see `ballot_field`).
 pub fn ballot_record(election_id: u32, nullifier: &[u32; NULLIFIER_LIMBS], commitment: Digest, forced: bool) -> Vec<u8> {
     let mut v = vec![OP_BALLOT + forced as u8];
     v.extend_from_slice(&election_id.to_be_bytes());
@@ -359,6 +366,24 @@ pub fn ballot_record(election_id: u32, nullifier: &[u32; NULLIFIER_LIMBS], commi
     v
 }
 
+/// What binds a forced ballot to its L1 request: Poseidon(commitment || eligibleRoot), which
+/// L1 computes in `forceBallot`. The commitment fixes the ciphertexts; the eligible root is
+/// the roll the voter proved against, which the circuits compare with the election leaf.
+pub fn forced_binding(commitment: Digest, eligible_root: Digest) -> Digest {
+    let mut v = commitment.elements.to_vec();
+    v.extend_from_slice(&eligible_root.elements);
+    hash(&v)
+}
+
+/// The ballot record's commitment field for a ballot witness.
+pub fn ballot_field(w: &BallotWitness) -> Digest {
+    if w.forced {
+        forced_binding(w.commitment, w.claim_root)
+    } else {
+        w.commitment
+    }
+}
+
 pub fn ballot_op(ops: OpsHash, election_id: u32, nullifier: &[u32; NULLIFIER_LIMBS], commitment: Digest, forced: bool) -> OpsHash {
     ops_append(ops, &ballot_record(election_id, nullifier, commitment, forced))
 }
@@ -367,7 +392,7 @@ pub fn ballot_op(ops: OpsHash, election_id: u32, nullifier: &[u32; NULLIFIER_LIM
 /// CREATE: config(32) start(8) cutoff(8) options(1) jointKey(80).
 /// REGISTER: commitment(32). DISQUALIFY: commitment(32) reason(2).
 /// CLOSE: ballotCount(4) accumulatorDigest(32).
-/// FORCED_BALLOT rejected: nullifier(32) commitment(32) accepted(1) = 0.
+/// FORCED_BALLOT rejected: nullifier(32) forced_binding(32) accepted(1) = 0.
 pub fn priority_record(w: &PriorityWitness) -> Vec<u8> {
     let mut v = Vec::with_capacity(PRIORITY_RECORD_BYTES);
     match w.kind {
@@ -403,7 +428,7 @@ pub fn priority_record(w: &PriorityWitness) -> Vec<u8> {
             v.push(OP_FORCED);
             v.extend_from_slice(&w.election_id.to_be_bytes());
             v.extend(limb_bytes(&w.nullifier));
-            v.extend_from_slice(&digest_bytes(w.commitment));
+            v.extend_from_slice(&digest_bytes(forced_binding(w.commitment, w.claim_root)));
             v.push(0);
         }
     }
@@ -632,20 +657,44 @@ impl State {
         self.close(id).unwrap();
     }
 
-    /// A FORCED_BALLOT rejected because the election is closed (state unchanged).
+    /// True when an L1 forced ballot must be applied: the election is open and the voter
+    /// proved against its roll. (L1 checked the proof, the key and the voting window.)
+    pub fn forced_applies(&self, id: u32, claim_root: Digest) -> bool {
+        self.leaves.get(&id).is_some_and(|l| l.status == STATUS_OPEN && l.eligible_root == claim_root)
+    }
+
+    /// A FORCED_BALLOT rejected (state unchanged): the election is not open, or the ballot was
+    /// proved against another roll.
     pub fn forced_reject(
         &mut self,
         id: u32,
         nullifier: [u32; NULLIFIER_LIMBS],
         commitment: Digest,
+        claim_root: Digest,
     ) -> Result<PriorityWitness> {
-        let Some(leaf) = self.leaves.get(&id) else { bail!("unknown election") };
-        if leaf.status == STATUS_OPEN {
-            bail!("an open election must take the forced ballot");
+        if !self.leaves.contains_key(&id) {
+            bail!("unknown election");
+        }
+        if self.forced_applies(id, claim_root) {
+            bail!("an open election must take a forced ballot proved against its roll");
         }
         let mut w = self.priority_witness(PriorityKind::ForcedReject, id);
         w.nullifier = nullifier;
         w.commitment = commitment;
+        w.claim_root = claim_root;
+        Ok(w)
+    }
+
+    /// Apply an accepted FORCED_BALLOT. `ballot.proof` is any valid voter proof (the chunk
+    /// circuit's dummy): the real one was checked on L1. No window check: L1 queued it inside
+    /// the window.
+    pub fn apply_forced(&mut self, ballot: &crate::voter::SignedBallot, claim_root: Digest) -> Result<BallotWitness> {
+        if !self.forced_applies(ballot.election_id, claim_root) {
+            bail!("the forced ballot must be rejected");
+        }
+        let mut w = self.apply(ballot, None)?;
+        w.forced = true;
+        w.claim_root = claim_root;
         Ok(w)
     }
 
@@ -677,12 +726,16 @@ impl State {
     /// A revote (nullifier already used) replaces the commitment and leaves the count.
     /// The voter proof is checked by the circuit, not here.
     pub fn apply_ballot(&mut self, ballot: &crate::voter::SignedBallot, timestamp: u64) -> Result<BallotWitness> {
+        self.apply(ballot, Some(timestamp))
+    }
+
+    fn apply(&mut self, ballot: &crate::voter::SignedBallot, timestamp: Option<u64>) -> Result<BallotWitness> {
         let (election_id, nullifier, commitment) = (ballot.election_id, ballot.nullifier, ballot.commitment);
         let Some(&leaf) = self.leaves.get(&election_id) else { bail!("unknown election") };
         if leaf.status != STATUS_OPEN {
             bail!("election not open");
         }
-        if timestamp < leaf.start_time || timestamp >= leaf.cutoff_time {
+        if timestamp.is_some_and(|t| t < leaf.start_time || t >= leaf.cutoff_time) {
             bail!("outside the voting window");
         }
         if commitment == zero_digest() {
@@ -734,6 +787,7 @@ impl State {
             nullifier_siblings: tree.siblings(&bits),
             commitment,
             forced: false,
+            claim_root: leaf.eligible_root,
             voter_proof: ballot.proof.clone(),
             joint_key,
             option_count,

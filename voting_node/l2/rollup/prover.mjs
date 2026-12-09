@@ -83,6 +83,8 @@ export async function startProver({ chainId, rollup, stateLog, shape, binary = D
     seal: (batchNumber, timestamp, outDir) => request('seal', { batch_number: batchNumber, timestamp, out_dir: outDir }),
     /** A ballot's proof for L1's forced-ballot path (`FriForcedBallotVerifier`). */
     forceProve: (b) => request('force_prove', b),
+    /** An L1 forced ballot (`ForcedBallotQueued`), queued in L1 order with the priority ops. */
+    forced: (f) => request('forced', f),
     async stop() {
       child.stdin.end();
       return exited;

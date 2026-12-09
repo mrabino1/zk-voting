@@ -3,15 +3,16 @@
 //! cargo run --release --bin l1_fixture [-- <out dir>]
 //!
 //! Runs the operator's prover service (default shape, so the production circuits) through a
-//! small election and writes what the contracts' tests read, for n = 1, 2, 3:
+//! small election and writes what the contracts' tests read, for n = 1, 2, 3, 4:
 //!
 //! - `proof<n>.bin`, `commitment<n>.txt` (decimal), `trace<n>.json`: batch n's last-layer proof,
 //!   the commitment it proves, and the verifier's intermediate values. Batch 1 creates an
 //!   election and registers two voters; batch 2 carries one ballot.
 //! - `forced1.bin`, `forced1.json`, `forced_trace1.json`: a forced ballot's last-layer proof,
-//!   the claim fields `forceBallot` takes, and its trace.
-//! - Batch 3 closes the election after its cutoff. `rollup_v2.json` holds the L1
-//!   requests and the three batches' records and roots, for `ZkVotingRollupV2`'s end-to-end test.
+//!   the claim fields and ciphertexts `forceBallot` takes, and its trace.
+//! - Batch 3 applies that forced ballot from the L1 queue; batch 4 closes the election after
+//!   its cutoff. `rollup_v2.json` holds the L1 requests and the four batches' records and
+//!   roots, for `ZkVotingRollupV2`'s end-to-end test.
 //!
 //! It also regenerates `smart-contracts/src/verifiers/fri/FriBatchVerifierConstants.sol`, the
 //! batch and forced-ballot verifying keys.
@@ -125,9 +126,24 @@ fn main() -> Result<()> {
     )?;
     println!("wrote forced1.bin ({} bytes)", proof.len());
 
-    // Batch 3 closes the election after its cutoff (500).
+    // L1 queues the forced ballot (`ForcedBallotQueued`); batch 3 applies it.
+    let ciphertexts: Vec<String> = r["ciphertexts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|pair| pair.as_array().unwrap().iter().flat_map(|p| p.as_array().unwrap().clone()))
+        .map(|l| l.as_str().unwrap().to_string())
+        .collect();
+    call(
+        &mut s,
+        json!({ "op": "forced", "election_id": 1, "nullifier": r["nullifier_limbs"],
+                "eligible_root": r["eligible_root"], "ciphertexts": r["ciphertexts"] }),
+    )?;
+    let b3 = batch(&mut s, 3, 300)?;
+
+    // Batch 4 closes the election after its cutoff (500).
     call(&mut s, json!({ "op": "close", "election_id": 1 }))?;
-    let b3 = batch(&mut s, 3, 600)?;
+    let b4 = batch(&mut s, 4, 600)?;
     // What `ZkVotingRollupV2`'s end-to-end test replays: the L1 requests, then the batches.
     let v2 = json!({
         "chain_id": CHAIN_ID,
@@ -136,9 +152,12 @@ fn main() -> Result<()> {
         "election": { "id": 1, "config": format!("0x{}", "09".repeat(32)), "start": 50, "cutoff": 500,
                       "options": 3, "joint_key": key },
         "registered": registered,
+        "forced": { "eligible_root": r["eligible_root"], "nullifier": r["nullifier"],
+                    "commitment": r["commitment"], "ciphertexts": ciphertexts },
         "batch1": b1,
         "batch2": b2,
         "batch3": b3,
+        "batch4": b4,
     });
     std::fs::write(out.join("rollup_v2.json"), serde_json::to_string_pretty(&v2)? + "\n")?;
 
