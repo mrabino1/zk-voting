@@ -3703,6 +3703,74 @@ html[data-client-host="1"] .site-footer {
   height: 1.05rem;
 }
 
+/* Token-poll voter tools: wallet picker, sign elsewhere, wrapper, phone help. */
+.poll-wallet-picker .btn,
+.poll-wallet-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0 0.4rem 0.4rem 0;
+}
+
+.poll-other,
+.poll-phone,
+.poll-safe {
+  margin-top: 0.9rem;
+  border-top: 1px solid var(--border);
+  padding-top: 0.6rem;
+}
+
+.poll-other summary,
+.poll-phone summary,
+.poll-safe summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.poll-typed-json {
+  width: 100%;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.78rem;
+}
+
+.poll-receipt dd,
+.poll-other dd {
+  overflow-wrap: anywhere;
+}
+
+.poll-wrap {
+  margin: 0.8rem 0;
+  padding: 0.75rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 0.6rem;
+}
+
+.poll-qr svg {
+  display: block;
+  margin: 0.4rem 0;
+}
+
+@media print {
+  body.print-poll-receipt * {
+    visibility: hidden;
+  }
+
+  body.print-poll-receipt .poll-receipt,
+  body.print-poll-receipt .poll-receipt * {
+    visibility: visible;
+  }
+
+  body.print-poll-receipt .poll-receipt {
+    position: absolute;
+    inset: 0 0 auto 0;
+    border: 0;
+  }
+
+  body.print-poll-receipt .poll-receipt-actions {
+    display: none;
+  }
+}
+
 .contest-round {
   margin-top: 0.8rem;
 }

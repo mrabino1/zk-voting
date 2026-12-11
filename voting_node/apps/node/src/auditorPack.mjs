@@ -76,7 +76,10 @@ export function assemblePollAuditorPack({
   ballots,
   result,
   snapshotLeaves = null,
+  ballotCount = null,
+  pendingDisclosure = null,
 }) {
+  const total = ballotCount == null ? ballots.length : Number(ballotCount);
   return {
     schema: POLL_AUDITOR_SCHEMA,
     nfp: true,
@@ -89,6 +92,11 @@ export function assemblePollAuditorPack({
     pollParamsHash: pollParamsHash || null,
     closeBlock: closeBlock ?? null,
     snapshotLeaves,
+    // complete:false means some ballots are still inside their disclosure hour;
+    // an auditor reports "pending disclosure" rather than a failure.
+    complete: !pendingDisclosure && ballots.length === total,
+    ballotCount: total,
+    pendingDisclosure: pendingDisclosure || null,
     ballots,
     result: result || null,
   };

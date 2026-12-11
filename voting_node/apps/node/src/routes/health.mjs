@@ -4,6 +4,7 @@ import { brandName } from '../branding.mjs';
 import { Router } from 'express';
 
 import { asyncHandler } from '../http.mjs';
+import { mailTransport } from '../mailer.mjs';
 import { publicDisclosureView } from '../disclosure.mjs';
 import { AUTH_METHOD_TYPES, identityCaps } from '../identity.mjs';
 import { PIN_MAX_LEN, PIN_MIN_LEN } from '../pin.mjs';
@@ -11,6 +12,7 @@ import { credentialProviderPublic } from '../credentials.mjs';
 import { SHARED_DEPLOYMENT_NOTE } from '../cms.mjs';
 import { listAggregators } from '../guardians/aggregate.mjs';
 import { pingDatabase } from '../db.mjs';
+import { pollsHealth } from '../pollMonitor.mjs';
 
 async function l2Probe(deps) {
   const rollup = deps.rollup;
@@ -31,7 +33,11 @@ async function l2Probe(deps) {
 export function healthRouter(deps) {
   const router = Router();
   router.get(['/health', '/api/health'], asyncHandler(async (req, res) => {
-    const [db, l2] = await Promise.all([pingDatabase(deps.config), l2Probe(deps)]);
+    const [db, l2, polls] = await Promise.all([
+      pingDatabase(deps.config),
+      l2Probe(deps),
+      pollsHealth(deps).catch(() => ({ rpc: { status: 'unknown' } })),
+    ]);
     db.backend = deps.store?.backend || db.backend;
     const now = deps.config.nowFn();
     const acceptedBallotsDisclosed = deps.store?.publishedAcceptedBallotsAll
@@ -57,6 +63,8 @@ export function healthRouter(deps) {
       sharedDeployment: true,
       rollupConfigured: Boolean(deps.rollup?.enabled),
       l2,
+      // Token polls only: TOKEN_RPC health, agreement and tally jobs. Never RPC URLs.
+      ...(polls ? { polls } : {}),
       disclosure: publicDisclosureView(now, deps.config.disclosureIntervalSeconds, {
         delaySeconds: deps.config.disclosureDelaySeconds,
         resultsMinVotes: deps.config.resultsMinVotes,
@@ -224,8 +232,9 @@ export function configRouter(deps) {
           smartCardLogin: true,
           civicIdLogin: true,
           requireEmailMfa: Boolean(deps.config.requireEmailMfa),
-          emailMfaVendor: 'ses',
+          emailMfaVendor: mailTransport(deps.config) || 'ses',
           sesConfigured: Boolean(deps.config.sesFromAddress && deps.config.awsRegion),
+          smtpConfigured: Boolean(deps.config.smtpHost && deps.config.smtpFrom),
           allowSmartCardMock: Boolean(deps.config.allowSmartCardMock),
           allowCivicIdMock: Boolean(deps.config.allowCivicIdMock),
           terms: {

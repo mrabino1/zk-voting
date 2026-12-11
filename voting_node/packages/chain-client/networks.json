@@ -25,7 +25,7 @@
       "summary": "Ethereum's public test network. Test ETH is free from a faucet and has no value. Use it to rehearse with other organisations before mainnet.",
       "civicVotes": {
         "available": false,
-        "note": "Not available yet. The shared rollup is not deployed on Sepolia. The next one is ZkVotingRollupV2 (smart-contracts/script/DeployV2.s.sol); once it is, its address goes in rollup.address with rollup.version 2."
+        "note": "Not available yet. The shared rollup is not deployed on Sepolia. The next one is ZkVotingRollupV2 (smart-contracts/script/DeployV2.s.sol); its batch proofs are Plonky2 (FRI), so there is no trusted-setup ceremony. Once it is deployed, its address goes in rollup.address with rollup.version 2."
       },
       "rollup": { "address": null, "deployBlock": null, "version": 2 },
       "explorer": "https://sepolia.etherscan.io",

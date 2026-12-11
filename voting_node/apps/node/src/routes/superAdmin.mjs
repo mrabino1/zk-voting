@@ -23,6 +23,7 @@ import {
   userDiag,
   usersDiag,
 } from '../superAdmin/diagnostics.mjs';
+import { pollsHealth } from '../pollMonitor.mjs';
 import { normalizeKeyName, parseSuperAdminToken, resolveKeyExpiry, SuperAdminKeyError } from '../superAdmin/keys.mjs';
 import { tailLogs } from '../superAdmin/logs.mjs';
 import { consumeRateLimit, ipAllowed, normalizeAllowlist, normalizeIp, normalizeRateLimit } from '../superAdmin/net.mjs';
@@ -597,7 +598,10 @@ export function superAdminRouter(deps) {
     );
   }
 
-  readRoute('/health', 'read:health', () => healthDiag(deps));
+  readRoute('/health', 'read:health', async () => {
+    const polls = await pollsHealth(deps).catch(() => null);
+    return { ...healthDiag(deps), ...(polls ? { polls } : {}) };
+  });
   readRoute('/config', 'read:config', () => configDiag(deps));
   readRoute('/store', 'read:store', () => storeDiag(deps.store));
   readRoute('/elections', 'read:elections', () => electionsDiag(deps.store, deps.config.nowFn()));

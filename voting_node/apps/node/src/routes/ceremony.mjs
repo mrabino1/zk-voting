@@ -1,5 +1,7 @@
 // NOT FOR PROFIT — civic public good, not a commercial product.
 // Phase-2 trusted-setup ceremony API. See docs/ceremony-web.md.
+// LEGACY: this ceremony is for the v1 circom (Groth16) voter proofs only. The Plonky2 batch
+// proofs (voting_node/prover) have no trusted setup and do not need it. Kept while v1 runs.
 //
 //   /api/ceremonies/...        public read; invited participants join and upload
 //   /api/ceremony-admin/...    coordinator (platform super admin only)
@@ -16,6 +18,13 @@ import { HERMEZ_PTAU } from '../ceremony/ptau.mjs';
 import { BEACON_NETWORK, BEACON_SOURCE, DEFAULT_BEACON_ITERATIONS } from '../ceremony/beacon.mjs';
 import { MAX_ATTESTATION_CHARS } from '../ceremony/service.mjs';
 import { normalizeIp } from '../superAdmin/net.mjs';
+
+/** What this ceremony is for, so clients can label it (it is not needed for Plonky2 batch proofs). */
+export const CEREMONY_SCOPE = Object.freeze({
+  legacy: true,
+  purpose: 'v1-voter-proofs',
+  note: 'Legacy v1 voter-proof ceremony (circom Groth16). Not needed for Plonky2 batch proofs.',
+});
 
 /** Sliding-window limiter keyed by user and IP. In memory, per process. */
 export function createSlidingLimiter({ limit, windowMs, now = () => Date.now() }) {
@@ -112,7 +121,7 @@ export function ceremonyPublicRouter({ ceremonies, limits = {}, store, config })
         finalizedAt: v.finalizedAt,
       };
     });
-    res.json({ ceremonies: rows, nfp: true });
+    res.json({ ceremonies: rows, scope: CEREMONY_SCOPE, nfp: true });
   });
 
   router.get(

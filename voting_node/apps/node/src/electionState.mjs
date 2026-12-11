@@ -6,6 +6,7 @@ import { presentAspects, presentTally, withQuestionMethods } from './ballot.mjs'
 import { disclosureSettings, publicDisclosureView, sealDisclosureView, withDisclosedCount } from './disclosure.mjs';
 import { electionDisclosurePolicy } from './store.mjs';
 import { publicIdFields } from './electionIds.mjs';
+import { publicCancellation, rollCloseTime } from './civicRoll.mjs';
 import {
   electionTypeName,
   electionTypeOf,
@@ -123,6 +124,12 @@ export function publicElection(election, now = Math.floor(Date.now() / 1000), di
     localElectionId: election.localElectionId != null ? String(election.localElectionId) : null,
     chainMode: electionChainMode(election),
     rollupElectionId: election.rollup?.electionId != null ? String(election.rollup.electionId) : null,
+    // Published to L1: title, options and times are fixed (PATCH answers BALLOT_LOCKED).
+    ballotLocked: Boolean(election.rollup?.electionId) || Boolean(election.rollFrozen),
+    rollClosesAt: rollCloseTime(election),
+    cancelled: publicCancellation(election),
+    archived: Boolean(election.archivedAt),
+    archivedAt: election.archivedAt || null,
     rollFrozen: election.rollFrozen,
     frozenAt: election.frozenAt,
     frozenEligibleRoot: election.frozenEligibleRoot || null,

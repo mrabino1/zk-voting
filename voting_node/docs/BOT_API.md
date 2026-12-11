@@ -99,6 +99,8 @@ Machine-readable copies:
 - `PATCH /api/me/contact-email` (key voter, signed in). Set or clear the contact email used for operator notices and the API-key alert. Body: contactEmail.
 - `GET /api/notifications` (key read, signed in). In-app notices for this person, newest first.
 - `POST /api/notifications/:id/read` (key voter, signed in). Mark one notice read.
+- `GET /api/me/notification-prefs` (key read, signed in). Which kinds of notice also come by email (voting, duties, alerts), and the language they are written in.
+- `PUT /api/me/notification-prefs` (key voter, signed in). Choose email or in-app only for each kind of notice, and the notice language. Body: voting, duties, alerts (email | inapp), locale.
 ### API keys
 
 - `GET /api/me/api-keys` (key read, signed in). List this account’s API keys. The secret is never returned. Revoked and expired keys stay in the list.
@@ -180,16 +182,25 @@ Machine-readable copies:
 - `GET /api/elections/:id/rollup/ballot-context` (key read). What a browser needs to encrypt a ballot: L1 election id, chain id, rollup address, joint key, options.
 - `GET /api/elections/:id/rollup/receipts/:nullifier` (key read). Where a ballot is: pending, committed or settled on L1 (batch number and transaction), or rejected.
 - `POST /api/elections/:id/rollup/prepare` (clerk or tally_operator, signed in). Set the guardian threshold and the anonymity floor of a civic vote before it is published. Body: threshold, minBallots.
-- `POST /api/elections/:id/rollup/guardians` (tally_operator, signed in). Enroll a guardian by Baby Jubjub identity key before the vote is published. Body: label, identityKey [x, y].
+- `POST /api/elections/:id/rollup/guardians` (tally_operator, signed in). Before the vote is published: enroll a guardian by Baby Jubjub identity key, or invite one by email (they make their key in the browser at /guardian/:id). Body: label, identityKey [x, y] | email.
+- `GET /api/elections/:id/rollup/guardians/roster` (tally_operator or clerk, signed in). Guardian roster with invite status, deadlines and the audit trail of enrolments, removals and replacements.
+- `PUT /api/elections/:id/rollup/guardians/schedule` (tally_operator or clerk, signed in). Set the guardian deadlines (register, commit, receive, decrypt) as unix seconds or ISO dates. Body: deadlines { register, commit, receive, decrypt }.
+- `DELETE /api/elections/:id/rollup/guardians/:index` (tally_operator, signed in). Remove a mis-enrolled guardian before the vote is published. Later guardians move up one number. Audited. Body: reason.
+- `PUT /api/elections/:id/rollup/guardians/:index` (tally_operator, signed in). Replace who holds a guardian seat before the vote is published: a new identity key or a new email invite. Audited. Body: identityKey [x, y] | email, label, reason.
+- `POST /api/elections/:id/rollup/guardians/:index/reinvite` (tally_operator, signed in). Send a fresh invite link to an invited guardian. The old link stops working.
+- `POST /api/elections/:id/rollup/guardians/accept` (key voter, signed in). Accept a guardian invite (single-use token from the invite link). The account becomes the guardian of that one seat. Body: token.
+- `GET /api/elections/:id/rollup/guardians/me` (key voter, signed in). The guardian seats the signed-in account holds in this vote, with the deadlines.
+- `POST /api/elections/:id/rollup/guardians/:index/key` (guardian of this seat or tally_operator, signed in). Register the public identity key for a guardian seat before the vote is published. Body: identityKey [x, y].
+- `POST /api/elections/:id/rollup/guardians/:index/received` (guardian of this seat or tally_operator, signed in). Report that this guardian checked the key-ceremony shares addressed to them. Body: disputes.
 - `POST /api/elections/:id/rollup/publish` (clerk, signed in). Create the vote on L1 (createElection) with its guardians, threshold, window and anonymity floor.
-- `POST /api/elections/:id/rollup/guardians/:index/commit` (tally_operator, signed in). Relay a guardian-signed Feldman commitment to L1. The node cannot forge it.
-- `POST /api/elections/:id/rollup/mailbox` (tally_operator, signed in). Leave a sealed key-ceremony share for another guardian. Only that guardian can open it. Body: from, to, box.
-- `GET /api/elections/:id/rollup/mailbox/:index` (tally_operator, signed in). The sealed key-ceremony shares addressed to one guardian.
-- `POST /api/elections/:id/rollup/disputes/:action` (tally_operator, signed in). Relay a guardian-signed key-ceremony dispute to L1: open, complain, reveal or expire.
-- `POST /api/elections/:id/rollup/finalize-key` (tally_operator, signed in). Fix the joint key on L1 and send the roll.
+- `POST /api/elections/:id/rollup/guardians/:index/commit` (guardian of this seat or tally_operator, signed in). Relay a guardian-signed Feldman commitment to L1. The node cannot forge it.
+- `POST /api/elections/:id/rollup/mailbox` (guardian of this seat or tally_operator, signed in). Leave a sealed key-ceremony share for another guardian. Only that guardian can open it. Body: from, to, box.
+- `GET /api/elections/:id/rollup/mailbox/:index` (guardian of this seat or tally_operator, signed in). The sealed key-ceremony shares addressed to one guardian.
+- `POST /api/elections/:id/rollup/disputes/:action` (guardian of this seat or tally_operator, signed in). Relay a guardian-signed key-ceremony dispute to L1: open, complain, reveal or expire.
+- `POST /api/elections/:id/rollup/finalize-key` (any guardian of this vote or tally_operator, signed in). Fix the joint key on L1 and send the roll.
 - `POST /api/elections/:id/rollup/roll/sync` (registrar or clerk, signed in). Send new registrations and disqualifications to L1 now (the node also does this on its tick until voting opens).
 - `POST /api/elections/:id/rollup/close` (key voter, signed in). Close a civic vote on L1 after its cutoff. Anyone may; the node also does this on its tick.
-- `POST /api/elections/:id/rollup/guardians/:index/shares` (tally_operator, signed in). Relay a guardian's Chaum-Pedersen decryption shares for the final sum. Body: shares.
+- `POST /api/elections/:id/rollup/guardians/:index/shares` (guardian of this seat or tally_operator, signed in). Relay a guardian's Chaum-Pedersen decryption shares for the final sum. Body: shares.
 - `POST /api/elections/:id/rollup/finalize` (key voter, signed in). Compute the totals from public L1 data and have L1 check and certify them. Anyone signed in may; the node also does this on its tick.
 ### External parties
 
@@ -206,6 +217,7 @@ Machine-readable copies:
 - `GET /api/jurisdictions` (key read). Jurisdictions on this Node. Officer lists are included only for officers.
 - `POST /api/jurisdictions` (key officer, signed in). Platform admin creates a jurisdiction. Body: name, metadataURI. The Node assigns a UUID id; a caller cannot choose it..
 - `GET /api/jurisdictions/:id` (key read). One jurisdiction.
+- `PUT /api/jurisdictions/:id/l1` (key officer, signed in). Platform admin maps a local jurisdiction to its L1 jurisdiction id on ZkVotingRollup. Empty uses the node default. Body: l1JurisdictionId (0x + 64 hex).
 - `GET /api/jurisdictions/:id/roles` (key read, signed in). Officers granted on a jurisdiction. Caller must already be an officer.
 - `POST /api/jurisdictions/:id/roles` (key officer, signed in). Platform admin grants clerk, registrar, disqualification officer, tally operator, or election staff. Body: role, handle or userId.
 - `DELETE /api/jurisdictions/:id/roles` (key officer, signed in). Platform admin revokes a jurisdiction grant. Body: role, handle or userId.
@@ -269,14 +281,22 @@ Machine-readable copies:
 - `GET /api/explorer/rollup` (key read). Rollup batches from the L2 operator: number, state root, operations, and the L1 commit and execute transactions. No live ballot count.
 ### Polls
 
-- `GET /api/polls` (key read). Token polls when POLLS_ENABLED is on. Polls are signal, not binding elections. Omitted from the Node when the flag is off.
-- `GET /api/polls/:id` (key read). One token poll.
+- `GET /api/polls` (key read). Token polls when POLLS_ENABLED is on. Polls are signal, not binding elections. Omitted from the Node when the flag is off. Drafts are not listed. Archived polls are hidden unless ?archived=only or ?archived=all.
+- `GET /api/polls/:id` (key read). One token poll. A draft answers 404. state is ANNOUNCED, SCHEDULED, OPEN, CLOSED, TALLYING, TALLIED, or CANCELLED. A cancelled poll carries the public reason. corrections lists any notice that supersedes a published resultHash.
+- `POST /api/polls` (API key refused). Create a draft token poll. The site owner account only, in a signed-in browser. An API key is refused. The draft is not public until it is scheduled. Body: title, pollType, options, startTime, cutoffTime, weightSource, weighting, snapshotTime or snapshotBlock (erc20_votes), quorum, passThresholdBps, minBallotWeight, summary, body, tags, discussionUrl, jurisdictionId (optional label).
+- `PATCH /api/polls/:id` (API key refused). Edit a draft, announced, or scheduled poll. The site owner account only, in a signed-in browser. An API key is refused. An announced or scheduled poll gets a new pollParamsHash. Body: any create field.
+- `DELETE /api/polls/:id` (API key refused). Delete a draft. The site owner account only, in a signed-in browser. An API key is refused. A scheduled or open poll is cancelled instead.
+- `POST /api/polls/:id/schedule` (API key refused). Publish a draft and commit pollParamsHash. The site owner account only, in a signed-in browser. An API key is refused. A start time in the past is refused with START_IN_PAST unless startNow is true. An erc20_votes poll with a future snapshotTime becomes ANNOUNCED until that block is final. Body: startNow (optional).
+- `POST /api/polls/:id/resolve-snapshot` (API key refused). Fix the snapshot block of an announced erc20_votes poll now, if a finalized block is past snapshotTime. The site owner account only, in a signed-in browser. An API key is refused. The Node also does this on its own.
+- `POST /api/polls/:id/cancel` (API key refused). Cancel an announced, scheduled, or open poll. The site owner account only, in a signed-in browser. An API key is refused. The reason is public. Accepted ballots are kept and never tallied. Body: reason.
+- `POST /api/polls/:id/archive` (API key refused). Archive or unarchive a tallied or cancelled poll. The site owner account only, in a signed-in browser. An API key is refused. An archived poll is hidden from the default list and still opens by id. Body: archived (default true).
+- `POST /api/polls/:id/corrections` (API key refused). Publish a correction notice for a tallied poll. The site owner account only, in a signed-in browser. An API key is refused. The stored result is not edited. The notice names the resultHash it supersedes and the public reason. Body: reason, correctedOutcome (optional), replacementResultHash (optional).
 - `GET /api/polls/:id/weight` (key read). Read-only token weight for an address. The Node does not move tokens. erc20_votes reports getPastVotes at the Ethereum snapshot.
 - `GET /api/polls/:id/delegates` (key read). Delegates with nonzero getPastVotes at an erc20_votes snapshot. Absent on balance-hold polls.
 - `GET /api/polls/:id/snapshot-proof` (key read). Poseidon membership proof that an address and its voting power are in the snapshot root. Query: address.
-- `GET /api/polls/:id/typed-data` (key read). EIP-712 typed data a holder signs. Query: address, choices.
+- `GET /api/polls/:id/typed-data` (key read). EIP-712 typed data a holder signs, with its digest (what a Safe or other ERC-1271 wallet signs over). Query: address, choices.
 - `POST /api/polls/:id/ballots` (key voter). Submit a signed token-poll ballot. No account on this site is required. A read-only key is refused.
-- `POST /api/polls/:id/tally` (key voter, signed in). Any signed-in person may ask the Node to tally a closed token poll. Counts come from accepted ballots.
+- `POST /api/polls/:id/tally` (key officer, signed in). A tally operator (for the poll jurisdiction or the whole site) or a platform admin posts the official tally of a closed token poll. Other accounts receive 403. Counts come from accepted ballots. A cancelled poll is never tallied.
 - `GET /api/polls/:id/results` (key read). Token poll results after tally.
 - `GET /api/polls/:id/artifacts` (key read). Token poll auditor pack.
 - `GET /api/polls/:id/ballots.json` (key read). Disclosed token-poll ballots.

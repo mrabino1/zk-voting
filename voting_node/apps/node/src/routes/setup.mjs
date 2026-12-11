@@ -22,6 +22,19 @@
 //                                      shown read-only in setupStatus.site
 //   POST /api/setup/complete           super admin: mark setup finished
 //
+//   GET  /api/setup/voting/approval    super admin: shared network only, has the
+//                                      governor approved this site on L1 yet?
+//                                      Saves the jurisdiction id when it appears
+//   GET  /api/setup/polls              super admin: step 7, token polls (ERC-20)
+//   POST /api/setup/polls/check        super admin: live checks on token + RPC
+//   POST /api/setup/polls/start-block  super admin: find the token's deploy block
+//   PUT  /api/setup/polls              super admin: save (restarts the node)
+//   GET  /api/setup/mail               super admin: step 8, email delivery
+//   POST /api/setup/mail/test          super admin: send one test email
+//   PUT  /api/setup/mail               super admin: save (restarts the node)
+//   Steps 6-8 stay changeable after setup finishes; they write INSTALL_DIR and
+//   never return a password, secret key or full RPC address.
+//
 //   GET  /api/setup/rollup             super admin: step 6, the rollup
 //                                      connection (ZkVotingRollup address,
 //                                      L1 chain, node account and its L1
@@ -54,7 +67,9 @@ import {
   unclaimedSuperAdmin,
 } from '../setup.mjs';
 import { appendSiteAudit } from '../siteAudit.mjs';
-import { saveVotingMode, votingSetupStatus } from '../votingSetup.mjs';
+import { approvalStatus, saveVotingMode, votingSetupStatus } from '../votingSetup.mjs';
+import { checkTokenSetup, findTokenStartBlock, pollsSetupStatus, savePollsSetup } from '../pollsSetup.mjs';
+import { mailSetupStatus, saveMailSetup, sendSetupTestMail } from '../mailSetup.mjs';
 import { insecurePublicUrl, settingSource } from '../platformEnv.mjs';
 import { parseIdentityInput, resolveSiteIdentity } from '../siteIdentity.mjs';
 import { requireAcceptedTerms } from '../terms.mjs';
@@ -374,6 +389,104 @@ export function setupRouter(deps) {
       const restarting = typeof deps.requestRestart === 'function';
       res.json({ nfp: true, saved: { mode: saved.mode, network: saved.network || null }, restarting, ...votingSetupStatus(deps) });
       // The node and the l2 operator read these settings at start-up.
+      if (restarting) deps.requestRestart();
+    }),
+  );
+
+  // Waiting for the shared contract's governor. The page polls this; once the node
+  // account is a clerk of a jurisdiction, its id is saved and the site restarts.
+  router.get(
+    '/voting/approval',
+    requireSuperAdmin,
+    asyncHandler(async (req, res) => {
+      res.set('cache-control', 'no-store');
+      const status = await approvalStatus(deps);
+      const restarting = Boolean(status.saved) && typeof deps.requestRestart === 'function';
+      if (status.saved) {
+        await appendSiteAudit(store, {
+          actor: req.user,
+          method: 'GET',
+          path: '/api/setup/voting/approval',
+          area: 'setup',
+          action: 'jurisdiction id saved from L1',
+          after: { jurisdictionId: status.jurisdictionId },
+        });
+      }
+      res.json({ nfp: true, ...status, restarting });
+      if (restarting) deps.requestRestart();
+    }),
+  );
+
+  // Token polls (src/pollsSetup.mjs).
+  router.get('/polls', requireSuperAdmin, (_req, res) => {
+    res.set('cache-control', 'no-store');
+    res.json({ nfp: true, ...pollsSetupStatus(deps) });
+  });
+
+  router.post(
+    '/polls/check',
+    requireSuperAdmin,
+    asyncHandler(async (req, res) => {
+      res.json({ nfp: true, ...(await checkTokenSetup(deps, req.body || {})) });
+    }),
+  );
+
+  router.post(
+    '/polls/start-block',
+    requireSuperAdmin,
+    asyncHandler(async (req, res) => {
+      res.json({ nfp: true, ...(await findTokenStartBlock(deps, req.body || {})) });
+    }),
+  );
+
+  router.put(
+    '/polls',
+    requireSuperAdmin,
+    asyncHandler(async (req, res) => {
+      const saved = await savePollsSetup(deps, req.body || {});
+      await appendSiteAudit(store, {
+        actor: req.user,
+        method: 'PUT',
+        path: '/api/setup/polls',
+        area: 'setup',
+        action: 'token polls saved',
+        after: { enabled: saved.enabled, token: saved.check?.token?.address || null, startBlock: saved.check?.startBlock || null },
+      });
+      const restarting = typeof deps.requestRestart === 'function';
+      res.json({ nfp: true, saved: { enabled: saved.enabled }, check: saved.check, restarting, ...pollsSetupStatus(deps) });
+      if (restarting) deps.requestRestart();
+    }),
+  );
+
+  // Email delivery (src/mailSetup.mjs).
+  router.get('/mail', requireSuperAdmin, (_req, res) => {
+    res.set('cache-control', 'no-store');
+    res.json({ nfp: true, ...mailSetupStatus(deps) });
+  });
+
+  router.post(
+    '/mail/test',
+    requireSuperAdmin,
+    asyncHandler(async (req, res) => {
+      res.json({ nfp: true, ...(await sendSetupTestMail(deps, req.body || {}, deps.mailTestImpl ? { createMailerImpl: deps.mailTestImpl } : {})) });
+    }),
+  );
+
+  router.put(
+    '/mail',
+    requireSuperAdmin,
+    asyncHandler(async (req, res) => {
+      const saved = saveMailSetup(deps, req.body || {});
+      await appendSiteAudit(store, {
+        actor: req.user,
+        method: 'PUT',
+        path: '/api/setup/mail',
+        area: 'setup',
+        action: 'email delivery saved',
+        after: { transport: saved.transport },
+      });
+      const restarting = typeof deps.requestRestart === 'function';
+      res.json({ nfp: true, saved, restarting, ...mailSetupStatus(deps) });
       if (restarting) deps.requestRestart();
     }),
   );

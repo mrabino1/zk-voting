@@ -4,6 +4,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { after, describe, test } from 'node:test';
 
+import { hashTypedData, recoverTypedDataAddress } from 'viem';
+
+import { combineSafeSignatures, safeMessageTypedData, typedDataJson } from '../public/poll-wallet.js';
 import { canonicalPollParams, hashCanonical } from '../src/pollTypedData.mjs';
 import { freshAccount, login, startPollNode } from './poll-fixture.mjs';
 
@@ -33,7 +36,10 @@ async function openPoll(fx, { pollType = 'plurality', quorum = null, passThresho
   assert.equal(created.json.poll.options.at(-1).id, 'abstain');
   assert.equal(created.json.poll.quorum, quorum);
   assert.ok(created.json.preflight.warnings.some((line) => /staking|liquidity/i.test(line)));
-  const scheduled = await fx.api('POST', `/api/polls/${created.json.poll.id}/schedule`, { jar: admin.jar });
+  const scheduled = await fx.api('POST', `/api/polls/${created.json.poll.id}/schedule`, {
+    jar: admin.jar,
+    body: { startNow: true },
+  });
   assert.equal(scheduled.status, 200, scheduled.text);
   assert.ok(scheduled.json.pollParamsHash);
   return { admin, poll: scheduled.json };
@@ -183,7 +189,7 @@ describe('token poll API', () => {
     const close = await fx.chain.blockBeforeTimestamp(fx.clock.t + 400);
     fx.chain.finalizeThrough(close.number);
     fx.clock.t += 400;
-    const early = await fx.api('POST', `/api/polls/${poll.id}/tally`, { jar: admin.jar });
+    const early = await fx.api('POST', `/api/polls/${poll.id}/tally?wait=1`, { jar: admin.jar });
     assert.equal(early.status, 200, early.text);
     assert.equal(early.json.participation, '1000');
     assert.equal(early.json.binding, false);
@@ -211,7 +217,7 @@ describe('token poll API', () => {
     const close = await fx.chain.blockBeforeTimestamp(fx.clock.t + 400);
     fx.chain.finalizeThrough(close.number);
     fx.clock.t += 400;
-    const tallied = await fx.api('POST', `/api/polls/${poll.id}/tally`, { jar: admin.jar });
+    const tallied = await fx.api('POST', `/api/polls/${poll.id}/tally?wait=1`, { jar: admin.jar });
     assert.equal(tallied.status, 200, tallied.text);
     assert.equal(tallied.json.counts.a, '600');
     assert.equal(tallied.json.participation, '600');
@@ -234,16 +240,16 @@ describe('token poll API', () => {
     fx.clock.t += 400;
     fx.chain.mine({ timestamp: BigInt(fx.clock.t) });
     const tallyUser = await login(fx.api, 'tally2', 'tally_operator');
-    const notFinal = await fx.api('POST', `/api/polls/${poll.id}/tally`, { jar: tallyUser.jar });
+    const notFinal = await fx.api('POST', `/api/polls/${poll.id}/tally?wait=1`, { jar: tallyUser.jar });
     assert.equal(notFinal.status, 409);
     assert.equal(notFinal.json.code, 'CLOSE_NOT_FINAL');
     const close = await fx.chain.blockBeforeTimestamp(fx.clock.t);
     fx.chain.finalizeThrough(close.number);
-    const done = await fx.api('POST', `/api/polls/${poll.id}/tally`, { jar: tallyUser.jar });
+    const done = await fx.api('POST', `/api/polls/${poll.id}/tally?wait=1`, { jar: tallyUser.jar });
     assert.equal(done.status, 200, done.text);
     assert.equal(done.json.l1Mirror, 'skipped');
     const stranger = await login(fx.api, 'voter9', 'voter');
-    const denied = await fx.api('POST', `/api/polls/${poll.id}/tally`, { jar: stranger.jar });
+    const denied = await fx.api('POST', `/api/polls/${poll.id}/tally?wait=1`, { jar: stranger.jar });
     assert.equal(denied.status, 403);
   });
 
@@ -293,6 +299,77 @@ describe('token poll API', () => {
     assert.equal(ok.json.receipt.provisionalWeight, '9');
   });
 
+  test('a Safe (ERC-1271) ballot signed by its owners on another device is accepted', async () => {
+    const fx = await startPollNode();
+    stops.push(() => fx.stop());
+    const owners = [freshAccount(), freshAccount(), freshAccount()];
+    const threshold = 2;
+    const safe = '0x5afe5afe5afe5afe5afe5afe5afe5afe5afe5afe';
+    const approvedOnChain = new Set();
+    fx.chain.mint(safe, 12n);
+    const onChainSafe = '0x5afe00000000000000000000000000000000beef';
+    fx.chain.mint(onChainSafe, 4n);
+    // A Safe v1.3/v1.4 CompatibilityFallbackHandler, modelled: owners sign
+    // SafeMessage(bytes message = the ballot digest), signatures sorted by owner.
+    const safeCheck = (address) => async (hash, sig) => {
+      if (sig === '0x') return approvedOnChain.has(`${address}:${hash}`);
+      const typed = safeMessageTypedData({ chainId: fx.chain.chainId, safe: address, digest: hash });
+      const body = sig.slice(2);
+      if (body.length % 130 !== 0 || body.length / 130 < threshold) return false;
+      let last = 0n;
+      for (let i = 0; i < body.length; i += 130) {
+        const signer = await recoverTypedDataAddress({ ...typed, signature: `0x${body.slice(i, i + 130)}` });
+        if (!owners.some((o) => o.address === signer) || BigInt(signer) <= last) return false;
+        last = BigInt(signer);
+      }
+      return true;
+    };
+    fx.chain.setContractWallet(safe, safeCheck(safe));
+    fx.chain.setContractWallet(onChainSafe, safeCheck(onChainSafe));
+    fx.chain.mine({ timestamp: 1_700_000_050n });
+    const { poll } = await openPoll(fx);
+    const typed = await fx.api('GET', `/api/polls/${poll.id}/typed-data?address=${safe}&choices=b`);
+    assert.equal(typed.status, 200, typed.text);
+    // The page shows this exact JSON; the digest is what a Safe signs over.
+    const json = JSON.parse(typedDataJson(typed.json.typedData));
+    assert.equal(hashTypedData(json), typed.json.digest);
+    assert.match(typed.json.domainHash, /^0x[0-9a-f]{64}$/);
+    assert.match(typed.json.messageHash, /^0x[0-9a-f]{64}$/);
+    const safeTyped = safeMessageTypedData({ chainId: poll.tokenChainId, safe, digest: typed.json.digest });
+    const one = [{ owner: owners[0].address, sig: await owners[0].signTypedData(safeTyped) }];
+    const short = await fx.api('POST', `/api/polls/${poll.id}/ballots`, {
+      body: { voter: safe, choices: ['b'], sig: combineSafeSignatures(one), issuedAt: typed.json.issuedAt },
+    });
+    assert.equal(short.status, 400, 'below threshold is refused');
+    assert.equal(short.json.code, 'BAD_SIGNATURE');
+    const rows = [...one, { owner: owners[2].address, sig: await owners[2].signTypedData(safeTyped) }];
+    const ok = await fx.api('POST', `/api/polls/${poll.id}/ballots`, {
+      body: { voter: safe, choices: ['b'], sig: combineSafeSignatures(rows), issuedAt: typed.json.issuedAt },
+    });
+    assert.equal(ok.status, 201, ok.text);
+    assert.equal(ok.json.receipt.voter.toLowerCase(), safe);
+    assert.equal(ok.json.receipt.ballotDigest, typed.json.digest);
+    assert.equal(ok.json.receipt.provisionalWeight, '12');
+    // A Safe that approved the message on chain submits an empty signature.
+    const t2 = await fx.api('GET', `/api/polls/${poll.id}/typed-data?address=${onChainSafe}&choices=a`);
+    const empty = { voter: onChainSafe, choices: ['a'], sig: '0x', issuedAt: t2.json.issuedAt };
+    const before = await fx.api('POST', `/api/polls/${poll.id}/ballots`, { body: empty });
+    assert.equal(before.status, 400);
+    approvedOnChain.add(`${onChainSafe}:${t2.json.digest}`);
+    const after = await fx.api('POST', `/api/polls/${poll.id}/ballots`, { body: empty });
+    assert.equal(after.status, 201, after.text);
+  });
+
+  test('the browser QR encoder is served without Node-only APIs', async () => {
+    const fx = await startPollNode();
+    stops.push(() => fx.stop());
+    const res = await fx.api('GET', '/vendor/qr.js');
+    assert.equal(res.status, 200);
+    assert.match(res.res.headers.get('content-type'), /javascript/);
+    assert.match(res.text, /export function encodeQr/);
+    assert.doesNotMatch(res.text, /\bBuffer\b|require\(/);
+  });
+
   test('creation ignores a client token and chain, and still checks options and window', async () => {
     const fx = await startPollNode();
     stops.push(() => fx.stop());
@@ -301,8 +378,8 @@ describe('token poll API', () => {
       title: 'X',
       pollType: 'plurality',
       options: [A_LABEL, B_LABEL],
-      startTime: 10,
-      cutoffTime: 20,
+      startTime: fx.clock.t + 60,
+      cutoffTime: fx.clock.t + 3600,
       jurisdictionId: 'demo',
     };
     const created = await fx.api('POST', '/api/polls', {

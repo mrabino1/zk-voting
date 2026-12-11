@@ -19,6 +19,16 @@ import {
   windowPercent,
 } from "./contests.js";
 import { t } from "./i18n.js";
+import {
+  connectWithPicker,
+  ensurePollChain,
+  otherDevicePanel,
+  phonePanel,
+  richReceiptView,
+  sendDelegate,
+  signWithWallet,
+  wrapperPanel,
+} from "./poll-voter-tools.js";
 
 function banner(h) {
   if (typeof document !== "undefined" && document.documentElement?.dataset?.clientHost === "1") return null;
@@ -103,17 +113,9 @@ function hPage(h, children) {
   return h("div", { class: "poll-page contest-page" }, ...children);
 }
 
-async function connectWallet() {
-  const eth = globalThis.ethereum;
-  if (!eth || typeof eth.request !== "function") {
-    const err = new Error(t("polls.noWallet"));
-    err.code = "NO_WALLET";
-    throw err;
-  }
-  const accounts = await eth.request({ method: "eth_requestAccounts" });
-  const address = Array.isArray(accounts) ? accounts[0] : null;
-  if (!address) throw new Error(t("polls.noWallet"));
-  return address;
+// EIP-6963 wallet discovery with a picker, then window.ethereum (poll-voter-tools.js).
+async function connectWallet(h, pickerMount, session) {
+  return connectWithPicker(h, pickerMount, session);
 }
 
 function rankList(h, poll, order, redraw) {
@@ -168,19 +170,8 @@ function rankList(h, poll, order, redraw) {
   );
 }
 
-function receiptView(h, receipt) {
-  return h(
-    "section",
-    { class: "contest-panel", "data-testid": "poll-receipt" },
-    h("h2", { text: t("polls.receiptTitle") }),
-    h("p", { text: t("polls.receiptNote") }),
-    contestFacts(h, [
-      { label: t("polls.address"), value: receipt.voter || "—" },
-      { label: t("polls.provisional"), value: String(receipt.provisionalWeight ?? "—") },
-      { label: "voteBlock", value: String(receipt.voteBlock ?? "—") },
-      { label: "digest", value: receipt.ballotDigest || "—" },
-    ])
-  );
+function receiptView(h, poll, cast, signed) {
+  return richReceiptView(h, { poll, receipt: cast?.receipt || {}, cast, ...signed });
 }
 
 function lookupPanel(h, ctx, poll) {
@@ -194,7 +185,7 @@ function lookupPanel(h, ctx, poll) {
   const out = h("div", { "data-testid": "poll-lookup-result" });
   return h(
     "section",
-    { class: "contest-panel" },
+    { class: "contest-panel", id: "poll-lookup" },
     h("h2", { text: t("polls.lookup") }),
     h(
       "form",
@@ -282,6 +273,8 @@ function nonAbstainTotal(counts) {
 }
 
 function resultFoot(poll, result) {
+  if (poll.state === "CANCELLED") return t("polls.stateCancelled");
+  if (!result && poll.state === "ANNOUNCED") return t("polls.stateAnnounced");
   if (!result) return poll.state || "";
   const winner = result.winner;
   if (result.outcome === "WINNER" && winner) {
@@ -304,8 +297,8 @@ function resultFoot(poll, result) {
 
 function matchesTab(poll, tab) {
   if (tab === "open") return poll.state === "OPEN";
-  if (tab === "scheduled") return poll.state === "SCHEDULED" || poll.state === "DRAFT";
-  if (tab === "closed") return poll.state === "CLOSED" || poll.state === "TALLYING";
+  if (tab === "scheduled") return poll.state === "SCHEDULED" || poll.state === "ANNOUNCED";
+  if (tab === "closed") return poll.state === "CLOSED" || poll.state === "TALLYING" || poll.state === "CANCELLED";
   if (tab === "tallied") return poll.state === "TALLIED";
   return true;
 }
@@ -417,11 +410,54 @@ function storyPanel(h, ctx, poll) {
   );
 }
 
+/** Announced (delegate before the snapshot) and cancelled notices. Shared by the stage and vote panels. */
+function lifecycleNotice(h, ctx, poll) {
+  if (poll.state === "ANNOUNCED" && poll.snapshotTime != null) {
+    return h("p", {
+      class: "notice",
+      "data-testid": "poll-announced",
+      text: t("polls.announcedLine", { time: ctx.formatTime(poll.snapshotTime) }),
+    });
+  }
+  if (poll.state === "CANCELLED" && poll.cancelled) {
+    return h("p", {
+      class: "notice notice-error",
+      "data-testid": "poll-cancelled",
+      text: t("polls.cancelledLine", {
+        time: poll.cancelled.at != null ? ctx.formatTime(poll.cancelled.at) : "—",
+        reason: poll.cancelled.reason || "—",
+      }),
+    });
+  }
+  return null;
+}
+
+/** A correction never edits the result: it is a notice that names the hash it supersedes. */
+function correctionNotices(h, ctx, poll) {
+  const rows = Array.isArray(poll.corrections) ? poll.corrections : [];
+  if (!rows.length) return null;
+  return h(
+    "div",
+    { "data-testid": "poll-corrections" },
+    ...rows.map((row) =>
+      h(
+        "article",
+        { class: "notice" },
+        h("h3", { text: t("polls.correctionTitle") }),
+        h("p", { text: t("polls.correctionLine", { time: row.at, hash: row.supersedes }) }),
+        h("p", { text: `${t("polls.correctionReason")}: ${row.reason}` }),
+        row.correctedOutcome ? h("p", { text: `${t("polls.correctionOutcome")}: ${row.correctedOutcome}` }) : null
+      )
+    )
+  );
+}
+
 function stagePanel(h, ctx, poll) {
   const pct = windowPercent(poll.startTime, poll.cutoffTime);
   return contestPanel(
     h,
     t("polls.stage"),
+    lifecycleNotice(h, ctx, poll),
     contestTags(h, pollTags(poll)),
     contestFacts(h, pollFacts(ctx, poll)),
     votesMode(poll) && poll.snapshotBlock != null
@@ -481,6 +517,7 @@ function resultPanel(h, ctx, poll, result) {
   return contestPanel(
     h,
     t("polls.resultsLink"),
+    correctionNotices(h, ctx, poll),
     flagBadges(h, result),
     h("p", { class: "contest-foot", text: resultFoot(poll, result) }),
     contestFacts(h, [
@@ -505,6 +542,9 @@ function votePanel(h, ctx, poll) {
   const order = (poll.options || []).map((o) => o.id);
   let selected = poll.pollType === "plurality" ? order.find((id) => id !== "abstain") || order[0] : null;
   let address = "";
+  const session = {};
+  const picker = h("div", { "data-testid": "poll-wallet-picker-mount" });
+  const wrapper = wrapperPanel(h, poll, session, { onDelegate: () => delegateClick() });
   const status = h("div", { "data-testid": "poll-vote-status" });
   const ballotMount = h("div", { id: "poll-ballot" });
   const weightLine = h("p", { "data-testid": "poll-provisional", text: "" });
@@ -571,6 +611,27 @@ function votePanel(h, ctx, poll) {
     return selected ? [selected] : [];
   }
 
+  // Network check right after connecting, so the wallet is on the token's chain before anything is signed.
+  async function checkNetwork() {
+    try {
+      await ensurePollChain(session, poll, (msg) => status.append(h("p", { text: msg })));
+    } catch (err) {
+      status.append(h("p", { class: "notice notice-error", role: "alert", text: err.message }));
+      return;
+    }
+    await wrapper.refresh();
+  }
+
+  async function delegateClick() {
+    try {
+      if (!address) address = await connectWallet(h, picker, session);
+      const hash = await sendDelegate(h, session, poll, status);
+      status.replaceChildren(h("p", { text: `${t("polls.delegateNote")} ${hash}` }));
+    } catch (err) {
+      status.replaceChildren(h("p", { class: "notice notice-error", role: "alert", text: err.message }));
+    }
+  }
+
   paintBallot();
   return contestPanel(
     h,
@@ -581,7 +642,8 @@ function votePanel(h, ctx, poll) {
           "data-testid": "poll-hold",
           text: votesMode(poll) ? t("polls.snapshotLine", { block: String(poll.snapshotBlock ?? "—") }) : t("polls.hold"),
         })
-      : h("p", {
+      : lifecycleNotice(h, ctx, poll) ||
+        h("p", {
           class: "notice",
           "data-testid": "poll-hold",
           text: poll.state === "TALLIED" ? t("polls.closedVote") : t("polls.unofficial"),
@@ -600,9 +662,10 @@ function votePanel(h, ctx, poll) {
         text: t("polls.connect"),
         onClick: async () => {
           try {
-            address = await connectWallet();
+            address = await connectWallet(h, picker, session);
             status.replaceChildren(h("p", { text: t("polls.connected", { address }) }));
             await refreshWeight();
+            await checkNetwork();
           } catch (err) {
             status.replaceChildren(h("p", { class: "notice notice-error", role: "alert", text: err.message }));
           }
@@ -610,7 +673,9 @@ function votePanel(h, ctx, poll) {
       })
     )
       : null,
-    votesMode(poll) && Number(poll.tokenChainId) === 1
+    poll.state === "OPEN" ? picker : null,
+    // Shown from the announcement window on. Delegation only counts for a snapshot taken after it.
+    votesMode(poll) && Number(poll.tokenChainId) === 1 && poll.state !== "CANCELLED" && poll.state !== "TALLIED"
       ? h(
           "p",
           {},
@@ -619,23 +684,12 @@ function votePanel(h, ctx, poll) {
             class: "btn btn-secondary",
             "data-testid": "poll-delegate",
             text: t("polls.delegateSelf"),
-            onClick: async () => {
-              try {
-                if (!address) address = await connectWallet();
-                const data = `0x5c19a95c${address.slice(2).toLowerCase().padStart(64, "0")}`;
-                const hash = await globalThis.ethereum.request({
-                  method: "eth_sendTransaction",
-                  params: [{ from: address, to: poll.token, data }],
-                });
-                status.replaceChildren(h("p", { text: `${t("polls.delegateNote")} ${hash}` }));
-              } catch (err) {
-                status.replaceChildren(h("p", { class: "notice notice-error", role: "alert", text: err.message }));
-              }
-            },
+            onClick: () => delegateClick(),
           })
         )
       : null,
     status,
+    poll.state === "OPEN" ? wrapper.el : null,
     poll.state === "OPEN" ? weightLine : null,
     ballotMount,
     poll.state === "OPEN"
@@ -648,29 +702,34 @@ function votePanel(h, ctx, poll) {
       onClick: async () => {
         status.replaceChildren(h("p", { text: t("common.loading") }));
         try {
-          if (!address) address = await connectWallet();
+          if (!address) address = await connectWallet(h, picker, session);
           const picked = choices();
           if (!picked.length) throw new Error(t("polls.sign"));
           const typed = await ctx.api(
             `/api/polls/${encodeURIComponent(poll.id)}/typed-data?address=${encodeURIComponent(address)}&choices=${encodeURIComponent(picked.join(","))}`
           );
-          const eth = globalThis.ethereum;
-          if (!eth) throw new Error(t("polls.noWallet"));
-          const sig = await eth.request({
-            method: "eth_signTypedData_v4",
-            params: [address, JSON.stringify(typed.typedData)],
-          });
+          const sig = await signWithWallet(h, session, poll, typed.typedData, status);
           const cast = await ctx.api(`/api/polls/${encodeURIComponent(poll.id)}/ballots`, {
             method: "POST",
             body: { voter: address, choices: picked, sig, issuedAt: typed.issuedAt },
           });
-          status.replaceChildren(receiptView(h, cast.receipt || {}));
+          status.replaceChildren(
+            receiptView(h, poll, cast, { choices: picked, sig, typed: typed.typedData, digest: typed.digest })
+          );
         } catch (err) {
           status.replaceChildren(h("p", { class: "notice notice-error", role: "alert", text: err.message }));
         }
       },
     })
-      : null
+      : null,
+    poll.state === "OPEN"
+      ? otherDevicePanel(h, ctx, poll, {
+          getChoices: choices,
+          session,
+          onCast: ({ cast, ...signed }) => status.replaceChildren(receiptView(h, poll, cast, signed)),
+        })
+      : null,
+    poll.state === "OPEN" ? phonePanel(h, poll) : null
   );
 }
 

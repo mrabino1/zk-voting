@@ -1,6 +1,10 @@
-# Groth16 phase-2 ceremony runbook
+# Groth16 phase-2 ceremony runbook (legacy v1 voter proofs)
 
 **NOT FOR PROFIT** — civic public good. Not a commercial product. See [`/NOT_FOR_PROFIT.md`](../NOT_FOR_PROFIT.md).
+
+> **Legacy v1 voter-proof ceremony.** This ceremony is only for the v1 circom (Groth16) voter
+> proofs, which are still in the app. It is **not needed for the Plonky2 batch proofs**
+> (`voting_node/prover`), which have no trusted setup. Keep it while v1 voter proofs run.
 
 **A ceremony has not been run.** The scripts in this document move zkeys around and check them. They do not attest that a public multi-party setup happened, and they have no flag that marks keys trusted. Every transcript they write keeps `ceremony: "not-done"` and `trusted: false`.
 

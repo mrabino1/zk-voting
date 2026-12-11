@@ -3,7 +3,7 @@
 // signatures, one ballot per address, and the tally math. --rpc re-derives
 // every final weight from archive state.
 
-import { verifyTypedData } from 'viem';
+import { hashTypedData, verifyTypedData } from 'viem';
 
 import { finalWeight } from '../../apps/node/src/holdWeight.mjs';
 import {
@@ -38,6 +38,49 @@ function walkBanned(value, path, errors) {
   }
 }
 
+export const CONTRACT_WALLET_UNVERIFIED = 'unverified (contract wallet)';
+export const PENDING_DISCLOSURE = 'pending disclosure';
+
+function typedFor(poll, ballot) {
+  return tokenPollTypedData({
+    tokenChainId: poll.tokenChainId,
+    pollDomain: poll.pollDomain,
+    token: poll.token,
+    voter: ballot.voter,
+    choiceIndexes: ballot.choiceIndexes,
+    ballotSpecHash: poll.ballotSpecHash,
+    issuedAt: ballot.issuedAt,
+    weightSource: poll.weightSource,
+    snapshotRoot: poll.snapshotRoot,
+  });
+}
+
+/**
+ * ERC-1271: ask the voter contract isValidSignature(hash, sig) at the vote block,
+ * then at the latest block if that fails (a wallet deployed or rotated later).
+ * The answer says which block accepted it.
+ */
+async function checkContractSignature(chain, poll, ballot) {
+  const digest = hashTypedData(typedFor(poll, ballot));
+  const voteBlock = ballot.voteBlock == null ? null : Number(ballot.voteBlock);
+  if (voteBlock != null) {
+    try {
+      if (await chain.isValidSignature(ballot.voter, digest, ballot.sig, voteBlock)) {
+        return { status: 'verified', at: 'vote_block', block: voteBlock };
+      }
+    } catch {
+      /* fall through to latest */
+    }
+  }
+  try {
+    if (await chain.isValidSignature(ballot.voter, digest, ballot.sig)) {
+      return { status: 'verified', at: 'latest', block: null };
+    }
+  } catch {
+    /* rejected below */
+  }
+  return { status: 'rejected', at: null, block: null };
+}
 
 async function checkSignature(poll, ballot) {
   if (ballot.sigKind === 'erc1271') return 'erc1271';
@@ -79,6 +122,12 @@ export async function verifyPollBundle(bundle, { offline = true, rpcUrl = '', so
   const poll = bundle.poll || {};
   const ballots = Array.isArray(bundle.ballots) ? bundle.ballots : [];
   check('ballots', Array.isArray(bundle.ballots), 'ballots must be an array');
+  // A pack downloaded while some ballots are still inside their disclosure hour
+  // lists only the disclosed ones. The root and the tally cover all of them, so
+  // they cannot be re-derived yet: report "pending disclosure", not a failure.
+  const total = bundle.ballotCount == null ? ballots.length : Number(bundle.ballotCount);
+  const pending = bundle.complete === false || total > ballots.length;
+  const contractSignatures = [];
   const seen = new Set();
   for (const [i, ballot] of ballots.entries()) {
     const who = String(ballot?.voter || '').toLowerCase();
@@ -95,6 +144,8 @@ export async function verifyPollBundle(bundle, { offline = true, rpcUrl = '', so
     }
     if (ballot.sigKind === 'erc1271') {
       check(`sig-${i}`, Boolean(ballot.sig), `ballot[${i}] missing contract signature`);
+      // Offline there is no chain to ask; say so for every contract-wallet ballot.
+      contractSignatures[i] = { ballot: i, voter: ballot.voter, status: CONTRACT_WALLET_UNVERIFIED, at: null, block: null };
     } else {
       const kind = await checkSignature(poll, ballot);
       if (kind !== 'eoa') errors.push(`ballot[${i}] signature does not match voter`);
@@ -126,22 +177,44 @@ export async function verifyPollBundle(bundle, { offline = true, rpcUrl = '', so
   }
 
   const result = bundle.result;
-  if (result) {
+  const exclusions = Array.isArray(result?.exclusions) ? result.exclusions : [];
+  if (result && exclusions.length) {
+    // An operator exclusion must be listed in the result, and every listed ballot
+    // must be marked excluded (and the other way round).
+    const listed = new Set(exclusions.map((row) => String(row.voter || '').toLowerCase()));
+    for (const [i, ballot] of ballots.entries()) {
+      const isExcluded = ballot.status === 'excluded_checkpoint_mismatch';
+      if (isExcluded !== listed.has(String(ballot.voter || '').toLowerCase())) {
+        errors.push(`ballot[${i}] exclusion does not match the published exclusions`);
+      }
+    }
+    for (const row of exclusions) {
+      if (!String(row.reason || '').trim()) errors.push(`exclusion of ${row.voter} has no published reason`);
+    }
+  } else if (result) {
+    for (const [i, ballot] of ballots.entries()) {
+      if (ballot.status === 'excluded_checkpoint_mismatch') errors.push(`ballot[${i}] is excluded without a published decision`);
+    }
+  }
+  if (result && !pending) {
+    const votesMode = poll.weightSource === 'erc20_votes';
     let withdrawn = 0n;
     let drift = false;
     const counted = [];
     for (const ballot of ballots) {
       const prov = BigInt(ballot.provisionalWeight || '0');
       const fin = BigInt(ballot.finalWeight || '0');
-      if (ballot.consistent === false) drift = true;
-      if (ballot.status !== 'counted') withdrawn += prov;
+      if (ballot.consistent === false && !votesMode) drift = true;
+      // erc20_votes weight is fixed at the snapshot; nothing is withdrawn by transfer.
+      if (votesMode) {
+        if (ballot.status === 'counted') counted.push({ choices: ballot.choices, weight: fin });
+      } else if (ballot.status !== 'counted') withdrawn += prov;
       else {
         counted.push({ choices: ballot.choices, weight: fin });
         if (prov > fin) withdrawn += prov - fin;
       }
     }
     const supply = BigInt(poll.totalSupplyAtClose || '0');
-    const votesMode = poll.weightSource === 'erc20_votes';
     const again = evaluateWeightedPoll({
       pollType: poll.pollType,
       optionIds: (poll.options || []).map((o) => o.id),
@@ -154,6 +227,7 @@ export async function verifyPollBundle(bundle, { offline = true, rpcUrl = '', so
       decimals: Number(poll.decimals || 0),
     });
     if (drift) again.flags = [...again.flags, 'TOKEN_DRIFT'];
+    if (exclusions.length) again.flags = [...again.flags, 'BALLOTS_EXCLUDED'];
     const publicResult = publicPollTally({
       pollId: poll.id,
       closeBlock: result.closeBlock,
@@ -165,6 +239,7 @@ export async function verifyPollBundle(bundle, { offline = true, rpcUrl = '', so
       snapshotRoot: votesMode ? poll.snapshotRoot : null,
       snapshotBlock: votesMode ? poll.snapshotBlock : null,
     });
+    if (exclusions.length) publicResult.exclusions = exclusions;
     const recomputed = resultHashOf(publicResult);
     if (recomputed !== result.resultHash) errors.push('resultHash does not match recomputed tally');
     if (publicResult.outcome !== result.outcome) errors.push('outcome does not match tally');
@@ -177,9 +252,20 @@ export async function verifyPollBundle(bundle, { offline = true, rpcUrl = '', so
   const chain = source || (rpcUrl && !offline ? createViemTokenSource({ chainId: poll.tokenChainId, primaryUrl: rpcUrl }) : null);
   if (!offline) {
     if (!chain) errors.push('rpc source required to re-derive weights');
-    else if (poll.closeBlock == null) errors.push('closeBlock required for rpc verification');
     else {
       for (const [i, ballot] of ballots.entries()) {
+        if (ballot.sigKind !== 'erc1271') continue;
+        const got = await checkContractSignature(chain, poll, ballot);
+        contractSignatures[i] = { ballot: i, voter: ballot.voter, ...got };
+        if (got.status !== 'verified') errors.push(`ballot[${i}] erc1271 signature rejected`);
+      }
+    }
+    if (!chain) {
+      /* reported above */
+    } else if (poll.closeBlock == null) errors.push('closeBlock required for rpc verification');
+    else {
+      for (const [i, ballot] of ballots.entries()) {
+        if (ballot.status === 'excluded_checkpoint_mismatch') continue;
         if (poll.weightSource === 'erc20_votes') {
           const power = await chain.getPastVotes(poll.token, ballot.voter, poll.snapshotBlock);
           if (dec(power) !== String(ballot.finalWeight)) {
@@ -204,34 +290,39 @@ export async function verifyPollBundle(bundle, { offline = true, rpcUrl = '', so
             errors.push(`ballot[${i}] touched blocks do not match chain`);
           }
         }
-        if (ballot.sigKind === 'erc1271') {
-          const typed = tokenPollTypedData({
-            tokenChainId: poll.tokenChainId,
-            pollDomain: poll.pollDomain,
-            token: poll.token,
-            voter: ballot.voter,
-            choiceIndexes: ballot.choiceIndexes,
-            ballotSpecHash: poll.ballotSpecHash,
-            issuedAt: ballot.issuedAt,
-            weightSource: poll.weightSource,
-            snapshotRoot: poll.snapshotRoot,
-          });
-          const { hashTypedData } = await import('viem');
-          const magic = await chain.isValidSignature(ballot.voter, hashTypedData(typed), ballot.sig);
-          if (!magic) errors.push(`ballot[${i}] erc1271 signature rejected`);
-        }
       }
     }
   }
 
   checks.math = !errors.some((e) => /resultHash|outcome|counts|ballotsRoot|duplicate|signature|choices/.test(e));
+  const ok = errors.length === 0 && Object.values(checks).every(Boolean);
+  const contractRows = contractSignatures.filter(Boolean);
+  const unverifiedContracts = contractRows.filter((row) => row.status === CONTRACT_WALLET_UNVERIFIED).length;
+  let status = ok ? 'verified' : 'failed';
+  if (ok && pending) status = 'pending_disclosure';
   return {
-    ok: errors.length === 0 && Object.values(checks).every(Boolean),
+    ok,
+    status,
+    complete: !pending,
     errors,
     checks,
+    contractSignatures: contractRows,
+    ...(pending
+      ? {
+          pendingDisclosure: {
+            note: `${PENDING_DISCLOSURE}: ${Math.max(0, total - ballots.length)} ballot(s) are not public yet. The ballots root and the tally were not re-derived. Download the pack again after ${bundle.pendingDisclosure?.completeAfter ?? 'the disclosure hour'}.`,
+            undisclosedBallots: Math.max(0, total - ballots.length),
+            completeAfter: bundle.pendingDisclosure?.completeAfter ?? null,
+          },
+        }
+      : {}),
     summary: {
+      status,
       ballots: ballots.length,
+      ballotCount: total,
       outcome: result?.outcome || null,
+      exclusions: exclusions.length,
+      contractWalletsUnverified: unverifiedContracts,
       binding: false,
     },
   };

@@ -30,6 +30,9 @@ const R = (path, fields) => op('GET', path, 'read', fields);
 const V = (method, path, fields) => op(method, path, 'voter', fields);
 const O = (method, path, fields) => op(method, path, 'officer', fields);
 
+/** Token-poll administration: browser session of the site owner, never a key. */
+const OWN = 'The site owner account only, in a signed-in browser. An API key is refused.';
+
 /** Non-mutating POST lookups a read-only key may call. */
 function lookup(path, fields) {
   return op('POST', path, 'read', fields);
@@ -184,6 +187,17 @@ export const BOT_OPERATIONS = [
     tag: 'Profile',
     auth: true,
     summary: 'Mark one notice read.',
+  }),
+  R('/api/me/notification-prefs', {
+    tag: 'Profile',
+    auth: true,
+    summary: 'Which kinds of notice also come by email (voting, duties, alerts), and the language they are written in.',
+  }),
+  V('PUT', '/api/me/notification-prefs', {
+    tag: 'Profile',
+    auth: true,
+    summary: 'Choose email or in-app only for each kind of notice, and the notice language.',
+    body: 'voting, duties, alerts (email | inapp), locale',
   }),
   R('/api/me/api-keys', {
     tag: 'API keys',
@@ -561,8 +575,67 @@ export const BOT_OPERATIONS = [
     tag: 'Rollup',
     auth: true,
     gate: 'tally_operator',
-    summary: 'Enroll a guardian by Baby Jubjub identity key before the vote is published.',
-    body: 'label, identityKey [x, y]',
+    summary:
+      'Before the vote is published: enroll a guardian by Baby Jubjub identity key, or invite one by email (they make their key in the browser at /guardian/:id).',
+    body: 'label, identityKey [x, y] | email',
+  }),
+  O('GET', '/api/elections/:id/rollup/guardians/roster', {
+    tag: 'Rollup',
+    auth: true,
+    gate: 'tally_operator or clerk',
+    summary: 'Guardian roster with invite status, deadlines and the audit trail of enrolments, removals and replacements.',
+  }),
+  O('PUT', '/api/elections/:id/rollup/guardians/schedule', {
+    tag: 'Rollup',
+    auth: true,
+    gate: 'tally_operator or clerk',
+    summary: 'Set the guardian deadlines (register, commit, receive, decrypt) as unix seconds or ISO dates.',
+    body: 'deadlines { register, commit, receive, decrypt }',
+  }),
+  O('DELETE', '/api/elections/:id/rollup/guardians/:index', {
+    tag: 'Rollup',
+    auth: true,
+    gate: 'tally_operator',
+    summary: 'Remove a mis-enrolled guardian before the vote is published. Later guardians move up one number. Audited.',
+    body: 'reason',
+  }),
+  O('PUT', '/api/elections/:id/rollup/guardians/:index', {
+    tag: 'Rollup',
+    auth: true,
+    gate: 'tally_operator',
+    summary: 'Replace who holds a guardian seat before the vote is published: a new identity key or a new email invite. Audited.',
+    body: 'identityKey [x, y] | email, label, reason',
+  }),
+  O('POST', '/api/elections/:id/rollup/guardians/:index/reinvite', {
+    tag: 'Rollup',
+    auth: true,
+    gate: 'tally_operator',
+    summary: 'Send a fresh invite link to an invited guardian. The old link stops working.',
+  }),
+  V('POST', '/api/elections/:id/rollup/guardians/accept', {
+    tag: 'Rollup',
+    auth: true,
+    summary: 'Accept a guardian invite (single-use token from the invite link). The account becomes the guardian of that one seat.',
+    body: 'token',
+  }),
+  V('GET', '/api/elections/:id/rollup/guardians/me', {
+    tag: 'Rollup',
+    auth: true,
+    summary: 'The guardian seats the signed-in account holds in this vote, with the deadlines.',
+  }),
+  V('POST', '/api/elections/:id/rollup/guardians/:index/key', {
+    tag: 'Rollup',
+    auth: true,
+    gate: 'guardian of this seat or tally_operator',
+    summary: 'Register the public identity key for a guardian seat before the vote is published.',
+    body: 'identityKey [x, y]',
+  }),
+  V('POST', '/api/elections/:id/rollup/guardians/:index/received', {
+    tag: 'Rollup',
+    auth: true,
+    gate: 'guardian of this seat or tally_operator',
+    summary: 'Report that this guardian checked the key-ceremony shares addressed to them.',
+    body: 'disputes',
   }),
   O('POST', '/api/elections/:id/rollup/publish', {
     tag: 'Rollup',
@@ -570,35 +643,35 @@ export const BOT_OPERATIONS = [
     gate: 'clerk',
     summary: 'Create the vote on L1 (createElection) with its guardians, threshold, window and anonymity floor.',
   }),
-  O('POST', '/api/elections/:id/rollup/guardians/:index/commit', {
+  V('POST', '/api/elections/:id/rollup/guardians/:index/commit', {
     tag: 'Rollup',
     auth: true,
-    gate: 'tally_operator',
+    gate: 'guardian of this seat or tally_operator',
     summary: 'Relay a guardian-signed Feldman commitment to L1. The node cannot forge it.',
   }),
-  O('POST', '/api/elections/:id/rollup/mailbox', {
+  V('POST', '/api/elections/:id/rollup/mailbox', {
     tag: 'Rollup',
     auth: true,
-    gate: 'tally_operator',
+    gate: 'guardian of this seat or tally_operator',
     summary: 'Leave a sealed key-ceremony share for another guardian. Only that guardian can open it.',
     body: 'from, to, box',
   }),
-  O('GET', '/api/elections/:id/rollup/mailbox/:index', {
+  V('GET', '/api/elections/:id/rollup/mailbox/:index', {
     tag: 'Rollup',
     auth: true,
-    gate: 'tally_operator',
+    gate: 'guardian of this seat or tally_operator',
     summary: 'The sealed key-ceremony shares addressed to one guardian.',
   }),
-  O('POST', '/api/elections/:id/rollup/disputes/:action', {
+  V('POST', '/api/elections/:id/rollup/disputes/:action', {
     tag: 'Rollup',
     auth: true,
-    gate: 'tally_operator',
+    gate: 'guardian of this seat or tally_operator',
     summary: 'Relay a guardian-signed key-ceremony dispute to L1: open, complain, reveal or expire.',
   }),
-  O('POST', '/api/elections/:id/rollup/finalize-key', {
+  V('POST', '/api/elections/:id/rollup/finalize-key', {
     tag: 'Rollup',
     auth: true,
-    gate: 'tally_operator',
+    gate: 'any guardian of this vote or tally_operator',
     summary: 'Fix the joint key on L1 and send the roll.',
   }),
   O('POST', '/api/elections/:id/rollup/roll/sync', {
@@ -612,10 +685,10 @@ export const BOT_OPERATIONS = [
     auth: true,
     summary: 'Close a civic vote on L1 after its cutoff. Anyone may; the node also does this on its tick.',
   }),
-  O('POST', '/api/elections/:id/rollup/guardians/:index/shares', {
+  V('POST', '/api/elections/:id/rollup/guardians/:index/shares', {
     tag: 'Rollup',
     auth: true,
-    gate: 'tally_operator',
+    gate: 'guardian of this seat or tally_operator',
     summary: 'Relay a guardian\'s Chaum-Pedersen decryption shares for the final sum.',
     body: 'shares',
   }),
@@ -684,6 +757,12 @@ export const BOT_OPERATIONS = [
   R('/api/jurisdictions/:id', {
     tag: 'Jurisdictions',
     summary: 'One jurisdiction.',
+  }),
+  O('PUT', '/api/jurisdictions/:id/l1', {
+    tag: 'Jurisdictions',
+    auth: true,
+    summary: 'Platform admin maps a local jurisdiction to its L1 jurisdiction id on ZkVotingRollup. Empty uses the node default.',
+    body: 'l1JurisdictionId (0x + 64 hex)',
   }),
   R('/api/jurisdictions/:id/roles', {
     tag: 'Jurisdictions',
@@ -925,11 +1004,67 @@ export const BOT_OPERATIONS = [
 
   R('/api/polls', {
     tag: 'Polls',
-    summary: 'Token polls when POLLS_ENABLED is on. Polls are signal, not binding elections. Omitted from the Node when the flag is off.',
+    summary:
+      'Token polls when POLLS_ENABLED is on. Polls are signal, not binding elections. Omitted from the Node when the flag is off. Drafts are not listed. Archived polls are hidden unless ?archived=only or ?archived=all.',
   }),
   R('/api/polls/:id', {
     tag: 'Polls',
-    summary: 'One token poll.',
+    summary:
+      'One token poll. A draft answers 404. state is ANNOUNCED, SCHEDULED, OPEN, CLOSED, TALLYING, TALLIED, or CANCELLED. A cancelled poll carries the public reason. corrections lists any notice that supersedes a published resultHash.',
+  }),
+  op('POST', '/api/polls', 'officer', {
+    tag: 'Polls',
+    auth: true,
+    apiKey: false,
+    summary: `Create a draft token poll. ${OWN} The draft is not public until it is scheduled.`,
+    body: 'title, pollType, options, startTime, cutoffTime, weightSource, weighting, snapshotTime or snapshotBlock (erc20_votes), quorum, passThresholdBps, minBallotWeight, summary, body, tags, discussionUrl, jurisdictionId (optional label)',
+  }),
+  op('PATCH', '/api/polls/:id', 'officer', {
+    tag: 'Polls',
+    auth: true,
+    apiKey: false,
+    summary: `Edit a draft, announced, or scheduled poll. ${OWN} An announced or scheduled poll gets a new pollParamsHash.`,
+    body: 'any create field',
+  }),
+  op('DELETE', '/api/polls/:id', 'officer', {
+    tag: 'Polls',
+    auth: true,
+    apiKey: false,
+    summary: `Delete a draft. ${OWN} A scheduled or open poll is cancelled instead.`,
+  }),
+  op('POST', '/api/polls/:id/schedule', 'officer', {
+    tag: 'Polls',
+    auth: true,
+    apiKey: false,
+    summary: `Publish a draft and commit pollParamsHash. ${OWN} A start time in the past is refused with START_IN_PAST unless startNow is true. An erc20_votes poll with a future snapshotTime becomes ANNOUNCED until that block is final.`,
+    body: 'startNow (optional)',
+  }),
+  op('POST', '/api/polls/:id/resolve-snapshot', 'officer', {
+    tag: 'Polls',
+    auth: true,
+    apiKey: false,
+    summary: `Fix the snapshot block of an announced erc20_votes poll now, if a finalized block is past snapshotTime. ${OWN} The Node also does this on its own.`,
+  }),
+  op('POST', '/api/polls/:id/cancel', 'officer', {
+    tag: 'Polls',
+    auth: true,
+    apiKey: false,
+    summary: `Cancel an announced, scheduled, or open poll. ${OWN} The reason is public. Accepted ballots are kept and never tallied.`,
+    body: 'reason',
+  }),
+  op('POST', '/api/polls/:id/archive', 'officer', {
+    tag: 'Polls',
+    auth: true,
+    apiKey: false,
+    summary: `Archive or unarchive a tallied or cancelled poll. ${OWN} An archived poll is hidden from the default list and still opens by id.`,
+    body: 'archived (default true)',
+  }),
+  op('POST', '/api/polls/:id/corrections', 'officer', {
+    tag: 'Polls',
+    auth: true,
+    apiKey: false,
+    summary: `Publish a correction notice for a tallied poll. ${OWN} The stored result is not edited. The notice names the resultHash it supersedes and the public reason.`,
+    body: 'reason, correctedOutcome (optional), replacementResultHash (optional)',
   }),
   R('/api/polls/:id/weight', {
     tag: 'Polls',
@@ -945,16 +1080,17 @@ export const BOT_OPERATIONS = [
   }),
   R('/api/polls/:id/typed-data', {
     tag: 'Polls',
-    summary: 'EIP-712 typed data a holder signs. Query: address, choices.',
+    summary: 'EIP-712 typed data a holder signs, with its digest (what a Safe or other ERC-1271 wallet signs over). Query: address, choices.',
   }),
   V('POST', '/api/polls/:id/ballots', {
     tag: 'Polls',
     summary: 'Submit a signed token-poll ballot. No account on this site is required. A read-only key is refused.',
   }),
-  V('POST', '/api/polls/:id/tally', {
+  O('POST', '/api/polls/:id/tally', {
     tag: 'Polls',
     auth: true,
-    summary: 'Any signed-in person may ask the Node to tally a closed token poll. Counts come from accepted ballots.',
+    summary:
+      'A tally operator (for the poll jurisdiction or the whole site) or a platform admin posts the official tally of a closed token poll. Other accounts receive 403. Counts come from accepted ballots. A cancelled poll is never tallied.',
   }),
   R('/api/polls/:id/results', {
     tag: 'Polls',
