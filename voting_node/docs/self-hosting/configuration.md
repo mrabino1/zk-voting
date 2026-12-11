@@ -124,6 +124,15 @@ site", available any time to the super admin); a value saved there wins over the
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Leave empty to use the host IAM role. |
 | `SES_CONFIGURATION_SET`, `SES_ENDPOINT`, `SES_DRY_RUN` | Optional SES tuning. |
 | `REQUIRE_EMAIL_MFA` | Forces MFA in tests. |
+| `NOTIFY_DIGEST_MINUTES`, `NOTIFY_EMAIL_PER_MINUTE` | Notification email pacing: at most one message per person per window (default 15 minutes), and a node-wide cap per minute (default 60). The rest waits for the next minute. |
+
+## Alerts
+
+| Variable | Purpose |
+| --- | --- |
+| `ALERT_WEBHOOK_URL` | Optional. Each new, escalated or resolved operator alert is sent here as a JSON POST. Empty: the super admin can set one on `/admin` instead. See [OPERATOR.md](../OPERATOR.md#notifications-and-operator-alerts). |
+| `ALERT_WEBHOOK_SECRET` | Optional. Signs each POST: header `x-zk-voting-signature: sha256=<HMAC of the body>`. |
+| `NOTIFY_SCAN_SECONDS` | How often the node checks health, election and poll times, and sends due notification email. Default 60. |
 
 ## Chain
 

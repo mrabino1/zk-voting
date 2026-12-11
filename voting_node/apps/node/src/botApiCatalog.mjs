@@ -188,6 +188,17 @@ export const BOT_OPERATIONS = [
     auth: true,
     summary: 'Mark one notice read.',
   }),
+  R('/api/me/notification-prefs', {
+    tag: 'Profile',
+    auth: true,
+    summary: 'Which kinds of notice also come by email (voting, duties, alerts), and the language they are written in.',
+  }),
+  V('PUT', '/api/me/notification-prefs', {
+    tag: 'Profile',
+    auth: true,
+    summary: 'Choose email or in-app only for each kind of notice, and the notice language.',
+    body: 'voting, duties, alerts (email | inapp), locale',
+  }),
   R('/api/me/api-keys', {
     tag: 'API keys',
     auth: true,

@@ -94,6 +94,9 @@ services:
       VOTING_TOKEN_START_BLOCK: ${VOTING_TOKEN_START_BLOCK:-}
       TOKEN_RPC_1: ${TOKEN_RPC_1:-}
       TOKEN_RPC_1_2: ${TOKEN_RPC_1_2:-}
+      # Operator alerts as a JSON POST (chat / paging). Optional; also settable on /admin.
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+      ALERT_WEBHOOK_SECRET: ${ALERT_WEBHOOK_SECRET:-}
       RECEIPT_PDF_SECRET: ${RECEIPT_PDF_SECRET:-}
       DISCLOSURE_INTERVAL_SECONDS: ${DISCLOSURE_INTERVAL_SECONDS:-3600}
       # Civic votes. Empty = whatever /setup chose. Setting any of these fixes it here.
