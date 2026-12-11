@@ -30,7 +30,7 @@ The full design, with the pubdata format and the trust model, is in [`docs/ROLLU
 | `src/verifiers/MockBatchVerifier.sol` | Accept-all verifier, refused outside chain 31337 |
 | `src/token/` | Optional ERC-20 signal token for token polls. Not used by civic elections |
 | `test/` | Unit, end-to-end (real DKG, ElGamal and decryption) and fuzz tests |
-| `script/` | `DeployLocal` (Anvil), `Deploy` (public chain, needs the batch verifying key), `DeploySignalToken` |
+| `script/` | `DeployLocal` (Anvil), `Deploy` (v1 with `FriBatchVerifier`, local only), `DeployV2` (`ZkVotingRollupV2` with both FRI verifiers, or `VERIFIER=mock`; local chain, Sepolia, Hoodi), `DeployTrustedTestnet`, `DeploySignalToken` |
 
 ## Election lifecycle on L1
 
@@ -57,6 +57,7 @@ forge build
 forge test              # 96 tests
 make gas                # L1 cost of each step
 make deploy-local       # Anvil, mock verifier; writes deployments/local.json
+make deploy-v2          # ZkVotingRollupV2 (RPC_URL; off 31337 also PRIVATE_KEY, GOVERNOR, OPERATOR)
 ```
 
 Approximate L1 gas from the test suite:
