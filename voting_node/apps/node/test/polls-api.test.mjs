@@ -36,7 +36,10 @@ async function openPoll(fx, { pollType = 'plurality', quorum = null, passThresho
   assert.equal(created.json.poll.options.at(-1).id, 'abstain');
   assert.equal(created.json.poll.quorum, quorum);
   assert.ok(created.json.preflight.warnings.some((line) => /staking|liquidity/i.test(line)));
-  const scheduled = await fx.api('POST', `/api/polls/${created.json.poll.id}/schedule`, { jar: admin.jar });
+  const scheduled = await fx.api('POST', `/api/polls/${created.json.poll.id}/schedule`, {
+    jar: admin.jar,
+    body: { startNow: true },
+  });
   assert.equal(scheduled.status, 200, scheduled.text);
   assert.ok(scheduled.json.pollParamsHash);
   return { admin, poll: scheduled.json };
@@ -375,8 +378,8 @@ describe('token poll API', () => {
       title: 'X',
       pollType: 'plurality',
       options: [A_LABEL, B_LABEL],
-      startTime: 10,
-      cutoffTime: 20,
+      startTime: fx.clock.t + 60,
+      cutoffTime: fx.clock.t + 3600,
       jurisdictionId: 'demo',
     };
     const created = await fx.api('POST', '/api/polls', {

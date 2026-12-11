@@ -3620,12 +3620,22 @@ export class Store {
   }
 
   listPolls() {
-    return this.data.polls || [];
+    return (this.data.polls || []).filter((poll) => !isSoftDeleted(poll));
   }
 
   getPoll(id) {
     const want = String(id ?? '');
-    return (this.data.polls || []).find((poll) => poll.id === want) || null;
+    return (this.data.polls || []).find((poll) => !isSoftDeleted(poll) && poll.id === want) || null;
+  }
+
+  /** Soft delete (drafts only; the caller checks). The row stays with its audit trail. */
+  async deletePoll(id) {
+    const poll = this.getPoll(id);
+    if (!poll) return null;
+    poll.is_deleted = true;
+    poll.deleted_at = new Date().toISOString();
+    await this.persist();
+    return poll;
   }
 
   async savePoll(poll) {

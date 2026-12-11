@@ -32,7 +32,7 @@ async function openPoll(fx, { weightSource } = {}) {
     },
   });
   assert.equal(created.status, 201, created.text);
-  const scheduled = await fx.api('POST', `/api/polls/${created.json.poll.id}/schedule`, { jar: admin.jar });
+  const scheduled = await fx.api('POST', `/api/polls/${created.json.poll.id}/schedule`, { jar: admin.jar, body: { startNow: true } });
   assert.equal(scheduled.status, 200, scheduled.text);
   return { admin, poll: scheduled.json };
 }

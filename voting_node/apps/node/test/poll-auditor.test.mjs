@@ -32,7 +32,7 @@ async function scheduledPoll(fx) {
     },
   });
   assert.equal(created.status, 201, created.text);
-  const scheduled = await fx.api('POST', `/api/polls/${created.json.poll.id}/schedule`, { jar: admin.jar });
+  const scheduled = await fx.api('POST', `/api/polls/${created.json.poll.id}/schedule`, { jar: admin.jar, body: { startNow: true } });
   assert.equal(scheduled.status, 200, scheduled.text);
   return { admin, poll: scheduled.json };
 }
@@ -104,7 +104,7 @@ async function talliedPack() {
     },
   });
   const poll = created.json.poll;
-  await fx.api('POST', `/api/polls/${poll.id}/schedule`, { jar: admin.jar });
+  await fx.api('POST', `/api/polls/${poll.id}/schedule`, { jar: admin.jar, body: { startNow: true } });
   const typed = await fx.api(
     'GET',
     `/api/polls/${poll.id}/typed-data?address=${a.address}&choices=0&issuedAt=${fx.clock.t}`,

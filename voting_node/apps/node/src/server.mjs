@@ -581,10 +581,11 @@ export async function startServer(overrides = {}) {
     if (typeof rollupTimer.unref === 'function') rollupTimer.unref();
   };
   armRollupTick();
-  // Automatic token-poll tally: only the active writer counts (POLL_AUTO_TALLY=0 turns it off).
+  // Token-poll tick on the active writer: resolves announced snapshots, and tallies closed polls
+  // unless POLL_AUTO_TALLY=0.
   let pollTallyTimer = null;
   const armPollTallyTick = () => {
-    if (pollTallyTimer || !created.config.pollsEnabled || !created.pollTally?.options.autoTally) return;
+    if (pollTallyTimer || !created.config.pollsEnabled || !created.pollTally) return;
     if (created.config.writerActive === false) return;
     const seconds = Math.max(5, Number(created.config.pollTallyTickSeconds || 60));
     pollTallyTimer = setInterval(() => {

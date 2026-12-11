@@ -7,7 +7,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { HttpError } from './http.mjs';
-import { canTally, normalizeExclusions, pollPhase, presentResult, tallyPoll } from './polls.mjs';
+import { canTally, normalizeExclusions, pollPhase, presentResult, resolveDueSnapshots, tallyPoll } from './polls.mjs';
 
 export const SYSTEM_TALLY_ACTOR = Object.freeze({ id: 'auto-tally', role: 'system', system: true });
 
@@ -352,7 +352,12 @@ export function createPollTallyService(deps, options = {}) {
 
   /** Background pass: tally every closed poll whose job is not stopped or backing off. */
   async function tick() {
-    if (!opt.autoTally || !config.pollsEnabled || !writable()) return [];
+    if (!config.pollsEnabled || !writable()) return [];
+    // Announced polls fix their snapshot block once its time is final, even if nobody opens them.
+    await resolveDueSnapshots(deps).catch((err) => {
+      if (!config.quiet) console.warn(`[poll-snapshot] ${err?.message || err}`);
+    });
+    if (!opt.autoTally) return [];
     const now = nowSec();
     const started = [];
     for (const poll of deps.store.listPolls()) {

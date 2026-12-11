@@ -273,6 +273,8 @@ function nonAbstainTotal(counts) {
 }
 
 function resultFoot(poll, result) {
+  if (poll.state === "CANCELLED") return t("polls.stateCancelled");
+  if (!result && poll.state === "ANNOUNCED") return t("polls.stateAnnounced");
   if (!result) return poll.state || "";
   const winner = result.winner;
   if (result.outcome === "WINNER" && winner) {
@@ -295,8 +297,8 @@ function resultFoot(poll, result) {
 
 function matchesTab(poll, tab) {
   if (tab === "open") return poll.state === "OPEN";
-  if (tab === "scheduled") return poll.state === "SCHEDULED" || poll.state === "DRAFT";
-  if (tab === "closed") return poll.state === "CLOSED" || poll.state === "TALLYING";
+  if (tab === "scheduled") return poll.state === "SCHEDULED" || poll.state === "ANNOUNCED";
+  if (tab === "closed") return poll.state === "CLOSED" || poll.state === "TALLYING" || poll.state === "CANCELLED";
   if (tab === "tallied") return poll.state === "TALLIED";
   return true;
 }
@@ -408,11 +410,54 @@ function storyPanel(h, ctx, poll) {
   );
 }
 
+/** Announced (delegate before the snapshot) and cancelled notices. Shared by the stage and vote panels. */
+function lifecycleNotice(h, ctx, poll) {
+  if (poll.state === "ANNOUNCED" && poll.snapshotTime != null) {
+    return h("p", {
+      class: "notice",
+      "data-testid": "poll-announced",
+      text: t("polls.announcedLine", { time: ctx.formatTime(poll.snapshotTime) }),
+    });
+  }
+  if (poll.state === "CANCELLED" && poll.cancelled) {
+    return h("p", {
+      class: "notice notice-error",
+      "data-testid": "poll-cancelled",
+      text: t("polls.cancelledLine", {
+        time: poll.cancelled.at != null ? ctx.formatTime(poll.cancelled.at) : "—",
+        reason: poll.cancelled.reason || "—",
+      }),
+    });
+  }
+  return null;
+}
+
+/** A correction never edits the result: it is a notice that names the hash it supersedes. */
+function correctionNotices(h, ctx, poll) {
+  const rows = Array.isArray(poll.corrections) ? poll.corrections : [];
+  if (!rows.length) return null;
+  return h(
+    "div",
+    { "data-testid": "poll-corrections" },
+    ...rows.map((row) =>
+      h(
+        "article",
+        { class: "notice" },
+        h("h3", { text: t("polls.correctionTitle") }),
+        h("p", { text: t("polls.correctionLine", { time: row.at, hash: row.supersedes }) }),
+        h("p", { text: `${t("polls.correctionReason")}: ${row.reason}` }),
+        row.correctedOutcome ? h("p", { text: `${t("polls.correctionOutcome")}: ${row.correctedOutcome}` }) : null
+      )
+    )
+  );
+}
+
 function stagePanel(h, ctx, poll) {
   const pct = windowPercent(poll.startTime, poll.cutoffTime);
   return contestPanel(
     h,
     t("polls.stage"),
+    lifecycleNotice(h, ctx, poll),
     contestTags(h, pollTags(poll)),
     contestFacts(h, pollFacts(ctx, poll)),
     votesMode(poll) && poll.snapshotBlock != null
@@ -472,6 +517,7 @@ function resultPanel(h, ctx, poll, result) {
   return contestPanel(
     h,
     t("polls.resultsLink"),
+    correctionNotices(h, ctx, poll),
     flagBadges(h, result),
     h("p", { class: "contest-foot", text: resultFoot(poll, result) }),
     contestFacts(h, [
@@ -596,7 +642,8 @@ function votePanel(h, ctx, poll) {
           "data-testid": "poll-hold",
           text: votesMode(poll) ? t("polls.snapshotLine", { block: String(poll.snapshotBlock ?? "—") }) : t("polls.hold"),
         })
-      : h("p", {
+      : lifecycleNotice(h, ctx, poll) ||
+        h("p", {
           class: "notice",
           "data-testid": "poll-hold",
           text: poll.state === "TALLIED" ? t("polls.closedVote") : t("polls.unofficial"),
@@ -627,7 +674,8 @@ function votePanel(h, ctx, poll) {
     )
       : null,
     poll.state === "OPEN" ? picker : null,
-    votesMode(poll) && Number(poll.tokenChainId) === 1
+    // Shown from the announcement window on. Delegation only counts for a snapshot taken after it.
+    votesMode(poll) && Number(poll.tokenChainId) === 1 && poll.state !== "CANCELLED" && poll.state !== "TALLIED"
       ? h(
           "p",
           {},

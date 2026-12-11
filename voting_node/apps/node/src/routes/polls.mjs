@@ -5,18 +5,25 @@
 import { Router } from 'express';
 
 import { requireAuth, requireSuperAdmin } from '../auth.mjs';
-import { asyncHandler } from '../http.mjs';
+import { HttpError, asyncHandler } from '../http.mjs';
 import { uuidParam } from '../recordIds.mjs';
 import {
+  archivePoll,
   buildPollAuditorPack,
+  canSeePoll,
+  cancelPoll,
   castBallot,
+  correctPollResult,
   createPoll,
+  deleteDraftPoll,
   delegatesView,
   disclosedBallots,
   getPollView,
   snapshotProofView,
   listPolls,
   pollOutcomePdf,
+  resolveAnnouncedSnapshot,
+  resolveDueSnapshots,
   resultsView,
   schedulePoll,
   canTally,
@@ -36,9 +43,24 @@ function tallyActor(req, res, next) {
   next();
 }
 
+/** Fire and forget: announced snapshots resolve in the background when someone looks. */
+function nudgeSnapshots(deps) {
+  resolveDueSnapshots(deps).catch(() => {});
+}
+
 export function pollsRouter(deps) {
   const router = Router();
   router.param('id', uuidParam('id'));
+  // Drafts are private: every public read of a draft id answers 404, like an unknown id.
+  router.param('id', (req, _res, next, id) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+    const poll = deps.store.getPoll(id);
+    if (poll && !canSeePoll(poll, req.user, deps.config.nowFn())) {
+      next(new HttpError(404, 'poll not found', { code: 'NOT_FOUND' }));
+      return;
+    }
+    next();
+  });
 
   router.post(
     '/',
@@ -64,14 +86,64 @@ export function pollsRouter(deps) {
     requireAuth,
     requireSuperAdmin,
     asyncHandler(async (req, res) => {
-      res.json(await schedulePoll(deps, req.user, req.params.id));
+      res.json(await schedulePoll(deps, req.user, req.params.id, req.body || {}));
+    }),
+  );
+
+  router.post(
+    '/:id/cancel',
+    requireAuth,
+    requireSuperAdmin,
+    asyncHandler(async (req, res) => {
+      res.json(await cancelPoll(deps, req.user, req.params.id, req.body || {}));
+    }),
+  );
+
+  router.post(
+    '/:id/archive',
+    requireAuth,
+    requireSuperAdmin,
+    asyncHandler(async (req, res) => {
+      res.json(await archivePoll(deps, req.user, req.params.id, req.body || {}));
+    }),
+  );
+
+  router.post(
+    '/:id/corrections',
+    requireAuth,
+    requireSuperAdmin,
+    asyncHandler(async (req, res) => {
+      res.status(201).json(await correctPollResult(deps, req.user, req.params.id, req.body || {}));
+    }),
+  );
+
+  router.post(
+    '/:id/resolve-snapshot',
+    requireAuth,
+    requireSuperAdmin,
+    asyncHandler(async (req, res) => {
+      const poll = deps.store.getPoll(req.params.id);
+      if (!poll) throw new HttpError(404, 'poll not found', { code: 'NOT_FOUND' });
+      const resolved = await resolveAnnouncedSnapshot(deps, poll);
+      res.json({ resolved, poll: getPollView(deps, poll.id, req.user) });
+    }),
+  );
+
+  router.delete(
+    '/:id',
+    requireAuth,
+    requireSuperAdmin,
+    asyncHandler(async (req, res) => {
+      res.json(await deleteDraftPoll(deps, req.user, req.params.id));
     }),
   );
 
   router.get(
     '/',
-    asyncHandler(async (_req, res) => {
-      res.json({ nfp: true, binding: false, polls: listPolls(deps) });
+    asyncHandler(async (req, res) => {
+      nudgeSnapshots(deps);
+      const archived = req.query.archived == null ? undefined : String(req.query.archived);
+      res.json({ nfp: true, binding: false, polls: listPolls(deps, req.user, { archived }) });
     }),
   );
 
@@ -216,7 +288,8 @@ export function pollsRouter(deps) {
   router.get(
     '/:id',
     asyncHandler(async (req, res) => {
-      res.json(getPollView(deps, req.params.id));
+      nudgeSnapshots(deps);
+      res.json(getPollView(deps, req.params.id, req.user));
     }),
   );
 
