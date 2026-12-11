@@ -9,7 +9,9 @@
 //   (cd voting_node/prover && cargo build --release)
 //   ZKV_E2E_REAL_PROVER=1 node --test l2/rollup/test/v2-real-prover.test.mjs
 //
-// About 10-20 minutes on 4 cores (circuit build ~75 s, then each batch's proof).
+// About 10-20 minutes on 4 cores (circuit build 2-3 min, then each batch's proof: the first
+// batch's lanes take ~220 s). Needs more than 12 GB of RAM: the Keccak last layer of the
+// default shape peaked above 11.8 GB, and a 16 GB container shared with other work OOM-killed it.
 
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
