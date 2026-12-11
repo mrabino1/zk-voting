@@ -127,7 +127,7 @@ function encodeDataBits(payload, version, mode) {
       }
     }
   } else {
-    const bytes = Buffer.from(text, 'utf8');
+    const bytes = new TextEncoder().encode(text);
     w.write(0b0100, 4);
     w.write(bytes.length, charCountBits(version, 'byte'));
     for (const b of bytes) w.write(b, 8);
@@ -417,7 +417,7 @@ function emptyGrid(version) {
 
 function fitVersion(payload, mode) {
   const text = String(payload || '');
-  const bytes = Buffer.from(text, 'utf8');
+  const bytes = new TextEncoder().encode(text);
   for (let v = 1; v <= 10; v += 1) {
     const capBits = dataCapacity(v) * 8;
     let need;

@@ -115,8 +115,12 @@ export function canonicalPollParams(poll) {
     snapshotBlockHash: poll.snapshotBlockHash || null,
     snapshotRoot: poll.snapshotRoot || null,
     snapshotScheme: poll.snapshotScheme || null,
+    // Announced erc20_votes polls only: the time holders were told to delegate by.
+    // Absent otherwise, so older pollParamsHash values do not change.
+    ...(poll.snapshotTime != null ? { snapshotTime: Number(poll.snapshotTime) } : {}),
     privacyMode: 'public_weighted',
-    jurisdictionId: String(poll.jurisdictionId),
+    // Optional label. A poll without one commits null.
+    jurisdictionId: poll.jurisdictionId == null || poll.jurisdictionId === '' ? null : String(poll.jurisdictionId),
     ballotSpecHash: poll.ballotSpecHash,
   };
 }

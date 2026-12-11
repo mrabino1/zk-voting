@@ -324,19 +324,22 @@ export function createViemTokenSource({ chainId, primaryUrl, secondaryUrl }) {
       }
       return ans;
     },
-    async hasCode(addr) {
-      const code = await both('code', (c) => c.getBytecode({ address: getAddress(addr) }));
+    async hasCode(addr, blockNumber) {
+      const at = blockNumber === undefined || blockNumber === null ? {} : { blockNumber: BigInt(blockNumber) };
+      const code = await both('code', (c) => c.getBytecode({ address: getAddress(addr), ...at }));
       return Boolean(code && code !== '0x');
     },
-    async isValidSignature(addr, hash, signature) {
+    /** blockNumber is optional; omitted reads the latest state. */
+    async isValidSignature(addr, hash, signature, blockNumber) {
       const data = encodeFunctionData({
         abi: ERC1271_ABI,
         functionName: 'isValidSignature',
         args: [hash, signature],
       });
+      const at = blockNumber == null ? {} : { blockNumber: BigInt(blockNumber) };
       try {
         const raw = await both('erc1271', (c) =>
-          c.call({ to: getAddress(addr), data }).then((r) => r.data),
+          c.call({ to: getAddress(addr), data, ...at }).then((r) => r.data),
         );
         if (!raw || raw === '0x') return false;
         const value = decodeFunctionResult({
@@ -765,10 +768,10 @@ export function createMemoryTokenChain({
     async hasCode(addr) {
       return contracts.has(lower(addr));
     },
-    async isValidSignature(addr, hash, signature) {
+    async isValidSignature(addr, hash, signature, blockNumber) {
       const valid = contracts.get(lower(addr));
       if (!valid) return false;
-      return valid(hash, signature) === true;
+      return (await valid(hash, signature, blockNumber == null ? null : BigInt(blockNumber))) === true;
     },
   };
   return api;
@@ -787,15 +790,105 @@ export function tokenRpcMap(env = process.env) {
   return map;
 }
 
+function withTimeout(promise, ms, label) {
+  let timer;
+  return Promise.race([
+    promise.finally(() => clearTimeout(timer)),
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new HttpError(503, `${label} timed out`, { code: 'RPC_UNAVAILABLE' })), ms);
+      if (typeof timer.unref === 'function') timer.unref();
+    }),
+  ]);
+}
+
+/** One endpoint's view of the chain head. Never returns the URL (it can carry an API key). */
+async function probeEndpoint(name, source, timeoutMs) {
+  const row = { name, ok: false, latestBlock: null, finalizedBlock: null, lagBlocks: null, error: null };
+  try {
+    const [latest, finalized] = await withTimeout(
+      Promise.all([source.latestBlock(), source.finalizedBlock()]),
+      timeoutMs,
+      name,
+    );
+    row.latestBlock = latest ? Number(latest.number) : null;
+    row.finalizedBlock = finalized ? Number(finalized.number) : null;
+    row.lagBlocks = row.latestBlock != null && row.finalizedBlock != null ? row.latestBlock - row.finalizedBlock : null;
+    row.ok = row.latestBlock != null;
+    if (!finalized) row.error = 'NO_FINALIZED_BLOCK';
+  } catch (err) {
+    row.error = String(err?.extra?.code || err?.code || 'RPC_UNAVAILABLE').slice(0, 64);
+  }
+  return row;
+}
+
+/**
+ * Health of TOKEN_RPC_<id> and TOKEN_RPC_<id>_2, probed separately. `agreement`
+ * compares the block hash both report at the lower of their finalized heights.
+ */
+export async function probeTokenRpcHealth(endpoints, { timeoutMs = 5000 } = {}) {
+  if (!endpoints.length) {
+    return { status: 'unconfigured', agreement: 'unconfigured', endpoints: [] };
+  }
+  const rows = await Promise.all(endpoints.map((e) => probeEndpoint(e.name, e.source, timeoutMs)));
+  let agreement = 'single';
+  if (endpoints.length > 1) {
+    const [a, b] = rows;
+    if (!a.ok || !b.ok || a.finalizedBlock == null || b.finalizedBlock == null) agreement = 'unknown';
+    else {
+      const at = Math.min(a.finalizedBlock, b.finalizedBlock);
+      try {
+        const [ba, bb] = await withTimeout(
+          Promise.all([endpoints[0].source.getBlock(at), endpoints[1].source.getBlock(at)]),
+          timeoutMs,
+          'agreement',
+        );
+        agreement = ba.hash === bb.hash ? 'agree' : 'disagree';
+      } catch {
+        agreement = 'unknown';
+      }
+    }
+  }
+  const okCount = rows.filter((r) => r.ok).length;
+  let status = 'ok';
+  if (!okCount) status = 'unreachable';
+  else if (okCount < rows.length || agreement === 'disagree' || rows.some((r) => r.ok && r.finalizedBlock == null)) {
+    status = 'degraded';
+  }
+  return { status, agreement, endpoints: rows };
+}
+
 export function createTokenRegistry(config = {}) {
   const injected = new Map();
+  const injectedAlone = new Map();
   const rpcs = config.tokenRpcs || tokenRpcMap();
+  const healthCache = new Map();
+  function single(id, which) {
+    const key = `${id}:${which}`;
+    if (injectedAlone.has(key)) return injectedAlone.get(key);
+    const urls = rpcs[String(id)] || {};
+    const url = which === 'secondary' ? urls.secondary : urls.primary;
+    if (!url) {
+      const name = which === 'secondary' ? `TOKEN_RPC_${id}_2` : `TOKEN_RPC_${id}`;
+      throw new HttpError(409, `${name} is not set`, { code: 'RPC_UNAVAILABLE' });
+    }
+    return createViemTokenSource({ chainId: id, primaryUrl: url, secondaryUrl: '' });
+  }
   return {
-    inject(chainId, source) {
-      injected.set(Number(chainId), source);
+    /** `rpc` 'primary' or 'secondary' registers a source for that endpoint alone (tests). */
+    inject(chainId, source, { rpc } = {}) {
+      if (rpc === 'primary' || rpc === 'secondary') injectedAlone.set(`${Number(chainId)}:${rpc}`, source);
+      else injected.set(Number(chainId), source);
     },
-    get(chainId) {
+    /**
+     * Default: both endpoints, which must agree. `rpc: 'primary'` or `'secondary'`
+     * reads one endpoint alone; a tally operator uses it to retry on the other RPC.
+     */
+    get(chainId, { rpc } = {}) {
       const id = Number(chainId);
+      if (rpc === 'primary' || rpc === 'secondary') {
+        if (rpc === 'primary' && !injectedAlone.has(`${id}:primary`) && injected.has(id)) return injected.get(id);
+        return single(id, rpc);
+      }
       if (injected.has(id)) return injected.get(id);
       const urls = rpcs[String(id)];
       if (!urls?.primary) {
@@ -806,6 +899,31 @@ export function createTokenRegistry(config = {}) {
         primaryUrl: urls.primary,
         secondaryUrl: urls.secondary || '',
       });
+    },
+    /** Which endpoints are configured. Names only, never URLs. */
+    endpoints(chainId) {
+      const id = Number(chainId);
+      if (injected.has(id) || injectedAlone.has(`${id}:primary`)) {
+        return { primary: true, secondary: injectedAlone.has(`${id}:secondary`) };
+      }
+      const urls = rpcs[String(id)] || {};
+      return { primary: Boolean(urls.primary), secondary: Boolean(urls.secondary) };
+    },
+    /** Cached for `maxAgeMs` so /health and the monitor panel do not hammer the RPC. */
+    async health(chainId, { maxAgeMs = 15_000, timeoutMs = 5000, now = Date.now() } = {}) {
+      const id = Number(chainId);
+      const hit = healthCache.get(id);
+      if (hit && now - hit.at < maxAgeMs) return hit.value;
+      const list = [];
+      const has = this.endpoints(id);
+      if (has.primary) {
+        const source = injectedAlone.get(`${id}:primary`) || injected.get(id) || single(id, 'primary');
+        list.push({ name: `TOKEN_RPC_${id}`, source });
+      }
+      if (has.secondary) list.push({ name: `TOKEN_RPC_${id}_2`, source: single(id, 'secondary') });
+      const value = { ...(await probeTokenRpcHealth(list, { timeoutMs })), checkedAt: new Date(now).toISOString() };
+      healthCache.set(id, { at: now, value });
+      return value;
     },
   };
 }

@@ -4,9 +4,11 @@
 
 import { randomUUID } from 'node:crypto';
 
-import { getAddress, hashTypedData, isAddress, verifyTypedData } from 'viem';
+import { getAddress, getTypesForEIP712Domain, hashDomain, hashStruct, hashTypedData, isAddress, verifyTypedData } from 'viem';
 
 import { assemblePollAuditorPack } from './auditorPack.mjs';
+import { isSuperAdmin } from './roles.mjs';
+import { appendSiteAudit } from './siteAudit.mjs';
 import { hashBallotSpec } from './ballotSpec.mjs';
 import { hourBucket, isDisclosed } from './disclosure.mjs';
 import { relayTokenPollBallot } from './relay.mjs';
@@ -61,17 +63,32 @@ function decimalString(value, field, { allowZero = false } = {}) {
 }
 
 export function pollPhase(poll, now) {
+  if (poll.state === 'CANCELLED') return 'CANCELLED';
   if (poll.resultHash || poll.state === 'TALLIED') return 'TALLIED';
   if (poll.state === 'TALLYING') return 'TALLYING';
   if (!poll.pollParamsHash) return 'DRAFT';
+  // erc20_votes with a future snapshot time: holders are told to delegate first.
+  if (poll.weightSource === WEIGHT_VOTES && poll.snapshotTime != null && !poll.snapshotRoot) return 'ANNOUNCED';
   if (now < Number(poll.startTime)) return 'SCHEDULED';
   if (now < Number(poll.cutoffTime)) return 'OPEN';
   return 'CLOSED';
 }
 
-export function presentPoll(poll, now) {
-  const phase = pollPhase(poll, now);
+function publicCorrection(row) {
   return {
+    id: row.id,
+    supersedes: row.supersedes,
+    replacementResultHash: row.replacementResultHash || null,
+    reason: row.reason,
+    correctedOutcome: row.correctedOutcome || '',
+    at: row.at,
+    noticeHash: row.noticeHash,
+  };
+}
+
+export function presentPoll(poll, now, { admin = false } = {}) {
+  const phase = pollPhase(poll, now);
+  const view = {
     id: poll.id,
     kind: 'token_poll',
     jurisdictionId: poll.jurisdictionId,
@@ -99,6 +116,9 @@ export function presentPoll(poll, now) {
     snapshotRoot: poll.snapshotRoot ?? null,
     snapshotScheme: poll.snapshotScheme ?? null,
     snapshotLeafCount: poll.snapshotLeafCount ?? 0,
+    snapshotTime: poll.snapshotTime ?? null,
+    snapshotResolvedAt: poll.snapshotResolvedAt ?? null,
+    announcedParamsHash: poll.announcedParamsHash ?? null,
     privacyMode: 'public_weighted',
     startTime: poll.startTime,
     cutoffTime: poll.cutoffTime,
@@ -111,12 +131,23 @@ export function presentPoll(poll, now) {
     state: phase,
     createdBy: poll.createdBy,
     createdAt: poll.createdAt,
+    updatedAt: poll.updatedAt ?? null,
+    cancelled:
+      phase === 'CANCELLED'
+        ? { reason: poll.cancelReason || '', at: poll.cancelledAt ?? null, fromState: poll.cancelledFromPhase || null }
+        : null,
+    archived: poll.archived === true,
+    archivedAt: poll.archivedAt ?? null,
+    corrections: Array.isArray(poll.corrections) ? poll.corrections.map(publicCorrection) : [],
     nfp: true,
     binding: false,
     signal: SIGNAL_LABEL,
     custodyNote:
       'Tokens held in staking contracts or liquidity pools cannot vote unless that contract signs the ballot.',
   };
+  // Who did what is shown to the site owner only. Public pages see the state, not the handles.
+  if (admin) view.audit = Array.isArray(poll.audit) ? poll.audit.map((row) => ({ ...row })) : [];
+  return view;
 }
 
 function normalizeQuorum(raw) {
@@ -251,6 +282,18 @@ function applyParams(poll, body, config) {
     if (weightSource !== WEIGHT_VOTES) fail(400, 'snapshotBlock is only used for erc20_votes', 'INVALID_CHOICES');
     poll.requestedSnapshotBlock = intField(body.snapshotBlock, 'snapshotBlock');
   }
+  const rawSnapshotTime = body.snapshotTime === undefined ? poll.snapshotTime : body.snapshotTime;
+  const snapshotTime =
+    rawSnapshotTime == null || rawSnapshotTime === '' ? null : intField(rawSnapshotTime, 'snapshotTime');
+  if (poll.snapshotResolvedAt && snapshotTime !== poll.snapshotTime) {
+    fail(409, 'the snapshot was already taken; its time cannot change', 'POLL_NOT_OPEN');
+  }
+  if (snapshotTime != null) {
+    if (weightSource !== WEIGHT_VOTES) fail(400, 'snapshotTime is only used for erc20_votes', 'INVALID_CHOICES');
+    if (body.snapshotBlock != null && body.snapshotBlock !== '' && poll.snapshotTime == null) {
+      fail(400, 'choose a snapshot time or a snapshot block, not both', 'INVALID_CHOICES');
+    }
+  }
   const token = config.votingToken;
   if (!token?.configured || !isAddress(String(token.address || ''))) {
     fail(503, 'token polls are disabled until VOTING_TOKEN_ADDRESS is a valid address', 'POLLS_DISABLED');
@@ -261,11 +304,14 @@ function applyParams(poll, body, config) {
   const startTime = intField(body.startTime ?? poll.startTime, 'startTime');
   const cutoffTime = intField(body.cutoffTime ?? poll.cutoffTime, 'cutoffTime');
   if (startTime >= cutoffTime) fail(400, 'startTime must be before cutoffTime', 'INVALID_CHOICES');
+  if (snapshotTime != null && startTime <= snapshotTime) {
+    fail(400, 'voting must start after the snapshot time', 'INVALID_CHOICES');
+  }
   const maxOptions = Number(config.pollMaxOptions || MAX_OPTIONS_DEFAULT);
   const options = body.options ? normalizeOptions(body.options, maxOptions) : poll.options;
   if (!options || options.length < 3) fail(400, 'a poll needs at least 2 options', 'INVALID_CHOICES');
-  const jurisdictionId = String(body.jurisdictionId ?? poll.jurisdictionId ?? '').trim();
-  if (!jurisdictionId) fail(400, 'jurisdictionId required', 'INVALID_CHOICES');
+  // A label only. A token poll has no roll, so the jurisdiction is optional.
+  const jurisdictionId = String(body.jurisdictionId ?? poll.jurisdictionId ?? '').trim() || null;
   const minBallotWeight = decimalString(
     body.minBallotWeight ?? poll.minBallotWeight ?? '1',
     'minBallotWeight',
@@ -300,6 +346,7 @@ function applyParams(poll, body, config) {
       : normalizeThreshold(body.passThresholdBps);
   poll.minBallotWeight = minBallotWeight;
   poll.weightSource = weightSource;
+  poll.snapshotTime = snapshotTime;
   poll.privacyMode = 'public_weighted';
   poll.ballotSpecHash = ballotSpecFor(poll);
   return poll;
@@ -340,7 +387,22 @@ async function probe(deps, poll) {
   return { ...info, warnings: poll.preflightWarnings };
 }
 
+function clearSnapshot(poll) {
+  poll.snapshotBlock = null;
+  poll.snapshotBlockHash = null;
+  poll.snapshotRoot = null;
+  poll.snapshotScheme = null;
+  poll.snapshotDepth = null;
+  poll.snapshotLeafCount = 0;
+  poll.snapshotLeaves = null;
+}
+
 async function syncSnapshot(deps, poll, { force }) {
+  if (poll.weightSource === WEIGHT_VOTES && poll.snapshotTime != null && !poll.snapshotResolvedAt) {
+    // Announced: the block is resolved from snapshotTime once it is finalized.
+    clearSnapshot(poll);
+    return;
+  }
   if (poll.weightSource !== WEIGHT_VOTES) {
     poll.snapshotBlock = null;
     poll.snapshotBlockHash = null;
@@ -387,11 +449,64 @@ export async function createPoll(deps, actor, body) {
     pollDomain: null,
   };
   applyParams(poll, body || {}, deps.config);
-  if (!store.getJurisdiction(poll.jurisdictionId)) fail(400, 'unknown jurisdictionId', 'INVALID_CHOICES');
+  checkJurisdiction(store, poll);
   poll.pollDomain = pollDomainOf(store.nodeId(), poll.id);
   const info = await probe(deps, poll);
+  await noteAdminAction(deps, poll, actor, 'create');
   await store.savePoll(poll);
-  return { poll: presentPoll(poll, deps.config.nowFn()), preflight: publicPreflight(info) };
+  return { poll: presentPoll(poll, deps.config.nowFn(), { admin: true }), preflight: publicPreflight(info) };
+}
+
+function checkJurisdiction(store, poll) {
+  if (poll.jurisdictionId != null && !store.getJurisdiction(poll.jurisdictionId)) {
+    fail(400, 'unknown jurisdictionId', 'INVALID_CHOICES');
+  }
+}
+
+function requireOwner(actor, verb) {
+  if (!actor || actor.role !== 'platform_super_admin') {
+    fail(403, `only the platform super admin can ${verb} token polls`, 'FORBIDDEN');
+  }
+}
+
+function pollLog(deps, fields) {
+  if (deps.config?.quiet) return;
+  // One JSON line per admin action. Handles and ids only, never an email or an IP.
+  console.info(`[zk-voting] ${JSON.stringify({ event: 'token_poll.admin', ...fields })}`);
+}
+
+/**
+ * Record who did what on the poll row (shown on /admin to the site owner), in the
+ * hash-chained site audit log, and as one structured log line.
+ */
+async function noteAdminAction(deps, poll, actor, action, detail = {}) {
+  const now = deps.config.nowFn();
+  const at = new Date(Number(now) * 1000).toISOString();
+  const entry = {
+    action,
+    actorId: actor?.id ?? null,
+    actorHandle: actor?.handle ?? (actor ? null : 'system'),
+    at,
+    ...detail,
+  };
+  poll.audit = [...(Array.isArray(poll.audit) ? poll.audit : []), entry];
+  poll.updatedAt = at;
+  pollLog(deps, { action, pollId: poll.id, actorId: entry.actorId, actorHandle: entry.actorHandle, at, ...detail });
+  if (actor && deps.store?.data) {
+    try {
+      await appendSiteAudit(deps.store, {
+        actor,
+        action: `poll.${action}`,
+        area: 'polls',
+        path: `/api/polls/${poll.id}`,
+        after: { pollId: poll.id, ...detail },
+      });
+    } catch (err) {
+      if (err instanceof HttpError) throw err;
+      pollLog(deps, { action: 'audit_failed', pollId: poll.id, error: String(err?.message || err) });
+    }
+  }
+  return entry;
 }
 
 function publicPreflight(info) {
@@ -406,28 +521,28 @@ function publicPreflight(info) {
 }
 
 export async function updatePoll(deps, actor, id, body) {
-  if (!actor || actor.role !== 'platform_super_admin') {
-    fail(403, 'only the platform super admin can edit token polls', 'FORBIDDEN');
-  }
+  requireOwner(actor, 'edit');
   const poll = deps.store.getPoll(id);
   if (!poll) fail(404, 'poll not found', 'NOT_FOUND');
   const now = deps.config.nowFn();
   const phase = pollPhase(poll, now);
-  if (phase !== 'DRAFT' && phase !== 'SCHEDULED') {
+  if (phase !== 'DRAFT' && phase !== 'SCHEDULED' && phase !== 'ANNOUNCED') {
     fail(409, 'poll params are frozen', 'POLL_NOT_OPEN');
   }
   const input = body || {};
   const { token: _ignoredToken, tokenChainId: _ignoredChain, ...editable } = input;
   applyParams(poll, { ...poll, ...editable, options: input.options || poll.options }, deps.config);
-  if (!deps.store.getJurisdiction(poll.jurisdictionId)) fail(400, 'unknown jurisdictionId', 'INVALID_CHOICES');
+  checkJurisdiction(deps.store, poll);
   await probe(deps, poll);
-  if (phase === 'SCHEDULED') {
+  if (phase === 'SCHEDULED' || phase === 'ANNOUNCED') {
     await syncSnapshot(deps, poll, { force: false });
     poll.pollParamsHash = hashCanonical(canonicalPollParams(poll));
+    if (pollPhase(poll, now) === 'ANNOUNCED') poll.announcedParamsHash = poll.pollParamsHash;
     if (poll.weightSource !== WEIGHT_VOTES) await postL2(deps, 'poll_params', paramsTx(poll));
   }
+  await noteAdminAction(deps, poll, actor, 'edit', { state: phase });
   await deps.store.savePoll(poll);
-  return presentPoll(poll, now);
+  return presentPoll(poll, now, { admin: true });
 }
 
 function paramsTx(poll) {
@@ -441,25 +556,257 @@ function paramsTx(poll) {
   };
 }
 
-export async function schedulePoll(deps, actor, id) {
-  if (!actor || actor.role !== 'platform_super_admin') {
-    fail(403, 'only the platform super admin can schedule token polls', 'FORBIDDEN');
-  }
+/**
+ * Schedule a draft. A start time in the past is refused unless the caller sends
+ * startNow: true, which moves the start to now (no silent backdating).
+ * erc20_votes with a future snapshotTime becomes ANNOUNCED: pollParamsHash commits
+ * snapshotTime with no block, and is recomputed once the block is resolved.
+ */
+export async function schedulePoll(deps, actor, id, body = {}) {
+  requireOwner(actor, 'schedule');
   const poll = deps.store.getPoll(id);
   if (!poll) fail(404, 'poll not found', 'NOT_FOUND');
   const now = deps.config.nowFn();
   const phase = pollPhase(poll, now);
-  if (phase !== 'DRAFT' && phase !== 'SCHEDULED') fail(409, 'poll cannot be scheduled', 'POLL_NOT_OPEN');
+  if (phase !== 'DRAFT' && phase !== 'SCHEDULED' && phase !== 'ANNOUNCED') {
+    fail(409, 'poll cannot be scheduled', 'POLL_NOT_OPEN');
+  }
   applyParams(poll, poll, deps.config);
+  if (Number(poll.cutoffTime) <= now) fail(409, 'the cutoff time is in the past', 'WINDOW_IN_PAST');
+  const startNow = body?.startNow === true;
+  if (Number(poll.startTime) <= now) {
+    if (!startNow) {
+      fail(409, 'the start time is in the past. Pick a later start, or confirm startNow to open voting now', 'START_IN_PAST');
+    }
+    if (poll.snapshotTime != null && !poll.snapshotResolvedAt && now <= Number(poll.snapshotTime)) {
+      fail(409, 'voting cannot start before the snapshot time', 'START_IN_PAST');
+    }
+    poll.startTime = now;
+  }
   await probe(deps, poll);
   await syncSnapshot(deps, poll, { force: poll.requestedSnapshotBlock == null || !poll.snapshotRoot });
   poll.pollParamsHash = hashCanonical(canonicalPollParams(poll));
   poll.state = 'SCHEDULED';
+  const announced = pollPhase(poll, now) === 'ANNOUNCED';
+  if (announced) {
+    poll.announcedParamsHash = poll.pollParamsHash;
+    poll.announcedAt = now;
+  }
+  await noteAdminAction(deps, poll, actor, phase === 'DRAFT' ? 'schedule' : 'reschedule', {
+    startTime: poll.startTime,
+    cutoffTime: poll.cutoffTime,
+    ...(poll.snapshotTime != null ? { snapshotTime: poll.snapshotTime } : {}),
+    ...(startNow ? { startNow: true } : {}),
+  });
   await deps.store.savePoll(poll);
   const l2 = poll.weightSource === WEIGHT_VOTES ? null : await postL2(deps, 'poll_params', paramsTx(poll));
   poll.l2ParamsTx = l2?.tx?.hash || l2?.hash || null;
   await deps.store.savePoll(poll);
-  return presentPoll(poll, now);
+  if (announced && now >= Number(poll.snapshotTime)) await resolveAnnouncedSnapshot(deps, poll);
+  return presentPoll(poll, now, { admin: true });
+}
+
+/**
+ * Resolve an announced snapshot: the last block with timestamp <= snapshotTime,
+ * once a finalized block is past that time. Returns true when the block was fixed.
+ */
+const resolving = new Set();
+
+export async function resolveAnnouncedSnapshot(deps, poll) {
+  if (resolving.has(poll.id)) return false;
+  resolving.add(poll.id);
+  try {
+    return await resolveOnce(deps, poll);
+  } finally {
+    resolving.delete(poll.id);
+  }
+}
+
+async function resolveOnce(deps, poll) {
+  const now = deps.config.nowFn();
+  if (pollPhase(poll, now) !== 'ANNOUNCED' || now < Number(poll.snapshotTime)) return false;
+  const source = sourceFor(deps, poll);
+  const finalized = await source.finalizedBlock();
+  if (!finalized || BigInt(finalized.timestamp) <= BigInt(poll.snapshotTime)) return false;
+  const block = await source.blockBeforeTimestamp(BigInt(poll.snapshotTime) + 1n);
+  if (!block || BigInt(block.number) > BigInt(finalized.number)) return false;
+  poll.requestedSnapshotBlock = Number(block.number);
+  poll.snapshotResolvedAt = now;
+  try {
+    await syncSnapshot(deps, poll, { force: true });
+  } catch (err) {
+    poll.snapshotResolvedAt = null;
+    poll.requestedSnapshotBlock = null;
+    clearSnapshot(poll);
+    throw err;
+  }
+  poll.pollParamsHash = hashCanonical(canonicalPollParams(poll));
+  await noteAdminAction(deps, poll, null, 'snapshot_resolved', {
+    snapshotTime: poll.snapshotTime,
+    snapshotBlock: poll.snapshotBlock,
+    announcedParamsHash: poll.announcedParamsHash || null,
+    pollParamsHash: poll.pollParamsHash,
+  });
+  await deps.store.savePoll(poll);
+  return true;
+}
+
+const resolveState = { running: null, lastTry: new Map() };
+const RESOLVE_RETRY_SECONDS = 30;
+
+/**
+ * Background pass over announced polls whose snapshot time has passed. Safe to call
+ * on every read: one pass at a time, each poll retried at most every 30 seconds,
+ * and only on the active writer.
+ */
+export function resolveDueSnapshots(deps) {
+  if (deps.config?.writerActive === false) return Promise.resolve(0);
+  if (resolveState.running) return resolveState.running;
+  const now = deps.config.nowFn();
+  const due = deps.store
+    .listPolls()
+    .filter((poll) => !poll.is_deleted && pollPhase(poll, now) === 'ANNOUNCED' && now >= Number(poll.snapshotTime))
+    .filter((poll) => {
+      const last = resolveState.lastTry.get(poll.id);
+      return last == null || now - last >= RESOLVE_RETRY_SECONDS || now < last;
+    });
+  if (!due.length) return Promise.resolve(0);
+  resolveState.running = (async () => {
+    let fixed = 0;
+    for (const poll of due) {
+      resolveState.lastTry.set(poll.id, now);
+      try {
+        if (await resolveAnnouncedSnapshot(deps, poll)) fixed += 1;
+      } catch (err) {
+        pollLog(deps, { action: 'snapshot_resolve_failed', pollId: poll.id, error: String(err?.message || err) });
+      }
+    }
+    return fixed;
+  })().finally(() => {
+    resolveState.running = null;
+  });
+  return resolveState.running;
+}
+
+const REASON_MIN = 3;
+const REASON_MAX = 500;
+
+function reasonField(raw, field = 'reason') {
+  const text = String(raw ?? '').replace(/\r\n/g, '\n').trim();
+  if (text.length < REASON_MIN) fail(400, `${field} is required: say publicly why`, 'REASON_REQUIRED');
+  if (text.length > REASON_MAX) fail(400, `${field} is too long`, 'INVALID_CHOICES');
+  return text;
+}
+
+/** Delete a draft. A draft was never public, so nothing else needs a record. */
+export async function deleteDraftPoll(deps, actor, id) {
+  requireOwner(actor, 'delete');
+  const poll = deps.store.getPoll(id);
+  if (!poll) fail(404, 'poll not found', 'NOT_FOUND');
+  if (pollPhase(poll, deps.config.nowFn()) !== 'DRAFT') {
+    fail(409, 'only a draft can be deleted. Cancel a scheduled or open poll instead', 'POLL_NOT_DRAFT');
+  }
+  await noteAdminAction(deps, poll, actor, 'delete_draft', { title: poll.title });
+  await deps.store.deletePoll(poll.id);
+  return { ok: true, nfp: true, deleted: poll.id };
+}
+
+/**
+ * Cancel an announced, scheduled or open poll. The reason is public. Ballots already
+ * accepted are kept as evidence and are never tallied.
+ */
+export async function cancelPoll(deps, actor, id, body = {}) {
+  requireOwner(actor, 'cancel');
+  const poll = deps.store.getPoll(id);
+  if (!poll) fail(404, 'poll not found', 'NOT_FOUND');
+  const now = deps.config.nowFn();
+  const phase = pollPhase(poll, now);
+  if (phase !== 'ANNOUNCED' && phase !== 'SCHEDULED' && phase !== 'OPEN') {
+    fail(409, 'only an announced, scheduled or open poll can be cancelled', 'POLL_NOT_OPEN');
+  }
+  const reason = reasonField(body?.reason);
+  poll.state = 'CANCELLED';
+  poll.cancelReason = reason;
+  poll.cancelledAt = now;
+  poll.cancelledBy = actor.id;
+  poll.cancelledFromPhase = phase;
+  const ballots = deps.store.listPollBallots(poll.id).length;
+  await noteAdminAction(deps, poll, actor, 'cancel', { fromState: phase, reason, ballotsKept: ballots });
+  await deps.store.savePoll(poll);
+  if (poll.weightSource !== WEIGHT_VOTES) {
+    await postL2(deps, 'poll_status', { pollId: poll.id, status: 'CANCELLED', fromState: phase, reason, at: now });
+  }
+  return presentPoll(poll, now, { admin: true });
+}
+
+/** Archive hides a finished poll from the default list. It stays reachable by id. */
+export async function archivePoll(deps, actor, id, body = {}) {
+  requireOwner(actor, 'archive');
+  const poll = deps.store.getPoll(id);
+  if (!poll) fail(404, 'poll not found', 'NOT_FOUND');
+  const now = deps.config.nowFn();
+  const phase = pollPhase(poll, now);
+  if (phase !== 'TALLIED' && phase !== 'CANCELLED') {
+    fail(409, 'only a tallied or cancelled poll can be archived', 'POLL_NOT_OPEN');
+  }
+  const archived = body?.archived !== false;
+  if (Boolean(poll.archived) === archived) return presentPoll(poll, now, { admin: true });
+  poll.archived = archived;
+  poll.archivedAt = archived ? now : null;
+  await noteAdminAction(deps, poll, actor, archived ? 'archive' : 'unarchive');
+  await deps.store.savePoll(poll);
+  if (poll.weightSource !== WEIGHT_VOTES) {
+    await postL2(deps, 'poll_status', { pollId: poll.id, status: archived ? 'ARCHIVED' : 'UNARCHIVED', at: now });
+  }
+  return presentPoll(poll, now, { admin: true });
+}
+
+/**
+ * Publish a correction notice for a tallied poll. The stored result is not edited:
+ * the notice names the resultHash it supersedes and says why, in public.
+ */
+export async function correctPollResult(deps, actor, id, body = {}) {
+  requireOwner(actor, 'correct');
+  const poll = deps.store.getPoll(id);
+  if (!poll) fail(404, 'poll not found', 'NOT_FOUND');
+  const now = deps.config.nowFn();
+  if (pollPhase(poll, now) !== 'TALLIED' || !poll.resultHash) {
+    fail(409, 'only a tallied poll can carry a correction notice', 'CLOSE_NOT_FINAL');
+  }
+  const reason = reasonField(body?.reason);
+  const correctedOutcome = normalizeBlurb(body?.correctedOutcome, 'correctedOutcome', 2000);
+  const replacement = body?.replacementResultHash == null || body.replacementResultHash === ''
+    ? null
+    : String(body.replacementResultHash).trim().toLowerCase();
+  if (replacement != null && !/^0x[0-9a-f]{64}$/.test(replacement)) {
+    fail(400, 'replacementResultHash must be a 32-byte hex hash', 'INVALID_CHOICES');
+  }
+  const previous = Array.isArray(poll.corrections) ? poll.corrections : [];
+  // Each notice supersedes the newest published hash: the tally, or the last replacement.
+  const supersedes = previous.reduce((hash, row) => row.replacementResultHash || hash, poll.resultHash);
+  const at = new Date(Number(now) * 1000).toISOString();
+  const notice = {
+    pollId: poll.id,
+    supersedes,
+    replacementResultHash: replacement,
+    reason,
+    correctedOutcome,
+    at,
+  };
+  const row = { id: randomUUID(), ...notice, noticeHash: hashCanonical(notice), by: actor.id };
+  poll.corrections = [...previous, row];
+  await noteAdminAction(deps, poll, actor, 'correction', { supersedes, noticeHash: row.noticeHash, reason });
+  await deps.store.savePoll(poll);
+  if (poll.weightSource !== WEIGHT_VOTES) {
+    await postL2(deps, 'poll_correction', {
+      pollId: poll.id,
+      supersedes,
+      replacementResultHash: replacement,
+      noticeHash: row.noticeHash,
+      reason,
+    });
+  }
+  return presentPoll(poll, now, { admin: true });
 }
 
 /** Per process. Two Node processes can hand out the same sequence. postedAt still orders a later clock. */
@@ -523,18 +870,32 @@ function attachResult(deps, poll, view, { full }) {
   return { ...view, result: full ? presentResult(stored, poll) : compactResult(stored, poll) };
 }
 
-export function listPolls(deps) {
+/** Drafts are private to the site owner. Everyone else gets 404, as if it did not exist. */
+export function canSeePoll(poll, viewer, now) {
+  if (!poll) return false;
+  return pollPhase(poll, now) !== 'DRAFT' || isSuperAdmin(viewer);
+}
+
+/**
+ * archived: omitted hides archived polls; "only" lists just those; "all" lists both.
+ */
+export function listPolls(deps, viewer = null, { archived } = {}) {
   const now = deps.config.nowFn();
+  const admin = isSuperAdmin(viewer);
+  const mode = archived === 'only' || archived === '1' || archived === 'true' ? 'only' : archived === 'all' ? 'all' : 'hide';
   return deps.store
     .listPolls()
-    .map((poll) => attachResult(deps, poll, presentPoll(poll, now), { full: false }))
+    .filter((poll) => canSeePoll(poll, viewer, now))
+    .filter((poll) => (mode === 'all' ? true : mode === 'only' ? poll.archived === true : poll.archived !== true))
+    .map((poll) => attachResult(deps, poll, presentPoll(poll, now, { admin }), { full: false }))
     .sort((a, b) => Number(b.startTime) - Number(a.startTime) || String(b.createdAt).localeCompare(String(a.createdAt)));
 }
 
-export function getPollView(deps, id) {
+export function getPollView(deps, id, viewer = null) {
   const poll = deps.store.getPoll(id);
-  if (!poll) fail(404, 'poll not found', 'NOT_FOUND');
-  return attachResult(deps, poll, presentPoll(poll, deps.config.nowFn()), { full: true });
+  const now = deps.config.nowFn();
+  if (!canSeePoll(poll, viewer, now)) fail(404, 'poll not found', 'NOT_FOUND');
+  return attachResult(deps, poll, presentPoll(poll, now, { admin: isSuperAdmin(viewer) }), { full: true });
 }
 
 function sourceFor(deps, poll) {
@@ -572,6 +933,17 @@ export async function weightView(deps, id, address) {
       if (err instanceof HttpError) throw err;
       fail(503, 'token RPC unavailable', 'RPC_UNAVAILABLE');
     }
+  } else if (phase === 'ANNOUNCED') {
+    // Before the snapshot: show the balance and today's delegate so a holder can fix it in time.
+    try {
+      const source = sourceFor(deps, poll);
+      const latest = await source.latestBlock();
+      current = dec(await source.balanceAt(poll.token, voter, latest.number));
+      delegate = await source.delegatesAt(poll.token, voter, latest.number);
+    } catch (err) {
+      if (err instanceof HttpError) throw err;
+      fail(503, 'token RPC unavailable', 'RPC_UNAVAILABLE');
+    }
   } else if (phase === 'OPEN' || phase === 'SCHEDULED' || phase === 'DRAFT') {
     try {
       const source = sourceFor(deps, poll);
@@ -602,6 +974,7 @@ export async function weightView(deps, id, address) {
     delegate,
     snapshotBlock: poll.snapshotBlock ?? null,
     snapshotRoot: poll.snapshotRoot ?? null,
+    snapshotTime: poll.snapshotTime ?? null,
     voted: Boolean(ballot),
     provisionalWeight: ballot ? ballot.provisionalWeight : null,
     finalWeight: phase === 'TALLIED' && ballot ? ballot.finalWeight : null,
@@ -650,6 +1023,7 @@ export function typedDataFor(deps, id, address, choices, issuedAt) {
   const poll = deps.store.getPoll(id);
   if (!poll) fail(404, 'poll not found', 'NOT_FOUND');
   if (!poll.pollDomain || !poll.ballotSpecHash) fail(409, 'poll is not scheduled', 'POLL_NOT_OPEN');
+  if (poll.weightSource === WEIGHT_VOTES && !poll.snapshotRoot) fail(409, 'the snapshot is not taken yet', 'POLL_NOT_OPEN');
   if (!isAddress(String(address || ''))) fail(400, 'address required', 'INVALID_CHOICES');
   const voter = getAddress(address);
   const indexes = choiceIndexesFrom(poll, choices);
@@ -680,6 +1054,11 @@ export function typedDataFor(deps, id, address, choices, issuedAt) {
     },
     choiceIndexes: indexes,
     issuedAt: at,
+    // The EIP-712 hash the Node checks. A Safe (ERC-1271) signs over this
+    // digest; a hardware wallet in blind-signing mode shows the two parts.
+    digest: hashTypedData(typed),
+    domainHash: hashDomain({ domain: typed.domain, types: { EIP712Domain: getTypesForEIP712Domain({ domain: typed.domain }) } }),
+    messageHash: hashStruct({ data: typed.message, primaryType: typed.primaryType, types: typed.types }),
   };
 }
 
@@ -842,49 +1221,150 @@ function publicBallot(ballot) {
   };
 }
 
-function canTally(user, poll, store) {
+export function canTally(user, poll, store) {
   if (!user) return false;
   if (user.role === 'platform_super_admin' || user.role === 'platform_admin') return true;
   if (user.role === 'tally_operator') return true;
   return store.userHasJurisdictionRole(user, ['tally_operator'], poll.jurisdictionId);
 }
 
-async function tallySnapshot(deps, actor, poll, source, now) {
-  if (!poll.snapshotRoot || poll.snapshotBlock == null) fail(409, 'poll snapshot is missing', 'POLL_NOT_OPEN');
-  const snap = await source.getBlock(poll.snapshotBlock);
-  if (snap.hash !== poll.snapshotBlockHash) fail(409, 'snapshot block hash changed', 'SNAPSHOT_REORG');
+/** Run `fn` over `items` with at most `limit` calls in flight. Keeps input order. */
+export async function mapLimit(items, limit, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  const width = Math.max(1, Math.min(Number(limit) || 1, items.length || 1));
+  async function worker() {
+    while (next < items.length) {
+      const i = next;
+      next += 1;
+      out[i] = await fn(items[i], i);
+    }
+  }
+  await Promise.all(Array.from({ length: width }, worker));
+  return out;
+}
+
+export const EXCLUDED_STATUS = 'excluded_checkpoint_mismatch';
+const EXCLUSION_REASON_MAX = 500;
+
+/** Explicit operator exclusions: [{ voter, reason }]. Anything else is refused. */
+export function normalizeExclusions(raw) {
+  if (raw == null) return [];
+  if (!Array.isArray(raw)) fail(400, 'exclude must be a list of { voter, reason }', 'INVALID_CHOICES');
+  const seen = new Set();
+  return raw.map((row) => {
+    const voter = String(row?.voter || '');
+    if (!isAddress(voter)) fail(400, 'exclude[].voter must be an address', 'INVALID_CHOICES');
+    const reason = String(row?.reason || '').trim();
+    if (!reason) fail(400, 'every exclusion needs a written reason; it is published with the result', 'INVALID_CHOICES');
+    if (reason.length > EXCLUSION_REASON_MAX) fail(400, 'exclusion reason is too long', 'INVALID_CHOICES');
+    const key = voter.toLowerCase();
+    if (seen.has(key)) fail(400, 'exclude lists an address twice', 'INVALID_CHOICES');
+    seen.add(key);
+    return { voter: getAddress(voter), reason };
+  });
+}
+
+function progress(opts, phase, processed, total) {
+  if (typeof opts.onProgress === 'function') opts.onProgress({ phase, processed, total });
+}
+
+async function closeBlockFor(source, poll) {
   const close = await source.blockBeforeTimestamp(poll.cutoffTime);
   if (!close) fail(409, 'close block is not available', 'CLOSE_NOT_FINAL');
   const finalized = await source.finalizedBlock();
   if (!finalized || BigInt(finalized.number) < BigInt(close.number)) {
     fail(409, 'close block is not finalized', 'CLOSE_NOT_FINAL');
   }
+  return close;
+}
+
+async function tallySnapshot(deps, actor, poll, ballots, source, now, opts) {
+  if (!poll.snapshotRoot || poll.snapshotBlock == null) fail(409, 'poll snapshot is missing', 'POLL_NOT_OPEN');
+  progress(opts, 'close_block', 0, ballots.length);
+  const snap = await source.getBlock(poll.snapshotBlock);
+  if (snap.hash !== poll.snapshotBlockHash) fail(409, 'snapshot block hash changed', 'SNAPSHOT_REORG');
+  const close = await closeBlockFor(source, poll);
   const rebuilt = snapshotRootOf(poll.snapshotLeaves || []);
   if (rebuilt !== poll.snapshotRoot) fail(409, 'stored snapshot leaves do not match the root', 'SNAPSHOT_MISMATCH');
   poll.state = 'TALLYING';
   poll.closeBlock = Number(close.number);
   poll.closeBlockHash = close.hash;
+  progress(opts, 'supply', 0, ballots.length);
   const supply = await source.totalSupplyAt(poll.token, poll.snapshotBlock);
   poll.totalSupplyAtClose = dec(supply);
   poll.supplyReference = 'snapshot';
   const floor = BigInt(poll.minBallotWeight || '1');
-  const ballots = deps.store.listPollBallots(poll.id);
-  for (const ballot of ballots) {
+  const exclude = new Map((opts.exclude || []).map((row) => [row.voter.toLowerCase(), row]));
+  // Replay every checkpoint before deciding anything, so the operator sees every
+  // mismatch at once instead of the first one.
+  let done = 0;
+  progress(opts, 'weights', 0, ballots.length);
+  const replays = await mapLimit(ballots, opts.concurrency, async (ballot) => {
     const power = await source.getPastVotes(poll.token, ballot.voter, poll.snapshotBlock);
-    if (power !== BigInt(ballot.provisionalWeight)) {
-      fail(409, 'checkpoint no longer matches the accepted ballot', 'SNAPSHOT_MISMATCH');
-    }
+    done += 1;
+    progress(opts, 'weights', done, ballots.length);
+    return power;
+  });
+  const mismatches = [];
+  ballots.forEach((ballot, i) => {
+    const power = replays[i];
     const proof = ballot.snapshotProof;
-    if (!proof || !verifySnapshotProof(proof) || proof.root !== poll.snapshotRoot) {
-      fail(409, 'ballot snapshot proof failed', 'SNAPSHOT_MISMATCH');
-    }
-    ballot.finalWeight = dec(power);
+    const proofOk = Boolean(proof && verifySnapshotProof(proof) && proof.root === poll.snapshotRoot);
+    const checkpointOk = power === BigInt(ballot.provisionalWeight);
+    if (checkpointOk && proofOk) return;
+    mismatches.push({
+      voter: ballot.voter,
+      expectedWeight: String(ballot.provisionalWeight),
+      replayedWeight: dec(power),
+      proofWeight: proof?.weight != null ? String(proof.weight) : null,
+      proofOk,
+      checkpointOk,
+      voteBlock: Number(ballot.voteBlock),
+    });
+  });
+  const unresolved = mismatches.filter((m) => !exclude.has(m.voter.toLowerCase()));
+  if (unresolved.length) {
+    throw new HttpError(
+      409,
+      `${unresolved.length} ballot(s) no longer match the snapshot checkpoint; nothing was counted`,
+      {
+        code: 'SNAPSHOT_MISMATCH',
+        diagnostics: {
+          kind: 'checkpoint_mismatch',
+          snapshotBlock: Number(poll.snapshotBlock),
+          rpc: opts.rpc || 'default',
+          checked: ballots.length,
+          mismatches,
+        },
+      },
+    );
+  }
+  const exclusions = [];
+  ballots.forEach((ballot, i) => {
+    const power = replays[i];
+    const mismatch = mismatches.find((m) => m.voter.toLowerCase() === ballot.voter.toLowerCase());
     ballot.minBlock = Number(poll.snapshotBlock);
     ballot.touchedBlocks = [];
     ballot.closeBalance = null;
+    if (mismatch) {
+      const decision = exclude.get(ballot.voter.toLowerCase());
+      ballot.finalWeight = '0';
+      ballot.consistent = false;
+      ballot.status = EXCLUDED_STATUS;
+      exclusions.push({
+        voter: ballot.voter,
+        expectedWeight: mismatch.expectedWeight,
+        replayedWeight: mismatch.replayedWeight,
+        proofOk: mismatch.proofOk,
+        reason: decision.reason,
+      });
+      return;
+    }
+    ballot.finalWeight = dec(power);
     ballot.consistent = true;
     ballot.status = power < floor ? 'below_min_weight' : 'counted';
-  }
+  });
   const counted = ballots
     .filter((b) => b.status === 'counted')
     .map((b) => ({ choices: b.choices, weight: BigInt(b.finalWeight) }));
@@ -899,12 +1379,14 @@ async function tallySnapshot(deps, actor, poll, source, now) {
     decisionRule: pollDecisionRule(poll),
     decimals: Number(poll.decimals || 0),
   });
-  const stored = await finishTally(deps, actor, poll, ballots, math, 0n, now);
-  return presentResult(stored, poll);
+  if (exclusions.length) math.flags = [...math.flags, 'BALLOTS_EXCLUDED'];
+  progress(opts, 'commit', ballots.length, ballots.length);
+  return finishTally(deps, actor, poll, ballots, math, 0n, now, { ...opts, exclusions });
 }
 
-async function finishTally(deps, actor, poll, ballots, math, withdrawnWeight, now) {
+async function finishTally(deps, actor, poll, ballots, math, withdrawnWeight, now, opts = {}) {
   const votesMode = poll.weightSource === WEIGHT_VOTES;
+  const exclusions = opts.exclusions || [];
   const publicResult = publicPollTally({
     pollId: poll.id,
     closeBlock: poll.closeBlock,
@@ -916,11 +1398,17 @@ async function finishTally(deps, actor, poll, ballots, math, withdrawnWeight, no
     snapshotRoot: votesMode ? poll.snapshotRoot : null,
     snapshotBlock: votesMode ? poll.snapshotBlock : null,
   });
+  // An operator's exclusion is part of the hashed public result, never a silent drop.
+  if (exclusions.length) publicResult.exclusions = exclusions;
   publicResult.resultHash = resultHashOf(publicResult);
   const stored = {
     ...publicResult,
     tallyAt: new Date(now * 1000).toISOString(),
     tallyBy: actor.id,
+    tallyRpc: opts.rpc || 'default',
+    ...(exclusions.length
+      ? { exclusionDecision: { decidedBy: actor.id, decidedAt: new Date(now * 1000).toISOString() } }
+      : {}),
     l1TxHash: null,
     l1Mirror: 'skipped',
     l1MirrorNote:
@@ -928,6 +1416,13 @@ async function finishTally(deps, actor, poll, ballots, math, withdrawnWeight, no
         ? 'erc20_votes is checked against Ethereum mainnet. It is not anchored on L1.'
         : 'Token poll results are not anchored on L1; ZkVotingRollup certifies civic votes only.',
   };
+  const live = deps.store.getPoll(poll.id);
+  if (live && live !== poll) {
+    const livePhase = pollPhase(live, now);
+    if (livePhase === 'TALLIED') fail(409, 'poll was tallied by another job', 'ALREADY_TALLIED');
+    if (livePhase !== 'CLOSED' && livePhase !== 'TALLYING') fail(409, 'poll changed during the tally', 'POLL_NOT_OPEN');
+    if (live.tallyJob) poll.tallyJob = live.tallyJob;
+  }
   poll.state = 'TALLIED';
   poll.resultHash = stored.resultHash;
   await deps.store.commitPollTally(poll, ballots, stored);
@@ -944,37 +1439,45 @@ async function finishTally(deps, actor, poll, ballots, math, withdrawnWeight, no
   return stored;
 }
 
-export async function tallyPoll(deps, actor, id) {
-  const poll = deps.store.getPoll(id);
-  if (!poll) fail(404, 'poll not found', 'NOT_FOUND');
-  if (!canTally(actor, poll, deps.store)) fail(403, 'tally_operator required', 'FORBIDDEN');
+/**
+ * Count a closed poll. Works on copies of the poll and its ballots and writes
+ * nothing until the final commit, so a failed or interrupted run can simply be
+ * started again. Usually run by the tally job (src/pollTally.mjs).
+ *
+ * opts: { source, concurrency, onProgress({ phase, processed, total }), rpc, exclude }
+ */
+export async function tallyPoll(deps, actor, id, opts = {}) {
+  const live = deps.store.getPoll(id);
+  if (!live) fail(404, 'poll not found', 'NOT_FOUND');
+  if (!actor?.system && !canTally(actor, live, deps.store)) fail(403, 'tally_operator required', 'FORBIDDEN');
   const now = deps.config.nowFn();
-  const phase = pollPhase(poll, now);
-  if (phase === 'TALLIED') return presentResult(deps.store.getPollResult(poll.id), poll);
+  const phase = pollPhase(live, now);
+  if (phase === 'TALLIED') return presentResult(deps.store.getPollResult(live.id), live);
   if (phase !== 'CLOSED' && phase !== 'TALLYING') fail(409, 'poll is not closed', 'CLOSE_NOT_FINAL');
-  const source = sourceFor(deps, poll);
-  if (poll.weightSource === WEIGHT_VOTES) return tallySnapshot(deps, actor, poll, source, now);
-  const close = await source.blockBeforeTimestamp(poll.cutoffTime);
-  if (!close) fail(409, 'close block is not available', 'CLOSE_NOT_FINAL');
-  const finalized = await source.finalizedBlock();
-  if (!finalized || BigInt(finalized.number) < BigInt(close.number)) {
-    fail(409, 'close block is not finalized', 'CLOSE_NOT_FINAL');
+  const poll = structuredClone(live);
+  const ballots = deps.store.listPollBallots(poll.id).map((ballot) => structuredClone(ballot));
+  const source = opts.source || sourceFor(deps, poll);
+  const run = { concurrency: 4, ...opts, exclude: opts.exclude || [] };
+  if (poll.weightSource === WEIGHT_VOTES) {
+    const stored = await tallySnapshot(deps, actor, poll, ballots, source, now, run);
+    return presentResult(stored, poll);
   }
+  if (run.exclude.length) fail(400, 'exclusions apply to erc20_votes checkpoint mismatches only', 'INVALID_CHOICES');
+  progress(run, 'close_block', 0, ballots.length);
+  const close = await closeBlockFor(source, poll);
   poll.state = 'TALLYING';
   poll.closeBlock = Number(close.number);
   poll.closeBlockHash = close.hash;
+  progress(run, 'supply', 0, ballots.length);
   const supply = await source.totalSupplyAt(poll.token, close.number);
   poll.totalSupplyAtClose = dec(supply);
   const floor = BigInt(poll.minBallotWeight || '1');
-  const ballots = deps.store.listPollBallots(poll.id);
   let withdrawnWeight = 0n;
   let drift = false;
-  for (const ballot of ballots) {
+  let done = 0;
+  progress(run, 'weights', 0, ballots.length);
+  const evidences = await mapLimit(ballots, run.concurrency, async (ballot) => {
     const voteBlock = await source.getBlock(ballot.voteBlock);
-    if (voteBlock.hash !== ballot.voteBlockHash) {
-      ballot.voteBlockHash = voteBlock.hash;
-      ballot.voteBlockReorg = true;
-    }
     const evidence = await finalWeight({
       source,
       token: poll.token,
@@ -982,6 +1485,16 @@ export async function tallyPoll(deps, actor, id) {
       voteBlock: ballot.voteBlock,
       closeBlock: close.number,
     });
+    done += 1;
+    progress(run, 'weights', done, ballots.length);
+    return { voteBlock, evidence };
+  });
+  ballots.forEach((ballot, i) => {
+    const { voteBlock, evidence } = evidences[i];
+    if (voteBlock.hash !== ballot.voteBlockHash) {
+      ballot.voteBlockHash = voteBlock.hash;
+      ballot.voteBlockReorg = true;
+    }
     const fin = evidence.finalWeight;
     const prov = BigInt(ballot.provisionalWeight);
     ballot.finalWeight = dec(fin);
@@ -997,7 +1510,7 @@ export async function tallyPoll(deps, actor, id) {
       ballot.status = 'counted';
       if (prov > fin) withdrawnWeight += prov - fin;
     }
-  }
+  });
   const counted = ballots
     .filter((b) => b.status === 'counted')
     .map((b) => ({ choices: b.choices, weight: BigInt(b.finalWeight) }));
@@ -1013,7 +1526,8 @@ export async function tallyPoll(deps, actor, id) {
     decimals: Number(poll.decimals || 0),
   });
   if (drift) math.flags = [...math.flags, 'TOKEN_DRIFT'];
-  const stored = await finishTally(deps, actor, poll, ballots, math, withdrawnWeight, now);
+  progress(run, 'commit', ballots.length, ballots.length);
+  const stored = await finishTally(deps, actor, poll, ballots, math, withdrawnWeight, now, run);
   return presentResult(stored, poll);
 }
 
@@ -1087,11 +1601,23 @@ export function buildPollAuditorPack(deps, id) {
   const now = deps.config.nowFn();
   const interval = deps.config.disclosureIntervalSeconds;
   const phase = pollPhase(poll, now);
-  const ballots = deps.store
-    .listPollBallots(poll.id)
-    .filter((ballot) => isDisclosed(ballot.acceptedAt, now, interval))
-    .map(publicBallot);
+  const all = deps.store.listPollBallots(poll.id);
+  const ballots = all.filter((ballot) => isDisclosed(ballot.acceptedAt, now, interval)).map(publicBallot);
   const result = phase === 'TALLIED' ? deps.store.getPollResult(poll.id) : null;
+  // The result's ballotsRoot covers every ballot. A ballot still inside its
+  // disclosure hour is withheld (choices are not public yet), so the pack says it
+  // is incomplete and when it will be complete instead of failing an auditor.
+  const undisclosed = all.length - ballots.length;
+  let pendingDisclosure = null;
+  if (undisclosed > 0) {
+    const last = Math.max(...all.map((b) => Number(b.acceptedAt) || 0));
+    pendingDisclosure = {
+      undisclosedBallots: undisclosed,
+      completeAfter: interval > 0 ? hourBucket(last, interval) + Number(interval) : now,
+      reason:
+        'Some ballots are still inside their disclosure hour. Their choices are not public yet, so the ballots root and the tally cannot be re-derived from this pack. Download it again after completeAfter.',
+    };
+  }
   return assemblePollAuditorPack({
     pollView: presentPoll(poll, now),
     params: canonicalPollParams(poll),
@@ -1100,6 +1626,8 @@ export function buildPollAuditorPack(deps, id) {
     ballots,
     result,
     snapshotLeaves: poll.snapshotLeaves || null,
+    ballotCount: all.length,
+    pendingDisclosure,
   });
 }
 
@@ -1125,6 +1653,11 @@ export function pollOutcomePdf(deps, id) {
     `Close block: ${result.closeBlock}`,
     `Result hash: ${result.resultHash}`,
   ];
+  for (const row of result.exclusions || []) {
+    lines.push(
+      `Excluded by operator decision: ${row.voter} expected ${row.expectedWeight} replayed ${row.replayedWeight}. Reason: ${row.reason}`,
+    );
+  }
   for (const [optionId, weight] of Object.entries(result.counts || {})) {
     lines.push(`Count ${optionId}: ${weight}`);
   }

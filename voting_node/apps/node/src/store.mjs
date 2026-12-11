@@ -181,6 +181,12 @@ function emptyData() {
     receipts: [],
     envelopes: [],
     notifications: [],
+    // Notification emails waiting for the next digest flush (src/notify.mjs).
+    notifyQueue: [],
+    // Digest clock per recipient and the lifecycle de-duplication ledger.
+    notifyState: {},
+    // Operator alerts (src/alerts.mjs): severity, first/last seen, count, resolved.
+    opsAlerts: [],
     tallyGuardians: [],
     pages: [],
     site: defaultSite(),
@@ -347,6 +353,8 @@ const ARRAY_COLLECTIONS = [
   'receipts',
   'envelopes',
   'notifications',
+  'notifyQueue',
+  'opsAlerts',
   'tallyGuardians',
   'pages',
   'termsAcceptances',
@@ -3526,7 +3534,7 @@ export class Store {
     return user;
   }
 
-  async addNotification({ userId, type, title, body, electionId }) {
+  async addNotification({ userId, type, title, body, electionId, key, vars, category, link, urgent, mailed, persist = true }) {
     if (!userId) return null;
     const n = {
       id: randomUUID(),
@@ -3537,9 +3545,16 @@ export class Store {
       electionId: electionId ? String(electionId) : null,
       read: false,
       createdAt: new Date().toISOString(),
+      ...(key ? { key: String(key), vars: vars || {}, category: category || null, link: link || null } : {}),
     };
     this.data.notifications.push(n);
-    await this.persist();
+    // Email per the person's notification settings (src/notify.mjs). Never blocks the notice.
+    try {
+      this.notificationHook?.(n, { category, urgent: Boolean(urgent), mailed: Boolean(mailed) });
+    } catch {
+      // the in-app notice stands even if queueing the email failed
+    }
+    if (persist) await this.persist();
     return n;
   }
 
@@ -3896,12 +3911,22 @@ export class Store {
   }
 
   listPolls() {
-    return this.data.polls || [];
+    return (this.data.polls || []).filter((poll) => !isSoftDeleted(poll));
   }
 
   getPoll(id) {
     const want = String(id ?? '');
-    return (this.data.polls || []).find((poll) => poll.id === want) || null;
+    return (this.data.polls || []).find((poll) => !isSoftDeleted(poll) && poll.id === want) || null;
+  }
+
+  /** Soft delete (drafts only; the caller checks). The row stays with its audit trail. */
+  async deletePoll(id) {
+    const poll = this.getPoll(id);
+    if (!poll) return null;
+    poll.is_deleted = true;
+    poll.deleted_at = new Date().toISOString();
+    await this.persist();
+    return poll;
   }
 
   async savePoll(poll) {
