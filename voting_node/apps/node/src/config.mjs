@@ -305,7 +305,7 @@ export function resolveRequestWebAuthn(config, req = {}) {
   };
 }
 
-const { assertKeyAllowedOnChain, readDeployment } = createRequire(import.meta.url)('@zk-voting/chain-client');
+const { assertKeyAllowedOnChain, readDeployment, rollupVersionOf } = createRequire(import.meta.url)('@zk-voting/chain-client');
 
 /**
  * The node's rollup connection. Explicit env wins; ROLLUP_DEPLOYMENT_FILE (the record
@@ -327,6 +327,9 @@ export function resolveRollupConfig(env = process.env) {
     // First L1 block to scan for rollup events (the outcomes monitor's L1 audit). Some RPCs
     // refuse a log query from block 0.
     fromBlock: /^\d+$/.test(String(env.ROLLUP_DEPLOY_BLOCK || '').trim()) ? String(env.ROLLUP_DEPLOY_BLOCK).trim() : '0',
+    // 1: ZkVotingRollup. 2: ZkVotingRollupV2 (ROLLUP_VERSION, else the deployment record).
+    // The node publishes elections only to v1 for now (rollup/client.mjs).
+    version: rollupVersionOf(env, deployment),
   };
   assertKeyAllowedOnChain(cfg.privateKey, cfg.chainId, 'ROLLUP_PRIVATE_KEY');
   return cfg;
@@ -455,6 +458,13 @@ export function getConfig(overrides = {}) {
     sesConfigurationSet: String(process.env.SES_CONFIGURATION_SET || '').trim(),
     sesEndpoint: String(process.env.SES_ENDPOINT || '').trim(),
     sesDryRun: envFlag(process.env.SES_DRY_RUN, false),
+    // Generic SMTP, used when SES is not configured (src/mailer.mjs). /setup can save these.
+    smtpHost: String(process.env.SMTP_HOST || '').trim(),
+    smtpPort: Number(process.env.SMTP_PORT || 0) || 587,
+    smtpSecure: String(process.env.SMTP_SECURE || '').trim() === '' ? undefined : envFlag(process.env.SMTP_SECURE, false),
+    smtpUser: String(process.env.SMTP_USER || '').trim(),
+    smtpPassword: String(process.env.SMTP_PASSWORD || ''),
+    smtpFrom: String(process.env.SMTP_FROM || '').trim(),
     credentialProviderSecret: String(
       overrides.credentialProviderSecret ?? process.env.CREDENTIAL_PROVIDER_SECRET ?? '',
     ).trim(),
@@ -469,7 +479,8 @@ export function getConfig(overrides = {}) {
       if (isTest) return false;
       const from = String(process.env.SES_FROM_ADDRESS || process.env.AWS_SES_FROM || '').trim();
       const region = String(process.env.AWS_REGION || process.env.SES_REGION || '').trim();
-      return Boolean(from && region);
+      const smtp = String(process.env.SMTP_HOST || '').trim() && String(process.env.SMTP_FROM || '').trim();
+      return Boolean((from && region) || smtp);
     })(),
     captureEmail: isTest,
     includeOtpInCapture: isTest,
@@ -498,6 +509,15 @@ export function getConfig(overrides = {}) {
         ? Boolean(overrides.pollsEnabled)
         : envFlag(process.env.POLLS_ENABLED, false),
     pollMaxOptions: Number(process.env.POLL_MAX_OPTIONS || 32),
+    // Tally a closed poll by itself once its close block is finalized (docs/POLLS.md#tally).
+    pollAutoTally:
+      overrides.pollAutoTally !== undefined
+        ? Boolean(overrides.pollAutoTally)
+        : envFlag(process.env.POLL_AUTO_TALLY, true),
+    pollTallyTickSeconds: Number(process.env.POLL_TALLY_TICK_SECONDS || 60),
+    pollTallyRpcConcurrency: Math.max(1, Math.min(32, Number(process.env.POLL_TALLY_RPC_CONCURRENCY || 4) || 4)),
+    pollTallyMaxAttempts: Math.max(1, Number(process.env.POLL_TALLY_MAX_ATTEMPTS || 8) || 8),
+    pollTallyBackoffSeconds: Math.max(1, Number(process.env.POLL_TALLY_BACKOFF_SECONDS || 30) || 30),
     tokenRpcs: tokenRpcMap(),
     // Phase-2 trusted-setup ceremony (docs/ceremony-web.md). Empty dirs mean
     // DATA_DIR/ceremonies and DATA_DIR/ceremony-inputs.

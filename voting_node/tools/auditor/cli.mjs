@@ -5,7 +5,7 @@
 
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { exportFromNode } from './export.mjs';
+import { exportFromNode, exportPollFromNode } from './export.mjs';
 import { auditRollupElection } from './rollup.mjs';
 import { verifyAuditorBundle, AUDITOR_SCHEMA } from './verify.mjs';
 import { verifyPollBundle, POLL_AUDITOR_SCHEMA } from './verifyPoll.mjs';
@@ -24,6 +24,12 @@ Polls (public packs from a Node, or a saved file):
   node tools/auditor/cli.mjs verify-node --base http://127.0.0.1:3000 --election <id>
   node tools/auditor/cli.mjs fixture
 
+ERC-20 token polls:
+  node tools/auditor/cli.mjs export-node --base http://127.0.0.1:3000 --poll <id> [--out poll-pack.json]
+  node tools/auditor/cli.mjs verify-node --base http://127.0.0.1:3000 --poll <id> [--rpc URL]
+  node tools/auditor/cli.mjs verify --file poll-pack.json [--rpc URL]
+  Exit code 0 verified, 2 failed, 3 pending disclosure (some ballots are not public yet).
+
 Schema: ${AUDITOR_SCHEMA}
 `;
 }
@@ -39,13 +45,24 @@ function printResult(result, bundle) {
     ok: result.ok,
     nfp: true,
     schema: bundle?.schema || AUDITOR_SCHEMA,
+    ...(result.status ? { status: result.status, complete: result.complete } : {}),
     errors: result.errors,
     checks: result.checks,
     summary: result.summary,
+    ...(result.pendingDisclosure ? { pendingDisclosure: result.pendingDisclosure } : {}),
+    ...(result.contractSignatures?.length ? { contractSignatures: result.contractSignatures } : {}),
     electionId: bundle?.electionId,
+    ...(bundle?.schema === POLL_AUDITOR_SCHEMA ? { pollId: bundle?.poll?.id } : {}),
   };
   process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`);
-  return result.ok ? 0 : 2;
+  if (!result.ok) return 2;
+  return result.status === 'pending_disclosure' ? 3 : 0;
+}
+
+async function verifyPollWith(bundle, argv) {
+  const rpc = arg('--rpc', argv, '');
+  const offline = argv.includes('--offline') || !rpc;
+  return verifyPollBundle(bundle, { offline, rpcUrl: rpc });
 }
 
 async function readJson(filePath) {
@@ -120,19 +137,29 @@ async function main(argv) {
     }
     const bundle = await readJson(path.resolve(file));
     if (bundle?.schema === POLL_AUDITOR_SCHEMA) {
-      const rpc = arg('--rpc', argv, '');
-      const offline = argv.includes('--offline') || !rpc;
-      const result = await verifyPollBundle(bundle, { offline, rpcUrl: rpc });
-      return printResult(result, bundle);
+      return printResult(await verifyPollWith(bundle, argv), bundle);
     }
     return printResult(verifyAuditorBundle(bundle), bundle);
   }
 
   if (cmd === 'export-node' || cmd === 'verify-node') {
     const base = arg('--base', argv) || arg('--node', argv) || 'http://127.0.0.1:3000';
+    const pollId = arg('--poll', argv);
+    if (pollId) {
+      const pack = await exportPollFromNode(base, pollId);
+      if (cmd === 'verify-node') return printResult(await verifyPollWith(pack, argv), pack);
+      const out = arg('--out', argv);
+      const text = `${JSON.stringify(pack, null, 2)}\n`;
+      if (out) {
+        await writeFile(out, text);
+        const result = await verifyPollWith(pack, argv);
+        process.stderr.write(`wrote ${out} ok=${result.ok} status=${result.status}\n`);
+      } else process.stdout.write(text);
+      return 0;
+    }
     const election = arg('--election', argv) || arg('--id', argv);
     if (!election) {
-      process.stderr.write('export-node requires --election <id>\n');
+      process.stderr.write('export-node requires --election <id> or --poll <id>\n');
       return 1;
     }
     const bundle = await exportFromNode(base, election);

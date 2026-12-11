@@ -15,7 +15,13 @@ import { installConsoleCapture, recordLog, setLogLevel, watchSecrets } from './s
 import { superAdminRouter } from './routes/superAdmin.mjs';
 import { createRollupClient } from './rollup/client.mjs';
 import { RollupService } from './rollup/service.mjs';
+import { createEventBus, EVENTS } from './events.mjs';
+import { createNotifier } from './notify.mjs';
+import { createLifecycle } from './lifecycle.mjs';
+import { createAlerts } from './alerts.mjs';
+import { alertsRouter } from './routes/alerts.mjs';
 import { rollupRouter } from './routes/rollup.mjs';
+import { civicRollRouter } from './routes/civicRoll.mjs';
 import { getConfig } from './config.mjs';
 import { announceGeneratedSetupToken } from './setupToken.mjs';
 import { Explorer } from './explorer.mjs';
@@ -44,6 +50,7 @@ import { authRouter } from './routes/auth.mjs';
 import { setupRouter } from './routes/setup.mjs';
 import { electionsRouter } from './routes/elections.mjs';
 import { pollsRouter } from './routes/polls.mjs';
+import { createPollTallyService } from './pollTally.mjs';
 import { createTokenRegistry } from './tokenSource.mjs';
 import { explorerRouter } from './routes/explorer.mjs';
 import { configRouter, healthRouter } from './routes/health.mjs';
@@ -62,6 +69,7 @@ import { createCeremonyService } from './ceremony/service.mjs';
 import { ceremonyCsp, ceremonyHtmlFile, snarkjsVendorRoute } from './ceremony/web.mjs';
 import { zkArtifactRoute } from './voteProof.mjs';
 import { layoutPublicRouter, siteAdminRouter } from './routes/siteAdmin.mjs';
+import { backupRouter } from './routes/backup.mjs';
 import { escapeHtml, getBranding, renderBrandedHtml, setBrandingProvider } from './branding.mjs';
 import { createLayoutService } from './layout.mjs';
 import { createPluginManager } from './plugins/manager.mjs';
@@ -101,6 +109,7 @@ function htmlCandidate(config, pathname) {
   else if (clean === '/back-office' || clean.startsWith('/back-office/')) file = 'back-office.html';
   else if (clean === '/site-admin' || clean.startsWith('/site-admin/')) file = 'site-admin.html';
   else if (clean === '/docs' || clean.startsWith('/docs/')) file = 'docs.html';
+  else if (/^\/guardian\/[^/]+$/.test(clean)) file = 'guardian.html';
   return [
     path.join(config.distDir, file),
     path.join(config.publicDir, file),
@@ -301,6 +310,7 @@ export async function createApp(overrides = {}) {
     passkeyHooks,
     rollupService: rollupOverride,
     tokenRegistry: tokenRegistryOverride,
+    alertFetch,
     ...configOverrides
   } = overrides;
   const config = getConfig(configOverrides);
@@ -369,6 +379,12 @@ export async function createApp(overrides = {}) {
       log: (msg) => console.warn(msg),
     });
   const tokenRegistry = tokenRegistryOverride || createTokenRegistry(config);
+  // Event bus → notifications (in-app + email per person) and operator alerts.
+  const events = createEventBus({ log: (msg) => console.warn(msg) });
+  const notifier = createNotifier({ store, mailer, config, events, log: (msg) => console.warn(msg) });
+  if (rollup && typeof rollup === 'object') rollup.events = events;
+  const lifecycle = createLifecycle({ store, config, events, notifier, nowFn: config.nowFn });
+  const alerts = createAlerts({ store, config, events, notifier, rollup, writer, mailer, log: (msg) => console.warn(msg), ...(alertFetch ? { fetchFn: alertFetch } : {}) });
   const deps = {
     config,
     store,
@@ -382,6 +398,10 @@ export async function createApp(overrides = {}) {
     votePass,
     tokenRegistry,
     writer,
+    events,
+    notifier,
+    lifecycle,
+    alerts,
     // Shared install volume (/setup writes the voting mode there). Unset outside Compose.
     installDir: overrides.installDir ?? (isTestEnv() ? '' : String(process.env.INSTALL_DIR || '').trim()),
     // A settings change applies by restarting: SIGTERM runs the normal graceful shutdown
@@ -393,6 +413,9 @@ export async function createApp(overrides = {}) {
       (!isTestEnv() && /^(1|true|yes|on)$/i.test(String(process.env.RESTART_ON_SETUP || '').trim())
         ? () => setTimeout(() => process.kill(process.pid, 'SIGTERM'), 750).unref?.()
         : null),
+    // Tests only: an in-memory token chain for /setup's token poll checks (src/pollsSetup.mjs).
+    tokenSetupHooks: overrides.tokenSetupHooks ?? null,
+    mailTestImpl: overrides.mailTestImpl ?? null,
   };
   deps.ceremonies = createCeremonyService({
     config,
@@ -412,6 +435,12 @@ export async function createApp(overrides = {}) {
     return { name: b.productName, shortName: b.shortName, tagline: b.tagline };
   });
   deps.plugins = plugins;
+  // Token-poll tally job (src/pollTally.mjs). The tick is armed by startServer on the writer.
+  deps.pollTally = createPollTallyService(deps);
+  // A tally job that fails or needs review notifies the super admin and tally operators.
+  deps.pollTally.on('poll.tally_failed', ({ pollId, error }) =>
+    events.emit(EVENTS.POLL_TALLY_FAILED, { pollId, error: { ...(error || {}), extra: { code: error?.code } } }),
+  );
 
   const app = express();
   app.locals.quiet = Boolean(config.quiet);
@@ -467,6 +496,7 @@ export async function createApp(overrides = {}) {
   app.use('/api/setup', setupRouter(deps));
   app.use('/api/auth', authRouter(deps));
   app.use('/api/elections/:id/rollup', rollupRouter(deps));
+  app.use('/api', civicRollRouter(deps));
   app.use('/api/elections', electionsRouter(deps));
   if (config.pollsReady) {
     app.use('/api/polls', pollsRouter(deps));
@@ -475,6 +505,7 @@ export async function createApp(overrides = {}) {
   app.use('/api', identityRouter(deps));
   app.use('/api', pinRouter(deps));
   app.use('/api', meRouter(deps));
+  app.use('/api', alertsRouter(deps));
   app.use('/api', apiKeysRouter(deps));
   app.use('/api', mailRouter(deps));
   app.use('/api', adminRouter(deps));
@@ -486,12 +517,20 @@ export async function createApp(overrides = {}) {
   app.use('/api', outcomesRouter(deps));
   app.use('/api', configRouter(deps));
   app.use('/api', botDocsRouter());
+  app.use('/api/site-admin/backup', backupRouter(deps));
   app.use('/api/site-admin', siteAdminRouter(deps));
   app.use('/api', layoutPublicRouter(deps));
   app.use('/api/plugins/:name', plugins.routeDispatcher());
   app.use(repoLlmsRouter());
   app.use(selfHostingDocsRouter());
   app.get('/vendor/snarkjs.min.js', snarkjsVendorRoute());
+  // The dependency-free QR encoder (src/qr.mjs) for the poll page's "open on your phone" code.
+  app.get('/vendor/qr.js', (_req, res) => {
+    res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.sendFile(path.join(path.dirname(fileURLToPath(import.meta.url)), 'qr.mjs'));
+  });
   app.use(zkArtifactRoute());
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'not found', nfp: true });
@@ -539,7 +578,7 @@ export async function createApp(overrides = {}) {
   });
 
   app.use(errorHandler);
-  return { app, store, explorer, rollup, config, mailer, mfa, terms, pin, votePass, writer, plugins, ceremonies: deps.ceremonies };
+  return { app, store, explorer, rollup, config, mailer, mfa, terms, pin, votePass, writer, plugins, ceremonies: deps.ceremonies, events, notifier, lifecycle, alerts, pollTally: deps.pollTally };
 }
 
 export async function startServer(overrides = {}) {
@@ -566,6 +605,33 @@ export async function startServer(overrides = {}) {
     if (typeof rollupTimer.unref === 'function') rollupTimer.unref();
   };
   armRollupTick();
+  // Token-poll tick on the active writer: resolves announced snapshots, and tallies closed polls
+  // unless POLL_AUTO_TALLY=0.
+  let pollTallyTimer = null;
+  const armPollTallyTick = () => {
+    if (pollTallyTimer || !created.config.pollsEnabled || !created.pollTally) return;
+    if (created.config.writerActive === false) return;
+    const seconds = Math.max(5, Number(created.config.pollTallyTickSeconds || 60));
+    pollTallyTimer = setInterval(() => {
+      created.pollTally.tick().catch((err) => console.warn('poll tally tick failed:', err?.message || err));
+    }, seconds * 1000);
+    if (typeof pollTallyTimer.unref === 'function') pollTallyTimer.unref();
+  };
+  armPollTallyTick();
+  // Lifecycle notices, the notification email digest and operator alert checks (active writer only).
+  let opsTimer = null;
+  const armOpsTimer = () => {
+    if (opsTimer || created.config.writerActive === false || !created.lifecycle) return;
+    const seconds = Math.max(15, Number(process.env.NOTIFY_SCAN_SECONDS || 60));
+    const run = async () => {
+      for (const step of [() => created.alerts.check(), () => created.lifecycle.scan(), () => created.notifier.flush()]) {
+        await step().catch((err) => console.warn(`ops timer: ${err?.message || err}`));
+      }
+    };
+    opsTimer = setInterval(run, seconds * 1000);
+    if (typeof opsTimer.unref === 'function') opsTimer.unref();
+  };
+  armOpsTimer();
   if (created.writer?.enabled && !created.writer.active) {
     const timer = setInterval(async () => {
       if (!created.writer.tryPromote()) return;
@@ -580,6 +646,8 @@ export async function startServer(overrides = {}) {
         created.explorer.writerActive = true;
         created.config.writerActive = true;
         armRollupTick();
+        armPollTallyTick();
+        armOpsTimer();
         await created.store.adoptSuperAdminEmail(created.config);
         if (typeof created.plugins?.onPromoted === 'function') await created.plugins.onPromoted();
         console.log(`node writer active epoch=${created.writer.epoch()}`);
@@ -595,6 +663,10 @@ export async function startServer(overrides = {}) {
     server,
     port,
     demoPurge,
+    stopPollTally() {
+      if (pollTallyTimer) clearInterval(pollTallyTimer);
+      pollTallyTimer = null;
+    },
   };
 }
 
@@ -622,6 +694,7 @@ if (isMain) {
         stopping = true;
         console.log('node stopping');
         created.demoPurge?.stop?.();
+        created.stopPollTally?.();
         created.plugins?.stop?.();
         created.writer?.beginDrain();
         const force = setTimeout(() => process.exit(0), 20_000);

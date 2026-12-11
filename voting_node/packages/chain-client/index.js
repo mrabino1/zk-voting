@@ -11,6 +11,8 @@
 
 const ROLLUP_ABI = require("./abi/ZkVotingRollup.json");
 const GUARDIANS_ABI = require("./abi/Guardians.json");
+/** ZkVotingRollupV2 (docs/proposals/ROLLUP-V2.md): Goldilocks state, FRI batch proofs. */
+const ROLLUP_V2_ABI = require("./abi/ZkVotingRollupV2.json");
 
 /** IZkVotingRollup.Status, in enum order. */
 const ELECTION_STATUS = Object.freeze([
@@ -108,10 +110,15 @@ function assertKeyAllowedOnChain(key, chainId, name = "key") {
   }
 }
 
+/** Rollup contract generations this code knows: 1 `ZkVotingRollup`, 2 `ZkVotingRollupV2`. */
+const ROLLUP_VERSIONS = Object.freeze([1, 2]);
+
 /**
- * Read a deployment record written by DeployLocal.s.sol or Deploy.s.sol
- * (`deployments/local.json`, `deployments/<chainId>.json`).
- * @returns {null | { rollup: string, chainId: number, jurisdictionId: string|null, operator: string|null, clerk: string|null }}
+ * Read a deployment record written by DeployLocal.s.sol, Deploy.s.sol or DeployV2.s.sol
+ * (`deployments/local.json`, `deployments/<chainId>.json`). A record without
+ * `rollupVersion` is a v1 deployment.
+ * @returns {null | { rollup: string, chainId: number, rollupVersion: number, trustedSettlement: boolean,
+ *   deployBlock: number|null, jurisdictionId: string|null, operator: string|null, clerk: string|null }}
  */
 function readDeployment(file) {
   if (!file) return null;
@@ -126,17 +133,46 @@ function readDeployment(file) {
   if (!/^0x[0-9a-fA-F]{40}$/.test(String(raw.rollup || ""))) {
     throw new Error(`deployment record ${file} has no rollup address`);
   }
+  const rollupVersion = raw.rollupVersion == null ? 1 : Number(raw.rollupVersion);
+  if (!ROLLUP_VERSIONS.includes(rollupVersion)) {
+    throw new Error(`deployment record ${file} has an unknown rollupVersion ${raw.rollupVersion}`);
+  }
   return {
     rollup: raw.rollup,
     chainId: Number(raw.chainId),
+    rollupVersion,
+    trustedSettlement: raw.trustedSettlement === true,
+    deployBlock: raw.deployBlock != null && Number.isSafeInteger(Number(raw.deployBlock)) ? Number(raw.deployBlock) : null,
     jurisdictionId: raw.jurisdictionId || null,
     operator: raw.operator || null,
     clerk: raw.clerk || null,
   };
 }
 
+/**
+ * Which rollup generation to drive: `ROLLUP_VERSION` (1 or 2) when set, else the deployment
+ * record's `rollupVersion`, else a network's `rollup.version` from networks.json, else 1.
+ * @param {Record<string, string|undefined>} env
+ * @param {{ rollupVersion?: number } | null} [deployment] from readDeployment
+ * @param {{ rollup?: { version?: number } } | null} [network] a networks.json entry
+ */
+function rollupVersionOf(env = {}, deployment = null, network = null) {
+  const raw = String(env.ROLLUP_VERSION ?? "").trim();
+  if (raw) {
+    const v = Number(raw);
+    if (!ROLLUP_VERSIONS.includes(v)) throw new Error(`ROLLUP_VERSION must be 1 or 2 (got ${raw})`);
+    return v;
+  }
+  if (deployment?.rollupVersion) return Number(deployment.rollupVersion);
+  if (network?.rollup?.version) return Number(network.rollup.version);
+  return 1;
+}
+
 module.exports = {
   ROLLUP_ABI,
+  ROLLUP_V2_ABI,
+  ROLLUP_VERSIONS,
+  rollupVersionOf,
   GUARDIANS_ABI,
   ERRORS_ABI,
   ELECTION_STATUS,

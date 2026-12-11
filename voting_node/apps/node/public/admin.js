@@ -258,7 +258,7 @@
     const tbody = $("table-jurisdictions").querySelector("tbody");
     const select = $("g-jurisdiction");
     if (!rows.length) {
-      tbody.innerHTML = '<tr><td colspan="5" class="empty">No jurisdictions yet.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="6" class="empty">No jurisdictions yet.</td></tr>';
       if (select) select.innerHTML = '<option value="">None loaded</option>';
       renderOfficers([]);
       return;
@@ -270,6 +270,12 @@
           <td class="hash">${esc(row.id)}</td>
           <td>${esc(formatOfficers(row))}</td>
           <td class="hash">${esc(row.metadataURI || "—")}</td>
+          <td>
+            <input class="hash" type="text" spellcheck="false" size="20" data-l1-input="${esc(row.id)}" value="${esc(row.l1JurisdictionId || "")}"
+              placeholder="${esc(l1Default ? tr("office.l1JurisdictionDefault", { id: l1Default.slice(0, 10) + "…" }, "node default") : "0x…")}"
+              aria-label="${esc(tr("office.l1Jurisdiction", null, "L1 jurisdiction"))}" />
+            <button type="button" class="btn btn-secondary btn-inline" data-l1-save="${esc(row.id)}">${esc(tr("office.l1JurisdictionSave", null, "Save"))}</button>
+          </td>
           <td>${esc(row.createdAt || "—")}</td>
         </tr>`;
       })
@@ -332,13 +338,38 @@
       .join("");
   }
 
+  // L1 jurisdiction mapping (ZkVotingRollup bytes32 id) per local jurisdiction.
+  let l1Default = "";
+  function tr(key, vars, fallback) {
+    const i18n = globalThis.ZkVotingI18n;
+    const out = i18n ? i18n.t(key, vars) : null;
+    return out && out !== key ? out : fallback || key;
+  }
+  $("table-jurisdictions").addEventListener("click", async (event) => {
+    const btn = event.target.closest("[data-l1-save]");
+    if (!btn) return;
+    const id = btn.getAttribute("data-l1-save");
+    const input = $("table-jurisdictions").querySelector(`[data-l1-input="${CSS.escape(id)}"]`);
+    try {
+      await request("/api/jurisdictions/" + encodeURIComponent(id) + "/l1", {
+        method: "PUT",
+        body: { l1JurisdictionId: input ? input.value.trim() : "" },
+      });
+      flash($("flash-j-l1"), "ok", tr("office.l1JurisdictionSaved", null, "L1 jurisdiction saved."));
+      await loadJurisdictions();
+    } catch (err) {
+      flash($("flash-j-l1"), "err", errText(err));
+    }
+  });
+
   async function loadJurisdictions() {
     try {
       const data = await getFirst(["/api/jurisdictions", "/api/admin/jurisdictions"]);
+      l1Default = (data && data.l1JurisdictionDefault) || "";
       renderJurisdictions(asList(data, ["jurisdictions", "items"]));
     } catch (err) {
       $("table-jurisdictions").querySelector("tbody").innerHTML =
-        `<tr><td colspan="5" class="empty">${esc(errText(err))}</td></tr>`;
+        `<tr><td colspan="6" class="empty">${esc(errText(err))}</td></tr>`;
       const officersBody = $("table-officers") && $("table-officers").querySelector("tbody");
       if (officersBody) {
         officersBody.innerHTML = `<tr><td colspan="5" class="empty">${esc(errText(err))}</td></tr>`;

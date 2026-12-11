@@ -190,6 +190,16 @@ proven state, but its result needs the operator's accumulator points, so it may 
    the guardian ceremony and TALLY (waits on step 1), the library split (the contract is
    still well under 24 KB).
 4. Operator: v2 mode on the prover service, posting v2 pubdata; full-stack test on Anvil.
+   **In progress.** `smart-contracts/script/DeployV2.s.sol` deploys the rollup with both FRI
+   verifiers (or `VERIFIER=mock`) on the local chain, Sepolia or Hoodi and writes a record with
+   `rollupVersion: 2`. `voting_node/l2/rollup/v2/` is the operator's v2 mode (chosen by that
+   record or `ROLLUP_VERSION=2`): it feeds the L1 queue and ballots to the prover service, seals,
+   and commits, verifies and executes each batch. `l2/rollup/test/v2-operator.test.mjs` settles an
+   election on Anvil with the prover mocked at its JSON boundary; `v2-real-prover.test.mjs`
+   (opt-in, `ZKV_E2E_REAL_PROVER=1`) does it with the real prover and FRI proofs, a forced ballot
+   included. Open: how `verifyBatch`'s 160 KB transaction reaches L1 (private builder or
+   `conj128-r8`; `L1_SUBMIT_MODE` keeps both possible, voting_node/docs/L2.md), rolling back a
+   sealed batch that missed L1's timestamp window, and the `l2` image shipping `zkv_prover`.
 5. Node app and guardian tools on ecGFp5; browser voter proof (WASM).
 6. Switch `test/unstable` deployments to v2; keep v1 only for existing local data.
 

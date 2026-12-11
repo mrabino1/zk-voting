@@ -17,6 +17,7 @@ const skip = built || process.env.CI === "true" ? false : "no Foundry build (run
 test("abi/ matches the Foundry build", { skip }, () => {
   for (const [file, name] of [
     ["ZkVotingRollup.sol", "ZkVotingRollup"],
+    ["ZkVotingRollupV2.sol", "ZkVotingRollupV2"],
     ["Guardians.sol", "Guardians"],
   ]) {
     const want = JSON.parse(readFileSync(artifact(file, name), "utf8")).abi;

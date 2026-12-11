@@ -17,6 +17,7 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 
+import { decodeFunctionResult, encodeFunctionData, keccak256, pad, parseAbi, stringToHex } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 
 import { HttpError } from './http.mjs';
@@ -54,6 +55,7 @@ export function networksForSetup() {
     builtIn: Boolean(n.builtIn),
     summary: n.summary,
     available: Boolean(n.civicVotes?.available) && Boolean(n.rollup?.address),
+    rollupVersion: Number(n.rollup?.version) || 1,
     availabilityNote: n.civicVotes?.note || '',
     explorer: n.explorer || null,
     rpcHints: n.rpcHints || [],
@@ -107,6 +109,7 @@ export function votingSetupStatus(deps, env = process.env) {
     mode,
     network: saved?.network || (saved?.mode === 'local-test' ? 'local-test' : null),
     l1Rpc: saved?.mode === 'shared' ? redactRpc(saved.l1Rpc) : null,
+    jurisdictionId: saved?.mode === 'shared' ? saved.jurisdictionId || null : null,
     savedAt: saved?.savedAt || null,
     lockedByEnvironment: locked,
     keys,
@@ -230,12 +233,157 @@ export async function saveVotingMode(deps, body, { env = process.env, fetchImpl 
       chainId,
     });
   }
+  // Where to start looking for the governor's approval (approvalStatus below): the block
+  // the keys were made at. Kept when the same network is saved again.
+  const sameNetwork = current?.mode === 'shared' && current.network === network.id;
+  let watchFromBlock = sameNetwork ? current.watchFromBlock : undefined;
+  if (watchFromBlock === undefined) {
+    watchFromBlock = await rpcCall(l1Rpc, 'eth_blockNumber', [], { fetchImpl })
+      .then((hex) => Number(BigInt(hex)))
+      .catch(() => undefined);
+  }
   return install.writeVotingConfig(dir, {
     mode,
     network: network.id,
     chainId: network.chainId,
     l1Rpc,
     rollupAddress: network.rollup.address,
+    rollupVersion: network.rollup.version ?? undefined,
     deployBlock: network.rollup.deployBlock ?? undefined,
+    // A jurisdiction already found for these keys stays.
+    jurisdictionId: sameNetwork ? current.jurisdictionId : undefined,
+    watchFromBlock,
   });
+}
+
+// ------------------------------------------------------------------ governor approval
+//
+// On a shared network the contract's governor must (1) approve this site's L2 operator
+// account (setOperator) and (2) create a jurisdiction whose admin makes this site's node
+// account a clerk (setClerk). Both show on L1. /setup polls approvalStatus() while it
+// waits, and saves the jurisdiction id as soon as it appears, so nobody has to copy it
+// into ROLLUP_JURISDICTION_ID by hand.
+
+const ROLLUP_READ_ABI = parseAbi([
+  'function isOperator(address) view returns (bool)',
+  'function isClerk(bytes32, address) view returns (bool)',
+  'function jurisdiction(bytes32) view returns (address admin, string name)',
+]);
+export const CLERK_SET_TOPIC = keccak256(stringToHex('ClerkSet(bytes32,address,bool)'));
+export const JURISDICTION_CREATED_TOPIC = keccak256(stringToHex('JurisdictionCreated(bytes32,address,string)'));
+
+/** One JSON-RPC call. Never echoes the response body. */
+export async function rpcCall(url, method, params, { fetchImpl = fetch, timeoutMs = 10_000 } = {}) {
+  const res = await fetchImpl(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+    signal: AbortSignal.timeout(timeoutMs),
+    redirect: 'error',
+  });
+  if (!res.ok) throw new Error(`the RPC answered HTTP ${res.status}`);
+  const body = await res.json().catch(() => {
+    throw new Error('the address did not answer like an Ethereum RPC');
+  });
+  if (body?.error) throw new Error(String(body.error.message || 'RPC error').slice(0, 160));
+  return body?.result;
+}
+
+async function readRollup(url, to, functionName, args, opts) {
+  const data = encodeFunctionData({ abi: ROLLUP_READ_ABI, functionName, args });
+  const raw = await rpcCall(url, 'eth_call', [{ to, data }, 'latest'], opts);
+  return decodeFunctionResult({ abi: ROLLUP_READ_ABI, functionName, data: raw });
+}
+
+/** Logs with `topic2` as the second indexed argument, newest range first, in chunks a public RPC accepts. */
+async function findLogs(url, { address, topic0, topic2, fromBlock, toBlock }, opts) {
+  const filter = (from, to) => ({
+    address,
+    topics: [topic0, null, topic2],
+    fromBlock: `0x${from.toString(16)}`,
+    toBlock: `0x${to.toString(16)}`,
+  });
+  try {
+    return await rpcCall(url, 'eth_getLogs', [filter(fromBlock, toBlock)], opts);
+  } catch {
+    // Many providers cap the block range. Walk back in steps of 10,000 blocks.
+  }
+  const out = [];
+  const step = 10_000n;
+  let reads = 0;
+  for (let hi = toBlock; hi >= fromBlock && reads < 100; hi -= step, reads += 1) {
+    const lo = hi - step + 1n > fromBlock ? hi - step + 1n : fromBlock;
+    const logs = await rpcCall(url, 'eth_getLogs', [filter(lo, hi)], opts);
+    if (Array.isArray(logs)) out.push(...logs);
+    if (lo === fromBlock) break;
+  }
+  return out;
+}
+
+/**
+ * Has the governor approved this site yet? Reads L1 with the saved RPC. When a
+ * jurisdiction lists the node account as clerk, its id is saved to voting.json and
+ * `saved` is true (the caller restarts so the node and l2 pick it up).
+ */
+export async function approvalStatus(deps, { env = process.env, fetchImpl = fetch } = {}) {
+  const dir = deps.installDir || '';
+  const cfg = dir ? install.readVotingConfig(dir) : null;
+  if (cfg?.mode !== 'shared') return { applies: false };
+  const status = votingSetupStatus(deps, env);
+  const nodeAddress = status.keys?.nodeAddress || null;
+  const operatorAddress = status.keys?.operatorAddress || null;
+  const out = {
+    applies: true,
+    nodeAddress,
+    operatorAddress,
+    operatorApproved: null,
+    jurisdictionId: cfg.jurisdictionId || null,
+    nodeIsClerk: null,
+    adminOf: [],
+    ready: false,
+    saved: false,
+    error: null,
+    checkedAt: new Date().toISOString(),
+  };
+  if (!cfg.l1Rpc || !cfg.rollupAddress || !nodeAddress || !operatorAddress) {
+    out.error = 'The shared network settings are incomplete. Save the network again.';
+    return out;
+  }
+  const opts = { fetchImpl };
+  try {
+    out.operatorApproved = Boolean(await readRollup(cfg.l1Rpc, cfg.rollupAddress, 'isOperator', [operatorAddress], opts));
+    if (out.jurisdictionId) {
+      out.nodeIsClerk = Boolean(await readRollup(cfg.l1Rpc, cfg.rollupAddress, 'isClerk', [out.jurisdictionId, nodeAddress], opts));
+    } else {
+      const latest = BigInt(await rpcCall(cfg.l1Rpc, 'eth_blockNumber', [], opts));
+      const from = BigInt(cfg.watchFromBlock ?? cfg.deployBlock ?? 0);
+      const nodeTopic = pad(nodeAddress.toLowerCase(), { size: 32 });
+      const clerkLogs = await findLogs(cfg.l1Rpc, { address: cfg.rollupAddress, topic0: CLERK_SET_TOPIC, topic2: nodeTopic, fromBlock: from, toBlock: latest }, opts);
+      // Newest first: the jurisdiction this node is a clerk of now.
+      const ids = [...new Set((clerkLogs || []).map((l) => l.topics?.[1]).filter(Boolean).reverse())];
+      for (const id of ids) {
+        if (await readRollup(cfg.l1Rpc, cfg.rollupAddress, 'isClerk', [id, nodeAddress], opts)) {
+          out.jurisdictionId = id;
+          out.nodeIsClerk = true;
+          break;
+        }
+      }
+      if (!out.jurisdictionId) {
+        out.nodeIsClerk = false;
+        const adminLogs = await findLogs(cfg.l1Rpc, { address: cfg.rollupAddress, topic0: JURISDICTION_CREATED_TOPIC, topic2: nodeTopic, fromBlock: from, toBlock: latest }, opts);
+        out.adminOf = [...new Set((adminLogs || []).map((l) => l.topics?.[1]).filter(Boolean))];
+      }
+      if (out.jurisdictionId && settingSource('ROLLUP_JURISDICTION_ID', env) !== 'environment') {
+        const fresh = install.readVotingConfig(dir);
+        if (fresh?.mode === 'shared' && !fresh.jurisdictionId && fresh.network === cfg.network) {
+          install.writeVotingConfig(dir, { ...fresh, jurisdictionId: out.jurisdictionId });
+          out.saved = true;
+        }
+      }
+    }
+  } catch (err) {
+    out.error = `Could not read the shared contract: ${String(err?.shortMessage || err?.message || err).slice(0, 160)}`;
+  }
+  out.ready = Boolean(out.operatorApproved && out.jurisdictionId && out.nodeIsClerk);
+  return out;
 }

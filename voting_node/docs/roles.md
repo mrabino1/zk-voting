@@ -5,19 +5,33 @@
 Site administration works like WordPress roles: each role is a set of
 **capabilities**, and every Site admin route checks a capability **on the server**.
 The UI only hides what you can't use. Screens live at `/site-admin`
-(Roles & users, Layout, Plugins, Audit).
+(Roles & users, Layout, Plugins, Audit, Backup).
 
 ## Roles
 
 | Role (id) | Aliases | Capabilities |
 | --- | --- | --- |
 | Super admin (`platform_super_admin`) | `super_admin`, `superadmin` | all |
-| Admin (`platform_admin`) | `admin` | all except `manage_admins` |
+| Admin (`platform_admin`) | `admin` | all except `manage_admins` and `export_backup` |
 | Designer (`designer`) | `editor` | `access_site_admin`, `edit_layout` |
 | Election manager (`election_manager`) | | `access_site_admin`, `manage_elections` |
 | Auditor (`auditor`) | | `access_site_admin`, `view_audit`, `view_users` |
 | Moderator (`moderator`) | | `access_site_admin`, `moderate_content` |
 | Voter and existing officer roles | | none in Site admin (their existing permissions are unchanged) |
+
+### Per-election roles
+
+Some roles are not grants on a jurisdiction. They belong to one election and reach only one
+seat of it (`PER_ELECTION_ROLES` in `src/roles.mjs`).
+
+| Role (id) | How you get it | What it allows |
+| --- | --- | --- |
+| Guardian (`election_guardian`) | Accept a guardian invite for a civic vote (`POST /api/elections/:id/rollup/guardians/accept`) | For **your own seat only**: register your identity key before publish, relay your signed commitment and sealed shares, read your own mailbox, open or complain in a share dispute as the recipient (reveal as the dealer), report that you read your shares, and post your decryption shares. Any guardian of the vote may also ask the node to finalize the key. |
+
+The ceremony routes accept **this guardian for this seat, or a `tally_operator`** of the vote's
+jurisdiction (or a platform admin). A guardian acting for another seat gets
+`403 NOT_YOUR_GUARDIAN_SLOT`. Everything a guardian sends is signed with their own key and
+checked on L1, so the role only decides who may ask the node to relay it.
 
 ## Capabilities
 
@@ -33,6 +47,7 @@ The UI only hides what you can't use. Screens live at `/site-admin`
 | `manage_elections` | election back-office plugin pages (e.g. backoffice-notes) |
 | `view_audit` | read and verify the site-admin audit chain |
 | `moderate_content` | reserved for moderation plugins |
+| `export_backup` | download an encrypted backup of the node ([backups](self-hosting/backups.md#download-a-backup-from-site-admin)) |
 
 ## Rules
 

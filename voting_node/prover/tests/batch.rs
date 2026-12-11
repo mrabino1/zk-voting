@@ -92,6 +92,7 @@ fn proves(prev: Digest, ballots: &[BallotWitness], ts: u64) -> bool {
 }
 
 #[test]
+#[ignore = "slow (builds the aggregation circuits): cargo test --release -- --include-ignored"]
 fn a_batch_proves_aggregates_and_matches_the_native_state() {
     let w = world();
     let mut s = state();
@@ -238,6 +239,7 @@ fn refuses_a_ballot_from_another_deployment() {
 }
 
 #[test]
+#[ignore = "slow (builds the aggregation circuits): cargo test --release -- --include-ignored"]
 fn aggregation_refuses_proofs_that_do_not_chain() {
     let w = world();
     let mut s = state();

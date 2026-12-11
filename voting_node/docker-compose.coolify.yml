@@ -79,6 +79,24 @@ services:
       AWS_REGION: ${AWS_REGION:-}
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      # Or any SMTP server. Usually chosen on /setup (step 8) instead.
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-}
+      SMTP_SECURE: ${SMTP_SECURE:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      # Token polls (ERC-20, docs/POLLS.md). Empty = whatever /setup chose (step 7).
+      # Setting any of these fixes token polls here.
+      POLLS_ENABLED: ${POLLS_ENABLED:-}
+      VOTING_TOKEN_ADDRESS: ${VOTING_TOKEN_ADDRESS:-}
+      VOTING_TOKEN_CHAIN_ID: ${VOTING_TOKEN_CHAIN_ID:-}
+      VOTING_TOKEN_START_BLOCK: ${VOTING_TOKEN_START_BLOCK:-}
+      TOKEN_RPC_1: ${TOKEN_RPC_1:-}
+      TOKEN_RPC_1_2: ${TOKEN_RPC_1_2:-}
+      # Operator alerts as a JSON POST (chat / paging). Optional; also settable on /admin.
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+      ALERT_WEBHOOK_SECRET: ${ALERT_WEBHOOK_SECRET:-}
       RECEIPT_PDF_SECRET: ${RECEIPT_PDF_SECRET:-}
       DISCLOSURE_INTERVAL_SECONDS: ${DISCLOSURE_INTERVAL_SECONDS:-3600}
       # Civic votes. Empty = whatever /setup chose. Setting any of these fixes it here.
@@ -89,6 +107,9 @@ services:
       ROLLUP_JURISDICTION_ID: ${ROLLUP_JURISDICTION_ID:-}
       ROLLUP_PRIVATE_KEY: ${ROLLUP_PRIVATE_KEY:-}
       ROLLUP_DEPLOY_BLOCK: ${ROLLUP_DEPLOY_BLOCK:-}
+      ROLLUP_VERSION: ${ROLLUP_VERSION:-}
+      # A JSON file merged over the shipped public-network list (docs/L2.md, "Deploying v2").
+      ZK_VOTING_NETWORKS_FILE: ${ZK_VOTING_NETWORKS_FILE:-}
       # Whether OPERATOR_PRIVATE_KEY is set for l2 ("1" or empty), so /setup leaves the
       # rollup settings alone. The key itself stays in the l2 container.
       OPERATOR_PRIVATE_KEY_SET: ${OPERATOR_PRIVATE_KEY:+1}
@@ -132,6 +153,11 @@ services:
       L1_CHAIN_ID: ${L1_CHAIN_ID:-}
       ROLLUP_ADDRESS: ${ROLLUP_ADDRESS:-}
       OPERATOR_PRIVATE_KEY: ${OPERATOR_PRIVATE_KEY:-}
+      # v2 rollup only (docs/L2.md, "The v2 rollup"): how verifyBatch's ~160 KB transaction
+      # reaches L1. Required off the built-in test chain.
+      ROLLUP_VERSION: ${ROLLUP_VERSION:-}
+      L1_SUBMIT_MODE: ${L1_SUBMIT_MODE:-}
+      L1_PRIVATE_SUBMIT_RPC: ${L1_PRIVATE_SUBMIT_RPC:-}
       L2_BATCH_SECONDS: ${L2_BATCH_SECONDS:-10}
       L2_BATCH_MAX_WAIT_SECONDS: ${L2_BATCH_MAX_WAIT_SECONDS:-}
     volumes:

@@ -1,10 +1,82 @@
 # Tally guardians
 
-NOT FOR PROFIT. This ceremony is **NON-PRODUCTION**. It is not a Groth16 tally, not a binding-election key, and not an audit.
+NOT FOR PROFIT.
+
+This page has two parts. **Civic votes on the rollup** (below, first) are what a civic deployment
+uses. **Poll guardians (`opens_ballots`)** after it are the older P-256 ceremony for polls on the Node.
+
+## Civic votes on the rollup
+
+Guardians of a civic vote hold the key that opens the final sum on L1. Nothing here changes the
+protocol in `smart-contracts/docs/ROLLUP.md`: Baby Jubjub identity keys, Feldman commitments,
+sealed shares through the Node mailbox, disputes, Chaum-Pedersen decryption shares.
+
+### Invites, deadlines and the guardian role
+
+1. In `/back-office#tally` the election admin (tally operator) sets the **guardian deadlines**
+   (make key, commit, check shares, open the count) and **invites each guardian by email**. The
+   invite link is `/guardian/<election id>#invite=<token>`. The token is in the URL fragment, so
+   it never reaches the server in a request line, proxy log or Referer. The Node keeps only its
+   SHA-256. It is single-use and expires after 14 days; **Send a new invite** replaces it.
+2. The guardian signs in and opens the link. Accepting binds their account to that one seat. From
+   then on they hold the per-election **`election_guardian`** role for that seat
+   ([`roles.md`](./roles.md)). The ceremony routes accept the guardian of the seat in question
+   or a tally operator; a guardian cannot act for someone else's seat.
+3. Guardians see the deadlines on their page. While a step is still open, the Node's tick posts an
+   in-app reminder a day before its deadline, once per step (`remindGuardians()` in
+   `src/rollup/guardianInvites.mjs`; it takes a `notify` hook so email can be added).
+
+### Removing or replacing a guardian
+
+Until the vote is published to L1 (and so before anyone commits), the admin can:
+
+- **Remove** a guardian. Later guardians move up one number, and k is lowered if it would exceed
+  the roster.
+- **Replace** who holds a seat, with a new identity key or a new email invite. The previous
+  holder loses the seat and their invite link stops working.
+
+Every enrolment, invite, acceptance, key registration, removal, replacement and deadline change
+is kept in the election's roster history (`GET /api/elections/:id/rollup/guardians/roster`, shown
+as **Roster history** in the back office), with who did it and the reason given. After publish the
+roster is fixed on L1 (`ROSTER_CLOSED`).
+
+### The guardian page
+
+`/guardian/<election id>` walks a guardian through every step in plain language and shows where
+things stand from the Node's public view: "waiting for other guardians: 2 of 3", "your turn".
+
+- **Make my key.** The browser makes the identity key and registers only the public half. The
+  secret is kept in the browser encrypted under the guardian's passphrase (PBKDF2-SHA-256,
+  600,000 rounds, AES-256-GCM) and downloaded as an encrypted backup file. The page asks for a new
+  backup after each step, because the polynomial (after commit) and the decryption share (after
+  receive) are needed later. **Import a backup file** restores it on another device.
+- **Take part in the key ceremony**, **Check my shares**, **Open my part of the count** do what
+  `guardian:rollup commit`, `receive` and `decrypt` do.
+
+The browser page and the CLI run the same module, `public/guardian-core.js`. The CLI's
+`backup` and `restore` commands (passphrase from `GUARDIAN_PASSPHRASE`) read and write the same
+backup format, so a guardian can move between them. The curve work takes well under a second, so
+it runs on the page without a Web Worker.
+
+**Curve suites.** `guardian-core.js` takes its group operations from a suite recorded in the
+guardian file (`"suite": "babyjub-v1"`). The planned move of guardian keys to ecGFp5 (Goldilocks)
+and the Plonky2 TALLY proof are protocol work not done here; when they land, the new suite
+registers with `registerSuite()` and the steps above stay the same.
+
+### Several L1 jurisdictions
+
+Every civic vote publishes under an L1 jurisdiction. A platform admin maps each local
+jurisdiction to its L1 jurisdiction id in `/admin` > **Jurisdictions**
+(`PUT /api/jurisdictions/:id/l1`). Unmapped jurisdictions use `ROLLUP_JURISDICTION_ID`. The
+id used is stored on the vote at publish and shown in the back office.
+
+## Poll guardians (`opens_ballots`)
+
+This ceremony is **NON-PRODUCTION**. It is not a Groth16 tally, not a binding-election key, and not an audit.
 
 `opens_ballots` used to generate one P-256 operator key and store the private JWK on the Node. That threshold-1 key is gone. An election now takes a Feldman **t-of-n** guardian set. The Node never stores a tally private scalar.
 
-## What is decided
+### What is decided
 
 - **Key generation** is distributed. Each guardian deals a polynomial of degree `t - 1` and publishes Feldman commitments `C_k = a_k·G` on P-256. There is no trusted dealer.
 - **Shares** travel encrypted to each guardian’s transport public key (`RTv1` ECIES). The Node stores those ciphertexts and the commitments. A guardian finalizes only after every received share matches its commitments.
@@ -12,7 +84,7 @@ NOT FOR PROFIT. This ceremony is **NON-PRODUCTION**. It is not a Groth16 tally, 
 - **Decryption** is threshold. Guardian `i` publishes `P_i = x_i·R` and a Chaum-Pedersen proof that `log_G(Y_i) = log_R(P_i)`, where `Y_i` is the Feldman verification key for index `i`. Lagrange combination of `t` partials recovers the ECDH x-coordinate. The joint scalar is not reconstructed in the tally API.
 - **t - 1** partials do not open an envelope. A partial whose proof fails is rejected (`BAD_PARTIAL`), including when other partials would have been enough.
 
-## What is not decided
+### What is not decided
 
 Whether ballots are **aggregated homomorphically** or passed through a **mixnet** is an open product decision. Do not treat either as the design.
 
@@ -26,7 +98,7 @@ That pass-through is what lets the Node publish a histogram of opened choices. I
 
 The current envelope is hybrid ECIES. A homomorphic tally would need a plaintext encoding whose product is the result (for example exponential ElGamal of a one-hot vector). A mixnet would need a verifiable shuffle in front of the same threshold decryption. Neither encoding nor shuffle ships here.
 
-## Admin flow
+### Admin flow
 
 Create the election with `tallyScheme: "opens_ballots"`, `threshold` (≥ 2), and `guardianCount` (2–16, and ≥ threshold). The back office at `/back-office#tally` enrolls guardians, accepts deal JSON, and accepts partial JSON.
 
@@ -41,7 +113,7 @@ Create the election with `tallyScheme: "opens_ballots"`, `threshold` (≥ 2), an
 
 Voting is rejected with `CEREMONY_INCOMPLETE` until every guardian has dealt and the joint key is on the election. Partials are checked against the Feldman verification key before they are stored, and checked again when the tally opens envelopes.
 
-## Guardian CLI
+### Guardian CLI
 
 From the repository root:
 
@@ -57,7 +129,7 @@ node apps/node/scripts/guardian.mjs verify --partial partials.json --ceremony ce
 
 `roster.json` is `[{ "index": 1, "transportPublicKey": "0x04..." }, ...]`.
 
-## Honest limits
+### Honest limits
 
 - The group is NIST P-256 via `@noble/curves`, with WebCrypto for the hybrid envelope and for transport encryption. This is not a formal proof of the implementation.
 - `t` guardians can still read every opened ballot. Threshold decryption removes the single operator key. It does not hide the tally from a quorum.

@@ -198,8 +198,9 @@ npm run test:setup
 npm run test:docs
 ```
 
-Guardians of a civic vote use `npm run guardian:rollup -- init | commit | receive | decrypt`
-from `apps/node` ([`docs/OPERATOR.md`](./docs/OPERATOR.md)).
+Guardians of a civic vote use their guardian page, `/guardian/<election id>`, in the browser, or
+`npm run guardian:rollup -- init | commit | receive | decrypt | backup | restore` from `apps/node`
+([`docs/OPERATOR.md`](./docs/OPERATOR.md)). Both run the same code (`public/guardian-core.js`).
 
 Host menu: `./system_actions.sh` (status, logs, health, deploy).
 
@@ -208,10 +209,10 @@ Host menu: `./system_actions.sh` (status, logs, health, deploy).
 ## How a civic vote works
 
 1. **Draft and publish.** A clerk drafts a VOTE on the Node. In the back office, under
-   **Guardians and tally**, they set k and the anonymity floor (`minBallots`), enroll guardians by
-   their Baby Jubjub identity key, and publish. The Node account (`ROLLUP_PRIVATE_KEY`, the
+   **Guardians and tally**, they set k and the anonymity floor (`minBallots`), invite guardians by
+   email (each makes their Baby Jubjub identity key in their browser), and publish. The Node account (`ROLLUP_PRIVATE_KEY`, the
    jurisdiction's clerk on L1) calls `createElection`.
-2. **Key ceremony.** Each guardian runs `guardian:rollup commit`, then `receive`. The Node relays
+2. **Key ceremony.** Each guardian takes part on their guardian page (or runs `guardian:rollup commit`, then `receive`). The Node relays
    their signed messages; it cannot forge them. Anyone finalizes the joint key on L1.
 3. **Roll.** Until the start, the Node's tick syncs registrations and disqualifications to L1
    through the priority queue. The roll is fixed on L1 at `startTime`.
@@ -222,7 +223,7 @@ Host menu: `./system_actions.sh` (status, logs, health, deploy).
    can force it in through L1.
 5. **Close.** After the cutoff anyone (normally the Node's tick) closes the election; L1 stores
    the final encrypted accumulator.
-6. **Decrypt the sum.** Guardians run `guardian:rollup decrypt`. `finalizeResult` checks the totals
+6. **Decrypt the sum.** Guardians open their part on their guardian page (or run `guardian:rollup decrypt`). `finalizeResult` checks the totals
    against their Chaum-Pedersen shares and that they add up to the ballot count. Below
    `minBallots` the result is **Withheld**.
 7. **Results.** `/elections/:id/results` reads the certified totals from L1.

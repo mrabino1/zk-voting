@@ -80,6 +80,8 @@
         <a href="/explorer">Explorer</a>
       </nav>
 
+      <div id="ops-alerts" hidden></div>
+
       <section class="panel" id="deployment" aria-labelledby="deployment-heading">
         <header>
           <h2 id="deployment-heading">This deployment</h2>
@@ -197,16 +199,21 @@
                 <th>Id</th>
                 <th>Officers</th>
                 <th>Metadata</th>
+                <th data-i18n="office.l1Jurisdiction">L1 jurisdiction</th>
                 <th>Created</th>
               </tr>
             </thead>
             <tbody>
               <tr>
-                <td colspan="5" class="empty">Loading…</td>
+                <td colspan="6" class="empty">Loading…</td>
               </tr>
             </tbody>
           </table>
         </div>
+        <p class="field-hint" id="j-l1-hint" data-i18n="office.l1JurisdictionHint">
+          Civic votes publish on L1 under the L1 jurisdiction of their local jurisdiction. Leave it empty to use this node's default.
+        </p>
+        <div class="flash" id="flash-j-l1" role="status"></div>
       </section>
 
       <section class="panel" aria-labelledby="officers-heading">
@@ -398,6 +405,7 @@
     <script type="module" src="/signin.js"></script>
     <script type="module" src="/office-gate.js"></script>
     <script src="/admin.js" defer></script>
+    <script type="module" src="/ops-alerts.js"></script>
     <script type="module" src="/plugin-runtime.js"></script>
   </body>
 </html>
