@@ -107,6 +107,7 @@ fn an_election_lifecycle_proves_and_matches_the_native_state() {
 }
 
 #[test]
+#[ignore = "slow (builds the aggregation circuits): cargo test --release -- --include-ignored"]
 fn the_priority_lane_joins_a_ballot_lane() {
     let voter = VoterCircuit::build();
     let chunk = ChunkCircuit::build(2, &voter);
