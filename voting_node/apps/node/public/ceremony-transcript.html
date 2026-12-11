@@ -45,11 +45,15 @@
 
     <main id="main" class="site-main" tabindex="-1">
       <header class="page-head">
-        <p class="kicker">%BRAND_NAME% · Trusted setup</p>
+        <p class="kicker">%BRAND_NAME% · <span data-i18n="office.ceremonyLegacyKicker">Legacy v1 trusted setup</span></p>
         <h1 id="transcript-title">Ceremony transcript</h1>
         <p class="lede">
           Every accepted contribution, in order, with the hashes that link them. Anyone can re-check the whole chain,
           here in the browser or with the snarkjs command line.
+        </p>
+        <p class="notice notice-warn" data-i18n="office.ceremonyLegacyNote">
+          Legacy v1 voter-proof ceremony. It only serves the older circom (Groth16) voter proofs. It is not needed for the
+          Plonky2 batch proofs, which have no trusted setup.
         </p>
       </header>
       <noscript><p class="notice notice-warn">The ceremony needs JavaScript. Contributions are computed in your browser so your entropy never leaves it.</p></noscript>

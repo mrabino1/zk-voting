@@ -132,7 +132,7 @@
         return step(
           start - now < KEYGEN_LEAD_SECONDS ? "urgent" : "action",
           "Not on L1 yet",
-          "Enroll the guardians, set how many are needed to decrypt, then publish to L1. Voting starts " + until(start, now) + "." + lead,
+          "Invite the guardians, set how many are needed to decrypt, then publish to L1 once each has made a key. Voting starts " + until(start, now) + "." + lead,
           "tally",
           "Enroll guardians",
           null
@@ -175,7 +175,7 @@
         return step(
           start - now < KEYGEN_LEAD_SECONDS ? "urgent" : "wait",
           "Key ceremony",
-          "Waiting on guardians: " + committed + " of " + guardians.length + " committed, " + k + " needed. Each guardian runs guardian:rollup commit. The key must be finalized before voting starts " + until(start, now) + ".",
+          "Waiting on guardians: " + committed + " of " + guardians.length + " committed, " + k + " needed. Each guardian takes part on their guardian page (or runs guardian:rollup commit). The key must be finalized before voting starts " + until(start, now) + ".",
           "tally",
           "See guardians"
         );
@@ -200,7 +200,7 @@
         return step(
           posted >= k && k > 0 ? "action" : "wait",
           "Decrypting",
-          posted + " of " + k + " guardians needed have posted decryption shares (guardian:rollup decrypt)." + (posted >= k && k > 0 ? " Finalize the result now, or let the node do it." : ""),
+          posted + " of " + k + " guardians needed have posted decryption shares (on their guardian page, or guardian:rollup decrypt)." + (posted >= k && k > 0 ? " Finalize the result now, or let the node do it." : ""),
           "tally",
           posted >= k && k > 0 ? "Finalize the result" : "See guardians",
           posted >= k && k > 0 ? "finalize" : null
@@ -284,6 +284,8 @@
     START_PASSED: "The start time has passed. A civic vote must be published to L1 before it starts.",
     BAD_BALLOT_SHAPE: "A civic vote has exactly one question with 2 to 8 options.",
     NO_GUARDIANS: "Enroll guardians and set the threshold first.",
+    GUARDIAN_KEY_MISSING: "Every invited guardian must make their key on their guardian page first, or be removed.",
+    ROSTER_CLOSED: "Guardians are fixed once the vote is on L1.",
     NOT_PUBLISHED: "This vote is not on L1 yet. Publish it first.",
     THRESHOLD_NOT_MET: "Not enough guardians have posted decryption shares yet.",
     L1_UNREACHABLE: "The Ethereum node (L1 RPC) is unreachable. Check L1_RPC.",

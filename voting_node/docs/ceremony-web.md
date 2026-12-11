@@ -1,10 +1,14 @@
-# Web trusted-setup ceremony
+# Web trusted-setup ceremony (legacy v1 voter proofs)
 
 **NOT FOR PROFIT** — civic public good. Not a commercial product. See [`/NOT_FOR_PROFIT.md`](../NOT_FOR_PROFIT.md).
 
 License: AGPL-3.0-or-later.
 
-ZK-Voting proves ballots and tallies with Groth16. Groth16 needs a circuit-specific **phase-2** setup, and whoever knows all of its secret randomness ("toxic waste") can forge proofs that verify. A ceremony spreads that secret across many people: each adds fresh randomness and throws it away. The keys are safe if **at least one** contributor was honest.
+> **Legacy v1 voter-proof ceremony.** This ceremony is only for the v1 circom (Groth16) voter
+> proofs, which are still in the app. It is **not needed for the Plonky2 batch proofs**
+> (`voting_node/prover`), which have no trusted setup. Keep it while v1 voter proofs run.
+
+The v1 circom voter proofs use Groth16. Groth16 needs a circuit-specific **phase-2** setup, and whoever knows all of its secret randomness ("toxic waste") can forge proofs that verify. A ceremony spreads that secret across many people: each adds fresh randomness and throws it away. The keys are safe if **at least one** contributor was honest.
 
 This page covers the browser ceremony served by the Node at `/ceremony`. The command-line runbook for the same phase 2 is [`CEREMONY.md`](./CEREMONY.md). Both use snarkjs and produce keys that `snarkjs zkey verify` accepts.
 

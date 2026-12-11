@@ -49,10 +49,14 @@
         <p class="kicker">Platform admin · %BRAND_NAME%</p>
         <h1>Ceremony coordinator</h1>
         <p class="lede">
-          Set up and run the Groth16 phase-2 ceremony for each production circuit. Inputs come from this Node's data
+          Set up and run the Groth16 phase-2 ceremony for each v1 circom voter-proof circuit. Inputs come from this Node's data
           directory; the server never downloads anything. Exports stay here for human review and are never deployed.
         </p>
         <p><a href="/admin">Back to voting admin</a> · <a href="/ceremony">Public ceremony page</a></p>
+        <p class="notice notice-warn" data-i18n="office.ceremonyLegacyNote">
+          Legacy v1 voter-proof ceremony. It only serves the older circom (Groth16) voter proofs. It is not needed for the
+          Plonky2 batch proofs, which have no trusted setup.
+        </p>
       </header>
       <noscript><p class="notice notice-warn">The ceremony needs JavaScript. Contributions are computed in your browser so your entropy never leaves it.</p></noscript>
       <section class="panel" id="ceremony-gate" hidden aria-labelledby="ceremony-gate-title">

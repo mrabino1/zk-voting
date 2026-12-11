@@ -260,19 +260,37 @@ In `/back-office` > **Guardians and tally**, pick the civic vote:
 
 1. **Settings.** k (guardians needed to decrypt; empty = a majority) and the anonymity floor
    `minBallots` (fewer ballots and the result is **Withheld**).
-2. **Guardians.** Each guardian runs `npm run guardian:rollup -- init` (in `apps/node`) on their own
-   machine and sends you the printed identity key. Enroll each one. Guardian secrets never reach
-   the Node.
-3. **Publish to L1.** The Node account (`ROLLUP_PRIVATE_KEY`, your jurisdiction's clerk) calls
-   `createElection`.
-4. **Key ceremony.** Guardians run `guardian:rollup -- commit`, then `receive`. Click **Finalize key**.
+2. **Guardians.** Set the **guardian deadlines** (make key, commit, check shares, open the count),
+   then **Invite a guardian** by email for each one. The guardian signs in, opens the invite and
+   makes their key on their guardian page, `/guardian/<election id>`, in their own browser. The
+   page keeps the key encrypted under the guardian's passphrase and has them download an
+   encrypted backup file. Guardian secrets never reach the Node. A guardian who prefers the
+   command line runs `npm run guardian:rollup -- init` (in `apps/node`) and sends you the printed
+   identity key; enroll it under **Enroll by identity key**.
+   Until you publish you can **Remove** a mis-enrolled guardian (later guardians move up one
+   number) or **Replace** them with a new email or key. Each change is kept in the **Roster
+   history**.
+3. **Publish to L1.** Every guardian needs a key first. The Node account (`ROLLUP_PRIVATE_KEY`, a
+   clerk of the L1 jurisdiction) calls `createElection` under the L1 jurisdiction mapped to the
+   vote's local jurisdiction (see below), or `ROLLUP_JURISDICTION_ID` when none is mapped.
+4. **Key ceremony.** Guardians press **Take part in the key ceremony**, then **Check my shares**,
+   on their guardian page (or run `guardian:rollup -- commit`, then `receive`). Click **Finalize key**.
 5. **Roll.** The Node tick (`ROLLUP_TICK_SECONDS`) syncs registrations and disqualifications to L1
    until `startTime` (**Sync roll** forces one).
 6. **Voting.** Voters take one vote pass each and cast from the browser.
 7. **Close.** After the cutoff the tick closes the vote (or click **Close**).
-8. **Decrypt.** Guardians run `guardian:rollup -- decrypt`.
+8. **Decrypt.** Guardians press **Open my part of the count** on their guardian page (or run
+   `guardian:rollup -- decrypt`).
 9. **Finalize.** The tick finalizes once k shares are in (or click **Finalize result**). L1 checks
    the totals; the results page reads them from L1.
+
+Guardians get an in-app reminder a day before each deadline while their step is still open.
+
+**Several L1 jurisdictions.** One Node can serve several local jurisdictions that each have their
+own jurisdiction on ZkVotingRollup. In `/admin` > **Jurisdictions**, put the L1 jurisdiction id
+(`0x` + 64 hex digits) next to each local jurisdiction and click **Save**. Empty means the Node
+default (`ROLLUP_JURISDICTION_ID`). The Node account must be a clerk of every L1 jurisdiction it
+publishes under. The back office shows the L1 jurisdiction of each civic vote.
 
 Keep the Node account funded with a little ETH: it pays for publish, roll sync, guardian relays,
 close and finalize. `/setup` step 6 shows its balance.

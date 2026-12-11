@@ -45,11 +45,15 @@
 
     <main id="main" class="site-main" tabindex="-1">
       <header class="page-head">
-        <p class="kicker">%BRAND_NAME% · Trusted setup</p>
+        <p class="kicker">%BRAND_NAME% · <span data-i18n="office.ceremonyLegacyKicker">Legacy v1 trusted setup</span></p>
         <h1 id="ceremony-title">Trusted-setup ceremony</h1>
         <p class="lede" id="ceremony-lede">
-          Each zero-knowledge circuit needs its own Groth16 phase-2 setup. Many people add randomness in turn.
+          Each v1 circom voter-proof circuit needs its own Groth16 phase-2 setup. Many people add randomness in turn.
           The result is safe if at least one of them was honest and threw their randomness away.
+        </p>
+        <p class="notice notice-warn" data-i18n="office.ceremonyLegacyNote">
+          Legacy v1 voter-proof ceremony. It only serves the older circom (Groth16) voter proofs. It is not needed for the
+          Plonky2 batch proofs, which have no trusted setup.
         </p>
       </header>
       <noscript><p class="notice notice-warn">The ceremony needs JavaScript. Contributions are computed in your browser so your entropy never leaves it.</p></noscript>

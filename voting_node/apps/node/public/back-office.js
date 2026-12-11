@@ -2037,6 +2037,13 @@
     return parts.map(String);
   }
 
+  /** Localized text from the site catalog (i18n.js), with an English fallback before it loads. */
+  function tr(key, vars, fallback) {
+    const i18n = globalThis.ZkVotingI18n;
+    const out = i18n ? i18n.t(key, vars) : null;
+    return out && out !== key ? out : fallback || key;
+  }
+
   function rollupStatusHtml(view) {
     if (!view || (!view.published && !(view.guardians || []).length && view.threshold == null)) {
       return '<p class="field-hint">Not set up for the rollup yet. Save the settings or enroll a guardian to start.</p>';
@@ -2049,7 +2056,11 @@
           ? [g.committed ? "committed" : "not committed", g.sharesPosted ? "share posted" : null, g.excluded ? "excluded" : null]
               .filter(Boolean)
               .join(" · ")
-          : "enrolled";
+          : g.invited
+            ? g.accepted
+              ? tr("guardian.office.statusAccepted", null, "accepted, no key yet")
+              : tr("guardian.office.statusInvited", null, "invited, no key yet")
+            : "enrolled";
         return `<li><span class="lbl">${esc(g.index)}. ${esc(g.label || "Guardian")}</span><span>${esc(marks)}</span></li>`;
       })
       .join("");
@@ -2059,6 +2070,7 @@
       ["Guardians needed", view.threshold ? `${view.threshold} of ${guardians.length}` : `majority of ${guardians.length}`],
       ["Anonymity floor", view.minBallots ? `${view.minBallots} ballots` : "—"],
       ["Roll on L1", String(view.rollSynced ?? 0)],
+      view.l1JurisdictionId ? [tr("office.l1Jurisdiction", null, "L1 jurisdiction"), view.l1JurisdictionId] : null,
       closed ? ["Ballots", String(l1.ballotCount)] : null,
       view.result ? ["Certified totals", (view.result.counts || []).join(" · ")] : null,
     ]
@@ -2124,6 +2136,7 @@
       const view = await request("/api/elections/" + encodeURIComponent(id) + "/rollup");
       host.innerHTML = rollupStatusHtml(view);
       syncRollupButtons(id, view);
+      await loadGuardianRoster(id, view);
       if (view.threshold) $("ru-threshold").value = view.threshold;
       if (view.minBallots) $("ru-min-ballots").value = view.minBallots;
     } catch (err) {
@@ -2147,8 +2160,129 @@
     await renderOverview();
   }
 
+  // ------------------------------------------- guardian invites, roster and deadlines
+
+  const DEADLINE_PHASES = ["register", "commit", "receive", "decrypt"];
+  const toLocalInput = (s) => {
+    if (!s) return "";
+    const d = new Date(Number(s) * 1000);
+    return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  };
+
+  async function loadGuardianRoster(id, view) {
+    const host = $("ru-roster");
+    if (!host) return;
+    let roster;
+    try {
+      roster = await request("/api/elections/" + encodeURIComponent(id) + "/rollup/guardians/roster");
+    } catch {
+      host.innerHTML = "";
+      return;
+    }
+    for (const phase of DEADLINE_PHASES) {
+      const input = $("ru-d-" + phase);
+      if (input) input.value = toLocalInput((roster.schedule || {})[phase]);
+    }
+    const open = !(view && view.published);
+    const pageLink = "/guardian/" + encodeURIComponent(id);
+    const rows = (roster.guardians || [])
+      .map((g) => {
+        const who = [g.email, g.handle ? "@" + g.handle : null].filter(Boolean).join(" · ");
+        const state = g.hasKey
+          ? tr("guardian.office.statusKey", null, "key registered")
+          : g.accepted
+            ? tr("guardian.office.statusAccepted", null, "accepted, no key yet")
+            : tr("guardian.office.statusInvited", null, "invited, no key yet");
+        const buttons = open
+          ? `<button class="btn btn-secondary btn-inline" type="button" data-g-act="remove" data-g-index="${esc(g.index)}" data-g-label="${esc(g.label)}">${esc(tr("guardian.office.remove", null, "Remove"))}</button>
+             <button class="btn btn-secondary btn-inline" type="button" data-g-act="replace" data-g-index="${esc(g.index)}">${esc(tr("guardian.office.replace", null, "Replace"))}</button>
+             ${g.email && !g.hasKey ? `<button class="btn btn-secondary btn-inline" type="button" data-g-act="reinvite" data-g-index="${esc(g.index)}">${esc(tr("guardian.office.reinvite", null, "Send a new invite"))}</button>` : ""}`
+          : "";
+        return `<li><span class="lbl">${esc(g.index)}. ${esc(g.label)}</span><span>${esc(who)} · ${esc(state)} ${buttons}</span></li>`;
+      })
+      .join("");
+    const history = (roster.audit || [])
+      .slice(-12)
+      .reverse()
+      .map((a) => `<li><span class="lbl">${esc(a.at)}</span><span>${esc(a.action)}${a.index ? " #" + esc(a.index) : ""}${a.actor && a.actor.handle ? " · @" + esc(a.actor.handle) : ""}${a.reason ? " · " + esc(a.reason) : ""}</span></li>`)
+      .join("");
+    host.innerHTML =
+      `<p class="field-hint">${esc(tr("guardian.office.pageHint", null, "Guardians do every step on their guardian page:"))} <a href="${esc(pageLink)}">${esc(pageLink)}</a></p>` +
+      (rows ? `<ul class="meta-list">${rows}</ul>` : "") +
+      (history ? `<details><summary>${esc(tr("guardian.office.auditTitle", null, "Roster history"))}</summary><ul class="meta-list">${history}</ul></details>` : "");
+  }
+
+  function inviteResultText(out) {
+    const base = out.emailSent
+      ? tr("guardian.office.inviteSent", null, "Invite sent.")
+      : tr("guardian.office.inviteNotSent", null, "The email could not be sent. Give the guardian this link yourself:");
+    return out.invitePath ? base + " " + location.origin + out.invitePath : base;
+  }
+
+  async function rollupCall(method, path, body) {
+    const id = electionKinds.get(String($("t-election").value)) === "civic" ? $("t-election").value : "";
+    if (!id) throw new Error("Choose a civic vote first.");
+    return request("/api/elections/" + encodeURIComponent(id) + "/rollup/" + path, { method, body: body || {} });
+  }
+
+  async function guardianAction(method, path, body, okText) {
+    try {
+      const out = await rollupCall(method, path, body);
+      flash($("flash-rollup"), "ok", typeof okText === "function" ? okText(out) : okText);
+    } catch (err) {
+      flash($("flash-rollup"), "err", errText(err));
+    }
+    await loadRollup();
+  }
+
+  if ($("form-ru-invite")) {
+    $("form-ru-invite").addEventListener("submit", (event) => {
+      event.preventDefault();
+      guardianAction("POST", "guardians", { label: $("ru-i-label").value.trim(), email: $("ru-i-email").value.trim() }, inviteResultText).then(() =>
+        event.target.reset(),
+      );
+    });
+    $("form-ru-schedule").addEventListener("submit", (event) => {
+      event.preventDefault();
+      const deadlines = {};
+      for (const phase of DEADLINE_PHASES) {
+        const v = $("ru-d-" + phase).value;
+        deadlines[phase] = v ? Math.floor(new Date(v).getTime() / 1000) : null;
+      }
+      guardianAction("PUT", "guardians/schedule", { deadlines }, tr("guardian.office.deadlinesSaved", null, "Deadlines saved."));
+    });
+    $("ru-roster").addEventListener("click", (event) => {
+      const btn = event.target.closest("[data-g-act]");
+      if (!btn) return;
+      const index = btn.getAttribute("data-g-index");
+      const act = btn.getAttribute("data-g-act");
+      if (act === "remove") {
+        const reason = window.prompt(
+          tr("guardian.office.removeConfirm", { index, label: btn.getAttribute("data-g-label") }, "Remove guardian " + index + " before publishing? Later guardians move up one number. Reason (kept in the roster history):"),
+        );
+        if (reason == null) return;
+        guardianAction("DELETE", "guardians/" + index, { reason }, tr("guardian.office.removed", null, "Guardian removed."));
+      } else if (act === "replace") {
+        const answer = window.prompt(tr("guardian.office.replacePrompt", { index }, "New email address, or identity key [\"x\", \"y\"], for guardian " + index + ":"));
+        if (!answer) return;
+        let body;
+        try {
+          body = answer.includes("@") ? { email: answer.trim() } : { identityKey: parseIdentityKey(answer) };
+        } catch (err) {
+          flash($("flash-rollup"), "err", err.message);
+          return;
+        }
+        guardianAction("PUT", "guardians/" + index, body, (out) =>
+          out.invitePath ? inviteResultText(out) : tr("guardian.office.replaced", null, "Guardian replaced."),
+        );
+      } else if (act === "reinvite") {
+        guardianAction("POST", "guardians/" + index + "/reinvite", {}, inviteResultText);
+      }
+    });
+  }
+
   const ROLLUP_ACTION_TEXT = {
-    publish: "Published to L1. Guardians can now commit (guardian:rollup commit).",
+    publish: "Published to L1. Guardians can now take part in the key ceremony on their guardian page (or guardian:rollup commit).",
     "finalize-key": "Joint key fixed on L1. The roll is sent next.",
     "roll/sync": "Roll synced to L1.",
     close: "Closed on L1. Guardians can post their decryption shares.",
