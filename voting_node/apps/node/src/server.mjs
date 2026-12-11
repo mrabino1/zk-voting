@@ -15,7 +15,7 @@ import { installConsoleCapture, recordLog, setLogLevel, watchSecrets } from './s
 import { superAdminRouter } from './routes/superAdmin.mjs';
 import { createRollupClient } from './rollup/client.mjs';
 import { RollupService } from './rollup/service.mjs';
-import { createEventBus } from './events.mjs';
+import { createEventBus, EVENTS } from './events.mjs';
 import { createNotifier } from './notify.mjs';
 import { createLifecycle } from './lifecycle.mjs';
 import { createAlerts } from './alerts.mjs';
@@ -49,6 +49,7 @@ import { authRouter } from './routes/auth.mjs';
 import { setupRouter } from './routes/setup.mjs';
 import { electionsRouter } from './routes/elections.mjs';
 import { pollsRouter } from './routes/polls.mjs';
+import { createPollTallyService } from './pollTally.mjs';
 import { createTokenRegistry } from './tokenSource.mjs';
 import { explorerRouter } from './routes/explorer.mjs';
 import { configRouter, healthRouter } from './routes/health.mjs';
@@ -67,6 +68,7 @@ import { createCeremonyService } from './ceremony/service.mjs';
 import { ceremonyCsp, ceremonyHtmlFile, snarkjsVendorRoute } from './ceremony/web.mjs';
 import { zkArtifactRoute } from './voteProof.mjs';
 import { layoutPublicRouter, siteAdminRouter } from './routes/siteAdmin.mjs';
+import { backupRouter } from './routes/backup.mjs';
 import { escapeHtml, getBranding, renderBrandedHtml, setBrandingProvider } from './branding.mjs';
 import { createLayoutService } from './layout.mjs';
 import { createPluginManager } from './plugins/manager.mjs';
@@ -409,6 +411,9 @@ export async function createApp(overrides = {}) {
       (!isTestEnv() && /^(1|true|yes|on)$/i.test(String(process.env.RESTART_ON_SETUP || '').trim())
         ? () => setTimeout(() => process.kill(process.pid, 'SIGTERM'), 750).unref?.()
         : null),
+    // Tests only: an in-memory token chain for /setup's token poll checks (src/pollsSetup.mjs).
+    tokenSetupHooks: overrides.tokenSetupHooks ?? null,
+    mailTestImpl: overrides.mailTestImpl ?? null,
   };
   deps.ceremonies = createCeremonyService({
     config,
@@ -428,6 +433,12 @@ export async function createApp(overrides = {}) {
     return { name: b.productName, shortName: b.shortName, tagline: b.tagline };
   });
   deps.plugins = plugins;
+  // Token-poll tally job (src/pollTally.mjs). The tick is armed by startServer on the writer.
+  deps.pollTally = createPollTallyService(deps);
+  // A tally job that fails or needs review notifies the super admin and tally operators.
+  deps.pollTally.on('poll.tally_failed', ({ pollId, error }) =>
+    events.emit(EVENTS.POLL_TALLY_FAILED, { pollId, error: { ...(error || {}), extra: { code: error?.code } } }),
+  );
 
   const app = express();
   app.locals.quiet = Boolean(config.quiet);
@@ -503,12 +514,20 @@ export async function createApp(overrides = {}) {
   app.use('/api', outcomesRouter(deps));
   app.use('/api', configRouter(deps));
   app.use('/api', botDocsRouter());
+  app.use('/api/site-admin/backup', backupRouter(deps));
   app.use('/api/site-admin', siteAdminRouter(deps));
   app.use('/api', layoutPublicRouter(deps));
   app.use('/api/plugins/:name', plugins.routeDispatcher());
   app.use(repoLlmsRouter());
   app.use(selfHostingDocsRouter());
   app.get('/vendor/snarkjs.min.js', snarkjsVendorRoute());
+  // The dependency-free QR encoder (src/qr.mjs) for the poll page's "open on your phone" code.
+  app.get('/vendor/qr.js', (_req, res) => {
+    res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.sendFile(path.join(path.dirname(fileURLToPath(import.meta.url)), 'qr.mjs'));
+  });
   app.use(zkArtifactRoute());
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'not found', nfp: true });
@@ -556,7 +575,7 @@ export async function createApp(overrides = {}) {
   });
 
   app.use(errorHandler);
-  return { app, store, explorer, rollup, config, mailer, mfa, terms, pin, votePass, writer, plugins, ceremonies: deps.ceremonies, events, notifier, lifecycle, alerts };
+  return { app, store, explorer, rollup, config, mailer, mfa, terms, pin, votePass, writer, plugins, ceremonies: deps.ceremonies, events, notifier, lifecycle, alerts, pollTally: deps.pollTally };
 }
 
 export async function startServer(overrides = {}) {
@@ -583,6 +602,19 @@ export async function startServer(overrides = {}) {
     if (typeof rollupTimer.unref === 'function') rollupTimer.unref();
   };
   armRollupTick();
+  // Token-poll tick on the active writer: resolves announced snapshots, and tallies closed polls
+  // unless POLL_AUTO_TALLY=0.
+  let pollTallyTimer = null;
+  const armPollTallyTick = () => {
+    if (pollTallyTimer || !created.config.pollsEnabled || !created.pollTally) return;
+    if (created.config.writerActive === false) return;
+    const seconds = Math.max(5, Number(created.config.pollTallyTickSeconds || 60));
+    pollTallyTimer = setInterval(() => {
+      created.pollTally.tick().catch((err) => console.warn('poll tally tick failed:', err?.message || err));
+    }, seconds * 1000);
+    if (typeof pollTallyTimer.unref === 'function') pollTallyTimer.unref();
+  };
+  armPollTallyTick();
   // Lifecycle notices, the notification email digest and operator alert checks (active writer only).
   let opsTimer = null;
   const armOpsTimer = () => {
@@ -611,6 +643,7 @@ export async function startServer(overrides = {}) {
         created.explorer.writerActive = true;
         created.config.writerActive = true;
         armRollupTick();
+        armPollTallyTick();
         armOpsTimer();
         await created.store.adoptSuperAdminEmail(created.config);
         if (typeof created.plugins?.onPromoted === 'function') await created.plugins.onPromoted();
@@ -627,6 +660,10 @@ export async function startServer(overrides = {}) {
     server,
     port,
     demoPurge,
+    stopPollTally() {
+      if (pollTallyTimer) clearInterval(pollTallyTimer);
+      pollTallyTimer = null;
+    },
   };
 }
 
@@ -654,6 +691,7 @@ if (isMain) {
         stopping = true;
         console.log('node stopping');
         created.demoPurge?.stop?.();
+        created.stopPollTally?.();
         created.plugins?.stop?.();
         created.writer?.beginDrain();
         const force = setTimeout(() => process.exit(0), 20_000);

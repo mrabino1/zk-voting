@@ -5,25 +5,35 @@
 import { Router } from 'express';
 
 import { requireAuth, requireSuperAdmin } from '../auth.mjs';
-import { asyncHandler } from '../http.mjs';
+import { HttpError, asyncHandler } from '../http.mjs';
 import { uuidParam } from '../recordIds.mjs';
 import {
+  archivePoll,
   buildPollAuditorPack,
+  canSeePoll,
+  cancelPoll,
   castBallot,
+  correctPollResult,
   createPoll,
+  deleteDraftPoll,
   delegatesView,
   disclosedBallots,
   getPollView,
   snapshotProofView,
   listPolls,
   pollOutcomePdf,
+  resolveAnnouncedSnapshot,
+  resolveDueSnapshots,
   resultsView,
   schedulePoll,
-  tallyPoll,
+  canTally,
+  presentResult,
   typedDataFor,
   updatePoll,
   weightView,
 } from '../polls.mjs';
+import { pollMonitorView } from '../pollMonitor.mjs';
+import { jobView } from '../pollTally.mjs';
 
 function tallyActor(req, res, next) {
   if (!req.user) {
@@ -33,9 +43,24 @@ function tallyActor(req, res, next) {
   next();
 }
 
+/** Fire and forget: announced snapshots resolve in the background when someone looks. */
+function nudgeSnapshots(deps) {
+  resolveDueSnapshots(deps).catch(() => {});
+}
+
 export function pollsRouter(deps) {
   const router = Router();
   router.param('id', uuidParam('id'));
+  // Drafts are private: every public read of a draft id answers 404, like an unknown id.
+  router.param('id', (req, _res, next, id) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+    const poll = deps.store.getPoll(id);
+    if (poll && !canSeePoll(poll, req.user, deps.config.nowFn())) {
+      next(new HttpError(404, 'poll not found', { code: 'NOT_FOUND' }));
+      return;
+    }
+    next();
+  });
 
   router.post(
     '/',
@@ -61,14 +86,64 @@ export function pollsRouter(deps) {
     requireAuth,
     requireSuperAdmin,
     asyncHandler(async (req, res) => {
-      res.json(await schedulePoll(deps, req.user, req.params.id));
+      res.json(await schedulePoll(deps, req.user, req.params.id, req.body || {}));
+    }),
+  );
+
+  router.post(
+    '/:id/cancel',
+    requireAuth,
+    requireSuperAdmin,
+    asyncHandler(async (req, res) => {
+      res.json(await cancelPoll(deps, req.user, req.params.id, req.body || {}));
+    }),
+  );
+
+  router.post(
+    '/:id/archive',
+    requireAuth,
+    requireSuperAdmin,
+    asyncHandler(async (req, res) => {
+      res.json(await archivePoll(deps, req.user, req.params.id, req.body || {}));
+    }),
+  );
+
+  router.post(
+    '/:id/corrections',
+    requireAuth,
+    requireSuperAdmin,
+    asyncHandler(async (req, res) => {
+      res.status(201).json(await correctPollResult(deps, req.user, req.params.id, req.body || {}));
+    }),
+  );
+
+  router.post(
+    '/:id/resolve-snapshot',
+    requireAuth,
+    requireSuperAdmin,
+    asyncHandler(async (req, res) => {
+      const poll = deps.store.getPoll(req.params.id);
+      if (!poll) throw new HttpError(404, 'poll not found', { code: 'NOT_FOUND' });
+      const resolved = await resolveAnnouncedSnapshot(deps, poll);
+      res.json({ resolved, poll: getPollView(deps, poll.id, req.user) });
+    }),
+  );
+
+  router.delete(
+    '/:id',
+    requireAuth,
+    requireSuperAdmin,
+    asyncHandler(async (req, res) => {
+      res.json(await deleteDraftPoll(deps, req.user, req.params.id));
     }),
   );
 
   router.get(
     '/',
-    asyncHandler(async (_req, res) => {
-      res.json({ nfp: true, binding: false, polls: listPolls(deps) });
+    asyncHandler(async (req, res) => {
+      nudgeSnapshots(deps);
+      const archived = req.query.archived == null ? undefined : String(req.query.archived);
+      res.json({ nfp: true, binding: false, polls: listPolls(deps, req.user, { archived }) });
     }),
   );
 
@@ -112,14 +187,70 @@ export function pollsRouter(deps) {
     }),
   );
 
+  // Starts (or joins) the tally job and answers 202 with its id; GET the same
+  // path for progress. ?wait=1 waits for the job and answers with the result.
+  // Body: { rpc: 'secondary' } retries on TOKEN_RPC_<id>_2 alone;
+  // { exclude: [{ voter, reason }], confirmExclusion: true } proceeds past a
+  // checkpoint mismatch, and the exclusion is published with the result.
   router.post(
     '/:id/tally',
     tallyActor,
     asyncHandler(async (req, res) => {
-      res.json(await tallyPoll(deps, req.user, req.params.id).catch((error) => {
-        deps.events?.emit('poll.tally_failed', { pollId: req.params.id, error });
-        throw error;
-      }));
+      const body = req.body || {};
+      const out = deps.pollTally.start(req.user, req.params.id, {
+        trigger: 'manual',
+        rpc: body.rpc,
+        exclude: body.exclude,
+        confirmExclusion: body.confirmExclusion,
+      });
+      if (out.result) {
+        res.json(out.result);
+        return;
+      }
+      const wait = /^(1|true|yes)$/i.test(String(req.query.wait || '')) || body.wait === true;
+      if (wait) {
+        const result = await deps.pollTally.wait(req.params.id);
+        const poll = deps.store.getPoll(req.params.id);
+        res.json(result || presentResult(deps.store.getPollResult(req.params.id), poll));
+        return;
+      }
+      res.status(202).json({
+        nfp: true,
+        binding: false,
+        accepted: true,
+        jobId: out.job.id,
+        job: jobView(out.job, { full: true }),
+        statusUrl: `/api/polls/${encodeURIComponent(req.params.id)}/tally`,
+      });
+    }),
+  );
+
+  router.get(
+    '/:id/tally',
+    asyncHandler(async (req, res) => {
+      const poll = deps.store.getPoll(req.params.id);
+      if (!poll) {
+        res.status(404).json({ error: 'poll not found', code: 'NOT_FOUND', nfp: true });
+        return;
+      }
+      const full = Boolean(req.user) && canTally(req.user, poll, deps.store);
+      const job = deps.pollTally.status(poll.id);
+      res.json({
+        nfp: true,
+        binding: false,
+        pollId: poll.id,
+        state: getPollView(deps, poll.id).state,
+        autoTally: deps.pollTally.options.autoTally,
+        job: jobView(job, { full }),
+      });
+    }),
+  );
+
+  router.get(
+    '/:id/monitor',
+    tallyActor,
+    asyncHandler(async (req, res) => {
+      res.json(await pollMonitorView(deps, req.params.id, req.user));
     }),
   );
 
@@ -157,7 +288,8 @@ export function pollsRouter(deps) {
   router.get(
     '/:id',
     asyncHandler(async (req, res) => {
-      res.json(getPollView(deps, req.params.id));
+      nudgeSnapshots(deps);
+      res.json(getPollView(deps, req.params.id, req.user));
     }),
   );
 

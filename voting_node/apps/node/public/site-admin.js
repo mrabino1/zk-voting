@@ -643,6 +643,78 @@ async function renderAudit() {
   );
 }
 
+// --------------------------------------------------------------- backup
+async function renderBackup() {
+  titleEl.textContent = 'Backup';
+  const info = await call('GET', '/api/site-admin/backup');
+  const pass = h('input', { type: 'password', id: 'sa-backup-pass', autocomplete: 'new-password', minlength: '12', required: true });
+  const again = h('input', { type: 'password', id: 'sa-backup-pass2', autocomplete: 'new-password', minlength: '12', required: true });
+  const keys = h('input', { type: 'checkbox', id: 'sa-backup-keys' });
+  const ack = h('input', { type: 'checkbox', id: 'sa-backup-ack' });
+  const ackField = h('div', { class: 'sa-field sa-check sa-warn', hidden: true },
+    ack,
+    h('label', { for: 'sa-backup-ack', text: 'I understand: anyone with this file and its passphrase can act as this node and its operator on the blockchain. I will store it offline.' }),
+  );
+  keys.addEventListener('change', () => {
+    ackField.hidden = !keys.checked;
+    if (!keys.checked) ack.checked = false;
+  });
+  const button = h('button', { type: 'submit', class: 'btn btn-primary', text: 'Download encrypted backup' });
+  const form = h('form', { class: 'sa-form', novalidate: true },
+    h('div', { class: 'sa-field' }, h('label', { for: 'sa-backup-pass', text: 'Passphrase (at least 12 characters)' }), pass),
+    h('div', { class: 'sa-field' }, h('label', { for: 'sa-backup-pass2', text: 'Passphrase again' }), again),
+    info.installDir
+      ? h('div', { class: 'sa-field sa-check' }, keys, h('label', { for: 'sa-backup-keys', text: `Also include the install keys${info.installKeys.length ? ` (${info.installKeys.join(', ')})` : ''}` }))
+      : null,
+    ackField,
+    h('div', { class: 'sa-actions' }, button),
+  );
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (pass.value.length < 12) return say('The passphrase must be at least 12 characters.', true);
+    if (pass.value !== again.value) return say('The two passphrases are different.', true);
+    if (keys.checked && !ack.checked) return say('Tick the box to confirm you understand what the install keys allow.', true);
+    button.disabled = true;
+    say('Making the backup. Large ceremony files can take a few minutes…');
+    try {
+      const res = await fetch('/api/site-admin/backup', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json', 'x-csrf-token': me.csrfToken },
+        body: JSON.stringify({ passphrase: pass.value, includeKeys: keys.checked, acknowledgeKeys: ack.checked }),
+      });
+      if (!res.ok) {
+        const json = await res.json().catch(() => null);
+        if (json?.code === 'REAUTH_REQUIRED') throw new Error('For safety, sign out and sign in again, then download the backup.');
+        throw new Error(json?.error || `HTTP ${res.status}`);
+      }
+      const name = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') || '')?.[1] || 'zk-voting-backup.zkvbackup';
+      const url = URL.createObjectURL(await res.blob());
+      const a = h('a', { href: url, download: name });
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      pass.value = '';
+      again.value = '';
+      say(`Saved ${name}. Keep it off this server, and keep the passphrase somewhere else: without it the file cannot be opened.`);
+    } catch (err) {
+      say(`Backup failed: ${err.message}`, true);
+    } finally {
+      button.disabled = false;
+    }
+  });
+  view.replaceChildren(
+    h('p', { text: 'Download one encrypted file with everything this node needs to start again: its database, the ceremony files and uploads in its data folder, and the voting settings chosen on /setup.' }),
+    h('p', { class: 'sa-hint', text: `Database: ${info.backend === 'postgres' ? 'Postgres' : 'JSON file in the data folder'}. The file is encrypted with your passphrase (AES-256-GCM); nobody can recover it if the passphrase is lost. At most ${info.limit.count} backups per hour. Every download is written to the audit log.` }),
+    h('p', { class: 'sa-hint', text: 'Not included: the L2 operator state (it can be rebuilt from the blockchain) and settings kept only in environment variables. To restore, see the Backups guide at /docs/backups.' }),
+    info.installDir
+      ? h('p', { class: 'sa-warn', text: 'The install keys are the private keys of this node’s and its operator’s blockchain accounts and the L2 ballot token. Leave them out unless you have no other copy.' })
+      : null,
+    form,
+  );
+}
+
 // ---------------------------------------------------------- plugin page
 async function renderPluginPage(name, page) {
   const data = await fetchLayout();
@@ -666,6 +738,7 @@ const VIEWS = {
   layout: { cap: 'edit_layout', render: renderLayout },
   plugins: { cap: 'manage_plugins', render: renderPlugins },
   audit: { cap: 'view_audit', render: renderAudit },
+  backup: { cap: 'export_backup', render: renderBackup },
 };
 
 function formatUpdateInterval(ms) {

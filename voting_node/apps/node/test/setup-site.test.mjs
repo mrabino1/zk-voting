@@ -232,7 +232,7 @@ describe('first-run setup steps 5–6', () => {
     const app = await readFile(path.join(here, '../public/app.js'), 'utf8');
     assert.match(app, /import \{ siteSetupSteps \} from "\.\/setup-site\.js"/);
     const steps = await readFile(path.join(here, '../public/setup-site.js'), 'utf8');
-    assert.match(steps, /export const siteSetupSteps = \[siteStep, rollupStep\]/);
+    assert.match(steps, /export const siteSetupSteps = \[siteStep, rollupStep, pollsStep, mailStep\]/);
     assert.match(steps, /\/api\/setup\/rollup/);
     assert.match(steps, /Warning: L1 balance/);
     assert.doesNotMatch(steps, /\/api\/l2\/identity|L2_SALT|adminSecret\b/);
