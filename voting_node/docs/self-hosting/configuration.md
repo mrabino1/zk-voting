@@ -99,6 +99,8 @@ site", available any time to the super admin); a value saved there wins over the
 | `IS_DEMO` | unset (not a demo) | `true` or `1` only on the disposable public demo, which then runs the monthly soft-delete. Omit the variable for a real election. Blank, `false`, `0`, and any other value are not a demo. |
 | `POLLS_ENABLED` | empty | `1` turns on token-weighted polls. With `docker-compose.coolify.yml`, `/setup` (Token polls) sets it and the token settings below; see [`POLLS.md`](../POLLS.md). |
 | `VOTING_TOKEN_ADDRESS`, `VOTING_TOKEN_START_BLOCK`, `TOKEN_RPC_1`, `TOKEN_RPC_1_2` | empty | The one ERC-20, its deployment block, and one or two Ethereum mainnet archive RPC addresses (the second must agree). **`TOKEN_RPC_*` are secrets** when the provider puts a key in the URL. |
+| `POLL_AUTO_TALLY` | on | A closed token poll is tallied by itself once its close block is final on Ethereum. `0` means a tally operator presses Tally. See [POLLS.md](../POLLS.md#tally). |
+| `POLL_TALLY_RPC_CONCURRENCY` | `4` | How many token RPC reads the tally runs at once. Lower it if your RPC provider rate-limits you. |
 
 ## Secrets
 

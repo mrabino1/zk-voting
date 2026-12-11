@@ -186,7 +186,7 @@ describe('token poll API', () => {
     const close = await fx.chain.blockBeforeTimestamp(fx.clock.t + 400);
     fx.chain.finalizeThrough(close.number);
     fx.clock.t += 400;
-    const early = await fx.api('POST', `/api/polls/${poll.id}/tally`, { jar: admin.jar });
+    const early = await fx.api('POST', `/api/polls/${poll.id}/tally?wait=1`, { jar: admin.jar });
     assert.equal(early.status, 200, early.text);
     assert.equal(early.json.participation, '1000');
     assert.equal(early.json.binding, false);
@@ -214,7 +214,7 @@ describe('token poll API', () => {
     const close = await fx.chain.blockBeforeTimestamp(fx.clock.t + 400);
     fx.chain.finalizeThrough(close.number);
     fx.clock.t += 400;
-    const tallied = await fx.api('POST', `/api/polls/${poll.id}/tally`, { jar: admin.jar });
+    const tallied = await fx.api('POST', `/api/polls/${poll.id}/tally?wait=1`, { jar: admin.jar });
     assert.equal(tallied.status, 200, tallied.text);
     assert.equal(tallied.json.counts.a, '600');
     assert.equal(tallied.json.participation, '600');
@@ -237,16 +237,16 @@ describe('token poll API', () => {
     fx.clock.t += 400;
     fx.chain.mine({ timestamp: BigInt(fx.clock.t) });
     const tallyUser = await login(fx.api, 'tally2', 'tally_operator');
-    const notFinal = await fx.api('POST', `/api/polls/${poll.id}/tally`, { jar: tallyUser.jar });
+    const notFinal = await fx.api('POST', `/api/polls/${poll.id}/tally?wait=1`, { jar: tallyUser.jar });
     assert.equal(notFinal.status, 409);
     assert.equal(notFinal.json.code, 'CLOSE_NOT_FINAL');
     const close = await fx.chain.blockBeforeTimestamp(fx.clock.t);
     fx.chain.finalizeThrough(close.number);
-    const done = await fx.api('POST', `/api/polls/${poll.id}/tally`, { jar: tallyUser.jar });
+    const done = await fx.api('POST', `/api/polls/${poll.id}/tally?wait=1`, { jar: tallyUser.jar });
     assert.equal(done.status, 200, done.text);
     assert.equal(done.json.l1Mirror, 'skipped');
     const stranger = await login(fx.api, 'voter9', 'voter');
-    const denied = await fx.api('POST', `/api/polls/${poll.id}/tally`, { jar: stranger.jar });
+    const denied = await fx.api('POST', `/api/polls/${poll.id}/tally?wait=1`, { jar: stranger.jar });
     assert.equal(denied.status, 403);
   });
 

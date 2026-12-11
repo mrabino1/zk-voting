@@ -847,49 +847,150 @@ function publicBallot(ballot) {
   };
 }
 
-function canTally(user, poll, store) {
+export function canTally(user, poll, store) {
   if (!user) return false;
   if (user.role === 'platform_super_admin' || user.role === 'platform_admin') return true;
   if (user.role === 'tally_operator') return true;
   return store.userHasJurisdictionRole(user, ['tally_operator'], poll.jurisdictionId);
 }
 
-async function tallySnapshot(deps, actor, poll, source, now) {
-  if (!poll.snapshotRoot || poll.snapshotBlock == null) fail(409, 'poll snapshot is missing', 'POLL_NOT_OPEN');
-  const snap = await source.getBlock(poll.snapshotBlock);
-  if (snap.hash !== poll.snapshotBlockHash) fail(409, 'snapshot block hash changed', 'SNAPSHOT_REORG');
+/** Run `fn` over `items` with at most `limit` calls in flight. Keeps input order. */
+export async function mapLimit(items, limit, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  const width = Math.max(1, Math.min(Number(limit) || 1, items.length || 1));
+  async function worker() {
+    while (next < items.length) {
+      const i = next;
+      next += 1;
+      out[i] = await fn(items[i], i);
+    }
+  }
+  await Promise.all(Array.from({ length: width }, worker));
+  return out;
+}
+
+export const EXCLUDED_STATUS = 'excluded_checkpoint_mismatch';
+const EXCLUSION_REASON_MAX = 500;
+
+/** Explicit operator exclusions: [{ voter, reason }]. Anything else is refused. */
+export function normalizeExclusions(raw) {
+  if (raw == null) return [];
+  if (!Array.isArray(raw)) fail(400, 'exclude must be a list of { voter, reason }', 'INVALID_CHOICES');
+  const seen = new Set();
+  return raw.map((row) => {
+    const voter = String(row?.voter || '');
+    if (!isAddress(voter)) fail(400, 'exclude[].voter must be an address', 'INVALID_CHOICES');
+    const reason = String(row?.reason || '').trim();
+    if (!reason) fail(400, 'every exclusion needs a written reason; it is published with the result', 'INVALID_CHOICES');
+    if (reason.length > EXCLUSION_REASON_MAX) fail(400, 'exclusion reason is too long', 'INVALID_CHOICES');
+    const key = voter.toLowerCase();
+    if (seen.has(key)) fail(400, 'exclude lists an address twice', 'INVALID_CHOICES');
+    seen.add(key);
+    return { voter: getAddress(voter), reason };
+  });
+}
+
+function progress(opts, phase, processed, total) {
+  if (typeof opts.onProgress === 'function') opts.onProgress({ phase, processed, total });
+}
+
+async function closeBlockFor(source, poll) {
   const close = await source.blockBeforeTimestamp(poll.cutoffTime);
   if (!close) fail(409, 'close block is not available', 'CLOSE_NOT_FINAL');
   const finalized = await source.finalizedBlock();
   if (!finalized || BigInt(finalized.number) < BigInt(close.number)) {
     fail(409, 'close block is not finalized', 'CLOSE_NOT_FINAL');
   }
+  return close;
+}
+
+async function tallySnapshot(deps, actor, poll, ballots, source, now, opts) {
+  if (!poll.snapshotRoot || poll.snapshotBlock == null) fail(409, 'poll snapshot is missing', 'POLL_NOT_OPEN');
+  progress(opts, 'close_block', 0, ballots.length);
+  const snap = await source.getBlock(poll.snapshotBlock);
+  if (snap.hash !== poll.snapshotBlockHash) fail(409, 'snapshot block hash changed', 'SNAPSHOT_REORG');
+  const close = await closeBlockFor(source, poll);
   const rebuilt = snapshotRootOf(poll.snapshotLeaves || []);
   if (rebuilt !== poll.snapshotRoot) fail(409, 'stored snapshot leaves do not match the root', 'SNAPSHOT_MISMATCH');
   poll.state = 'TALLYING';
   poll.closeBlock = Number(close.number);
   poll.closeBlockHash = close.hash;
+  progress(opts, 'supply', 0, ballots.length);
   const supply = await source.totalSupplyAt(poll.token, poll.snapshotBlock);
   poll.totalSupplyAtClose = dec(supply);
   poll.supplyReference = 'snapshot';
   const floor = BigInt(poll.minBallotWeight || '1');
-  const ballots = deps.store.listPollBallots(poll.id);
-  for (const ballot of ballots) {
+  const exclude = new Map((opts.exclude || []).map((row) => [row.voter.toLowerCase(), row]));
+  // Replay every checkpoint before deciding anything, so the operator sees every
+  // mismatch at once instead of the first one.
+  let done = 0;
+  progress(opts, 'weights', 0, ballots.length);
+  const replays = await mapLimit(ballots, opts.concurrency, async (ballot) => {
     const power = await source.getPastVotes(poll.token, ballot.voter, poll.snapshotBlock);
-    if (power !== BigInt(ballot.provisionalWeight)) {
-      fail(409, 'checkpoint no longer matches the accepted ballot', 'SNAPSHOT_MISMATCH');
-    }
+    done += 1;
+    progress(opts, 'weights', done, ballots.length);
+    return power;
+  });
+  const mismatches = [];
+  ballots.forEach((ballot, i) => {
+    const power = replays[i];
     const proof = ballot.snapshotProof;
-    if (!proof || !verifySnapshotProof(proof) || proof.root !== poll.snapshotRoot) {
-      fail(409, 'ballot snapshot proof failed', 'SNAPSHOT_MISMATCH');
-    }
-    ballot.finalWeight = dec(power);
+    const proofOk = Boolean(proof && verifySnapshotProof(proof) && proof.root === poll.snapshotRoot);
+    const checkpointOk = power === BigInt(ballot.provisionalWeight);
+    if (checkpointOk && proofOk) return;
+    mismatches.push({
+      voter: ballot.voter,
+      expectedWeight: String(ballot.provisionalWeight),
+      replayedWeight: dec(power),
+      proofWeight: proof?.weight != null ? String(proof.weight) : null,
+      proofOk,
+      checkpointOk,
+      voteBlock: Number(ballot.voteBlock),
+    });
+  });
+  const unresolved = mismatches.filter((m) => !exclude.has(m.voter.toLowerCase()));
+  if (unresolved.length) {
+    throw new HttpError(
+      409,
+      `${unresolved.length} ballot(s) no longer match the snapshot checkpoint; nothing was counted`,
+      {
+        code: 'SNAPSHOT_MISMATCH',
+        diagnostics: {
+          kind: 'checkpoint_mismatch',
+          snapshotBlock: Number(poll.snapshotBlock),
+          rpc: opts.rpc || 'default',
+          checked: ballots.length,
+          mismatches,
+        },
+      },
+    );
+  }
+  const exclusions = [];
+  ballots.forEach((ballot, i) => {
+    const power = replays[i];
+    const mismatch = mismatches.find((m) => m.voter.toLowerCase() === ballot.voter.toLowerCase());
     ballot.minBlock = Number(poll.snapshotBlock);
     ballot.touchedBlocks = [];
     ballot.closeBalance = null;
+    if (mismatch) {
+      const decision = exclude.get(ballot.voter.toLowerCase());
+      ballot.finalWeight = '0';
+      ballot.consistent = false;
+      ballot.status = EXCLUDED_STATUS;
+      exclusions.push({
+        voter: ballot.voter,
+        expectedWeight: mismatch.expectedWeight,
+        replayedWeight: mismatch.replayedWeight,
+        proofOk: mismatch.proofOk,
+        reason: decision.reason,
+      });
+      return;
+    }
+    ballot.finalWeight = dec(power);
     ballot.consistent = true;
     ballot.status = power < floor ? 'below_min_weight' : 'counted';
-  }
+  });
   const counted = ballots
     .filter((b) => b.status === 'counted')
     .map((b) => ({ choices: b.choices, weight: BigInt(b.finalWeight) }));
@@ -904,12 +1005,14 @@ async function tallySnapshot(deps, actor, poll, source, now) {
     decisionRule: pollDecisionRule(poll),
     decimals: Number(poll.decimals || 0),
   });
-  const stored = await finishTally(deps, actor, poll, ballots, math, 0n, now);
-  return presentResult(stored, poll);
+  if (exclusions.length) math.flags = [...math.flags, 'BALLOTS_EXCLUDED'];
+  progress(opts, 'commit', ballots.length, ballots.length);
+  return finishTally(deps, actor, poll, ballots, math, 0n, now, { ...opts, exclusions });
 }
 
-async function finishTally(deps, actor, poll, ballots, math, withdrawnWeight, now) {
+async function finishTally(deps, actor, poll, ballots, math, withdrawnWeight, now, opts = {}) {
   const votesMode = poll.weightSource === WEIGHT_VOTES;
+  const exclusions = opts.exclusions || [];
   const publicResult = publicPollTally({
     pollId: poll.id,
     closeBlock: poll.closeBlock,
@@ -921,11 +1024,17 @@ async function finishTally(deps, actor, poll, ballots, math, withdrawnWeight, no
     snapshotRoot: votesMode ? poll.snapshotRoot : null,
     snapshotBlock: votesMode ? poll.snapshotBlock : null,
   });
+  // An operator's exclusion is part of the hashed public result, never a silent drop.
+  if (exclusions.length) publicResult.exclusions = exclusions;
   publicResult.resultHash = resultHashOf(publicResult);
   const stored = {
     ...publicResult,
     tallyAt: new Date(now * 1000).toISOString(),
     tallyBy: actor.id,
+    tallyRpc: opts.rpc || 'default',
+    ...(exclusions.length
+      ? { exclusionDecision: { decidedBy: actor.id, decidedAt: new Date(now * 1000).toISOString() } }
+      : {}),
     l1TxHash: null,
     l1Mirror: 'skipped',
     l1MirrorNote:
@@ -933,6 +1042,13 @@ async function finishTally(deps, actor, poll, ballots, math, withdrawnWeight, no
         ? 'erc20_votes is checked against Ethereum mainnet. It is not anchored on L1.'
         : 'Token poll results are not anchored on L1; ZkVotingRollup certifies civic votes only.',
   };
+  const live = deps.store.getPoll(poll.id);
+  if (live && live !== poll) {
+    const livePhase = pollPhase(live, now);
+    if (livePhase === 'TALLIED') fail(409, 'poll was tallied by another job', 'ALREADY_TALLIED');
+    if (livePhase !== 'CLOSED' && livePhase !== 'TALLYING') fail(409, 'poll changed during the tally', 'POLL_NOT_OPEN');
+    if (live.tallyJob) poll.tallyJob = live.tallyJob;
+  }
   poll.state = 'TALLIED';
   poll.resultHash = stored.resultHash;
   await deps.store.commitPollTally(poll, ballots, stored);
@@ -949,37 +1065,45 @@ async function finishTally(deps, actor, poll, ballots, math, withdrawnWeight, no
   return stored;
 }
 
-export async function tallyPoll(deps, actor, id) {
-  const poll = deps.store.getPoll(id);
-  if (!poll) fail(404, 'poll not found', 'NOT_FOUND');
-  if (!canTally(actor, poll, deps.store)) fail(403, 'tally_operator required', 'FORBIDDEN');
+/**
+ * Count a closed poll. Works on copies of the poll and its ballots and writes
+ * nothing until the final commit, so a failed or interrupted run can simply be
+ * started again. Usually run by the tally job (src/pollTally.mjs).
+ *
+ * opts: { source, concurrency, onProgress({ phase, processed, total }), rpc, exclude }
+ */
+export async function tallyPoll(deps, actor, id, opts = {}) {
+  const live = deps.store.getPoll(id);
+  if (!live) fail(404, 'poll not found', 'NOT_FOUND');
+  if (!actor?.system && !canTally(actor, live, deps.store)) fail(403, 'tally_operator required', 'FORBIDDEN');
   const now = deps.config.nowFn();
-  const phase = pollPhase(poll, now);
-  if (phase === 'TALLIED') return presentResult(deps.store.getPollResult(poll.id), poll);
+  const phase = pollPhase(live, now);
+  if (phase === 'TALLIED') return presentResult(deps.store.getPollResult(live.id), live);
   if (phase !== 'CLOSED' && phase !== 'TALLYING') fail(409, 'poll is not closed', 'CLOSE_NOT_FINAL');
-  const source = sourceFor(deps, poll);
-  if (poll.weightSource === WEIGHT_VOTES) return tallySnapshot(deps, actor, poll, source, now);
-  const close = await source.blockBeforeTimestamp(poll.cutoffTime);
-  if (!close) fail(409, 'close block is not available', 'CLOSE_NOT_FINAL');
-  const finalized = await source.finalizedBlock();
-  if (!finalized || BigInt(finalized.number) < BigInt(close.number)) {
-    fail(409, 'close block is not finalized', 'CLOSE_NOT_FINAL');
+  const poll = structuredClone(live);
+  const ballots = deps.store.listPollBallots(poll.id).map((ballot) => structuredClone(ballot));
+  const source = opts.source || sourceFor(deps, poll);
+  const run = { concurrency: 4, ...opts, exclude: opts.exclude || [] };
+  if (poll.weightSource === WEIGHT_VOTES) {
+    const stored = await tallySnapshot(deps, actor, poll, ballots, source, now, run);
+    return presentResult(stored, poll);
   }
+  if (run.exclude.length) fail(400, 'exclusions apply to erc20_votes checkpoint mismatches only', 'INVALID_CHOICES');
+  progress(run, 'close_block', 0, ballots.length);
+  const close = await closeBlockFor(source, poll);
   poll.state = 'TALLYING';
   poll.closeBlock = Number(close.number);
   poll.closeBlockHash = close.hash;
+  progress(run, 'supply', 0, ballots.length);
   const supply = await source.totalSupplyAt(poll.token, close.number);
   poll.totalSupplyAtClose = dec(supply);
   const floor = BigInt(poll.minBallotWeight || '1');
-  const ballots = deps.store.listPollBallots(poll.id);
   let withdrawnWeight = 0n;
   let drift = false;
-  for (const ballot of ballots) {
+  let done = 0;
+  progress(run, 'weights', 0, ballots.length);
+  const evidences = await mapLimit(ballots, run.concurrency, async (ballot) => {
     const voteBlock = await source.getBlock(ballot.voteBlock);
-    if (voteBlock.hash !== ballot.voteBlockHash) {
-      ballot.voteBlockHash = voteBlock.hash;
-      ballot.voteBlockReorg = true;
-    }
     const evidence = await finalWeight({
       source,
       token: poll.token,
@@ -987,6 +1111,16 @@ export async function tallyPoll(deps, actor, id) {
       voteBlock: ballot.voteBlock,
       closeBlock: close.number,
     });
+    done += 1;
+    progress(run, 'weights', done, ballots.length);
+    return { voteBlock, evidence };
+  });
+  ballots.forEach((ballot, i) => {
+    const { voteBlock, evidence } = evidences[i];
+    if (voteBlock.hash !== ballot.voteBlockHash) {
+      ballot.voteBlockHash = voteBlock.hash;
+      ballot.voteBlockReorg = true;
+    }
     const fin = evidence.finalWeight;
     const prov = BigInt(ballot.provisionalWeight);
     ballot.finalWeight = dec(fin);
@@ -1002,7 +1136,7 @@ export async function tallyPoll(deps, actor, id) {
       ballot.status = 'counted';
       if (prov > fin) withdrawnWeight += prov - fin;
     }
-  }
+  });
   const counted = ballots
     .filter((b) => b.status === 'counted')
     .map((b) => ({ choices: b.choices, weight: BigInt(b.finalWeight) }));
@@ -1018,7 +1152,8 @@ export async function tallyPoll(deps, actor, id) {
     decimals: Number(poll.decimals || 0),
   });
   if (drift) math.flags = [...math.flags, 'TOKEN_DRIFT'];
-  const stored = await finishTally(deps, actor, poll, ballots, math, withdrawnWeight, now);
+  progress(run, 'commit', ballots.length, ballots.length);
+  const stored = await finishTally(deps, actor, poll, ballots, math, withdrawnWeight, now, run);
   return presentResult(stored, poll);
 }
 
@@ -1092,11 +1227,23 @@ export function buildPollAuditorPack(deps, id) {
   const now = deps.config.nowFn();
   const interval = deps.config.disclosureIntervalSeconds;
   const phase = pollPhase(poll, now);
-  const ballots = deps.store
-    .listPollBallots(poll.id)
-    .filter((ballot) => isDisclosed(ballot.acceptedAt, now, interval))
-    .map(publicBallot);
+  const all = deps.store.listPollBallots(poll.id);
+  const ballots = all.filter((ballot) => isDisclosed(ballot.acceptedAt, now, interval)).map(publicBallot);
   const result = phase === 'TALLIED' ? deps.store.getPollResult(poll.id) : null;
+  // The result's ballotsRoot covers every ballot. A ballot still inside its
+  // disclosure hour is withheld (choices are not public yet), so the pack says it
+  // is incomplete and when it will be complete instead of failing an auditor.
+  const undisclosed = all.length - ballots.length;
+  let pendingDisclosure = null;
+  if (undisclosed > 0) {
+    const last = Math.max(...all.map((b) => Number(b.acceptedAt) || 0));
+    pendingDisclosure = {
+      undisclosedBallots: undisclosed,
+      completeAfter: interval > 0 ? hourBucket(last, interval) + Number(interval) : now,
+      reason:
+        'Some ballots are still inside their disclosure hour. Their choices are not public yet, so the ballots root and the tally cannot be re-derived from this pack. Download it again after completeAfter.',
+    };
+  }
   return assemblePollAuditorPack({
     pollView: presentPoll(poll, now),
     params: canonicalPollParams(poll),
@@ -1105,6 +1252,8 @@ export function buildPollAuditorPack(deps, id) {
     ballots,
     result,
     snapshotLeaves: poll.snapshotLeaves || null,
+    ballotCount: all.length,
+    pendingDisclosure,
   });
 }
 
@@ -1130,6 +1279,11 @@ export function pollOutcomePdf(deps, id) {
     `Close block: ${result.closeBlock}`,
     `Result hash: ${result.resultHash}`,
   ];
+  for (const row of result.exclusions || []) {
+    lines.push(
+      `Excluded by operator decision: ${row.voter} expected ${row.expectedWeight} replayed ${row.replayedWeight}. Reason: ${row.reason}`,
+    );
+  }
   for (const [optionId, weight] of Object.entries(result.counts || {})) {
     lines.push(`Count ${optionId}: ${weight}`);
   }

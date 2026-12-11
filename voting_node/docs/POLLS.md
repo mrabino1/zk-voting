@@ -86,9 +86,32 @@ A plurality poll's `decisionRule` is `simple_majority`: one option wins only whe
 
 `resultHash` is keccak256 of the canonical result without `resultHash`, `tallyAt`, `tallyBy`, or `l1TxHash`. `ballotsRoot` is a keccak Merkle root of canonical ballot rows sorted by voter.
 
+## Tally
+
+The tally is a background job on the Node. You do not have to press anything.
+
+- **Automatic.** Once a poll's cutoff has passed and its close block is finalized on Ethereum, the active Node tallies it by itself. It checks about once a minute (`POLL_TALLY_TICK_SECONDS`, default 60). Only the writer runs it; a standby Node never does. Set `POLL_AUTO_TALLY=0` to turn this off and tally by hand.
+- **By hand.** A tally operator (or a platform operator) presses **Tally** on Host this Node (`/admin#deployment`) or in the back office (**Token poll tally**). `POST /api/polls/:id/tally` answers `202` with a job id at once; `GET /api/polls/:id/tally` shows the job: state, phase, ballots processed out of the total, attempts, and the last error. `?wait=1` waits and answers with the result (scripts and tests).
+- **RPC errors.** Each RPC call is retried a few times. If the RPC is still down, the job waits and tries again with a growing pause (30 s, 60 s, … up to 15 min; `POLL_TALLY_BACKOFF_SECONDS`). After `POLL_TALLY_MAX_ATTEMPTS` (default 8) it stops as `failed` and waits for an operator. Weight reads run a few at a time (`POLL_TALLY_RPC_CONCURRENCY`, default 4).
+- **Safe to restart.** The job works on copies and saves nothing until the end, so a crash or a restart mid-tally loses nothing: the next run starts over.
+- **Events.** The job raises `poll.tallied` and `poll.tally_failed` (`deps.pollTally.on(...)`) for notifications.
+
+Job states: `queued`, `running`, `waiting_finality` (the close block is not final yet; this is not an error), `retrying`, `needs_review`, `failed`, `done`.
+
+### When a delegated-vote checkpoint does not match (`erc20_votes`)
+
+At tally time every ballot's `getPastVotes` is read again. If any differ from the weight accepted at voting time, **nothing is counted** and the job stops as `needs_review` with a report: each voter, the expected weight, the replayed weight, and whether the snapshot proof still holds. The operator then:
+
+1. **Retries on the second RPC** (`{ "rpc": "secondary" }`, needs `TOKEN_RPC_1_2`). A faulty provider is the usual cause.
+2. **Or, as a last resort, excludes** the listed ballots: `{ "exclude": [{ "voter": "0x…", "reason": "…" }], "confirmExclusion": true }`. Only voters in the last report can be excluded, and each needs a written reason. The result then lists every exclusion (voter, expected and replayed weight, reason) inside the hashed result, adds the `BALLOTS_EXCLUDED` flag, and the outcome PDF prints it. The auditor fails a pack whose excluded ballots are not published this way. A ballot is never dropped silently.
+
+### Monitoring
+
+`GET /api/polls/:id/monitor` (tally operators) shows the ballot count, the last ballot time, each token RPC (`TOKEN_RPC_1`, `TOKEN_RPC_1_2`) with its latest and finalized block and the lag between them, whether the two RPCs agree, the time to close, and the tally job. The **Monitor** button shows the same. `/health` adds a `polls` section with RPC status, agreement and tally job counts, and the super-admin diagnostics add the same plus which `TOKEN_RPC_*` are set. RPC URLs are never shown; they can carry an API key.
+
 ## Auditor
 
-`zk-voting.auditor.poll.v1` is a separate pack from the civic `zk-voting.auditor.v1`. `tools/auditor verify --offline` checks signatures, one address, choices, the math, `resultHash`, and `ballotsRoot`. With `--rpc` it re-derives every final weight. See [`AUDITOR.md`](./AUDITOR.md).
+`zk-voting.auditor.poll.v1` is a separate pack from the civic `zk-voting.auditor.v1`. `tools/auditor verify --offline` checks signatures, one address, choices, the math, `resultHash`, and `ballotsRoot`. With `--rpc` it re-derives every final weight and asks each contract wallet (ERC-1271) to confirm its signature. A pack downloaded while some ballots are still inside their disclosure hour says `complete: false`; the auditor reports **pending disclosure** instead of a failure. See [`AUDITOR.md`](./AUDITOR.md).
 
 ## Anchoring on L1 (not done)
 

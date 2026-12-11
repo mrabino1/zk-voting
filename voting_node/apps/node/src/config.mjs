@@ -506,6 +506,15 @@ export function getConfig(overrides = {}) {
         ? Boolean(overrides.pollsEnabled)
         : envFlag(process.env.POLLS_ENABLED, false),
     pollMaxOptions: Number(process.env.POLL_MAX_OPTIONS || 32),
+    // Tally a closed poll by itself once its close block is finalized (docs/POLLS.md#tally).
+    pollAutoTally:
+      overrides.pollAutoTally !== undefined
+        ? Boolean(overrides.pollAutoTally)
+        : envFlag(process.env.POLL_AUTO_TALLY, true),
+    pollTallyTickSeconds: Number(process.env.POLL_TALLY_TICK_SECONDS || 60),
+    pollTallyRpcConcurrency: Math.max(1, Math.min(32, Number(process.env.POLL_TALLY_RPC_CONCURRENCY || 4) || 4)),
+    pollTallyMaxAttempts: Math.max(1, Number(process.env.POLL_TALLY_MAX_ATTEMPTS || 8) || 8),
+    pollTallyBackoffSeconds: Math.max(1, Number(process.env.POLL_TALLY_BACKOFF_SECONDS || 30) || 30),
     tokenRpcs: tokenRpcMap(),
     // Phase-2 trusted-setup ceremony (docs/ceremony-web.md). Empty dirs mean
     // DATA_DIR/ceremonies and DATA_DIR/ceremony-inputs.
