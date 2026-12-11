@@ -21,6 +21,7 @@ import { createLifecycle } from './lifecycle.mjs';
 import { createAlerts } from './alerts.mjs';
 import { alertsRouter } from './routes/alerts.mjs';
 import { rollupRouter } from './routes/rollup.mjs';
+import { civicRollRouter } from './routes/civicRoll.mjs';
 import { getConfig } from './config.mjs';
 import { announceGeneratedSetupToken } from './setupToken.mjs';
 import { Explorer } from './explorer.mjs';
@@ -494,6 +495,7 @@ export async function createApp(overrides = {}) {
   app.use('/api/setup', setupRouter(deps));
   app.use('/api/auth', authRouter(deps));
   app.use('/api/elections/:id/rollup', rollupRouter(deps));
+  app.use('/api', civicRollRouter(deps));
   app.use('/api/elections', electionsRouter(deps));
   if (config.pollsReady) {
     app.use('/api/polls', pollsRouter(deps));

@@ -42,7 +42,9 @@ disagrees with the code, the code wins and this file is overdue.
    encrypted shares through the Node's mailbox, and can dispute a bad share on L1. Anyone calls
    `finalizeKey`; a CREATE_ELECTION priority op carries the joint key into L2 state.
 3. **Roll.** Until `startTime` the Node tick sends registrations (`registerVoters`) and
-   disqualifications (`disqualify`) as priority requests. The operator must include them.
+   disqualifications (`disqualify`) as priority requests. The operator must include them. At
+   `startTime` the Node freezes its roll and refuses new names (`ROLL_CLOSED`), so nobody is told
+   they are registered when L1 can no longer hear of them.
 4. **Ballot.** The browser fetches `/rollup/ballot-context`, derives
    `nullifier = Poseidon(nullifierSecret, rollupElectionId)` from the passkey wallet, encrypts one
    ciphertext per option with 0/1 proofs and a sum-to-one proof, and posts it with a blind vote
@@ -55,6 +57,16 @@ disagrees with the code, the code wins and this file is overdue.
 6. **Result.** Below `minBallots` → **Withheld**. Otherwise guardians post one decryption share per
    option with a Chaum-Pedersen proof; `finalizeResult` checks the totals for any k of them and
    that they sum to the ballot count.
+
+A ballot the batch rejects can be cast again under the same nullifier: while the operator
+reports the earlier ballot under that nullifier as `rejected`, the Node accepts an already-spent
+vote pass with it, but only together with the recast secret. The voter's browser makes a random
+32-byte secret for each ballot, sends its SHA-256 (`recastTag`) with the ballot, and keeps the
+secret in the receipt. The Node stores the tag next to the nullifier's receipt and accepts a
+recast only when `recastSecret` hashes to it. The pass stays an unlinked hash, and the tag is
+random, so neither links the ballot to the person. Without the secret, a spent pass cannot take
+over another voter's rejected nullifier. A voter who lost the receipt (other device, cleared
+storage) cannot recast with a spent pass. There is no general re-vote.
 
 Liveness: a refused ballot can be `forceBallot`ed through L1; an operator that ignores the queue
 for 3 days lets anyone `activateDesertMode()`.

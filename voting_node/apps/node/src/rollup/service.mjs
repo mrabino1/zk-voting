@@ -9,11 +9,13 @@
 // The node stores no ciphertext and opens nothing: the totals are computed from the
 // on-chain sum and the guardians' on-chain shares, and L1 checks them.
 
+import { createHash, timingSafeEqual } from 'node:crypto';
 import * as bc from '../../public/ballot-crypto.js';
 import { ELECTION_TYPE_VOTE, electionTypeOf } from '../electionType.mjs';
 import { HttpError } from '../http.mjs';
 import { redactL1RpcAuth } from '../../../../l2/l1RpcAuth.js';
 import { RollupError } from './client.mjs';
+import { ROLL_CLOSE_WARNING_SECONDS } from '../civicRoll.mjs';
 
 /** L1 statuses after which closing is already done (or no longer possible). */
 const PAST_VOTING = new Set(['closing', 'closed', 'finalized', 'withheld', 'halted']);
@@ -231,6 +233,7 @@ export class RollupService {
   /** Send new registrations and disqualifications to L1 (allowed until startTime). */
   async syncRoll(electionId) {
     const { election, r } = this._published(electionId);
+    if (election.cancelled) return { registered: 0, disqualified: 0 };
     const info = await this.client.election(r.electionId);
     if (info?.status !== 'scheduled' || (await this.client.now()) >= info.startTime) return { registered: 0, disqualified: 0 };
     const done = new Set(r.synced.commitments);
@@ -311,12 +314,37 @@ export class RollupService {
           eligibility: ballot.eligibility ?? { kind: 'node-vote-pass' },
         })
         .catch(asHttp);
-      r.receipts[receiptKey] = { commitment: receipt.commitment, at: this.now() };
+      r.receipts[receiptKey] = {
+        commitment: receipt.commitment,
+        at: this.now(),
+        // SHA-256 of a secret only the voter's browser keeps; see canRecast.
+        ...(isRecastTag(body?.recastTag) ? { recastTag: body.recastTag.toLowerCase() } : {}),
+      };
       await this.store.persist();
       return receipt;
     } finally {
       this.inFlight.delete(key);
     }
+  }
+
+  /**
+   * True when this node relayed a ballot under `nullifier`, the batch rejected it, and the
+   * caller shows the recast secret whose SHA-256 was sent with that ballot. A spent pass is
+   * unlinked from its nullifier, and nullifiers are public, so without the secret anyone
+   * holding any spent pass could take over another voter's rejected nullifier.
+   */
+  async canRecast(electionId, nullifier, recastSecret) {
+    const { r } = this._published(electionId);
+    let key;
+    try {
+      key = String(BigInt(nullifier));
+    } catch {
+      return false;
+    }
+    const stored = r.receipts?.[key];
+    if (!stored || !recastTagMatches(stored.recastTag, recastSecret)) return false;
+    const earlier = await this.client.receipt(r.electionId, nullifier).catch(() => null);
+    return earlier?.status === 'rejected';
   }
 
   async receipt(electionId, nullifier) {
@@ -379,6 +407,7 @@ export class RollupService {
       minBallots: r.minBallots,
       guardians: r.guardians.map((g) => ({ index: g.index, label: g.label, identityKey: g.identityKey })),
       rollSynced: r.synced.commitments.length,
+      roll: this.rollSummary(election),
     };
     if (!r.electionId || !this.client) return base;
     const info = await this.client.election(r.electionId);
@@ -402,6 +431,32 @@ export class RollupService {
     });
   }
 
+  /**
+   * What officers need before voting opens: approvals not yet sent to L1, requests still
+   * waiting, and whether the roll closes soon. Counts only.
+   */
+  rollSummary(election) {
+    const r = election.rollup || {};
+    const done = new Set((r.synced?.commitments || []).map(String));
+    const unsynced = this.store
+      .listEligibleRegistrations(election.id)
+      .filter((reg) => !done.has(BigInt(reg.identityCommitment).toString())).length;
+    const pendingRequests =
+      typeof this.store.listRegistrationRequests === 'function'
+        ? this.store.listRegistrationRequests(election.id, { status: 'pending' }).length
+        : 0;
+    const closesAt = Number(election.startTime);
+    const left = closesAt - this.now();
+    return {
+      closesAt,
+      closed: Boolean(r.electionId) && left <= 0,
+      unsynced,
+      pendingRequests,
+      closingSoon: left > 0 && left <= ROLL_CLOSE_WARNING_SECONDS,
+      warn: left > 0 && left <= ROLL_CLOSE_WARNING_SECONDS && (unsynced > 0 || pendingRequests > 0),
+    };
+  }
+
   // -------------------------------------------------------------- automation
 
   /** Background step: sync rolls, close after cutoff, finalize once shares are in. */
@@ -414,6 +469,14 @@ export class RollupService {
         const now = await this.client.now();
         this.events?.emit('rollup.observed', { electionId: election.id, info });
         if (info.status === 'scheduled' && now < info.startTime) await this.syncRoll(election.id);
+        // L1 takes no new voters from startTime on: freeze the node roll too, so nobody is
+        // approved here and then refused at the ballot.
+        if (info.status === 'scheduled' && now >= info.startTime && !election.rollFrozen && typeof this.store.freezeElection === 'function') {
+          await this.store.freezeElection(election.id);
+          election.rollAutoFrozenAt = election.frozenAt;
+          await this.store.persist();
+          this.log(`rollup tick ${election.id}: roll frozen at startTime`);
+        }
         if (info.status === 'scheduled' && now >= info.cutoffTime) await this.close(election.id);
         if (info.status === 'closed') await this.finalize(election.id).catch((err) => {
           if (err.code !== 'THRESHOLD_NOT_MET') throw err;
@@ -434,4 +497,17 @@ export class RollupService {
     if (!r?.electionId) throw new HttpError(409, 'this vote is not on L1 yet', { code: 'NOT_PUBLISHED' });
     return { election, r };
   }
+}
+
+const HEX64 = /^[0-9a-fA-F]{64}$/;
+
+function isRecastTag(tag) {
+  return typeof tag === 'string' && HEX64.test(tag);
+}
+
+/** True when sha256(hex secret) equals the stored hex tag. */
+export function recastTagMatches(tag, secret) {
+  if (!isRecastTag(tag) || typeof secret !== 'string' || !HEX64.test(secret)) return false;
+  const got = createHash('sha256').update(Buffer.from(secret, 'hex')).digest();
+  return timingSafeEqual(got, Buffer.from(tag, 'hex'));
 }

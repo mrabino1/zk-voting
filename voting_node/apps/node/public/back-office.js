@@ -873,8 +873,11 @@
     setElectionType(election.electionType, true);
     ballotQuestions = hydrateQuestions(election.questions || []);
     storedElectionTitle = String(pick(election, ["title"]) || "");
-    setEditingElection(election.id, election.rollFrozen || Number(election.state) >= 1);
-    if (election.rollFrozen) {
+    setEditingElection(election.id, election.ballotLocked || election.rollFrozen || Number(election.state) >= 1);
+    const roll = globalThis.ZkVotingCivicRoll;
+    if (election.rollupElectionId && roll) {
+      flash($("flash-election"), "warn", roll.lockedText(election));
+    } else if (election.rollFrozen) {
       flash($("flash-election"), "warn", "Loaded frozen election " + election.id + ". Ballot metadata is read-only.");
     } else {
       flash($("flash-election"), "ok", "Loaded election " + election.id + ". Save ballot changes before freezing the roll.");
@@ -1415,6 +1418,11 @@
       .join(", ");
   }
 
+  function recoveryLabel(row) {
+    const roll = globalThis.ZkVotingCivicRoll;
+    return roll ? roll.recoveryLabel(row) : "Lost device: replaces " + shortHash(String(row.previousCommitment || ""));
+  }
+
   async function loadRegistrationRequests() {
     const table = $("table-registration-requests");
     if (!table) return;
@@ -1438,7 +1446,7 @@
           const commit = String(row.identityCommitment || "");
           return `<tr>
             <td>${esc(row.handle || row.userId || "—")}</td>
-            <td class="hash">${esc(shortHash(commit))}</td>
+            <td class="hash">${esc(shortHash(commit))}${row.kind === "recovery" ? '<br><span class="pill" data-recovery-request>' + esc(recoveryLabel(row)) + "</span>" : ""}</td>
             <td>${esc(String(row.requestedAt || "").slice(0, 16))}</td>
             <td>${esc(credentialSummary(row))}</td>
             <td>
@@ -2142,6 +2150,11 @@
       flash($("flash-rollup"), "ok", okText);
     } catch (err) {
       flash($("flash-rollup"), "err", errText(err));
+      // Start already passed: offer to move it N minutes out and publish again.
+      const roll = globalThis.ZkVotingCivicRoll;
+      if (path === "publish" && err.data && err.data.code === "START_PASSED" && roll) {
+        if (await roll.offerMoveStart(id)) return rollupPost(path, body, okText);
+      }
     }
     await loadRollup();
     await renderOverview();

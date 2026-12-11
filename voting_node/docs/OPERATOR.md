@@ -254,6 +254,24 @@ Node from then on. A **civic vote** stays a draft on the Node until it is publis
 then it takes no vote pass and no ballot (`VOTE_NOT_ON_L1`). The Node's numeric
 `localElectionId` and the civic vote's `rollupElectionId` on L1 are different numbers.
 
+A civic vote created without a start time starts at the next full hour one day later, so it can
+still be published (publish refuses a start that has passed, `START_PASSED`; the back office then
+offers to move the start a number of minutes from now and publish again). Postponing before
+publish is just editing the times. Once published to L1 the title, options and times are locked
+(`409 BALLOT_LOCKED`): L1 holds them.
+
+**Cancel.** Clerk, back office > Election clerk > Cancel or archive, or
+`POST /api/elections/:id/cancel` `{ reason }` (a public reason of 10+ characters). Refused after
+the cutoff or a tally. The Node stops vote passes, ballots and registrations
+(`ELECTION_CANCELLED`), notifies everyone on the roll or waiting, and shows the reason on the vote
+and results pages. The rollup contract has no cancel: a civic vote already on L1 stays there and is
+closed by the tick after its cutoff with whatever ballots arrived before the cancel (normally none),
+and the Node shows it as cancelled rather than as a result. Cancel cannot be undone.
+
+**Archive.** `POST /api/elections/:id/archive` / `unarchive` (clerk), for an election past its
+cutoff, tallied or cancelled. `GET /api/elections` hides archived elections; `?archived=1` lists
+only those and `?archived=all` both. The public results list has a "Show archived elections" link.
+
 ### Civic votes on the rollup
 
 In `/back-office` > **Guardians and tally**, pick the civic vote:
@@ -267,7 +285,9 @@ In `/back-office` > **Guardians and tally**, pick the civic vote:
    `createElection`.
 4. **Key ceremony.** Guardians run `guardian:rollup -- commit`, then `receive`. Click **Finalize key**.
 5. **Roll.** The Node tick (`ROLLUP_TICK_SECONDS`) syncs registrations and disqualifications to L1
-   until `startTime` (**Sync roll** forces one).
+   until `startTime` (**Sync roll** forces one). At `startTime` the tick freezes the Node roll and
+   new registrations are refused (`ROLL_CLOSED`). In the last 24 hours the panel warns when
+   approved voters are not on L1 yet or requests are still waiting: review and sync before then.
 6. **Voting.** Voters take one vote pass each and cast from the browser.
 7. **Close.** After the cutoff the tick closes the vote (or click **Close**).
 8. **Decrypt.** Guardians run `guardian:rollup -- decrypt`.
@@ -355,6 +375,13 @@ A new alert, or one that becomes more severe, sends one notice to the super admi
 ### Civil registration approval and credential review
 
 A voter’s `POST /api/elections/:id/register` is **pending** until a registrar or clerk of that election’s jurisdiction approves (`POST .../registration-requests/:requestId/approve`) or denies. Officers of that jurisdiction may still insert a commitment immediately from the back office.
+
+For large rolls the Registrar panel has an **eligibility list** import (emails or external voter
+ids, preview first; listed people are approved as soon as they ask, and can be invited by email),
+**copy the roll** from an earlier election (opted-in or listed people only, commitments only), and
+**bulk approve / deny** with filters. A voter who lost their passkey asks from the register page
+("I lost my device"); the request shows as "Lost device" and is approved one by one. See
+[`docs/IDENTITY.md`](./IDENTITY.md).
 
 Smart cards and driver’s licenses / passports (up to **5** live of each) are listed at `GET /api/office/credentials`. Officers revoke an expired civil registration with `POST /api/persons/:id/methods/:methodId/revoke`. Login on a revoked or expired credential is `403 CREDENTIAL_REVOKED` / `CREDENTIAL_EXPIRED`.
 
