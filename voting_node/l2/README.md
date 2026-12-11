@@ -14,6 +14,7 @@ zkSync Lite pattern. Ethereum L1 settles it and enforces the rules through **one
 | `rollup/batch.mjs`, `rollup/pubdata.mjs` | Batch building and the pubdata / commitment encodings, byte for byte as the contract parses them. |
 | `rollup/operator.mjs` | Follows the L1 priority queue, accepts ballots, and settles batches (commit → prove → verify → execute), retrying unfinished ones. |
 | `rollup/server.mjs`, `rollup/main.mjs` | The HTTP API and the process entry point. |
+| `rollup/v2/` | The operator's v2 mode for `ZkVotingRollupV2`: the L1 queue and ballots go to the Rust prover service (`../prover`, `rollup/prover.mjs`), which proves each batch; the operator commits, verifies and executes it. Chosen by the deployment record's `rollupVersion: 2` or `ROLLUP_VERSION=2` ([L2](../docs/L2.md#the-v2-rollup-zkvotingrollupv2)). |
 | `../apps/node/public/ballot-crypto.js` | Ballot and guardian cryptography shared with the browser and the node. |
 
 ## What is public
@@ -79,6 +80,7 @@ npm run l2:operator
 
 ```bash
 npm run test:l2          # vectors, state rules, and the end-to-end run on Anvil
+ZKV_E2E_REAL_PROVER=1 node --test l2/rollup/test/v2-real-prover.test.mjs   # opt-in: v2 with real FRI proofs on Anvil (slow)
 npm run fixture:contracts   # regenerate the JS election that smart-contracts/test/CrossLanguage.t.sol settles
 ```
 
@@ -88,7 +90,7 @@ That flag takes the process. `L2_STANDBY_WHEN_UNCONFIGURED` applies only when
 `L2_ALLOW_DEGRADED` is off: the operator then stays in standby without retrying, and a
 restart is required after the rollup is fixed.
 
-The batch validity circuit is not built yet. The operator therefore settles only against
+In v1 mode (the default) the operator settles only against
 `MockBatchVerifier`, which the contract accepts only on chain 31337 and, as **trusted
 settlement**, on the Sepolia and Hoodi testnets (see [Trusted testnet](#trusted-testnet)). With both flags off,
 `main.mjs` exits if that verifier is not the one on L1, or if another startup check fails.

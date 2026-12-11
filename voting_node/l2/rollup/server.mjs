@@ -10,6 +10,7 @@
 //   GET  /v1/elections/:id/desert-proof         only once L1 is in desert mode
 //   GET  /v1/receipts/:electionId/:nullifier
 //   POST /v1/ballots                            { electionId, nullifier, ciphertexts, proof, eligibility }
+//                                               v2: { electionId, nullifier: [8 limbs], ciphertexts, proof }
 //
 // createStandbyApi() is the opt-in standby mode (L2_STANDBY_WHEN_UNCONFIGURED): the rollup is
 // not usable yet, so /health answers 200 with status "standby" (the process is alive) and
@@ -23,6 +24,8 @@ import { timingSafeEqual } from 'node:crypto';
 import { fromJSONSafe, toJSONSafe } from '../../apps/node/public/ballot-crypto.js';
 
 const MAX_BODY = 256 * 1024;
+/** A v2 ballot carries its Plonky2 voter proof as hex, larger than a v1 ballot. */
+const MAX_BODY_V2 = 1024 * 1024;
 
 function send(res, status, body) {
   const text = JSON.stringify(toJSONSafe(body));
@@ -34,12 +37,12 @@ function send(res, status, body) {
   res.end(text);
 }
 
-async function readJson(req) {
+async function readJson(req, limit = MAX_BODY) {
   let size = 0;
   const chunks = [];
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > MAX_BODY) throw Object.assign(new Error('body too large'), { status: 413 });
+    if (size > limit) throw Object.assign(new Error('body too large'), { status: 413 });
     chunks.push(chunk);
   }
   try {
@@ -123,6 +126,10 @@ export function createApi(operator, { ballotToken, gate } = {}) {
       if (req.method === 'POST' && url.pathname === '/v1/ballots') {
         if (!bearerOk(req, ballotToken)) return send(res, 401, { error: 'unauthorized' });
         const current = live();
+        if (current.version === 2) {
+          // v2 (ZkVotingRollupV2): { electionId, nullifier: [8 limbs], ciphertexts, proof }, as is.
+          return send(res, 202, await current.submitBallot(await readJson(req, MAX_BODY_V2)));
+        }
         const body = fromJSONSafe(await readJson(req));
         const receipt = await current.submitBallot({
           electionId: Number(body.electionId),

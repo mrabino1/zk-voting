@@ -89,6 +89,9 @@ services:
       ROLLUP_JURISDICTION_ID: ${ROLLUP_JURISDICTION_ID:-}
       ROLLUP_PRIVATE_KEY: ${ROLLUP_PRIVATE_KEY:-}
       ROLLUP_DEPLOY_BLOCK: ${ROLLUP_DEPLOY_BLOCK:-}
+      ROLLUP_VERSION: ${ROLLUP_VERSION:-}
+      # A JSON file merged over the shipped public-network list (docs/L2.md, "Deploying v2").
+      ZK_VOTING_NETWORKS_FILE: ${ZK_VOTING_NETWORKS_FILE:-}
       # Whether OPERATOR_PRIVATE_KEY is set for l2 ("1" or empty), so /setup leaves the
       # rollup settings alone. The key itself stays in the l2 container.
       OPERATOR_PRIVATE_KEY_SET: ${OPERATOR_PRIVATE_KEY:+1}
@@ -132,6 +135,11 @@ services:
       L1_CHAIN_ID: ${L1_CHAIN_ID:-}
       ROLLUP_ADDRESS: ${ROLLUP_ADDRESS:-}
       OPERATOR_PRIVATE_KEY: ${OPERATOR_PRIVATE_KEY:-}
+      # v2 rollup only (docs/L2.md, "The v2 rollup"): how verifyBatch's ~160 KB transaction
+      # reaches L1. Required off the built-in test chain.
+      ROLLUP_VERSION: ${ROLLUP_VERSION:-}
+      L1_SUBMIT_MODE: ${L1_SUBMIT_MODE:-}
+      L1_PRIVATE_SUBMIT_RPC: ${L1_PRIVATE_SUBMIT_RPC:-}
       L2_BATCH_SECONDS: ${L2_BATCH_SECONDS:-10}
       L2_BATCH_MAX_WAIT_SECONDS: ${L2_BATCH_MAX_WAIT_SECONDS:-}
     volumes:

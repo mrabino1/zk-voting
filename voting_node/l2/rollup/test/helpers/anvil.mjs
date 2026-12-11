@@ -1,9 +1,10 @@
 // NOT FOR PROFIT — civic public good, not a commercial product.
-// Start Anvil and deploy ZkVotingRollup with smart-contracts/script/DeployLocal.s.sol.
+// Start Anvil and deploy ZkVotingRollup (script/DeployLocal.s.sol) or ZkVotingRollupV2
+// (script/DeployV2.s.sol) from smart-contracts/.
 
 import { l1RpcHeaders } from '../../../l1RpcAuth.js';
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -87,4 +88,28 @@ export function deployLocal(rpcUrl, roles = {}) {
   const file = path.join(CONTRACTS, 'deployments/local.json');
   if (!existsSync(file)) throw new Error('DeployLocal did not write deployments/local.json');
   return JSON.parse(readFileSync(file, 'utf8'));
+}
+
+/**
+ * Deploy ZkVotingRollupV2 with smart-contracts/script/DeployV2.s.sol; returns its record.
+ * @param {{ verifier?: 'fri'|'mock', operator?: string, clerk?: string }} [opts]
+ */
+export function deployV2(rpcUrl, { verifier = 'mock', operator, clerk } = {}) {
+  const name = `deployments/test-v2-${process.pid}-${Date.now()}.json`;
+  const env = { ...process.env, PRIVATE_KEY: DEV_KEY, VERIFIER: verifier, DEPLOYMENT_OUT: name };
+  delete env.OPERATOR;
+  delete env.CLERK;
+  delete env.GOVERNOR;
+  if (operator) env.OPERATOR = operator;
+  if (clerk) env.CLERK = clerk;
+  execFileSync(
+    foundryBin('forge'),
+    ['script', 'script/DeployV2.s.sol', '--rpc-url', rpcUrl, '--broadcast', '--slow'],
+    { cwd: CONTRACTS, stdio: 'ignore', env },
+  );
+  const file = path.join(CONTRACTS, name);
+  if (!existsSync(file)) throw new Error(`DeployV2 did not write ${name}`);
+  const record = JSON.parse(readFileSync(file, 'utf8'));
+  rmSync(file, { force: true });
+  return { ...record, file };
 }

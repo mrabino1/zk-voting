@@ -16,9 +16,9 @@ const loadL1 = () => import('./l1.mjs');
 const loadOperator = () => import('./operator.mjs');
 
 const require = createRequire(import.meta.url);
-const { assertKeyAllowedOnChain, mockSettlementAllowed, readDeployment } = require('../../packages/chain-client/index.js');
+const { assertKeyAllowedOnChain, mockSettlementAllowed, readDeployment, rollupVersionOf } = require('../../packages/chain-client/index.js');
 
-const SECRET_ENV = ['OPERATOR_PRIVATE_KEY', 'ROLLUP_PRIVATE_KEY', 'DEPLOYER_PRIVATE_KEY', 'L2_BALLOT_TOKEN', 'L1_RPC_AUTH_TOKEN'];
+const SECRET_ENV = ['OPERATOR_PRIVATE_KEY', 'ROLLUP_PRIVATE_KEY', 'DEPLOYER_PRIVATE_KEY', 'L2_BALLOT_TOKEN', 'L1_RPC_AUTH_TOKEN', 'L1_PRIVATE_SUBMIT_RPC'];
 
 /** Empty, false, 0, and off keep today's fail-fast start. 1, true, yes, and on stay up. */
 export function allowDegraded(env = process.env) {
@@ -88,6 +88,8 @@ export function normalizeFailure(err) {
   if (/chain id|L1_CHAIN_ID/i.test(message)) return { reason: 'l1_chain_id', message };
   if (/ZK_VOTING_ALLOW_MOCK_PROOFS/i.test(message)) return { reason: 'mock_proofs_refused', message };
   if (/L1 genesis root/i.test(message)) return { reason: 'genesis_mismatch', message };
+  if (/L1_SUBMIT_MODE|L1_PRIVATE_SUBMIT_RPC/i.test(message)) return { reason: 'submit_mode', message };
+  if (/prover binary not found|prover exited|prover state/i.test(message)) return { reason: 'prover_unavailable', message };
   return { reason: 'rollup_init_failed', message };
 }
 
@@ -162,6 +164,23 @@ export async function initOperator(env, deps) {
     throw fail('ZK_VOTING_ALLOW_MOCK_PROOFS is only for the local chain (31337) and trusted testnets (Sepolia 11155111, Hoodi 560048)', 'mock_proofs_refused');
   }
 
+  let rollupVersion;
+  try {
+    rollupVersion = rollupVersionOf(env, deployment);
+  } catch (err) {
+    throw fail(err.message, 'rollup_version');
+  }
+  if (rollupVersion === 2) {
+    // v2: ZkVotingRollupV2 settled with the Rust prover service (v2/start.mjs).
+    try {
+      const { l1, operator } = await deps.startV2({ env, chainId, privateKey, deployment });
+      return { operator, l1, chainId };
+    } catch (err) {
+      const mapped = normalizeFailure(err);
+      throw fail(mapped.message, mapped.reason);
+    }
+  }
+
   const l1 = await deps.createL1({ rpcUrl: env.L1_RPC, chainId, rollup: env.ROLLUP_ADDRESS, privateKey, env });
   let operator;
   try {
@@ -230,6 +249,11 @@ function defaultDeps(env, log) {
             .join(' ');
           log.info(new Date().toISOString(), text);
         },
+      }),
+    startV2: async (opts) =>
+      (await import('./v2/start.mjs')).startV2({
+        ...opts,
+        log: (...parts) => log.info(new Date().toISOString(), parts.map((p) => redactOperatorLog(String(p), env)).join(' ')),
       }),
     retryDelayMs,
   };

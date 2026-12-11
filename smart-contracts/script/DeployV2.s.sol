@@ -153,7 +153,9 @@ contract DeployV2 is Script {
         if (!d.mock) {
             vm.serializeBytes32(json, "verifyingKeyHash", FriBatchVerifier(address(d.batchVerifier)).verifyingKeyHash());
             vm.serializeBytes32(
-                json, "forcedVerifyingKeyHash", FriForcedBallotVerifier(address(d.forcedBallotVerifier)).verifyingKeyHash()
+                json,
+                "forcedVerifyingKeyHash",
+                FriForcedBallotVerifier(address(d.forcedBallotVerifier)).verifyingKeyHash()
             );
         }
         vm.serializeBytes32(json, "emptyStateRoot", d.rollup.EMPTY_STATE_ROOT());
