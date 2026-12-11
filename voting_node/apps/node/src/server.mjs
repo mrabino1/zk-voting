@@ -63,6 +63,7 @@ import { createCeremonyService } from './ceremony/service.mjs';
 import { ceremonyCsp, ceremonyHtmlFile, snarkjsVendorRoute } from './ceremony/web.mjs';
 import { zkArtifactRoute } from './voteProof.mjs';
 import { layoutPublicRouter, siteAdminRouter } from './routes/siteAdmin.mjs';
+import { backupRouter } from './routes/backup.mjs';
 import { escapeHtml, getBranding, renderBrandedHtml, setBrandingProvider } from './branding.mjs';
 import { createLayoutService } from './layout.mjs';
 import { createPluginManager } from './plugins/manager.mjs';
@@ -492,6 +493,7 @@ export async function createApp(overrides = {}) {
   app.use('/api', outcomesRouter(deps));
   app.use('/api', configRouter(deps));
   app.use('/api', botDocsRouter());
+  app.use('/api/site-admin/backup', backupRouter(deps));
   app.use('/api/site-admin', siteAdminRouter(deps));
   app.use('/api', layoutPublicRouter(deps));
   app.use('/api/plugins/:name', plugins.routeDispatcher());
