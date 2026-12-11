@@ -1,5 +1,5 @@
 {
-  "$comment": "NOT FOR PROFIT — civic public good. The networks the first-run setup screen (/setup) offers for civic votes, and the one shared ZkVotingRollup on each. A fork inherits this file and picks up new deployments by merging upstream. Change an address only from the project's official announcement (see the root README, 'Canonical contract address'). Every L2 settles on the same audited contract; a fork never deploys its own on a public network.",
+  "$comment": "NOT FOR PROFIT — civic public good. The networks the first-run setup screen (/setup) offers for civic votes, and the one shared ZkVotingRollup on each. A fork inherits this file and picks up new deployments by merging upstream. Change an address only from the project's official announcement (see the root README, 'Canonical contract address'). Every L2 settles on the same audited contract; a fork never deploys its own on a public network. rollup.version is the contract generation (1 ZkVotingRollup, 2 ZkVotingRollupV2). A fork testing its own deployment can merge entries over this file with ZK_VOTING_NETWORKS_FILE instead of editing it.",
   "version": 1,
   "networks": [
     {
@@ -25,9 +25,9 @@
       "summary": "Ethereum's public test network. Test ETH is free from a faucet and has no value. Use it to rehearse with other organisations before mainnet.",
       "civicVotes": {
         "available": false,
-        "note": "Not available yet. The shared ZkVotingRollup is not deployed on Sepolia: it needs the batch validity circuit (docs/proposals/batch-validity-circuit.md) and its trusted-setup ceremony first."
+        "note": "Not available yet. The shared rollup is not deployed on Sepolia. The next one is ZkVotingRollupV2 (smart-contracts/script/DeployV2.s.sol); once it is, its address goes in rollup.address with rollup.version 2."
       },
-      "rollup": { "address": null, "deployBlock": null },
+      "rollup": { "address": null, "deployBlock": null, "version": 2 },
       "explorer": "https://sepolia.etherscan.io",
       "rpcHints": [
         "Get a free RPC URL for Sepolia from any Ethereum node provider; paste the https:// URL they give you.",
@@ -47,7 +47,7 @@
         "available": false,
         "note": "Not available yet. The audited shared ZkVotingRollup is not deployed on mainnet (root README, 'Canonical contract address')."
       },
-      "rollup": { "address": null, "deployBlock": null },
+      "rollup": { "address": null, "deployBlock": null, "version": 2 },
       "explorer": "https://etherscan.io",
       "rpcHints": [
         "Use an RPC URL from an Ethereum node provider you trust, or your own node. Paste the https:// URL.",
