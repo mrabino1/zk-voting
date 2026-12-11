@@ -393,6 +393,9 @@ export async function createApp(overrides = {}) {
       (!isTestEnv() && /^(1|true|yes|on)$/i.test(String(process.env.RESTART_ON_SETUP || '').trim())
         ? () => setTimeout(() => process.kill(process.pid, 'SIGTERM'), 750).unref?.()
         : null),
+    // Tests only: an in-memory token chain for /setup's token poll checks (src/pollsSetup.mjs).
+    tokenSetupHooks: overrides.tokenSetupHooks ?? null,
+    mailTestImpl: overrides.mailTestImpl ?? null,
   };
   deps.ceremonies = createCeremonyService({
     config,
