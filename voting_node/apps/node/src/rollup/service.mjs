@@ -412,13 +412,17 @@ export class RollupService {
       try {
         const info = await this.client.election(election.rollup.electionId);
         const now = await this.client.now();
+        this.events?.emit('rollup.observed', { electionId: election.id, info });
         if (info.status === 'scheduled' && now < info.startTime) await this.syncRoll(election.id);
         if (info.status === 'scheduled' && now >= info.cutoffTime) await this.close(election.id);
         if (info.status === 'closed') await this.finalize(election.id).catch((err) => {
           if (err.code !== 'THRESHOLD_NOT_MET') throw err;
+          this.events?.emit('rollup.threshold_not_met', { electionId: election.id, threshold: info.threshold, posted: Number(/^(\d+) of/.exec(err.message)?.[1]) });
         });
+        this.events?.emit('rollup.tick_ok', { electionId: election.id });
       } catch (err) {
         this.log(`rollup tick ${election.id}: ${redactL1RpcAuth(err.message, this.config?.rollup?.authToken || this.config?.l1RpcAuthToken || '')}`);
+        this.events?.emit('rollup.tick_failed', { electionId: election.id, message: redactL1RpcAuth(err.message, this.config?.rollup?.authToken || this.config?.l1RpcAuthToken || '') });
       }
     }
   }

@@ -15,6 +15,11 @@ import { installConsoleCapture, recordLog, setLogLevel, watchSecrets } from './s
 import { superAdminRouter } from './routes/superAdmin.mjs';
 import { createRollupClient } from './rollup/client.mjs';
 import { RollupService } from './rollup/service.mjs';
+import { createEventBus } from './events.mjs';
+import { createNotifier } from './notify.mjs';
+import { createLifecycle } from './lifecycle.mjs';
+import { createAlerts } from './alerts.mjs';
+import { alertsRouter } from './routes/alerts.mjs';
 import { rollupRouter } from './routes/rollup.mjs';
 import { getConfig } from './config.mjs';
 import { announceGeneratedSetupToken } from './setupToken.mjs';
@@ -301,6 +306,7 @@ export async function createApp(overrides = {}) {
     passkeyHooks,
     rollupService: rollupOverride,
     tokenRegistry: tokenRegistryOverride,
+    alertFetch,
     ...configOverrides
   } = overrides;
   const config = getConfig(configOverrides);
@@ -369,6 +375,12 @@ export async function createApp(overrides = {}) {
       log: (msg) => console.warn(msg),
     });
   const tokenRegistry = tokenRegistryOverride || createTokenRegistry(config);
+  // Event bus → notifications (in-app + email per person) and operator alerts.
+  const events = createEventBus({ log: (msg) => console.warn(msg) });
+  const notifier = createNotifier({ store, mailer, config, events, log: (msg) => console.warn(msg) });
+  if (rollup && typeof rollup === 'object') rollup.events = events;
+  const lifecycle = createLifecycle({ store, config, events, notifier, nowFn: config.nowFn });
+  const alerts = createAlerts({ store, config, events, notifier, rollup, writer, mailer, log: (msg) => console.warn(msg), ...(alertFetch ? { fetchFn: alertFetch } : {}) });
   const deps = {
     config,
     store,
@@ -382,6 +394,10 @@ export async function createApp(overrides = {}) {
     votePass,
     tokenRegistry,
     writer,
+    events,
+    notifier,
+    lifecycle,
+    alerts,
     // Shared install volume (/setup writes the voting mode there). Unset outside Compose.
     installDir: overrides.installDir ?? (isTestEnv() ? '' : String(process.env.INSTALL_DIR || '').trim()),
     // A settings change applies by restarting: SIGTERM runs the normal graceful shutdown
@@ -475,6 +491,7 @@ export async function createApp(overrides = {}) {
   app.use('/api', identityRouter(deps));
   app.use('/api', pinRouter(deps));
   app.use('/api', meRouter(deps));
+  app.use('/api', alertsRouter(deps));
   app.use('/api', apiKeysRouter(deps));
   app.use('/api', mailRouter(deps));
   app.use('/api', adminRouter(deps));
@@ -539,7 +556,7 @@ export async function createApp(overrides = {}) {
   });
 
   app.use(errorHandler);
-  return { app, store, explorer, rollup, config, mailer, mfa, terms, pin, votePass, writer, plugins, ceremonies: deps.ceremonies };
+  return { app, store, explorer, rollup, config, mailer, mfa, terms, pin, votePass, writer, plugins, ceremonies: deps.ceremonies, events, notifier, lifecycle, alerts };
 }
 
 export async function startServer(overrides = {}) {
@@ -566,6 +583,20 @@ export async function startServer(overrides = {}) {
     if (typeof rollupTimer.unref === 'function') rollupTimer.unref();
   };
   armRollupTick();
+  // Lifecycle notices, the notification email digest and operator alert checks (active writer only).
+  let opsTimer = null;
+  const armOpsTimer = () => {
+    if (opsTimer || created.config.writerActive === false || !created.lifecycle) return;
+    const seconds = Math.max(15, Number(process.env.NOTIFY_SCAN_SECONDS || 60));
+    const run = async () => {
+      for (const step of [() => created.alerts.check(), () => created.lifecycle.scan(), () => created.notifier.flush()]) {
+        await step().catch((err) => console.warn(`ops timer: ${err?.message || err}`));
+      }
+    };
+    opsTimer = setInterval(run, seconds * 1000);
+    if (typeof opsTimer.unref === 'function') opsTimer.unref();
+  };
+  armOpsTimer();
   if (created.writer?.enabled && !created.writer.active) {
     const timer = setInterval(async () => {
       if (!created.writer.tryPromote()) return;
@@ -580,6 +611,7 @@ export async function startServer(overrides = {}) {
         created.explorer.writerActive = true;
         created.config.writerActive = true;
         armRollupTick();
+        armOpsTimer();
         await created.store.adoptSuperAdminEmail(created.config);
         if (typeof created.plugins?.onPromoted === 'function') await created.plugins.onPromoted();
         console.log(`node writer active epoch=${created.writer.epoch()}`);

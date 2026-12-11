@@ -99,6 +99,8 @@ Machine-readable copies:
 - `PATCH /api/me/contact-email` (key voter, signed in). Set or clear the contact email used for operator notices and the API-key alert. Body: contactEmail.
 - `GET /api/notifications` (key read, signed in). In-app notices for this person, newest first.
 - `POST /api/notifications/:id/read` (key voter, signed in). Mark one notice read.
+- `GET /api/me/notification-prefs` (key read, signed in). Which kinds of notice also come by email (voting, duties, alerts), and the language they are written in.
+- `PUT /api/me/notification-prefs` (key voter, signed in). Choose email or in-app only for each kind of notice, and the notice language. Body: voting, duties, alerts (email | inapp), locale.
 ### API keys
 
 - `GET /api/me/api-keys` (key read, signed in). List this account’s API keys. The secret is never returned. Revoked and expired keys stay in the list.

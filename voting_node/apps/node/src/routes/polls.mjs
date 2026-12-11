@@ -116,7 +116,10 @@ export function pollsRouter(deps) {
     '/:id/tally',
     tallyActor,
     asyncHandler(async (req, res) => {
-      res.json(await tallyPoll(deps, req.user, req.params.id));
+      res.json(await tallyPoll(deps, req.user, req.params.id).catch((error) => {
+        deps.events?.emit('poll.tally_failed', { pollId: req.params.id, error });
+        throw error;
+      }));
     }),
   );
 
