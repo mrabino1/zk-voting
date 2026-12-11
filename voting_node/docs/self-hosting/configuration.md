@@ -168,6 +168,10 @@ Civic votes settle on ZkVotingRollup, one L1 contract shared by every jurisdicti
 | `L1_RPC_PORT` | `8545` | Host loopback port of the local chain. |
 | `ZK_VOTING_ALLOW_MOCK_PROOFS` | `1` on the local stack | Chain 31337 only: the operator accepts ballots without a zero-knowledge eligibility proof (the node's vote pass still gates them). Refused on any other chain. |
 | `L2_STANDBY_WHEN_UNCONFIGURED` | empty | `true`, and only when `L2_ALLOW_DEGRADED` is off: if the rollup is not usable yet (unset, no genesis on L1, L1 unreachable, or no batch prover for the chain), the operator stays up in standby instead of exiting. `/health` answers 200 with `"status":"standby"` and a `reason`; every other route answers 503, so ballots are refused and nothing is sent to L1. It does not retry. Safety refusals still exit. Restart `l2` after configuring the rollup. |
+| `ROLLUP_VERSION` | empty | `1` (ZkVotingRollup) or `2` (ZkVotingRollupV2). Empty = the deployment file's `rollupVersion`, else the public network's, else `1`. Against a v2 rollup the operator settles with the Rust prover service and the node keeps civic votes off until it can make v2 elections ([L2](../L2.md#the-v2-rollup-zkvotingrollupv2)). |
+| `L1_SUBMIT_MODE` | `public` on chain 31337, else none | v2 only. A batch proof makes `verifyBatch` about 160 KB, above the 128 KB most public RPCs accept. `private-builder` sends the operator's transactions to `L1_PRIVATE_SUBMIT_RPC`; `public` sends them through `L1_RPC`. Off the local chain the operator refuses to start until you choose. |
+| `L1_PRIVATE_SUBMIT_RPC` | empty | v2 with `private-builder`: the `https://` address of a block builder or private-transaction RPC. May contain an API key: treat it as a secret. |
+| `ZK_VOTING_NETWORKS_FILE` | empty | Node only. A JSON file merged over the shipped public-network list by `id`, to offer a network on `/setup` that your own deployment serves (for example ZkVotingRollupV2 on Sepolia) without editing `networks.json`. |
 
 ## Polls and disclosure
 

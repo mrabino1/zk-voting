@@ -55,6 +55,7 @@ export function networksForSetup() {
     builtIn: Boolean(n.builtIn),
     summary: n.summary,
     available: Boolean(n.civicVotes?.available) && Boolean(n.rollup?.address),
+    rollupVersion: Number(n.rollup?.version) || 1,
     availabilityNote: n.civicVotes?.note || '',
     explorer: n.explorer || null,
     rpcHints: n.rpcHints || [],
@@ -247,6 +248,7 @@ export async function saveVotingMode(deps, body, { env = process.env, fetchImpl 
     chainId: network.chainId,
     l1Rpc,
     rollupAddress: network.rollup.address,
+    rollupVersion: network.rollup.version ?? undefined,
     deployBlock: network.rollup.deployBlock ?? undefined,
     // A jurisdiction already found for these keys stays.
     jurisdictionId: sameNetwork ? current.jurisdictionId : undefined,

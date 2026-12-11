@@ -305,7 +305,7 @@ export function resolveRequestWebAuthn(config, req = {}) {
   };
 }
 
-const { assertKeyAllowedOnChain, readDeployment } = createRequire(import.meta.url)('@zk-voting/chain-client');
+const { assertKeyAllowedOnChain, readDeployment, rollupVersionOf } = createRequire(import.meta.url)('@zk-voting/chain-client');
 
 /**
  * The node's rollup connection. Explicit env wins; ROLLUP_DEPLOYMENT_FILE (the record
@@ -327,6 +327,9 @@ export function resolveRollupConfig(env = process.env) {
     // First L1 block to scan for rollup events (the outcomes monitor's L1 audit). Some RPCs
     // refuse a log query from block 0.
     fromBlock: /^\d+$/.test(String(env.ROLLUP_DEPLOY_BLOCK || '').trim()) ? String(env.ROLLUP_DEPLOY_BLOCK).trim() : '0',
+    // 1: ZkVotingRollup. 2: ZkVotingRollupV2 (ROLLUP_VERSION, else the deployment record).
+    // The node publishes elections only to v1 for now (rollup/client.mjs).
+    version: rollupVersionOf(env, deployment),
   };
   assertKeyAllowedOnChain(cfg.privateKey, cfg.chainId, 'ROLLUP_PRIVATE_KEY');
   return cfg;

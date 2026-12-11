@@ -63,6 +63,10 @@ function fromRevert(err, authEnv) {
  */
 export function createRollupClient(cfg, { fetchImpl = globalThis.fetch } = {}) {
   if (!cfg?.l1Rpc || !cfg?.address) return null;
+  // ZkVotingRollupV2 takes ecGFp5 elections with Plonky2 voter proofs; the node still makes
+  // v1 (Baby Jubjub) elections and ballots (ROLLUP-V2 step 5). Civic votes stay off here
+  // while the L2 operator settles the v2 rollup.
+  if (Number(cfg.version) === 2) return null;
   const authEnv = l1AuthEnv(cfg);
   const chain = defineChain({
     id: Number(cfg.chainId),

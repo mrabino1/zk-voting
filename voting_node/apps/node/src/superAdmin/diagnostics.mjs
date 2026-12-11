@@ -287,7 +287,13 @@ function deploymentRecord() {
   if (!file) return { file: null, present: false, rollup: null, chainId: null };
   try {
     const record = readDeployment(file);
-    return { file, present: Boolean(record), rollup: record?.rollup || null, chainId: record?.chainId ?? null };
+    return {
+      file,
+      present: Boolean(record),
+      rollup: record?.rollup || null,
+      chainId: record?.chainId ?? null,
+      rollupVersion: record?.rollupVersion ?? null,
+    };
   } catch (err) {
     return { file, present: false, rollup: null, chainId: null, error: err.message };
   }
@@ -311,6 +317,7 @@ export function l1Diag(deps) {
       rpcAuthSet: Boolean(String(config.l1RpcAuthToken || config.rollup?.authToken || '').trim()),
       keySet: Boolean(String(config.rollup?.privateKey || '').trim()),
       l2Url: config.rollup?.l2Url || null,
+      version: config.rollup?.version || 1,
     },
     elections: rollup,
     deployment: deploymentRecord(),

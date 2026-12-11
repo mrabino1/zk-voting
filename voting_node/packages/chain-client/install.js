@@ -179,7 +179,7 @@ function writeVotingConfig(dir, settings) {
   if (!MODES.includes(settings?.mode)) throw new Error(`mode must be one of ${MODES.join(', ')}`);
   const out = { version: 1, mode: settings.mode, savedAt: new Date().toISOString() };
   if (settings.mode === 'shared') {
-    for (const key of ['network', 'chainId', 'l1Rpc', 'rollupAddress', 'jurisdictionId', 'deployBlock', 'watchFromBlock']) {
+    for (const key of ['network', 'chainId', 'l1Rpc', 'rollupAddress', 'rollupVersion', 'jurisdictionId', 'deployBlock', 'watchFromBlock']) {
       if (settings[key] !== undefined && settings[key] !== null && settings[key] !== '') out[key] = settings[key];
     }
     ensureKey(dir, 'node');
@@ -223,6 +223,7 @@ function installEnv(env = process.env, { role = 'l2' } = {}) {
     fill('L1_RPC', voting.l1Rpc);
     fill('L1_CHAIN_ID', voting.chainId);
     fill('ROLLUP_ADDRESS', voting.rollupAddress);
+    fill('ROLLUP_VERSION', voting.rollupVersion);
     fill('ROLLUP_JURISDICTION_ID', voting.jurisdictionId);
     fill('ROLLUP_DEPLOY_BLOCK', voting.deployBlock);
     const nodeKey = readText(path.join(dir, FILES.nodeKey));
@@ -284,12 +285,43 @@ module.exports = {
   applyInstallEnv,
 };
 
-/** The networks /setup offers (networks.json), with the built-in test chain first. */
-function listNetworks() {
+/**
+ * The networks /setup offers (networks.json), with the built-in test chain first.
+ * `ZK_VOTING_NETWORKS_FILE` may name a JSON file of the same shape whose entries are merged
+ * over these by `id` (`civicVotes` and `rollup` field by field), or added: how a fork that
+ * deployed ZkVotingRollupV2 on a testnet turns civic votes on there without editing this file.
+ */
+function listNetworks(env = process.env) {
   // Read fresh each time: tiny file, and a redeploy with an updated registry needs no restart.
   const raw = fs.readFileSync(path.join(__dirname, 'networks.json'), 'utf8');
   const parsed = JSON.parse(raw);
-  return Array.isArray(parsed.networks) ? parsed.networks : [];
+  const base = Array.isArray(parsed.networks) ? parsed.networks : [];
+  const file = String(env.ZK_VOTING_NETWORKS_FILE || '').trim();
+  if (!file) return base;
+  let extra;
+  try {
+    extra = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch (err) {
+    throw new Error(`ZK_VOTING_NETWORKS_FILE ${file} is not readable JSON: ${err.message}`);
+  }
+  const merged = base.map((n) => ({ ...n }));
+  for (const o of Array.isArray(extra?.networks) ? extra.networks : []) {
+    if (!o || typeof o.id !== 'string') continue;
+    const i = merged.findIndex((n) => n.id === o.id);
+    if (i < 0) {
+      merged.push(o);
+      continue;
+    }
+    const n = merged[i];
+    merged[i] = {
+      ...n,
+      ...o,
+      civicVotes: { ...(n.civicVotes || {}), ...(o.civicVotes || {}) },
+      rollup: { ...(n.rollup || {}), ...(o.rollup || {}) },
+      builtIn: n.builtIn,
+    };
+  }
+  return merged;
 }
 
 function findNetwork(id) {

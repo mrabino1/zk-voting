@@ -19,7 +19,8 @@ import {FriBatchVerifier} from "../src/verifiers/fri/FriBatchVerifier.sol";
 ///         Local chain (31337) only for now. This rollup still computes the v1 batch commitment,
 ///         and the prover proves the v2 one (docs/proposals/ROLLUP-V2.md §2): on a public chain
 ///         no batch could verify and the rollup would end in desert mode. Public chains wait
-///         for the v2 contracts; trusted testnets use `DeployTrustedTestnet.s.sol`.
+///         for the v2 contracts: `DeployV2.s.sol` deploys `ZkVotingRollupV2`, which computes the
+///         commitment the prover proves. Trusted testnets use `DeployTrustedTestnet.s.sol`.
 contract Deploy is Script {
     error V2ContractsNeeded();
 
