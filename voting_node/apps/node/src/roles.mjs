@@ -42,6 +42,26 @@ export const OFFICER_ROLES = [
   'election_staff',
 ];
 
+/**
+ * Per-election roles. They are not grants on a jurisdiction: they live on one election and
+ * reach only one slot of it. `election_guardian` is a guardian of a civic vote on the rollup,
+ * bound to their own slot when they accept the invite (election.rollup.guardians[].userId).
+ */
+export const ELECTION_GUARDIAN_ROLE = 'election_guardian';
+export const PER_ELECTION_ROLES = [ELECTION_GUARDIAN_ROLE];
+export const PER_ELECTION_ROLE_LABELS = Object.freeze({ election_guardian: 'Guardian (one election, own slot)' });
+
+/** The guardian slots of `election` bound to `user` (empty when none). */
+export function guardianSlotsOf(election, user) {
+  if (!user || !election?.rollup) return [];
+  return (election.rollup.guardians || []).filter((g) => g.userId && g.userId === user.id);
+}
+
+/** True when `user` is the guardian bound to slot `index` of `election` (any slot when index is null). */
+export function isElectionGuardian(election, user, index = null) {
+  return guardianSlotsOf(election, user).some((g) => index == null || Number(g.index) === Number(index));
+}
+
 /** Super admin approves admins. Admin approves election staff. Staff approve external parties. */
 export const APPROVAL_CHAIN = Object.freeze({
   platform_super_admin: 'Approves platform admins. Wires the host and factory.',

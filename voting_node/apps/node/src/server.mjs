@@ -101,6 +101,7 @@ function htmlCandidate(config, pathname) {
   else if (clean === '/back-office' || clean.startsWith('/back-office/')) file = 'back-office.html';
   else if (clean === '/site-admin' || clean.startsWith('/site-admin/')) file = 'site-admin.html';
   else if (clean === '/docs' || clean.startsWith('/docs/')) file = 'docs.html';
+  else if (/^\/guardian\/[^/]+$/.test(clean)) file = 'guardian.html';
   return [
     path.join(config.distDir, file),
     path.join(config.publicDir, file),
