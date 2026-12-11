@@ -182,16 +182,25 @@ Machine-readable copies:
 - `GET /api/elections/:id/rollup/ballot-context` (key read). What a browser needs to encrypt a ballot: L1 election id, chain id, rollup address, joint key, options.
 - `GET /api/elections/:id/rollup/receipts/:nullifier` (key read). Where a ballot is: pending, committed or settled on L1 (batch number and transaction), or rejected.
 - `POST /api/elections/:id/rollup/prepare` (clerk or tally_operator, signed in). Set the guardian threshold and the anonymity floor of a civic vote before it is published. Body: threshold, minBallots.
-- `POST /api/elections/:id/rollup/guardians` (tally_operator, signed in). Enroll a guardian by Baby Jubjub identity key before the vote is published. Body: label, identityKey [x, y].
+- `POST /api/elections/:id/rollup/guardians` (tally_operator, signed in). Before the vote is published: enroll a guardian by Baby Jubjub identity key, or invite one by email (they make their key in the browser at /guardian/:id). Body: label, identityKey [x, y] | email.
+- `GET /api/elections/:id/rollup/guardians/roster` (tally_operator or clerk, signed in). Guardian roster with invite status, deadlines and the audit trail of enrolments, removals and replacements.
+- `PUT /api/elections/:id/rollup/guardians/schedule` (tally_operator or clerk, signed in). Set the guardian deadlines (register, commit, receive, decrypt) as unix seconds or ISO dates. Body: deadlines { register, commit, receive, decrypt }.
+- `DELETE /api/elections/:id/rollup/guardians/:index` (tally_operator, signed in). Remove a mis-enrolled guardian before the vote is published. Later guardians move up one number. Audited. Body: reason.
+- `PUT /api/elections/:id/rollup/guardians/:index` (tally_operator, signed in). Replace who holds a guardian seat before the vote is published: a new identity key or a new email invite. Audited. Body: identityKey [x, y] | email, label, reason.
+- `POST /api/elections/:id/rollup/guardians/:index/reinvite` (tally_operator, signed in). Send a fresh invite link to an invited guardian. The old link stops working.
+- `POST /api/elections/:id/rollup/guardians/accept` (key voter, signed in). Accept a guardian invite (single-use token from the invite link). The account becomes the guardian of that one seat. Body: token.
+- `GET /api/elections/:id/rollup/guardians/me` (key voter, signed in). The guardian seats the signed-in account holds in this vote, with the deadlines.
+- `POST /api/elections/:id/rollup/guardians/:index/key` (guardian of this seat or tally_operator, signed in). Register the public identity key for a guardian seat before the vote is published. Body: identityKey [x, y].
+- `POST /api/elections/:id/rollup/guardians/:index/received` (guardian of this seat or tally_operator, signed in). Report that this guardian checked the key-ceremony shares addressed to them. Body: disputes.
 - `POST /api/elections/:id/rollup/publish` (clerk, signed in). Create the vote on L1 (createElection) with its guardians, threshold, window and anonymity floor.
-- `POST /api/elections/:id/rollup/guardians/:index/commit` (tally_operator, signed in). Relay a guardian-signed Feldman commitment to L1. The node cannot forge it.
-- `POST /api/elections/:id/rollup/mailbox` (tally_operator, signed in). Leave a sealed key-ceremony share for another guardian. Only that guardian can open it. Body: from, to, box.
-- `GET /api/elections/:id/rollup/mailbox/:index` (tally_operator, signed in). The sealed key-ceremony shares addressed to one guardian.
-- `POST /api/elections/:id/rollup/disputes/:action` (tally_operator, signed in). Relay a guardian-signed key-ceremony dispute to L1: open, complain, reveal or expire.
-- `POST /api/elections/:id/rollup/finalize-key` (tally_operator, signed in). Fix the joint key on L1 and send the roll.
+- `POST /api/elections/:id/rollup/guardians/:index/commit` (guardian of this seat or tally_operator, signed in). Relay a guardian-signed Feldman commitment to L1. The node cannot forge it.
+- `POST /api/elections/:id/rollup/mailbox` (guardian of this seat or tally_operator, signed in). Leave a sealed key-ceremony share for another guardian. Only that guardian can open it. Body: from, to, box.
+- `GET /api/elections/:id/rollup/mailbox/:index` (guardian of this seat or tally_operator, signed in). The sealed key-ceremony shares addressed to one guardian.
+- `POST /api/elections/:id/rollup/disputes/:action` (guardian of this seat or tally_operator, signed in). Relay a guardian-signed key-ceremony dispute to L1: open, complain, reveal or expire.
+- `POST /api/elections/:id/rollup/finalize-key` (any guardian of this vote or tally_operator, signed in). Fix the joint key on L1 and send the roll.
 - `POST /api/elections/:id/rollup/roll/sync` (registrar or clerk, signed in). Send new registrations and disqualifications to L1 now (the node also does this on its tick until voting opens).
 - `POST /api/elections/:id/rollup/close` (key voter, signed in). Close a civic vote on L1 after its cutoff. Anyone may; the node also does this on its tick.
-- `POST /api/elections/:id/rollup/guardians/:index/shares` (tally_operator, signed in). Relay a guardian's Chaum-Pedersen decryption shares for the final sum. Body: shares.
+- `POST /api/elections/:id/rollup/guardians/:index/shares` (guardian of this seat or tally_operator, signed in). Relay a guardian's Chaum-Pedersen decryption shares for the final sum. Body: shares.
 - `POST /api/elections/:id/rollup/finalize` (key voter, signed in). Compute the totals from public L1 data and have L1 check and certify them. Anyone signed in may; the node also does this on its tick.
 ### External parties
 
@@ -208,6 +217,7 @@ Machine-readable copies:
 - `GET /api/jurisdictions` (key read). Jurisdictions on this Node. Officer lists are included only for officers.
 - `POST /api/jurisdictions` (key officer, signed in). Platform admin creates a jurisdiction. Body: name, metadataURI. The Node assigns a UUID id; a caller cannot choose it..
 - `GET /api/jurisdictions/:id` (key read). One jurisdiction.
+- `PUT /api/jurisdictions/:id/l1` (key officer, signed in). Platform admin maps a local jurisdiction to its L1 jurisdiction id on ZkVotingRollup. Empty uses the node default. Body: l1JurisdictionId (0x + 64 hex).
 - `GET /api/jurisdictions/:id/roles` (key read, signed in). Officers granted on a jurisdiction. Caller must already be an officer.
 - `POST /api/jurisdictions/:id/roles` (key officer, signed in). Platform admin grants clerk, registrar, disqualification officer, tally operator, or election staff. Body: role, handle or userId.
 - `DELETE /api/jurisdictions/:id/roles` (key officer, signed in). Platform admin revokes a jurisdiction grant. Body: role, handle or userId.

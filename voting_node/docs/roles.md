@@ -19,6 +19,20 @@ The UI only hides what you can't use. Screens live at `/site-admin`
 | Moderator (`moderator`) | | `access_site_admin`, `moderate_content` |
 | Voter and existing officer roles | | none in Site admin (their existing permissions are unchanged) |
 
+### Per-election roles
+
+Some roles are not grants on a jurisdiction. They belong to one election and reach only one
+seat of it (`PER_ELECTION_ROLES` in `src/roles.mjs`).
+
+| Role (id) | How you get it | What it allows |
+| --- | --- | --- |
+| Guardian (`election_guardian`) | Accept a guardian invite for a civic vote (`POST /api/elections/:id/rollup/guardians/accept`) | For **your own seat only**: register your identity key before publish, relay your signed commitment and sealed shares, read your own mailbox, open or complain in a share dispute as the recipient (reveal as the dealer), report that you read your shares, and post your decryption shares. Any guardian of the vote may also ask the node to finalize the key. |
+
+The ceremony routes accept **this guardian for this seat, or a `tally_operator`** of the vote's
+jurisdiction (or a platform admin). A guardian acting for another seat gets
+`403 NOT_YOUR_GUARDIAN_SLOT`. Everything a guardian sends is signed with their own key and
+checked on L1, so the role only decides who may ask the node to relay it.
+
 ## Capabilities
 
 | Capability | Allows |

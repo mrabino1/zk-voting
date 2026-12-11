@@ -575,8 +575,67 @@ export const BOT_OPERATIONS = [
     tag: 'Rollup',
     auth: true,
     gate: 'tally_operator',
-    summary: 'Enroll a guardian by Baby Jubjub identity key before the vote is published.',
-    body: 'label, identityKey [x, y]',
+    summary:
+      'Before the vote is published: enroll a guardian by Baby Jubjub identity key, or invite one by email (they make their key in the browser at /guardian/:id).',
+    body: 'label, identityKey [x, y] | email',
+  }),
+  O('GET', '/api/elections/:id/rollup/guardians/roster', {
+    tag: 'Rollup',
+    auth: true,
+    gate: 'tally_operator or clerk',
+    summary: 'Guardian roster with invite status, deadlines and the audit trail of enrolments, removals and replacements.',
+  }),
+  O('PUT', '/api/elections/:id/rollup/guardians/schedule', {
+    tag: 'Rollup',
+    auth: true,
+    gate: 'tally_operator or clerk',
+    summary: 'Set the guardian deadlines (register, commit, receive, decrypt) as unix seconds or ISO dates.',
+    body: 'deadlines { register, commit, receive, decrypt }',
+  }),
+  O('DELETE', '/api/elections/:id/rollup/guardians/:index', {
+    tag: 'Rollup',
+    auth: true,
+    gate: 'tally_operator',
+    summary: 'Remove a mis-enrolled guardian before the vote is published. Later guardians move up one number. Audited.',
+    body: 'reason',
+  }),
+  O('PUT', '/api/elections/:id/rollup/guardians/:index', {
+    tag: 'Rollup',
+    auth: true,
+    gate: 'tally_operator',
+    summary: 'Replace who holds a guardian seat before the vote is published: a new identity key or a new email invite. Audited.',
+    body: 'identityKey [x, y] | email, label, reason',
+  }),
+  O('POST', '/api/elections/:id/rollup/guardians/:index/reinvite', {
+    tag: 'Rollup',
+    auth: true,
+    gate: 'tally_operator',
+    summary: 'Send a fresh invite link to an invited guardian. The old link stops working.',
+  }),
+  V('POST', '/api/elections/:id/rollup/guardians/accept', {
+    tag: 'Rollup',
+    auth: true,
+    summary: 'Accept a guardian invite (single-use token from the invite link). The account becomes the guardian of that one seat.',
+    body: 'token',
+  }),
+  V('GET', '/api/elections/:id/rollup/guardians/me', {
+    tag: 'Rollup',
+    auth: true,
+    summary: 'The guardian seats the signed-in account holds in this vote, with the deadlines.',
+  }),
+  V('POST', '/api/elections/:id/rollup/guardians/:index/key', {
+    tag: 'Rollup',
+    auth: true,
+    gate: 'guardian of this seat or tally_operator',
+    summary: 'Register the public identity key for a guardian seat before the vote is published.',
+    body: 'identityKey [x, y]',
+  }),
+  V('POST', '/api/elections/:id/rollup/guardians/:index/received', {
+    tag: 'Rollup',
+    auth: true,
+    gate: 'guardian of this seat or tally_operator',
+    summary: 'Report that this guardian checked the key-ceremony shares addressed to them.',
+    body: 'disputes',
   }),
   O('POST', '/api/elections/:id/rollup/publish', {
     tag: 'Rollup',
@@ -584,35 +643,35 @@ export const BOT_OPERATIONS = [
     gate: 'clerk',
     summary: 'Create the vote on L1 (createElection) with its guardians, threshold, window and anonymity floor.',
   }),
-  O('POST', '/api/elections/:id/rollup/guardians/:index/commit', {
+  V('POST', '/api/elections/:id/rollup/guardians/:index/commit', {
     tag: 'Rollup',
     auth: true,
-    gate: 'tally_operator',
+    gate: 'guardian of this seat or tally_operator',
     summary: 'Relay a guardian-signed Feldman commitment to L1. The node cannot forge it.',
   }),
-  O('POST', '/api/elections/:id/rollup/mailbox', {
+  V('POST', '/api/elections/:id/rollup/mailbox', {
     tag: 'Rollup',
     auth: true,
-    gate: 'tally_operator',
+    gate: 'guardian of this seat or tally_operator',
     summary: 'Leave a sealed key-ceremony share for another guardian. Only that guardian can open it.',
     body: 'from, to, box',
   }),
-  O('GET', '/api/elections/:id/rollup/mailbox/:index', {
+  V('GET', '/api/elections/:id/rollup/mailbox/:index', {
     tag: 'Rollup',
     auth: true,
-    gate: 'tally_operator',
+    gate: 'guardian of this seat or tally_operator',
     summary: 'The sealed key-ceremony shares addressed to one guardian.',
   }),
-  O('POST', '/api/elections/:id/rollup/disputes/:action', {
+  V('POST', '/api/elections/:id/rollup/disputes/:action', {
     tag: 'Rollup',
     auth: true,
-    gate: 'tally_operator',
+    gate: 'guardian of this seat or tally_operator',
     summary: 'Relay a guardian-signed key-ceremony dispute to L1: open, complain, reveal or expire.',
   }),
-  O('POST', '/api/elections/:id/rollup/finalize-key', {
+  V('POST', '/api/elections/:id/rollup/finalize-key', {
     tag: 'Rollup',
     auth: true,
-    gate: 'tally_operator',
+    gate: 'any guardian of this vote or tally_operator',
     summary: 'Fix the joint key on L1 and send the roll.',
   }),
   O('POST', '/api/elections/:id/rollup/roll/sync', {
@@ -626,10 +685,10 @@ export const BOT_OPERATIONS = [
     auth: true,
     summary: 'Close a civic vote on L1 after its cutoff. Anyone may; the node also does this on its tick.',
   }),
-  O('POST', '/api/elections/:id/rollup/guardians/:index/shares', {
+  V('POST', '/api/elections/:id/rollup/guardians/:index/shares', {
     tag: 'Rollup',
     auth: true,
-    gate: 'tally_operator',
+    gate: 'guardian of this seat or tally_operator',
     summary: 'Relay a guardian\'s Chaum-Pedersen decryption shares for the final sum.',
     body: 'shares',
   }),
@@ -698,6 +757,12 @@ export const BOT_OPERATIONS = [
   R('/api/jurisdictions/:id', {
     tag: 'Jurisdictions',
     summary: 'One jurisdiction.',
+  }),
+  O('PUT', '/api/jurisdictions/:id/l1', {
+    tag: 'Jurisdictions',
+    auth: true,
+    summary: 'Platform admin maps a local jurisdiction to its L1 jurisdiction id on ZkVotingRollup. Empty uses the node default.',
+    body: 'l1JurisdictionId (0x + 64 hex)',
   }),
   R('/api/jurisdictions/:id/roles', {
     tag: 'Jurisdictions',

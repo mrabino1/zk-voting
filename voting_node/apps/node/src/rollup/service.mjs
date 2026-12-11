@@ -15,6 +15,7 @@ import { ELECTION_TYPE_VOTE, electionTypeOf } from '../electionType.mjs';
 import { HttpError } from '../http.mjs';
 import { redactL1RpcAuth } from '../../../../l2/l1RpcAuth.js';
 import { RollupError } from './client.mjs';
+import { audit, newInvite, normalizeGuardianEmail, parseSchedule, remindGuardians, sha256Hex } from './guardianInvites.mjs';
 import { ROLL_CLOSE_WARNING_SECONDS } from '../civicRoll.mjs';
 
 /** L1 statuses after which closing is already done (or no longer possible). */
@@ -22,6 +23,8 @@ const PAST_VOTING = new Set(['closing', 'closed', 'finalized', 'withheld', 'halt
 export const DEFAULT_MIN_BALLOTS = 5;
 const MAX_GUARDIANS = 16;
 const MAX_OPTIONS = 8;
+const L1_JURISDICTION_RE = /^0x[0-9a-fA-F]{64}$/;
+const actorOf = (user) => (user ? { userId: user.id, handle: user.handle || null } : null);
 
 export const isRollupElection = (election) => electionTypeOf(election) === ELECTION_TYPE_VOTE && Boolean(election?.rollup);
 
@@ -122,15 +125,9 @@ export class RollupService {
     return election.rollup;
   }
 
-  async enrollGuardian(electionId, { label, identityKey }) {
-    const election = this.store.requireElection(electionId);
-    if (!election.rollup) await this.prepare(electionId);
-    const r = election.rollup;
-    if (r.electionId) throw new HttpError(409, 'guardians are fixed once the vote is on L1', { code: 'ROSTER_CLOSED' });
-    const key = parsePoint(identityKey, 'identityKey');
-    if (r.guardians.some((g) => g.identityKey[0] === String(key[0]))) {
-      throw new HttpError(409, 'this identity key is already a guardian', { code: 'DUPLICATE_GUARDIAN' });
-    }
+  async enrollGuardian(electionId, { label, identityKey }, user = null) {
+    const r = await this._openRoster(electionId);
+    const key = this._freshKey(r, identityKey);
     if (r.guardians.length >= MAX_GUARDIANS) throw new HttpError(409, `at most ${MAX_GUARDIANS} guardians`);
     const guardian = {
       index: r.guardians.length + 1,
@@ -138,8 +135,221 @@ export class RollupService {
       identityKey: key.map(String),
     };
     r.guardians.push(guardian);
+    audit(r, 'guardian_enrolled', actorOf(user), { index: guardian.index, label: guardian.label });
     await this.store.persist();
     return guardian;
+  }
+
+  // ------------------------------------------------- guardian roster before publish
+
+  async _openRoster(electionId) {
+    const election = this.store.requireElection(electionId);
+    if (!election.rollup) await this.prepare(electionId);
+    const r = election.rollup;
+    if (r.electionId) throw new HttpError(409, 'guardians are fixed once the vote is on L1', { code: 'ROSTER_CLOSED' });
+    return r;
+  }
+
+  _freshKey(r, identityKey, exceptIndex = null) {
+    const key = parsePoint(identityKey, 'identityKey');
+    if (r.guardians.some((g) => g.index !== exceptIndex && g.identityKey && g.identityKey[0] === String(key[0]))) {
+      throw new HttpError(409, 'this identity key is already a guardian', { code: 'DUPLICATE_GUARDIAN' });
+    }
+    return key;
+  }
+
+  _slot(r, index) {
+    const slot = r.guardians.find((g) => g.index === Number(index));
+    if (!slot) throw new HttpError(404, 'no guardian with this number', { code: 'NO_GUARDIAN' });
+    return slot;
+  }
+
+  /** Invite a guardian by email. The slot has no key until the guardian makes one in their browser. */
+  async inviteGuardian(electionId, { label, email }, user = null) {
+    const r = await this._openRoster(electionId);
+    const clean = normalizeGuardianEmail(email);
+    if (r.guardians.some((g) => g.email === clean)) {
+      throw new HttpError(409, 'this email is already invited', { code: 'DUPLICATE_GUARDIAN' });
+    }
+    if (r.guardians.length >= MAX_GUARDIANS) throw new HttpError(409, `at most ${MAX_GUARDIANS} guardians`);
+    const { token, invite } = newInvite(this.now());
+    const slot = {
+      index: r.guardians.length + 1,
+      label: String(label || `Guardian ${r.guardians.length + 1}`).slice(0, 120),
+      identityKey: null,
+      email: clean,
+      invite,
+    };
+    r.guardians.push(slot);
+    audit(r, 'guardian_invited', actorOf(user), { index: slot.index, label: slot.label });
+    await this.store.persist();
+    return { slot, token };
+  }
+
+  /** Send a fresh invite link for a slot (the old link stops working). */
+  async reinviteGuardian(electionId, index, user = null) {
+    const r = await this._openRoster(electionId);
+    const slot = this._slot(r, index);
+    if (!slot.email) throw new HttpError(409, 'this guardian was not invited by email', { code: 'NO_EMAIL' });
+    const { token, invite } = newInvite(this.now());
+    slot.invite = invite;
+    audit(r, 'guardian_reinvited', actorOf(user), { index: slot.index });
+    await this.store.persist();
+    return { slot, token };
+  }
+
+  /** The signed-in guardian redeems their single-use invite and takes the slot. */
+  async acceptGuardianInvite(electionId, token, user) {
+    const election = this.store.requireElection(electionId);
+    const r = election.rollup;
+    const raw = String(token || '');
+    const bad = () => new HttpError(403, 'that invite link is not valid, was replaced, or was already used', { code: 'INVITE_INVALID' });
+    if (!r || !/^[A-Za-z0-9_-]{20,100}$/.test(raw)) throw bad();
+    const digest = sha256Hex(raw);
+    const slot = r.guardians.find((g) => g.invite?.tokenSha256 === digest);
+    if (!slot || slot.invite.status !== 'pending') throw bad();
+    if (slot.invite.expiresAt <= this.now()) {
+      throw new HttpError(403, 'that invite link has expired. Ask the election admin for a new one.', { code: 'INVITE_EXPIRED' });
+    }
+    if (r.guardians.some((g) => g !== slot && g.userId === user.id)) {
+      throw new HttpError(409, 'your account already holds another guardian seat in this vote', { code: 'ALREADY_GUARDIAN' });
+    }
+    slot.userId = user.id;
+    slot.handle = user.handle || null;
+    slot.invite = { status: 'accepted', acceptedAt: this.now() };
+    audit(r, 'guardian_invite_accepted', actorOf(user), { index: slot.index });
+    await this.store.persist();
+    return { index: slot.index, label: slot.label };
+  }
+
+  /** The guardian registers the public half of the key made in their browser (before publish). */
+  async registerGuardianKey(electionId, index, identityKey, user) {
+    const r = await this._openRoster(electionId);
+    const slot = this._slot(r, index);
+    const key = this._freshKey(r, identityKey, slot.index);
+    const replaced = Boolean(slot.identityKey);
+    slot.identityKey = key.map(String);
+    audit(r, replaced ? 'guardian_key_replaced' : 'guardian_key_registered', actorOf(user), { index: slot.index });
+    await this.store.persist();
+    return { index: slot.index, label: slot.label, identityKey: slot.identityKey };
+  }
+
+  /** Remove a mis-enrolled guardian before publish. Later guardians move up one number. */
+  async removeGuardian(electionId, index, { reason } = {}, user = null) {
+    const r = await this._openRoster(electionId);
+    const slot = this._slot(r, index);
+    r.guardians = r.guardians.filter((g) => g !== slot);
+    r.guardians.forEach((g, i) => {
+      g.index = i + 1;
+    });
+    if (r.threshold && r.threshold > r.guardians.length) r.threshold = r.guardians.length || null;
+    audit(r, 'guardian_removed', actorOf(user), {
+      index: slot.index,
+      label: slot.label,
+      reason: String(reason || '').slice(0, 300) || null,
+    });
+    await this.store.persist();
+    return { removed: { index: slot.index, label: slot.label }, guardians: r.guardians.length };
+  }
+
+  /**
+   * Replace who holds a slot before publish: a new identity key, or a new email invite.
+   * The previous holder loses the slot and their invite link stops working.
+   */
+  async replaceGuardian(electionId, index, { label, identityKey, email, reason } = {}, user = null) {
+    const r = await this._openRoster(electionId);
+    const slot = this._slot(r, index);
+    let token = null;
+    if (identityKey != null) {
+      slot.identityKey = this._freshKey(r, identityKey, slot.index).map(String);
+      delete slot.email;
+      delete slot.invite;
+    } else if (email != null) {
+      const clean = normalizeGuardianEmail(email);
+      if (r.guardians.some((g) => g !== slot && g.email === clean)) {
+        throw new HttpError(409, 'this email is already invited', { code: 'DUPLICATE_GUARDIAN' });
+      }
+      const fresh = newInvite(this.now());
+      token = fresh.token;
+      slot.identityKey = null;
+      slot.email = clean;
+      slot.invite = fresh.invite;
+    } else {
+      throw new HttpError(400, 'give the new identityKey or email', { code: 'BAD_REPLACEMENT' });
+    }
+    delete slot.userId;
+    delete slot.handle;
+    delete slot.receivedAt;
+    if (label) slot.label = String(label).slice(0, 120);
+    audit(r, 'guardian_replaced', actorOf(user), {
+      index: slot.index,
+      label: slot.label,
+      by: identityKey != null ? 'key' : 'invite',
+      reason: String(reason || '').slice(0, 300) || null,
+    });
+    await this.store.persist();
+    return { slot, token };
+  }
+
+  /** Deadlines for each guardian phase; guardians see them and get reminders. */
+  async setGuardianSchedule(electionId, body, user = null) {
+    const election = this.store.requireElection(electionId);
+    const r = election.rollup || (await this.prepare(electionId));
+    r.schedule = parseSchedule(body || {}, r.schedule);
+    r.reminders = {};
+    audit(r, 'guardian_schedule_set', actorOf(user), { schedule: { ...r.schedule } });
+    await this.store.persist();
+    return r.schedule;
+  }
+
+  /** The guardian's browser reports that it read its shares (for the admin view and reminders). */
+  async markSharesReceived(electionId, index, { disputes = 0 } = {}) {
+    const { r } = this._published(electionId);
+    const slot = this._slot(r, index);
+    slot.receivedAt = this.now();
+    slot.disputesOpened = Math.max(0, Number(disputes) || 0);
+    await this.store.persist();
+    return { index: slot.index, receivedAt: slot.receivedAt };
+  }
+
+  /** Staff view of the roster: who is invited, accepted, and the audit trail. */
+  guardianRoster(electionId) {
+    const election = this.store.requireElection(electionId);
+    const r = election.rollup || {};
+    return {
+      guardians: (r.guardians || []).map((g) => ({
+        index: g.index,
+        label: g.label,
+        hasKey: Boolean(g.identityKey),
+        email: g.email || null,
+        handle: g.handle || null,
+        invite: g.invite ? { status: g.invite.status, expiresAt: g.invite.expiresAt || null } : null,
+        accepted: Boolean(g.userId),
+        receivedAt: g.receivedAt || null,
+      })),
+      schedule: r.schedule || {},
+      audit: r.audit || [],
+    };
+  }
+
+  /** The slots this signed-in user holds in this vote, with the deadlines. */
+  myGuardianSlots(electionId, user) {
+    const election = this.store.requireElection(electionId);
+    const r = election.rollup || {};
+    return {
+      electionTitle: election.title || '',
+      slots: (r.guardians || [])
+        .filter((g) => user && g.userId === user.id)
+        .map((g) => ({ index: g.index, label: g.label, identityKey: g.identityKey, receivedAt: g.receivedAt || null })),
+      schedule: r.schedule || {},
+    };
+  }
+
+  /** The L1 jurisdiction this vote publishes under: the local jurisdiction's mapping, or the node default. */
+  l1JurisdictionFor(election) {
+    const local = election?.jurisdictionId && typeof this.store.getJurisdiction === 'function' ? this.store.getJurisdiction(election.jurisdictionId) : null;
+    const mapped = local?.l1JurisdictionId;
+    return L1_JURISDICTION_RE.test(String(mapped || '')) ? mapped : this.client?.jurisdictionId || this.config?.rollup?.jurisdictionId || null;
   }
 
   /** createElection on L1. The node account must be a clerk of the L1 jurisdiction. */
@@ -153,11 +363,15 @@ export class RollupService {
     if (n < 1 || k < 1 || k > n) {
       throw new HttpError(409, 'enroll guardians and pick a threshold first', { code: 'NO_GUARDIANS' });
     }
+    if (r.guardians.some((g) => !g.identityKey)) {
+      throw new HttpError(409, 'every invited guardian must make their key first (or be removed)', { code: 'GUARDIAN_KEY_MISSING' });
+    }
+    const l1JurisdictionId = this.l1JurisdictionFor(election);
     if (Number(election.startTime) <= (await this.client.now())) {
       throw new HttpError(409, 'the start time has passed; move it later before publishing', { code: 'START_PASSED' });
     }
     const config = {
-      jurisdictionId: this.client.jurisdictionId,
+      jurisdictionId: l1JurisdictionId,
       startTime: BigInt(election.startTime),
       cutoffTime: BigInt(election.cutoffTime),
       optionCount: election.questions[0].options.length,
@@ -174,6 +388,7 @@ export class RollupService {
     r.threshold = k;
     r.configHash = created.configHash;
     r.publishedTx = created.tx;
+    r.l1JurisdictionId = l1JurisdictionId;
     await this.store.persist();
     return this.view(electionId);
   }
@@ -405,8 +620,15 @@ export class RollupService {
       published: Boolean(r.electionId),
       threshold: r.threshold,
       minBallots: r.minBallots,
-      guardians: r.guardians.map((g) => ({ index: g.index, label: g.label, identityKey: g.identityKey })),
+      guardians: r.guardians.map((g) => ({
+        index: g.index,
+        label: g.label,
+        identityKey: g.identityKey,
+        ...(g.identityKey ? {} : { invited: true, accepted: Boolean(g.userId) }),
+      })),
       rollSynced: r.synced.commitments.length,
+      schedule: r.schedule || {},
+      l1JurisdictionId: r.l1JurisdictionId || this.l1JurisdictionFor(election),
       roll: this.rollSummary(election),
     };
     if (!r.electionId || !this.client) return base;
@@ -462,6 +684,7 @@ export class RollupService {
   /** Background step: sync rolls, close after cutoff, finalize once shares are in. */
   async tick() {
     if (!this.client) return;
+    await this.remindGuardians().catch((err) => this.log(`guardian reminders: ${err.message}`));
     for (const election of this.store.listElections()) {
       if (!isRollupElection(election) || !election.rollup.electionId) continue;
       try {
@@ -488,6 +711,11 @@ export class RollupService {
         this.events?.emit('rollup.tick_failed', { electionId: election.id, message: redactL1RpcAuth(err.message, this.config?.rollup?.authToken || this.config?.l1RpcAuthToken || '') });
       }
     }
+  }
+
+  /** Reminder trigger (in-app by default). `notify` lets the notifications service add email. */
+  remindGuardians({ notify, before } = {}) {
+    return remindGuardians({ store: this.store, client: this.client, now: this.now(), notify, before });
   }
 
   _published(electionId) {

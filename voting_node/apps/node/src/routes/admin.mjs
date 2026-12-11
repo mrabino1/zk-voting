@@ -16,6 +16,7 @@ function publicJurisdiction(row) {
     id: row.id,
     name: row.name,
     metadataURI: row.metadataURI || '',
+    l1JurisdictionId: row.l1JurisdictionId || null,
   };
 }
 
@@ -90,6 +91,7 @@ export function adminRouter(deps) {
       res.json({
         nfp: true,
         jurisdictions: store.listJurisdictions().map((row) => presentJurisdiction(store, req.user, row)),
+        l1JurisdictionDefault: deps.config?.rollup?.jurisdictionId || null,
       });
     }),
   );
@@ -118,6 +120,33 @@ export function adminRouter(deps) {
       const jurisdiction = store.getJurisdiction(req.params.id);
       if (!jurisdiction) throw new HttpError(404, 'jurisdiction not found');
       res.json({ nfp: true, jurisdiction: presentJurisdiction(store, req.user, jurisdiction) });
+    }),
+  );
+
+  // Which L1 jurisdiction (ZkVotingRollup bytes32 id) this local jurisdiction's civic votes
+  // publish under. Unset = the node default (ROLLUP_JURISDICTION_ID).
+  router.put(
+    '/jurisdictions/:id/l1',
+    requireAuth,
+    requireRole('platform_admin'),
+    asyncHandler(async (req, res) => {
+      const prior = store.getJurisdiction(req.params.id)?.l1JurisdictionId || null;
+      const jurisdiction = await store.setJurisdictionL1Id(req.params.id, req.body?.l1JurisdictionId);
+      await appendSiteAudit(store, {
+        actor: req.user,
+        area: 'jurisdictions',
+        action: 'jurisdiction.l1_mapping',
+        method: req.method,
+        path: req.originalUrl.split('?')[0],
+        before: { jurisdictionId: jurisdiction.id, l1JurisdictionId: prior },
+        after: { jurisdictionId: jurisdiction.id, l1JurisdictionId: jurisdiction.l1JurisdictionId || null },
+      });
+      res.json({
+        ok: true,
+        jurisdiction: publicJurisdiction(jurisdiction),
+        l1JurisdictionDefault: deps.config?.rollup?.jurisdictionId || null,
+        nfp: true,
+      });
     }),
   );
 

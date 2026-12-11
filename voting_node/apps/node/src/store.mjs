@@ -1313,6 +1313,23 @@ export class Store {
     return jurisdiction;
   }
 
+  /**
+   * Map a local jurisdiction to its L1 jurisdiction id (bytes32 hex) on ZkVotingRollup.
+   * Empty clears it: the vote then publishes under the node default (ROLLUP_JURISDICTION_ID).
+   */
+  async setJurisdictionL1Id(id, l1JurisdictionId) {
+    const jurisdiction = this.getJurisdiction(id);
+    if (!jurisdiction) throw new HttpError(404, 'jurisdiction not found');
+    const raw = String(l1JurisdictionId ?? '').trim();
+    if (raw && !/^0x[0-9a-fA-F]{64}$/.test(raw)) {
+      throw new HttpError(400, 'the L1 jurisdiction id is 0x followed by 64 hex digits', { code: 'BAD_L1_JURISDICTION' });
+    }
+    if (raw) jurisdiction.l1JurisdictionId = raw.toLowerCase();
+    else delete jurisdiction.l1JurisdictionId;
+    await this.persist();
+    return jurisdiction;
+  }
+
   resolveOfficerUser({ userId, handle, address } = {}) {
     if (userId) {
       const user = this.getUser(userId);

@@ -589,10 +589,10 @@
           <span id="rollup"></span>
           <h3>Civic vote on L1</h3>
           <ol class="field-hint office-steps">
-            <li>Set k and the anonymity floor, then enroll guardians by identity key (<code>npm run guardian:rollup -- init</code> prints it).</li>
-            <li>Publish to L1. Guardians run <code>guardian:rollup commit</code>, then <code>receive</code>.</li>
+            <li data-i18n="guardian.office.step1">Set k and the anonymity floor, set the guardian deadlines, then invite each guardian by email. Each one opens the invite and makes their key in their own browser.</li>
+            <li data-i18n="guardian.office.step2">Publish to L1 once every guardian has a key. Guardians then take part in the key ceremony on their guardian page.</li>
             <li>Finalize the key. The node syncs the roll to L1 until the start.</li>
-            <li>After the cutoff the node closes the vote. Guardians run <code>guardian:rollup decrypt</code>.</li>
+            <li data-i18n="guardian.office.step4">After the cutoff the node closes the vote. Guardians open their part of the count on their guardian page.</li>
             <li>Finalize the result. The node also closes and finalizes on its own. Guardian secrets never reach this page or the node.</li>
           </ol>
           <div id="ru-status" class="rollup-status" aria-live="polite"><p class="field-hint">Choose a civic vote.</p></div>
@@ -611,19 +611,60 @@
             </div>
             <div class="actions"><button class="btn btn-secondary" type="submit">Save settings</button></div>
           </form>
-          <form id="form-ru-guardian" class="form-grid">
+          <form id="form-ru-schedule" class="form-grid">
+            <h4 data-i18n="guardian.office.deadlinesTitle">Guardian deadlines</h4>
+            <p class="field-hint" data-i18n="guardian.office.deadlinesHint">Guardians see these dates on their page and get a reminder a day before each one.</p>
             <div class="grid-2">
               <div class="field">
-                <label class="field-label" for="ru-g-label">Guardian</label>
-                <input id="ru-g-label" type="text" placeholder="League of Voters" />
+                <label class="field-label" for="ru-d-register" data-i18n="guardian.phaseRegister">Make your guardian key</label>
+                <input id="ru-d-register" type="datetime-local" />
               </div>
               <div class="field">
-                <label class="field-label" for="ru-g-key">Identity key</label>
-                <input id="ru-g-key" type="text" spellcheck="false" placeholder='["x", "y"] from guardian:rollup init' />
+                <label class="field-label" for="ru-d-commit" data-i18n="guardian.phaseCommit">Key ceremony: commit</label>
+                <input id="ru-d-commit" type="datetime-local" />
+              </div>
+              <div class="field">
+                <label class="field-label" for="ru-d-receive" data-i18n="guardian.phaseReceive">Key ceremony: check your shares</label>
+                <input id="ru-d-receive" type="datetime-local" />
+              </div>
+              <div class="field">
+                <label class="field-label" for="ru-d-decrypt" data-i18n="guardian.phaseDecrypt">Open the final count</label>
+                <input id="ru-d-decrypt" type="datetime-local" />
               </div>
             </div>
-            <div class="actions"><button class="btn btn-secondary" type="submit">Enroll guardian</button></div>
+            <div class="actions"><button class="btn btn-secondary" type="submit" data-i18n="guardian.office.deadlinesSave">Save deadlines</button></div>
           </form>
+          <form id="form-ru-invite" class="form-grid">
+            <h4 data-i18n="guardian.office.inviteTitle">Invite a guardian</h4>
+            <div class="grid-2">
+              <div class="field">
+                <label class="field-label" for="ru-i-label" data-i18n="guardian.office.guardianName">Guardian name</label>
+                <input id="ru-i-label" type="text" placeholder="League of Voters" />
+              </div>
+              <div class="field">
+                <label class="field-label" for="ru-i-email" data-i18n="guardian.office.guardianEmail">Email</label>
+                <input id="ru-i-email" type="email" autocomplete="off" required />
+              </div>
+            </div>
+            <div class="actions"><button class="btn btn-secondary" type="submit" data-i18n="guardian.office.inviteSend">Send invite</button></div>
+          </form>
+          <div id="ru-roster" aria-live="polite"></div>
+          <details>
+            <summary data-i18n="guardian.office.byKeySummary">Enroll by identity key (command-line guardians)</summary>
+            <form id="form-ru-guardian" class="form-grid">
+              <div class="grid-2">
+                <div class="field">
+                  <label class="field-label" for="ru-g-label">Guardian</label>
+                  <input id="ru-g-label" type="text" placeholder="League of Voters" />
+                </div>
+                <div class="field">
+                  <label class="field-label" for="ru-g-key">Identity key</label>
+                  <input id="ru-g-key" type="text" spellcheck="false" placeholder='["x", "y"] from guardian:rollup init' />
+                </div>
+              </div>
+              <div class="actions"><button class="btn btn-secondary" type="submit">Enroll guardian</button></div>
+            </form>
+          </details>
           <div id="civic-roll-warning" role="status"></div>
           <div class="actions" id="ru-actions">
             <button class="btn" type="button" data-ru-action="publish">Publish to L1</button>

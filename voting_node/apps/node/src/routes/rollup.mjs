@@ -4,12 +4,49 @@
 import { Router } from 'express';
 
 import { requireAuth, requireElectionRole } from '../auth.mjs';
-import { asyncHandler } from '../http.mjs';
+import { asyncHandler, HttpError } from '../http.mjs';
+import { isPlatformOperator, isElectionGuardian } from '../roles.mjs';
+import { sendGuardianInvite } from '../rollup/guardianInvites.mjs';
 
-export function rollupRouter({ store, rollup }) {
+/**
+ * Guardian of this election for the slot `slotOf(req)` names (the per-election
+ * `election_guardian` role, src/roles.mjs), or one of the staff `roles` of its jurisdiction.
+ * `slotOf` returns a slot number, `'any'` for any slot of this election, or null to refuse.
+ */
+export function requireGuardianOr(store, roles, slotOf) {
+  return function guardianOrStaff(req, _res, next) {
+    if (!req.user) return next(new HttpError(401, 'unauthenticated'));
+    const election = store.getElection(req.params.id);
+    if (!election) return next(new HttpError(404, 'election not found'));
+    req.election = election;
+    if (isPlatformOperator(req.user) || store.userHasJurisdictionRole(req.user, roles, election.jurisdictionId)) {
+      req.guardianActor = false;
+      return next();
+    }
+    const slot = slotOf(req);
+    if (slot != null && isElectionGuardian(election, req.user, slot === 'any' ? null : slot)) {
+      req.guardianActor = true;
+      return next();
+    }
+    return next(new HttpError(403, 'only this guardian or a tally operator may do this', { code: 'NOT_YOUR_GUARDIAN_SLOT' }));
+  };
+}
+
+const num = (v) => (v == null || v === '' || !/^\d+$/.test(String(v)) ? null : Number(v));
+
+export function rollupRouter({ store, rollup, mailer, config }) {
   const router = Router({ mergeParams: true });
   const staff = (...roles) => [requireAuth, requireElectionRole(store, ...roles)];
+  const guardianOr = (slotOf, ...roles) => [requireAuth, requireGuardianOr(store, roles.length ? roles : ['tally_operator'], slotOf)];
   const ok = (res, body, status = 200) => res.status(status).json({ ...body, nfp: true });
+  const invited = async (req, out) => {
+    const election = store.requireElection(req.params.id);
+    const delivery = out.token ? await sendGuardianInvite({ mailer, config, election, slot: out.slot, token: out.token }) : null;
+    return {
+      guardian: { index: out.slot.index, label: out.slot.label, invited: !out.slot.identityKey },
+      ...(delivery ? { emailSent: delivery.sent, invitePath: delivery.path } : {}),
+    };
+  };
 
   // Public: status, guardians, L1 election, result.
   router.get('/', asyncHandler(async (req, res) => ok(res, await rollup.view(req.params.id))));
@@ -34,7 +71,66 @@ export function rollupRouter({ store, rollup }) {
   router.post(
     '/guardians',
     ...staff('tally_operator'),
-    asyncHandler(async (req, res) => ok(res, { guardian: await rollup.enrollGuardian(req.params.id, req.body || {}) }, 201)),
+    asyncHandler(async (req, res) => {
+      const body = req.body || {};
+      if (body.email && body.identityKey == null) {
+        return ok(res, await invited(req, await rollup.inviteGuardian(req.params.id, body, req.user)), 201);
+      }
+      return ok(res, { guardian: await rollup.enrollGuardian(req.params.id, body, req.user) }, 201);
+    }),
+  );
+
+  // Guardian roster before publish: remove, replace, re-invite, deadlines. All audited.
+  router.get(
+    '/guardians/roster',
+    ...staff('tally_operator', 'clerk'),
+    asyncHandler(async (req, res) => ok(res, rollup.guardianRoster(req.params.id))),
+  );
+  router.put(
+    '/guardians/schedule',
+    ...staff('tally_operator', 'clerk'),
+    asyncHandler(async (req, res) => ok(res, { schedule: await rollup.setGuardianSchedule(req.params.id, req.body || {}, req.user) })),
+  );
+  router.delete(
+    '/guardians/:index',
+    ...staff('tally_operator'),
+    asyncHandler(async (req, res) => ok(res, await rollup.removeGuardian(req.params.id, req.params.index, req.body || {}, req.user))),
+  );
+  router.put(
+    '/guardians/:index',
+    ...staff('tally_operator'),
+    asyncHandler(async (req, res) =>
+      ok(res, await invited(req, await rollup.replaceGuardian(req.params.id, req.params.index, req.body || {}, req.user))),
+    ),
+  );
+  router.post(
+    '/guardians/:index/reinvite',
+    ...staff('tally_operator'),
+    asyncHandler(async (req, res) => ok(res, await invited(req, await rollup.reinviteGuardian(req.params.id, req.params.index, req.user)))),
+  );
+
+  // The guardian's own side: accept the invite, see your seat and deadlines, register your key.
+  router.post(
+    '/guardians/accept',
+    requireAuth,
+    asyncHandler(async (req, res) => ok(res, { guardian: await rollup.acceptGuardianInvite(req.params.id, req.body?.token, req.user) })),
+  );
+  router.get(
+    '/guardians/me',
+    requireAuth,
+    asyncHandler(async (req, res) => ok(res, rollup.myGuardianSlots(req.params.id, req.user))),
+  );
+  router.post(
+    '/guardians/:index/key',
+    ...guardianOr((req) => num(req.params.index)),
+    asyncHandler(async (req, res) =>
+      ok(res, { guardian: await rollup.registerGuardianKey(req.params.id, req.params.index, req.body?.identityKey, req.user) }),
+    ),
+  );
+  router.post(
+    '/guardians/:index/received',
+    ...guardianOr((req) => num(req.params.index)),
+    asyncHandler(async (req, res) => ok(res, await rollup.markSharesReceived(req.params.id, req.params.index, req.body || {}))),
   );
   router.post(
     '/publish',
@@ -43,29 +139,33 @@ export function rollupRouter({ store, rollup }) {
   );
 
   // Guardian ceremony relay. The bodies carry the guardians' own signatures or proofs.
+  // Each call is checked against the slot it acts for: a guardian may only act as themself.
   router.post(
     '/guardians/:index/commit',
-    ...staff('tally_operator'),
+    ...guardianOr((req) => num(req.params.index)),
     asyncHandler(async (req, res) => ok(res, await rollup.commitGuardian(req.params.id, req.params.index, req.body))),
   );
   router.post(
     '/mailbox',
-    ...staff('tally_operator'),
+    ...guardianOr((req) => num(req.body?.from)),
     asyncHandler(async (req, res) => ok(res, await rollup.postShareMessage(req.params.id, req.body || {}), 201)),
   );
   router.get(
     '/mailbox/:index',
-    ...staff('tally_operator'),
+    ...guardianOr((req) => num(req.params.index)),
     asyncHandler(async (req, res) => ok(res, { messages: rollup.inbox(req.params.id, req.params.index) })),
   );
   router.post(
     '/disputes/:action',
-    ...staff('tally_operator'),
+    // open/complain are signed by the recipient; reveal by the dealer; expire is anyone's.
+    ...guardianOr((req) =>
+      req.params.action === 'reveal' ? num(req.body?.dealer) : req.params.action === 'expire' ? 'any' : num(req.body?.recipient),
+    ),
     asyncHandler(async (req, res) => ok(res, await rollup.dispute(req.params.id, req.params.action, req.body))),
   );
   router.post(
     '/finalize-key',
-    ...staff('tally_operator'),
+    ...guardianOr(() => 'any'),
     asyncHandler(async (req, res) => ok(res, await rollup.finalizeKey(req.params.id))),
   );
   router.post(
@@ -78,7 +178,7 @@ export function rollupRouter({ store, rollup }) {
   router.post('/close', requireAuth, asyncHandler(async (req, res) => ok(res, await rollup.close(req.params.id))));
   router.post(
     '/guardians/:index/shares',
-    ...staff('tally_operator'),
+    ...guardianOr((req) => num(req.params.index)),
     asyncHandler(async (req, res) =>
       ok(res, await rollup.postShares(req.params.id, req.params.index, req.body?.shares)),
     ),

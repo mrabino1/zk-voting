@@ -225,7 +225,7 @@ export function createLifecycle({ store, config = {}, events, notifier, nowFn = 
     const emails = [];
     for (const g of election.rollup?.guardians || []) {
       if (g.userId) userIds.push(g.userId);
-      else if (g.contactEmail) emails.push(g.contactEmail);
+      else if (g.contactEmail || g.email) emails.push(g.contactEmail || g.email);
     }
     return { userIds, emails };
   }
