@@ -7,6 +7,7 @@
 import { civicContestCard, contestPhaseStrip } from "./contests.js";
 import { electionTypeLabel, resultsAreSealed, sealedUntilLabel } from "./election-type-ui.js";
 import { t } from "./i18n.js";
+import { cancelledNotice } from "./civic-roll.js";
 import { renderRollupResults } from "./rollup-results.js";
 import { isRollupVote } from "./rollup-vote.js";
 
@@ -245,9 +246,14 @@ export async function renderResults(main, ctx) {
   }
 
   const election = payload;
+  // A cancelled election says so above whatever the page shows (L1 may still close it empty).
+  const showCancelled = () => {
+    if (election.cancelled) main.prepend(cancelledNotice(h, election));
+  };
   // A civic vote on the rollup has no node tally: its result is the L1 record.
   if (isRollupVote(election)) {
     await renderRollupResults(main, ctx, { ...election, id: election.id || election.electionId || electionId });
+    showCancelled();
     return;
   }
   const results = payload.results || {};
@@ -289,6 +295,7 @@ export async function renderResults(main, ctx) {
         h("a", { class: "btn btn-secondary", href: `/vote/${encodeURIComponent(election.id || electionId)}`, "data-nav": "", text: t("results.ballot") })
       )
     );
+    showCancelled();
     return;
   }
   const available = Boolean(results.available);
@@ -445,6 +452,7 @@ export async function renderResults(main, ctx) {
   );
 
   main.replaceChildren(...children);
+  showCancelled();
 }
 
 function questionWithDefaults(q) {
@@ -497,7 +505,9 @@ function choiceBlocksSection(choiceBlocks, h, formatTime) {
 
 export async function renderResultsIndex(main, ctx) {
   const { h, loadElections, formatTime, electionStateInfo } = ctx;
-  const { elections, source } = await loadElections();
+  // Archived elections are hidden by default; ?archived=1 lists only those.
+  const showArchived = ctx.route?.query?.get?.("archived") === "1";
+  const { elections, source } = showArchived ? await loadArchivedElections(ctx) : await loadElections();
   const list =
     elections.length === 0
       ? h("div", { class: "notice notice-warn" }, h("p", { text: source === "unavailable" ? "The election list could not be loaded." : "No elections are published on this Node yet." }))
@@ -543,8 +553,30 @@ export async function renderResultsIndex(main, ctx) {
         : null,
       source === "sample"
         ? h("div", { class: "notice notice-warn" }, h("p", { text: "Showing the built-in sample roll because /api/elections is not available." }))
-        : null
+        : null,
+      source === "sample"
+        ? null
+        : h(
+            "p",
+            {},
+            h("a", {
+              href: showArchived ? "/elections" : "/elections?archived=1",
+              "data-nav": "",
+              "data-archived-toggle": "",
+              text: showArchived ? t("civicRoll.hideArchived") : t("civicRoll.showArchived"),
+            })
+          )
     ),
     list
   );
+}
+
+async function loadArchivedElections(ctx) {
+  try {
+    const data = await ctx.api("/api/elections?archived=1");
+    const rows = Array.isArray(data?.elections) ? data.elections : [];
+    return { elections: rows.map((row) => ctx.normalizeElection(row)).filter(Boolean), source: "api" };
+  } catch {
+    return { elections: [], source: "unavailable" };
+  }
 }

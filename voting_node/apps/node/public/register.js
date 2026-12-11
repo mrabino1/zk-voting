@@ -8,6 +8,7 @@ import { bindCivicId, bindSmartCard, bindWeb3Wallet, isMfaChallenge, provideMfaE
 import { renderPinManager } from "./pin-pad.js";
 import { atEmailCap, atPasskeyCap, identityCapNote, renderCivicCredentials, renderEmailAccounts, renderEthAccounts, renderPasskeyAccounts } from "./identity-accounts.js";
 import { mountSignInPanel } from "./signin.js";
+import { renderRollPanel, rollErrorText } from "./civic-roll.js";
 
 export async function renderRegister(main, ctx) {
   const {
@@ -62,6 +63,8 @@ export async function renderRegister(main, ctx) {
     },
   });
   const root = h("div", { class: "register-page" });
+  // "Your place on the roll" for the selected election (civic-roll.js); kept across paints.
+  const rollHost = h("div", { id: "roll-status-root" });
   main.replaceChildren(signInHost, root);
   mountSignInPanel(signInHost);
 
@@ -718,6 +721,7 @@ export async function renderRegister(main, ctx) {
                 required: true,
                 onChange: (ev) => {
                   state.selected = ev.target.value;
+                  refreshRollPanel();
                 },
               },
               ...elections.map((election) => {
@@ -756,7 +760,8 @@ export async function renderRegister(main, ctx) {
               }
             )
           )
-        )
+        ),
+        rollHost
       ),
       me?.user
         ? h(
@@ -790,6 +795,32 @@ export async function renderRegister(main, ctx) {
         : null
     );
     if (state.methodTab === "passkey") prefetchPasskey();
+  }
+
+  async function refreshRollPanel() {
+    const id = state.selected;
+    if (!id || source !== "api" || !(me?.user || me?.me)) {
+      rollHost.replaceChildren();
+      return;
+    }
+    try {
+      const dto = await api(`/api/elections/${encodeURIComponent(id)}`);
+      if (!dto?.me || state.selected !== id) return;
+      rollHost.replaceChildren(
+        renderRollPanel(h, {
+          api,
+          electionId: id,
+          me: dto.me,
+          election: dto,
+          formatTime,
+          announce,
+          getCommitment: async () => (await wallet.authorizeBallot({ electionId: id, ballotBytes: null })).identityCommitment,
+          onChange: refreshRollPanel,
+        })
+      );
+    } catch {
+      rollHost.replaceChildren();
+    }
   }
 
   async function copyText(value, okMessage) {
@@ -1176,11 +1207,12 @@ export async function renderRegister(main, ctx) {
       }
       recordRegistration(electionId, { identityCommitment: auth.identityCommitment, status });
       announce("Registration submitted.");
+      refreshRollPanel();
     } catch (err) {
       state.error =
         err.status === 401
           ? "The Node needs a session cookie. Create the passkey again so /api/auth/passkey/register/finish can run, then submit to the roll."
-          : err.message || "Registration failed.";
+          : rollErrorText(err) || "Registration failed.";
       announce(state.error);
     } finally {
       state.busy = false;
@@ -1200,4 +1232,5 @@ export async function renderRegister(main, ctx) {
   }
 
   paint();
+  refreshRollPanel();
 }

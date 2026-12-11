@@ -32,6 +32,7 @@ import {
 } from "./rollup-vote.js";
 
 import { ballotPath, voteBlockers, voteSteps } from "./vote-flow.js";
+import { canRecast, cancelledNotice, rejectedReceiptText, rollErrorText } from "./civic-roll.js";
 import { t } from "./i18n.js";
 
 /** Why a ballot cannot be cast yet, in plain words, with the scheduled time. */
@@ -166,6 +167,15 @@ export async function renderVote(main, ctx) {
     main.replaceChildren(
       h("div", { class: "page-head" }, h("h1", { text: "Election not found" }), h("p", { text: `No election ${electionId} on this Node.` })),
       h("p", {}, h("a", { class: "btn", href: "/", "data-nav": "", text: "Back to elections" }))
+    );
+    return;
+  }
+
+  // A cancelled election takes no ballots: say why instead of showing the ballot.
+  if (election.cancelled) {
+    main.replaceChildren(
+      h("div", { class: "page-head" }, h("h1", { text: election.title || String(election.id) }), cancelledNotice(h, election)),
+      h("p", {}, h("a", { class: "btn btn-secondary", href: "/", "data-nav": "", text: t("civicRoll.cancelled.back") }))
     );
     return;
   }
@@ -846,10 +856,12 @@ export async function renderVote(main, ctx) {
         accepted: true,
         message: res?.message || "",
         receiptsProveChoice: false,
+        // Spent and unlinked; kept only so a ballot the batch rejects can be cast again.
+        votePass: { token: state.votePass.token, signature: state.votePass.signature },
       };
       acceptReceipt(receipt, "Ballot cast. The receipt does not include your choice.");
     } catch (err) {
-      state.error = err.message || "The ballot was not accepted.";
+      state.error = rollErrorText(err) || "The ballot was not accepted.";
       announce(state.error);
     } finally {
       state.busy = false;
@@ -1043,7 +1055,24 @@ function renderRollupReceipt(state, { h, api, announce, election, paint, recordV
     h("p", {
       text: "Your ballot was encrypted in this browser and sent to the rollup. Only the final sum of all ballots is ever decrypted, by the guardians together. This receipt shows that your ballot is in that sum. It cannot show how you voted.",
     }),
-    h("p", { class: "notice", role: "status", text: describeRollupReceipt(receipt) }),
+    h("p", { class: "notice", role: "status", text: canRecast(receipt) ? rejectedReceiptText(receipt) : describeRollupReceipt(receipt) }),
+    canRecast(receipt)
+      ? h("button", {
+          class: "btn",
+          type: "button",
+          "data-recast": "",
+          text: t("civicRoll.recast.button"),
+          onClick: () => {
+            // Same nullifier (it comes from this passkey) and the pass already spent on it.
+            if (receipt.votePass) state.votePass = { electionId: String(election.id), ...receipt.votePass };
+            state.receipt = null;
+            state.step = "ballot";
+            state.error = "";
+            state.info = t("civicRoll.recast.info");
+            paint();
+          },
+        })
+      : null,
     h(
       "ul",
       { class: "meta-list" },
