@@ -768,7 +768,7 @@ export function createMemoryTokenChain({
     async isValidSignature(addr, hash, signature) {
       const valid = contracts.get(lower(addr));
       if (!valid) return false;
-      return valid(hash, signature) === true;
+      return (await valid(hash, signature)) === true;
     },
   };
   return api;

@@ -945,7 +945,7 @@ export const BOT_OPERATIONS = [
   }),
   R('/api/polls/:id/typed-data', {
     tag: 'Polls',
-    summary: 'EIP-712 typed data a holder signs. Query: address, choices.',
+    summary: 'EIP-712 typed data a holder signs, with its digest (what a Safe or other ERC-1271 wallet signs over). Query: address, choices.',
   }),
   V('POST', '/api/polls/:id/ballots', {
     tag: 'Polls',

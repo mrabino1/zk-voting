@@ -492,6 +492,13 @@ export async function createApp(overrides = {}) {
   app.use(repoLlmsRouter());
   app.use(selfHostingDocsRouter());
   app.get('/vendor/snarkjs.min.js', snarkjsVendorRoute());
+  // The dependency-free QR encoder (src/qr.mjs) for the poll page's "open on your phone" code.
+  app.get('/vendor/qr.js', (_req, res) => {
+    res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.sendFile(path.join(path.dirname(fileURLToPath(import.meta.url)), 'qr.mjs'));
+  });
   app.use(zkArtifactRoute());
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'not found', nfp: true });
