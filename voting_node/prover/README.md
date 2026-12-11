@@ -29,7 +29,7 @@ Lighter's approach, Plonky2 recursion over the Goldilocks field, **all Goldilock
 | `src/service.rs`, `src/bin/zkv_prover.rs` | The operator's **prover service**: state, queues and the pipeline behind a JSON-lines protocol on stdin/stdout; `l2/rollup/prover.mjs` is its Node client |
 | `src/keccak_wrap.rs` | The **last layer L1 verifies**: re-proves a final proof with Keccak-256 trees and transcript at `johnson128-r8` (128 bits without FRI's conjecture), encodes it for `FriVerifier.sol`, and generates the verifying keys |
 | `src/forced.rs` | **Forced ballots**: re-proves a voter proof to expose one claim value (deployment, election, eligible root, nullifier, commitment, election key) and wraps it in a last layer of the batch's shape, for `FriForcedBallotVerifier.sol` |
-| `src/bin/l1_fixture.rs` | Runs the prover service (default shape) through two batches and a forced ballot, and writes `smart-contracts/test/fixtures/l1/` and `FriBatchVerifierConstants.sol` |
+| `src/bin/l1_fixture.rs` | Runs the prover service (default shape) through an election (four batches, one of them applying a forced ballot from L1), and writes `smart-contracts/test/fixtures/l1/` and `FriBatchVerifierConstants.sol`; `--check` only compares the verifying keys |
 | `src/bin/l1_probe.rs` | Measures a Keccak last layer for direct L1 verification at several FRI settings (`docs/proposals/L1-PROOF-VERIFICATION.md`) |
 
 ### Voter proof
@@ -178,7 +178,19 @@ runs an election through it (about 2 minutes with a small shape).
 Needs the pinned nightly in `rust-toolchain.toml` (Plonky2 uses `#![feature(specialization)]`).
 
 ```bash
-cargo test --release                      # tests (curve, gadgets, SHA-256, voter, batch, priority, commitment, forced claim)
-cargo run --release --bin l1_fixture     # two batches and a forced ballot through the service, for the L1 verifiers' tests (about 8 minutes on 4 cores)
-cargo run --release --bin bench -- 8 4    # slots per chunk, chunks (power of two)
+cargo test --release                              # fast tier: every rule and refusal (about 3 minutes on 4 cores)
+cargo test --release -- --include-ignored         # full tier: adds aggregation, the lane join and the verifying-key check (about 6 minutes)
+cargo run --release --bin l1_fixture -- --check   # are the committed L1 verifying keys current? (about 75 s, no proving)
+cargo run --release --bin l1_fixture              # regenerate the L1 fixtures and verifying keys (about 10 minutes)
+cargo run --release --bin bench -- 8 4            # slots per chunk, chunks (power of two)
 ```
+
+**Tests in two tiers.** The default run covers every circuit rule and refusal. Tests that build
+extra circuits (the aggregation levels, the priority/ballot join, the whole default pipeline)
+are `#[ignore]`d and run with `--include-ignored`: run the full tier before merging a circuit
+change.
+
+**After any circuit change**, run `l1_fixture` and commit what it writes
+(`smart-contracts/test/fixtures/l1/` and `FriBatchVerifierConstants.sol`): L1 verifies against
+those keys. `l1_fixture -- --check` and the full tier's
+`the_committed_verifying_keys_match_the_circuits` fail while they are stale.

@@ -1,6 +1,11 @@
 //! NOT FOR PROFIT - civic public good, not a commercial product.
 //!
 //! cargo run --release --bin l1_fixture [-- <out dir>]
+//! cargo run --release --bin l1_fixture -- --check
+//!
+//! `--check` only builds the circuits (about 75 s, no proving) and fails if the committed
+//! `FriBatchVerifierConstants.sol` is not what they produce: run the full command after any
+//! circuit change and commit what it writes.
 //!
 //! Runs the operator's prover service (default shape, so the production circuits) through a
 //! small election and writes what the contracts' tests read, for n = 1, 2, 3, 4:
@@ -34,7 +39,21 @@ fn call(s: &mut Service, req: Value) -> Result<Value> {
     s.handle(&req, &log).map_err(|e| anyhow!("{}: {e}", req["op"]))
 }
 
+const CONSTANTS: &str = "../../smart-contracts/src/verifiers/fri/FriBatchVerifierConstants.sol";
+
 fn main() -> Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("--check") {
+        let log = |m: &str| println!("{m}");
+        let p = zk_voting_prover::pipeline::Pipeline::build(Shape::DEFAULT, &log);
+        let expected = solidity_constants(&p.wrap, &p.forced.wrap)?;
+        let committed = std::fs::read_to_string(CONSTANTS)?;
+        if committed != expected {
+            eprintln!("{CONSTANTS} is stale: run `cargo run --release --bin l1_fixture` and commit the new fixtures");
+            std::process::exit(1);
+        }
+        println!("verifying keys match the circuits");
+        return Ok(());
+    }
     let out = PathBuf::from(
         std::env::args()
             .nth(1)
@@ -161,7 +180,7 @@ fn main() -> Result<()> {
     });
     std::fs::write(out.join("rollup_v2.json"), serde_json::to_string_pretty(&v2)? + "\n")?;
 
-    let sol = PathBuf::from("../../smart-contracts/src/verifiers/fri/FriBatchVerifierConstants.sol");
+    let sol = PathBuf::from(CONSTANTS);
     std::fs::write(&sol, solidity_constants(&s.pipeline.wrap, &s.pipeline.forced.wrap)?)?;
     println!("wrote {} and {}", out.display(), sol.display());
     Ok(())
