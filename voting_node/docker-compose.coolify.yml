@@ -79,6 +79,9 @@ services:
       AWS_REGION: ${AWS_REGION:-}
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      # Operator alerts as a JSON POST (chat / paging). Optional; also settable on /admin.
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+      ALERT_WEBHOOK_SECRET: ${ALERT_WEBHOOK_SECRET:-}
       RECEIPT_PDF_SECRET: ${RECEIPT_PDF_SECRET:-}
       DISCLOSURE_INTERVAL_SECONDS: ${DISCLOSURE_INTERVAL_SECONDS:-3600}
       # Civic votes. Empty = whatever /setup chose. Setting any of these fixes it here.

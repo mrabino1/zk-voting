@@ -661,3 +661,21 @@ textarea.builder-body {
   margin-top: 0.3rem;
   font-weight: 400;
 }
+
+/* Operator alert banner (ops-alerts.js) */
+.ops-alert-list {
+  list-style: none;
+  margin: 0.5rem 0;
+  padding: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.ops-alert-list li small {
+  opacity: 0.85;
+}
+
+.btn-sm {
+  padding: 0.2rem 0.6rem;
+  font-size: 0.9em;
+}

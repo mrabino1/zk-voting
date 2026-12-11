@@ -87,6 +87,8 @@
         data-lede="Clerks, registrars, and officers sign in with email, Ethereum, a smart-card reader, or a license/passport. Roles are unchanged; the Node still enforces them on each action."
       ></div>
 
+      <div id="ops-alerts" hidden></div>
+
       <nav class="local-nav" aria-label="Back-office sections" id="bo-sections">
         <a href="#overview" class="active" aria-current="true">Overview</a>
         <a href="#clerk">Clerk</a>
@@ -707,6 +709,7 @@
         <ul class="notice-list" id="notice-list">
           <li class="empty">Loading…</li>
         </ul>
+        <div id="notify-prefs" hidden></div>
       </section>
       </div>
     </main>
@@ -748,6 +751,7 @@
     <script type="module" src="/office-gate.js"></script>
     <script src="/office-next-step.js" defer></script>
     <script src="/back-office.js" defer></script>
+    <script type="module" src="/ops-alerts.js"></script>
     <script type="module" src="/plugin-runtime.js"></script>
   </body>
 </html>
