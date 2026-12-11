@@ -21,6 +21,7 @@ export const CAPABILITIES = Object.freeze([
   'manage_elections',
   'view_audit',
   'moderate_content',
+  'export_backup',
 ]);
 
 export const CAPABILITY_LABELS = Object.freeze({
@@ -34,6 +35,7 @@ export const CAPABILITY_LABELS = Object.freeze({
   manage_elections: 'Manage elections in plugins and admin pages',
   view_audit: 'Read the site-admin audit log',
   moderate_content: 'Moderate public content and feedback in plugins',
+  export_backup: 'Download an encrypted backup of this node (super admin only)',
 });
 
 /**
