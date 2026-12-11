@@ -70,15 +70,23 @@ Open your address. While the site has no administrator, every page leads to **/s
      deployed there; until then the screen says why.
 
    Saving restarts the app and the L2 operator to apply it; the page reconnects by itself.
-5. **Finish.**
+   On a public network the page then waits for the shared contract's governor to approve the
+   two accounts, and carries on by itself once they have (nothing to copy by hand).
+5. **Token polls (ERC-20).** Only if your community votes by token. Paste the token address and
+   an Ethereum mainnet RPC address; **Find it for me** fills in the start block and **Check
+   token and RPC** tests everything, including that the RPC is an archive node.
+6. **Email.** Choose an SMTP server or Amazon SES, send yourself a test email, and save.
+7. **Finish.**
 
 Then add your jurisdiction and officers from `/admin` and create your first election from the
 admin hub (`/office`). See [First launch](./first-launch.md) for what each step stores.
 
 ## Email (optional)
 
-Sign-in codes, receipts and official outcome PDFs are sent with Amazon SES. Without it the site
-works, but nothing is emailed. To turn it on, set `SES_FROM_ADDRESS` and `AWS_REGION` (plus
+Sign-in codes, receipts and official outcome PDFs are sent by email, through any SMTP server or
+Amazon SES. Without it the site works, but nothing is emailed. Set it up on `/setup` (the Email
+step: fill in the server, send a test email, save), or set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`,
+`SMTP_PASSWORD` and `SMTP_FROM` (or `SES_FROM_ADDRESS` and `AWS_REGION`, plus
 `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` unless the server has an IAM role) under
 Environment Variables and redeploy. Do this **after** you have claimed the site: once email is
 configured, every sign-in, including the first administrator's, needs an email code.

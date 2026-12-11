@@ -2,7 +2,7 @@
 
 **NOT FOR PROFIT** — civic public good, not a commercial product. AGPL-3.0-or-later. ZK-Voting issues **no token** and does not sell one. This feature **reads** one ERC-20 on **Ethereum mainnet** (chain id 1) as vote weight. An optional `SignalVotes` contract exists for an operator who wants a dedicated token. The Node does not deploy it. Results are **signal only** and **non-binding**. They trigger no on-chain action.
 
-Phase 1 ships behind `POLLS_ENABLED=1`. With the flag unset there are no poll HTTP routes and no poll nav entry. `balance_hold` records `poll_params`, `poll_vote` and `poll_tally` in the Node's explorer log. `erc20_votes` does not.
+Phase 1 ships behind `POLLS_ENABLED=1`. With the flag unset there are no poll HTTP routes and no poll nav entry. On a one-click Coolify install, `/setup` step "Token polls (ERC-20)" sets the flag, the token, its start block and the RPC addresses for you, after checking the token, the chain id and that the RPC is an archive node ([first launch](self-hosting/first-launch.md)). Variables set in the environment win. `balance_hold` records `poll_params`, `poll_vote` and `poll_tally` in the Node's explorer log. `erc20_votes` does not.
 
 Every poll reads one host token: `VOTING_TOKEN_ADDRESS`. Production accepts chain id **1** only. Any other chain id leaves polls disabled (`not_ethereum_l1`). The Node never sends a token transaction. If the address is unset or not an address, polls stay disabled and `/admin#deployment` shows that message. Creating a poll is on that host admin page, not the civic back office. A deployment is one mode: this ERC-20, or civic elections with no ERC-20. `pollParamsHash` commits the token address, the chain id, and the weight source that were in force when the poll was scheduled.
 

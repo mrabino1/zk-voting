@@ -455,6 +455,13 @@ export function getConfig(overrides = {}) {
     sesConfigurationSet: String(process.env.SES_CONFIGURATION_SET || '').trim(),
     sesEndpoint: String(process.env.SES_ENDPOINT || '').trim(),
     sesDryRun: envFlag(process.env.SES_DRY_RUN, false),
+    // Generic SMTP, used when SES is not configured (src/mailer.mjs). /setup can save these.
+    smtpHost: String(process.env.SMTP_HOST || '').trim(),
+    smtpPort: Number(process.env.SMTP_PORT || 0) || 587,
+    smtpSecure: String(process.env.SMTP_SECURE || '').trim() === '' ? undefined : envFlag(process.env.SMTP_SECURE, false),
+    smtpUser: String(process.env.SMTP_USER || '').trim(),
+    smtpPassword: String(process.env.SMTP_PASSWORD || ''),
+    smtpFrom: String(process.env.SMTP_FROM || '').trim(),
     credentialProviderSecret: String(
       overrides.credentialProviderSecret ?? process.env.CREDENTIAL_PROVIDER_SECRET ?? '',
     ).trim(),
@@ -469,7 +476,8 @@ export function getConfig(overrides = {}) {
       if (isTest) return false;
       const from = String(process.env.SES_FROM_ADDRESS || process.env.AWS_SES_FROM || '').trim();
       const region = String(process.env.AWS_REGION || process.env.SES_REGION || '').trim();
-      return Boolean(from && region);
+      const smtp = String(process.env.SMTP_HOST || '').trim() && String(process.env.SMTP_FROM || '').trim();
+      return Boolean((from && region) || smtp);
     })(),
     captureEmail: isTest,
     includeOtpInCapture: isTest,
