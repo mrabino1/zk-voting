@@ -60,10 +60,13 @@ disagrees with the code, the code wins and this file is overdue.
 
 A ballot the batch rejects can be cast again under the same nullifier: while the operator
 reports the earlier ballot under that nullifier as `rejected`, the Node accepts an already-spent
-vote pass with it. As for node re-vote, the pass stays an unlinked hash, so any spent pass
-qualifies: someone holding a spent pass and another voter's rejected nullifier could use that
-nullifier first. Rejected nullifiers are not published, and the batch circuit's roll-membership
-proof will close this. There is no general re-vote.
+vote pass with it, but only together with the recast secret. The voter's browser makes a random
+32-byte secret for each ballot, sends its SHA-256 (`recastTag`) with the ballot, and keeps the
+secret in the receipt. The Node stores the tag next to the nullifier's receipt and accepts a
+recast only when `recastSecret` hashes to it. The pass stays an unlinked hash, and the tag is
+random, so neither links the ballot to the person. Without the secret, a spent pass cannot take
+over another voter's rejected nullifier. A voter who lost the receipt (other device, cleared
+storage) cannot recast with a spent pass. There is no general re-vote.
 
 Liveness: a refused ballot can be `forceBallot`ed through L1; an operator that ignores the queue
 for 3 days lets anyone `activateDesertMode()`.

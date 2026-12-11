@@ -9,6 +9,7 @@
 // The node stores no ciphertext and opens nothing: the totals are computed from the
 // on-chain sum and the guardians' on-chain shares, and L1 checks them.
 
+import { createHash, timingSafeEqual } from 'node:crypto';
 import * as bc from '../../public/ballot-crypto.js';
 import { ELECTION_TYPE_VOTE, electionTypeOf } from '../electionType.mjs';
 import { HttpError } from '../http.mjs';
@@ -313,7 +314,12 @@ export class RollupService {
           eligibility: ballot.eligibility ?? { kind: 'node-vote-pass' },
         })
         .catch(asHttp);
-      r.receipts[receiptKey] = { commitment: receipt.commitment, at: this.now() };
+      r.receipts[receiptKey] = {
+        commitment: receipt.commitment,
+        at: this.now(),
+        // SHA-256 of a secret only the voter's browser keeps; see canRecast.
+        ...(isRecastTag(body?.recastTag) ? { recastTag: body.recastTag.toLowerCase() } : {}),
+      };
       await this.store.persist();
       return receipt;
     } finally {
@@ -322,10 +328,12 @@ export class RollupService {
   }
 
   /**
-   * True when this node relayed a ballot under `nullifier` and the batch rejected it, so
-   * the voter may cast again (castBallot checks the same receipt before relaying).
+   * True when this node relayed a ballot under `nullifier`, the batch rejected it, and the
+   * caller shows the recast secret whose SHA-256 was sent with that ballot. A spent pass is
+   * unlinked from its nullifier, and nullifiers are public, so without the secret anyone
+   * holding any spent pass could take over another voter's rejected nullifier.
    */
-  async canRecast(electionId, nullifier) {
+  async canRecast(electionId, nullifier, recastSecret) {
     const { r } = this._published(electionId);
     let key;
     try {
@@ -333,7 +341,8 @@ export class RollupService {
     } catch {
       return false;
     }
-    if (!r.receipts?.[key]) return false;
+    const stored = r.receipts?.[key];
+    if (!stored || !recastTagMatches(stored.recastTag, recastSecret)) return false;
     const earlier = await this.client.receipt(r.electionId, nullifier).catch(() => null);
     return earlier?.status === 'rejected';
   }
@@ -484,4 +493,17 @@ export class RollupService {
     if (!r?.electionId) throw new HttpError(409, 'this vote is not on L1 yet', { code: 'NOT_PUBLISHED' });
     return { election, r };
   }
+}
+
+const HEX64 = /^[0-9a-fA-F]{64}$/;
+
+function isRecastTag(tag) {
+  return typeof tag === 'string' && HEX64.test(tag);
+}
+
+/** True when sha256(hex secret) equals the stored hex tag. */
+export function recastTagMatches(tag, secret) {
+  if (!isRecastTag(tag) || typeof secret !== 'string' || !HEX64.test(secret)) return false;
+  const got = createHash('sha256').update(Buffer.from(secret, 'hex')).digest();
+  return timingSafeEqual(got, Buffer.from(tag, 'hex'));
 }

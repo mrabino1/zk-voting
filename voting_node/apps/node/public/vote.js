@@ -201,6 +201,7 @@ export async function renderVote(main, ctx) {
     pinKeypad: null,
     pinToken: null,
     votePass: null,
+    recastSecret: null,
     emailOptIn: false,
     emailTo: "",
     emailBusy: false,
@@ -827,6 +828,7 @@ export async function renderVote(main, ctx) {
       const choice = rollupChoiceIndex(answers, context);
       const { nullifier } = await wallet.rollupNullifier(context.electionId);
       const ballot = encryptRollupBallot({ context, choice, nullifier });
+      const recast = await newRecastSecret();
       if (!state.votePass || state.votePass.electionId !== String(election.id)) {
         const pass = await obtainVotePass(api, election.id, { pinToken: state.pinToken || undefined });
         state.votePass = { electionId: String(election.id), ...pass };
@@ -835,7 +837,13 @@ export async function renderVote(main, ctx) {
       try {
         res = await api(`/api/elections/${encodeURIComponent(election.id)}/vote`, {
           method: "POST",
-          body: { ...ballot, votePass: { token: state.votePass.token, signature: state.votePass.signature } },
+          body: {
+            ...ballot,
+            votePass: { token: state.votePass.token, signature: state.votePass.signature },
+            // Proves on a re-cast that this browser cast the rejected ballot (see canRecast).
+            recastTag: recast.tag,
+            ...(state.recastSecret ? { recastSecret: state.recastSecret } : {}),
+          },
           // No session cookie on the ballot request: the pass is the only credential.
           credentials: "omit",
         });
@@ -858,7 +866,9 @@ export async function renderVote(main, ctx) {
         receiptsProveChoice: false,
         // Spent and unlinked; kept only so a ballot the batch rejects can be cast again.
         votePass: { token: state.votePass.token, signature: state.votePass.signature },
+        recastSecret: recast.secret,
       };
+      state.recastSecret = null;
       acceptReceipt(receipt, "Ballot cast. The receipt does not include your choice.");
     } catch (err) {
       state.error = rollErrorText(err) || "The ballot was not accepted.";
@@ -1065,6 +1075,7 @@ function renderRollupReceipt(state, { h, api, announce, election, paint, recordV
           onClick: () => {
             // Same nullifier (it comes from this passkey) and the pass already spent on it.
             if (receipt.votePass) state.votePass = { electionId: String(election.id), ...receipt.votePass };
+            state.recastSecret = receipt.recastSecret || null;
             state.receipt = null;
             state.step = "ballot";
             state.error = "";
@@ -1319,4 +1330,12 @@ function renderReceipt(state, { h, api, announce, election, paint, voteCopy, for
       )
     )
   );
+}
+
+/** A random secret kept in the receipt, and its SHA-256 sent with the ballot. */
+async function newRecastSecret() {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  const hex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return { secret: hex(bytes), tag: hex(digest) };
 }

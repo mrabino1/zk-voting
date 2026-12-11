@@ -4,6 +4,7 @@
 // archive, default start, eligibility lists, roll copy, bulk review, lost-device recovery,
 // and re-casting a ballot the batch rejected.
 
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
@@ -459,14 +460,20 @@ describe('civic roll over HTTP', () => {
       const pass = await unblindVotePass(key.json, id, pending, issued.json.blindSignature);
       const ctx = bc.contextOf({ chainId: 31337, rollup: '0x00000000000000000000000000000000000000aa' });
       const ballot = () => bc.toJSONSafe({ nullifier: 777n, ...bc.encryptBallot({ ctx, electionId: 7, jointKey: bc.mulBase(5n), optionCount: 2, choice: 1 }) });
-      const first = await api('POST', `/api/elections/${id}/vote`, { body: { ...ballot(), votePass: pass } });
+      const secret = 'ab'.repeat(32);
+      const recastTag = createHash('sha256').update(Buffer.from(secret, 'hex')).digest('hex');
+      const first = await api('POST', `/api/elections/${id}/vote`, { body: { ...ballot(), votePass: pass, recastTag } });
       assert.equal(first.status, 201, first.text);
       const notYet = await api('POST', `/api/elections/${id}/vote`, { body: { ...ballot(), votePass: pass } });
       assert.equal(notYet.json.code, 'VOTE_PASS_SPENT', 'a pending ballot cannot be replaced');
       status = 'rejected';
       const other = await api('POST', `/api/elections/${id}/vote`, { body: { ...bc.toJSONSafe({ ...bc.fromJSONSafe(ballot()), nullifier: 778n }), votePass: pass } });
       assert.equal(other.json.code, 'VOTE_PASS_SPENT', 'the spent pass does not open a new nullifier');
-      const again = await api('POST', `/api/elections/${id}/vote`, { body: { ...ballot(), votePass: pass } });
+      const noSecret = await api('POST', `/api/elections/${id}/vote`, { body: { ...ballot(), votePass: pass } });
+      assert.equal(noSecret.json.code, 'VOTE_PASS_SPENT', 'a spent pass without the recast secret cannot take over a rejected nullifier');
+      const wrong = await api('POST', `/api/elections/${id}/vote`, { body: { ...ballot(), votePass: pass, recastSecret: 'cd'.repeat(32) } });
+      assert.equal(wrong.json.code, 'VOTE_PASS_SPENT');
+      const again = await api('POST', `/api/elections/${id}/vote`, { body: { ...ballot(), votePass: pass, recastSecret: secret } });
       assert.equal(again.status, 201, again.text);
       assert.equal(submitted.length, 2);
     } finally {

@@ -827,7 +827,7 @@ export function electionsRouter(deps) {
           : null;
         const spent = store.votePassSpent(electionForGate.id, spentPassHash);
         if (spent && isRollupElection(electionForGate) && rollup?.canRecast) {
-          recast = await rollup.canRecast(electionForGate.id, bodyNullifier(rawBody));
+          recast = await rollup.canRecast(electionForGate.id, bodyNullifier(rawBody), rawBody.recastSecret);
         }
         if (spent && !storedBallot && !recast) {
           throw new HttpError(409, 'vote pass already used', { code: 'VOTE_PASS_SPENT' });
