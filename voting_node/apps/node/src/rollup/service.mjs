@@ -14,6 +14,7 @@ import { ELECTION_TYPE_VOTE, electionTypeOf } from '../electionType.mjs';
 import { HttpError } from '../http.mjs';
 import { redactL1RpcAuth } from '../../../../l2/l1RpcAuth.js';
 import { RollupError } from './client.mjs';
+import { ROLL_CLOSE_WARNING_SECONDS } from '../civicRoll.mjs';
 
 /** L1 statuses after which closing is already done (or no longer possible). */
 const PAST_VOTING = new Set(['closing', 'closed', 'finalized', 'withheld', 'halted']);
@@ -231,6 +232,7 @@ export class RollupService {
   /** Send new registrations and disqualifications to L1 (allowed until startTime). */
   async syncRoll(electionId) {
     const { election, r } = this._published(electionId);
+    if (election.cancelled) return { registered: 0, disqualified: 0 };
     const info = await this.client.election(r.electionId);
     if (info?.status !== 'scheduled' || (await this.client.now()) >= info.startTime) return { registered: 0, disqualified: 0 };
     const done = new Set(r.synced.commitments);
@@ -319,6 +321,23 @@ export class RollupService {
     }
   }
 
+  /**
+   * True when this node relayed a ballot under `nullifier` and the batch rejected it, so
+   * the voter may cast again (castBallot checks the same receipt before relaying).
+   */
+  async canRecast(electionId, nullifier) {
+    const { r } = this._published(electionId);
+    let key;
+    try {
+      key = String(BigInt(nullifier));
+    } catch {
+      return false;
+    }
+    if (!r.receipts?.[key]) return false;
+    const earlier = await this.client.receipt(r.electionId, nullifier).catch(() => null);
+    return earlier?.status === 'rejected';
+  }
+
   async receipt(electionId, nullifier) {
     const { r } = this._published(electionId);
     return this.client.receipt(r.electionId, nullifier).catch(asHttp);
@@ -379,6 +398,7 @@ export class RollupService {
       minBallots: r.minBallots,
       guardians: r.guardians.map((g) => ({ index: g.index, label: g.label, identityKey: g.identityKey })),
       rollSynced: r.synced.commitments.length,
+      roll: this.rollSummary(election),
     };
     if (!r.electionId || !this.client) return base;
     const info = await this.client.election(r.electionId);
@@ -402,6 +422,32 @@ export class RollupService {
     });
   }
 
+  /**
+   * What officers need before voting opens: approvals not yet sent to L1, requests still
+   * waiting, and whether the roll closes soon. Counts only.
+   */
+  rollSummary(election) {
+    const r = election.rollup || {};
+    const done = new Set((r.synced?.commitments || []).map(String));
+    const unsynced = this.store
+      .listEligibleRegistrations(election.id)
+      .filter((reg) => !done.has(BigInt(reg.identityCommitment).toString())).length;
+    const pendingRequests =
+      typeof this.store.listRegistrationRequests === 'function'
+        ? this.store.listRegistrationRequests(election.id, { status: 'pending' }).length
+        : 0;
+    const closesAt = Number(election.startTime);
+    const left = closesAt - this.now();
+    return {
+      closesAt,
+      closed: Boolean(r.electionId) && left <= 0,
+      unsynced,
+      pendingRequests,
+      closingSoon: left > 0 && left <= ROLL_CLOSE_WARNING_SECONDS,
+      warn: left > 0 && left <= ROLL_CLOSE_WARNING_SECONDS && (unsynced > 0 || pendingRequests > 0),
+    };
+  }
+
   // -------------------------------------------------------------- automation
 
   /** Background step: sync rolls, close after cutoff, finalize once shares are in. */
@@ -413,6 +459,14 @@ export class RollupService {
         const info = await this.client.election(election.rollup.electionId);
         const now = await this.client.now();
         if (info.status === 'scheduled' && now < info.startTime) await this.syncRoll(election.id);
+        // L1 takes no new voters from startTime on: freeze the node roll too, so nobody is
+        // approved here and then refused at the ballot.
+        if (now >= info.startTime && !election.rollFrozen && typeof this.store.freezeElection === 'function') {
+          await this.store.freezeElection(election.id);
+          election.rollAutoFrozenAt = election.frozenAt;
+          await this.store.persist();
+          this.log(`rollup tick ${election.id}: roll frozen at startTime`);
+        }
         if (info.status === 'scheduled' && now >= info.cutoffTime) await this.close(election.id);
         if (info.status === 'closed') await this.finalize(election.id).catch((err) => {
           if (err.code !== 'THRESHOLD_NOT_MET') throw err;

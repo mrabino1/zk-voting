@@ -55,6 +55,8 @@ import { tallyCountsHash } from '../results.mjs';
 import { isRollupElection } from '../rollup/service.mjs';
 import { publicUser } from '../roles.mjs';
 import { deliverRolePromotion } from '../promotionMail.mjs';
+import { cancelledError, registeredNotice } from '../civicRoll.mjs';
+import { announceApproval } from './civicRoll.mjs';
 
 const RECEIPT_TAIL = 'Download the receipt or paste it at /receipt — it cannot prove how you voted.';
 const REVOTE_SENTENCE = 'A later ballot before the deadline updates the final tally only. A published block keeps the first ballot.';
@@ -83,6 +85,21 @@ function unixSeconds(value, fallback) {
   const ms = Date.parse(s);
   if (Number.isNaN(ms)) throw new HttpError(400, 'invalid timestamp');
   return Math.floor(ms / 1000);
+}
+
+/**
+ * Default start when the clerk gives none. A civic vote must be published to L1 before it
+ * opens (publish refuses a past start), so it defaults to the next full hour one day out.
+ */
+export function defaultStartTime(body, now) {
+  let type;
+  try {
+    type = normalizeElectionType(body?.electionType);
+  } catch {
+    return now;
+  }
+  if (type !== ELECTION_TYPE_VOTE) return now;
+  return Math.ceil((now + 1) / 3600) * 3600 + 24 * 3600;
 }
 
 function questionsFromCreateBody(body) {
@@ -128,11 +145,14 @@ export function electionsRouter(deps) {
 
   router.get(
     '/',
-    asyncHandler(async (_req, res) => {
+    asyncHandler(async (req, res) => {
       await publishDue(deps);
+      // Archived elections are hidden unless asked for: ?archived=1 (only those) or ?archived=all.
+      const flag = String(req.query?.archived ?? '');
+      const archived = flag === 'all' ? 'all' : flag === '1' || flag === 'true';
       res.json({
         nfp: true,
-        elections: store.listPublicElections().map((e) => presentElection(e, deps)),
+        elections: store.listPublicElections({ archived }).map((e) => presentElection(e, deps)),
       });
     }),
   );
@@ -146,8 +166,8 @@ export function electionsRouter(deps) {
       const title = String(body.title || '').trim();
       if (!title) throw new HttpError(400, 'title required');
       const now = Math.floor(Date.now() / 1000);
-      const startTime = unixSeconds(body.startTime, now);
-      const cutoffTime = unixSeconds(body.cutoffTime, now + 7 * 24 * 3600);
+      const startTime = unixSeconds(body.startTime, defaultStartTime(body, now));
+      const cutoffTime = unixSeconds(body.cutoffTime, Math.max(now, startTime) + 7 * 24 * 3600);
       if (!(startTime < cutoffTime)) throw new HttpError(400, 'startTime must be before cutoffTime');
       const treeDepth = Number(body.treeDepth || 20);
       if (!Number.isInteger(treeDepth) || treeDepth < 16 || treeDepth > 32) {
@@ -572,6 +592,26 @@ export function electionsRouter(deps) {
           identityCommitment,
           note: req.body?.note,
         });
+        // On the election's eligibility list: approved now, no officer queue.
+        if (store.eligibilityEntryForUser(election, store.getUser(userId))) {
+          const result = await store.approveRegistrationRequest(election.id, request.id, {
+            reviewer: { id: 'eligibility-list', handle: 'eligibility list' },
+          });
+          result.request.autoApproved = 'eligibility_list';
+          await announceApproval(deps, result, 'eligibility_list');
+          res.status(201).json({
+            ok: true,
+            nfp: true,
+            status: 'registered',
+            code: 'PRE_APPROVED',
+            electionId: String(election.id),
+            identityCommitment: result.identityCommitment,
+            me: store.voterStatus(election.id, userId),
+            request: store.publicRegistrationRequest(result.request),
+            message: registeredNotice(election, { how: 'eligibility_list', isCivicVote: electionTypeOf(election) === ELECTION_TYPE_VOTE }).body,
+          });
+          return;
+        }
         if (created) {
           await store.addNotification({
             userId,
@@ -609,8 +649,7 @@ export function electionsRouter(deps) {
       await store.addNotification({
         userId,
         type: 'registered',
-        title: 'You are registered',
-        body: `Registered for ${result.election.title}. Choice is never shown here.`,
+        ...registeredNotice(result.election, { isCivicVote: electionTypeOf(result.election) === ELECTION_TYPE_VOTE }),
         electionId: result.election.id,
       });
       res.status(201).json({
@@ -633,20 +672,7 @@ export function electionsRouter(deps) {
       const result = await store.approveRegistrationRequest(req.params.id, req.params.requestId, {
         reviewer: req.user,
       });
-      if (!result.alreadyApproved) {
-        await explorer.append('register', {
-          electionId: String(result.election.id),
-          identityCommitment: result.identityCommitment,
-          leafIndex: result.leafIndex,
-        });
-        await store.addNotification({
-          userId: result.request.userId,
-          type: 'registered',
-          title: 'You are registered',
-          body: `A civil officer approved your registration for ${result.election.title}. Choice is never shown here.`,
-          electionId: result.election.id,
-        });
-      }
+      await announceApproval(deps, result);
       res.json({
         ok: true,
         nfp: true,
@@ -655,6 +681,7 @@ export function electionsRouter(deps) {
         identityCommitment: result.identityCommitment,
         leafIndex: result.leafIndex,
         eligibleRoot: result.eligibleRoot,
+        recovery: Boolean(result.recovery),
         request: store.publicRegistrationRequest(result.request),
       });
     }),
@@ -725,6 +752,7 @@ export function electionsRouter(deps) {
       if (election.votingPaused) {
         throw new HttpError(409, 'election paused', { code: 'ELECTION_PAUSED' });
       }
+      if (election.cancelled) throw cancelledError();
       assertCivicVoteOnL1(election);
       const body = req.body || {};
       if (body.blinded == null || body.blinded === '') {
@@ -782,9 +810,13 @@ export function electionsRouter(deps) {
       if (electionForGate?.votingPaused) {
         throw new HttpError(409, 'election paused', { code: 'ELECTION_PAUSED' });
       }
+      if (electionForGate?.cancelled) throw cancelledError();
       if (electionForGate) assertCivicVoteOnL1(electionForGate);
       const rawBody = req.body || {};
       let spentPassHash = null;
+      // Civic vote: a ballot the batch rejected may be cast again under its nullifier with
+      // a pass that is already spent (as for re-vote, the pass stays an unlinked hash).
+      let recast = false;
       if (rawBody.votePass && electionForGate) {
         spentPassHash = await votePass.verify(electionForGate.id, rawBody.votePass);
         // A spent pass may replace a stored ballot only while re-vote is on.
@@ -793,7 +825,11 @@ export function electionsRouter(deps) {
         const storedBallot = config.allowRevote === true && !isRollupElection(electionForGate)
           ? store.findVote(electionForGate.id, bodyNullifier(rawBody))
           : null;
-        if (store.votePassSpent(electionForGate.id, spentPassHash) && !storedBallot) {
+        const spent = store.votePassSpent(electionForGate.id, spentPassHash);
+        if (spent && isRollupElection(electionForGate) && rollup?.canRecast) {
+          recast = await rollup.canRecast(electionForGate.id, bodyNullifier(rawBody));
+        }
+        if (spent && !storedBallot && !recast) {
           throw new HttpError(409, 'vote pass already used', { code: 'VOTE_PASS_SPENT' });
         }
       } else if (electionForGate && store.listActiveExternalParties(electionForGate.id).length) {
@@ -817,7 +853,7 @@ export function electionsRouter(deps) {
         // A second ballot under a nullifier is refused in castBallot (NULLIFIER_USED):
         // nullifiers are public in batch pubdata and nothing yet proves the sender owns
         // one, so a replacement could overwrite another voter's ballot.
-        if (store.votePassSpent(electionForGate.id, spentPassHash)) {
+        if (store.votePassSpent(electionForGate.id, spentPassHash) && !recast) {
           throw new HttpError(409, 'vote pass already used', { code: 'VOTE_PASS_SPENT' });
         }
         const receipt = await rollup.castBallot(electionForGate.id, rawBody);
