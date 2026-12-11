@@ -4,7 +4,7 @@
 
 import { randomUUID } from 'node:crypto';
 
-import { getAddress, hashTypedData, isAddress, verifyTypedData } from 'viem';
+import { getAddress, getTypesForEIP712Domain, hashDomain, hashStruct, hashTypedData, isAddress, verifyTypedData } from 'viem';
 
 import { assemblePollAuditorPack } from './auditorPack.mjs';
 import { hashBallotSpec } from './ballotSpec.mjs';
@@ -680,6 +680,11 @@ export function typedDataFor(deps, id, address, choices, issuedAt) {
     },
     choiceIndexes: indexes,
     issuedAt: at,
+    // The EIP-712 hash the Node checks. A Safe (ERC-1271) signs over this
+    // digest; a hardware wallet in blind-signing mode shows the two parts.
+    digest: hashTypedData(typed),
+    domainHash: hashDomain({ domain: typed.domain, types: { EIP712Domain: getTypesForEIP712Domain({ domain: typed.domain }) } }),
+    messageHash: hashStruct({ data: typed.message, primaryType: typed.primaryType, types: typed.types }),
   };
 }
 
