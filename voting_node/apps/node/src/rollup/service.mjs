@@ -471,7 +471,7 @@ export class RollupService {
         if (info.status === 'scheduled' && now < info.startTime) await this.syncRoll(election.id);
         // L1 takes no new voters from startTime on: freeze the node roll too, so nobody is
         // approved here and then refused at the ballot.
-        if (now >= info.startTime && !election.rollFrozen && typeof this.store.freezeElection === 'function') {
+        if (info.status === 'scheduled' && now >= info.startTime && !election.rollFrozen && typeof this.store.freezeElection === 'function') {
           await this.store.freezeElection(election.id);
           election.rollAutoFrozenAt = election.frozenAt;
           await this.store.persist();
