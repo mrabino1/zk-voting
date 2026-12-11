@@ -4,6 +4,7 @@ import { brandName } from '../branding.mjs';
 import { Router } from 'express';
 
 import { asyncHandler } from '../http.mjs';
+import { mailTransport } from '../mailer.mjs';
 import { publicDisclosureView } from '../disclosure.mjs';
 import { AUTH_METHOD_TYPES, identityCaps } from '../identity.mjs';
 import { PIN_MAX_LEN, PIN_MIN_LEN } from '../pin.mjs';
@@ -228,8 +229,9 @@ export function configRouter(deps) {
           smartCardLogin: true,
           civicIdLogin: true,
           requireEmailMfa: Boolean(deps.config.requireEmailMfa),
-          emailMfaVendor: 'ses',
+          emailMfaVendor: mailTransport(deps.config) || 'ses',
           sesConfigured: Boolean(deps.config.sesFromAddress && deps.config.awsRegion),
+          smtpConfigured: Boolean(deps.config.smtpHost && deps.config.smtpFrom),
           allowSmartCardMock: Boolean(deps.config.allowSmartCardMock),
           allowCivicIdMock: Boolean(deps.config.allowCivicIdMock),
           terms: {

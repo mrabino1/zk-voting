@@ -324,8 +324,9 @@ export function createViemTokenSource({ chainId, primaryUrl, secondaryUrl }) {
       }
       return ans;
     },
-    async hasCode(addr) {
-      const code = await both('code', (c) => c.getBytecode({ address: getAddress(addr) }));
+    async hasCode(addr, blockNumber) {
+      const at = blockNumber === undefined || blockNumber === null ? {} : { blockNumber: BigInt(blockNumber) };
+      const code = await both('code', (c) => c.getBytecode({ address: getAddress(addr), ...at }));
       return Boolean(code && code !== '0x');
     },
     /** blockNumber is optional; omitted reads the latest state. */
@@ -770,7 +771,7 @@ export function createMemoryTokenChain({
     async isValidSignature(addr, hash, signature, blockNumber) {
       const valid = contracts.get(lower(addr));
       if (!valid) return false;
-      return valid(hash, signature, blockNumber == null ? null : BigInt(blockNumber)) === true;
+      return (await valid(hash, signature, blockNumber == null ? null : BigInt(blockNumber))) === true;
     },
   };
   return api;

@@ -65,6 +65,8 @@ const SECRET_FLAGS = [
   ['superAdminApiPepper', 'superAdminApiPepperSet'],
   ['superAdminEmail', 'superAdminEmailSet'],
   ['mailWebhookUrl', 'mailWebhookUrlSet'],
+  ['smtpHost', 'smtpHostSet'],
+  ['smtpPassword', 'smtpPasswordSet'],
 ];
 
 /** Which TOKEN_RPC_<id>[_2] are set. Names only: an RPC URL can carry an API key. */
@@ -322,6 +324,7 @@ export function mailDiag(deps) {
     nfp: true,
     vendor: mailer.vendor || 'ses',
     sesConfigured: Boolean(config.sesFromAddress && config.awsRegion),
+    smtpConfigured: Boolean(config.smtpHost && config.smtpFrom),
     sesDryRun: Boolean(config.sesDryRun),
     fromSet: Boolean(String(config.sesFromAddress || '').trim()),
     regionSet: Boolean(String(config.awsRegion || '').trim()),
