@@ -67,6 +67,16 @@ const SECRET_FLAGS = [
   ['mailWebhookUrl', 'mailWebhookUrlSet'],
 ];
 
+/** Which TOKEN_RPC_<id>[_2] are set. Names only: an RPC URL can carry an API key. */
+function tokenRpcFlags(config) {
+  const out = {};
+  for (const [id, urls] of Object.entries(config.tokenRpcs || {})) {
+    out[`TOKEN_RPC_${id}`] = Boolean(urls?.primary);
+    out[`TOKEN_RPC_${id}_2`] = Boolean(urls?.secondary);
+  }
+  return out;
+}
+
 export function configDiag(deps) {
   const config = deps.config || {};
   const set = {};
@@ -85,6 +95,9 @@ export function configDiag(deps) {
     rpID: config.rpID || null,
     pollsEnabled: Boolean(config.pollsEnabled),
     pollsReady: Boolean(config.pollsReady),
+    pollAutoTally: config.pollAutoTally !== false,
+    pollTallyRpcConcurrency: config.pollTallyRpcConcurrency ?? null,
+    tokenRpcSet: tokenRpcFlags(config),
     disclosureIntervalSeconds: config.disclosureIntervalSeconds,
     feedbackRateWindowSeconds: config.feedbackRateWindowSeconds,
     feedbackMinSubmitMs: config.feedbackMinSubmitMs,

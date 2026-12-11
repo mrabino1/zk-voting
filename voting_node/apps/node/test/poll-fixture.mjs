@@ -83,11 +83,13 @@ export async function startPollNode({
     ...created,
     tmp,
     chain,
+    registry,
     clock,
     server,
     base,
     api,
     async stop() {
+      await created.pollTally?.idle?.();
       await new Promise((resolve) => server.close(resolve));
       await rm(tmp, { recursive: true, force: true });
     },

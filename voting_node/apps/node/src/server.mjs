@@ -44,6 +44,7 @@ import { authRouter } from './routes/auth.mjs';
 import { setupRouter } from './routes/setup.mjs';
 import { electionsRouter } from './routes/elections.mjs';
 import { pollsRouter } from './routes/polls.mjs';
+import { createPollTallyService } from './pollTally.mjs';
 import { createTokenRegistry } from './tokenSource.mjs';
 import { explorerRouter } from './routes/explorer.mjs';
 import { configRouter, healthRouter } from './routes/health.mjs';
@@ -412,6 +413,8 @@ export async function createApp(overrides = {}) {
     return { name: b.productName, shortName: b.shortName, tagline: b.tagline };
   });
   deps.plugins = plugins;
+  // Token-poll tally job (src/pollTally.mjs). The tick is armed by startServer on the writer.
+  deps.pollTally = createPollTallyService(deps);
 
   const app = express();
   app.locals.quiet = Boolean(config.quiet);
@@ -539,7 +542,7 @@ export async function createApp(overrides = {}) {
   });
 
   app.use(errorHandler);
-  return { app, store, explorer, rollup, config, mailer, mfa, terms, pin, votePass, writer, plugins, ceremonies: deps.ceremonies };
+  return { app, store, explorer, rollup, config, mailer, mfa, terms, pin, votePass, writer, plugins, ceremonies: deps.ceremonies, pollTally: deps.pollTally };
 }
 
 export async function startServer(overrides = {}) {
@@ -566,6 +569,18 @@ export async function startServer(overrides = {}) {
     if (typeof rollupTimer.unref === 'function') rollupTimer.unref();
   };
   armRollupTick();
+  // Automatic token-poll tally: only the active writer counts (POLL_AUTO_TALLY=0 turns it off).
+  let pollTallyTimer = null;
+  const armPollTallyTick = () => {
+    if (pollTallyTimer || !created.config.pollsEnabled || !created.pollTally?.options.autoTally) return;
+    if (created.config.writerActive === false) return;
+    const seconds = Math.max(5, Number(created.config.pollTallyTickSeconds || 60));
+    pollTallyTimer = setInterval(() => {
+      created.pollTally.tick().catch((err) => console.warn('poll tally tick failed:', err?.message || err));
+    }, seconds * 1000);
+    if (typeof pollTallyTimer.unref === 'function') pollTallyTimer.unref();
+  };
+  armPollTallyTick();
   if (created.writer?.enabled && !created.writer.active) {
     const timer = setInterval(async () => {
       if (!created.writer.tryPromote()) return;
@@ -580,6 +595,7 @@ export async function startServer(overrides = {}) {
         created.explorer.writerActive = true;
         created.config.writerActive = true;
         armRollupTick();
+        armPollTallyTick();
         await created.store.adoptSuperAdminEmail(created.config);
         if (typeof created.plugins?.onPromoted === 'function') await created.plugins.onPromoted();
         console.log(`node writer active epoch=${created.writer.epoch()}`);
@@ -595,6 +611,10 @@ export async function startServer(overrides = {}) {
     server,
     port,
     demoPurge,
+    stopPollTally() {
+      if (pollTallyTimer) clearInterval(pollTallyTimer);
+      pollTallyTimer = null;
+    },
   };
 }
 
@@ -622,6 +642,7 @@ if (isMain) {
         stopping = true;
         console.log('node stopping');
         created.demoPurge?.stop?.();
+        created.stopPollTally?.();
         created.plugins?.stop?.();
         created.writer?.beginDrain();
         const force = setTimeout(() => process.exit(0), 20_000);

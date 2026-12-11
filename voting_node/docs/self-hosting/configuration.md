@@ -96,6 +96,8 @@ site", available any time to the super admin); a value saved there wins over the
 | `SUPER_ADMIN_EMAIL` | empty | Contact email of that administrator. Applied on every boot by the active writer. Invalid values refuse to start. |
 | `IS_DEMO` | unset (not a demo) | `true` or `1` only on the disposable public demo, which then runs the monthly soft-delete. Omit the variable for a real election. Blank, `false`, `0`, and any other value are not a demo. |
 | `POLLS_ENABLED` | empty | `1` turns on token-weighted polls. |
+| `POLL_AUTO_TALLY` | on | A closed token poll is tallied by itself once its close block is final on Ethereum. `0` means a tally operator presses Tally. See [POLLS.md](../POLLS.md#tally). |
+| `POLL_TALLY_RPC_CONCURRENCY` | `4` | How many token RPC reads the tally runs at once. Lower it if your RPC provider rate-limits you. |
 
 ## Secrets
 
