@@ -45,7 +45,10 @@ describe('erc20_votes snapshot polls', () => {
     assert.equal(created.json.poll.weightSource, 'erc20_votes');
     assert.equal(created.json.poll.weightProof, 'poseidon_snapshot_v1');
     assert.equal(created.json.poll.snapshotRoot, null);
-    const scheduled = await fx.api('POST', `/api/polls/${created.json.poll.id}/schedule`, { jar: admin.jar });
+    const scheduled = await fx.api('POST', `/api/polls/${created.json.poll.id}/schedule`, {
+      jar: admin.jar,
+      body: { startNow: true },
+    });
     assert.equal(scheduled.status, 200, scheduled.text);
     const poll = scheduled.json;
     assert.equal(poll.weightProof, 'poseidon_snapshot_v1');

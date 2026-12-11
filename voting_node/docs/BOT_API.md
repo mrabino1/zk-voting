@@ -269,14 +269,22 @@ Machine-readable copies:
 - `GET /api/explorer/rollup` (key read). Rollup batches from the L2 operator: number, state root, operations, and the L1 commit and execute transactions. No live ballot count.
 ### Polls
 
-- `GET /api/polls` (key read). Token polls when POLLS_ENABLED is on. Polls are signal, not binding elections. Omitted from the Node when the flag is off.
-- `GET /api/polls/:id` (key read). One token poll.
+- `GET /api/polls` (key read). Token polls when POLLS_ENABLED is on. Polls are signal, not binding elections. Omitted from the Node when the flag is off. Drafts are not listed. Archived polls are hidden unless ?archived=only or ?archived=all.
+- `GET /api/polls/:id` (key read). One token poll. A draft answers 404. state is ANNOUNCED, SCHEDULED, OPEN, CLOSED, TALLYING, TALLIED, or CANCELLED. A cancelled poll carries the public reason. corrections lists any notice that supersedes a published resultHash.
+- `POST /api/polls` (API key refused). Create a draft token poll. The site owner account only, in a signed-in browser. An API key is refused. The draft is not public until it is scheduled. Body: title, pollType, options, startTime, cutoffTime, weightSource, weighting, snapshotTime or snapshotBlock (erc20_votes), quorum, passThresholdBps, minBallotWeight, summary, body, tags, discussionUrl, jurisdictionId (optional label).
+- `PATCH /api/polls/:id` (API key refused). Edit a draft, announced, or scheduled poll. The site owner account only, in a signed-in browser. An API key is refused. An announced or scheduled poll gets a new pollParamsHash. Body: any create field.
+- `DELETE /api/polls/:id` (API key refused). Delete a draft. The site owner account only, in a signed-in browser. An API key is refused. A scheduled or open poll is cancelled instead.
+- `POST /api/polls/:id/schedule` (API key refused). Publish a draft and commit pollParamsHash. The site owner account only, in a signed-in browser. An API key is refused. A start time in the past is refused with START_IN_PAST unless startNow is true. An erc20_votes poll with a future snapshotTime becomes ANNOUNCED until that block is final. Body: startNow (optional).
+- `POST /api/polls/:id/resolve-snapshot` (API key refused). Fix the snapshot block of an announced erc20_votes poll now, if a finalized block is past snapshotTime. The site owner account only, in a signed-in browser. An API key is refused. The Node also does this on its own.
+- `POST /api/polls/:id/cancel` (API key refused). Cancel an announced, scheduled, or open poll. The site owner account only, in a signed-in browser. An API key is refused. The reason is public. Accepted ballots are kept and never tallied. Body: reason.
+- `POST /api/polls/:id/archive` (API key refused). Archive or unarchive a tallied or cancelled poll. The site owner account only, in a signed-in browser. An API key is refused. An archived poll is hidden from the default list and still opens by id. Body: archived (default true).
+- `POST /api/polls/:id/corrections` (API key refused). Publish a correction notice for a tallied poll. The site owner account only, in a signed-in browser. An API key is refused. The stored result is not edited. The notice names the resultHash it supersedes and the public reason. Body: reason, correctedOutcome (optional), replacementResultHash (optional).
 - `GET /api/polls/:id/weight` (key read). Read-only token weight for an address. The Node does not move tokens. erc20_votes reports getPastVotes at the Ethereum snapshot.
 - `GET /api/polls/:id/delegates` (key read). Delegates with nonzero getPastVotes at an erc20_votes snapshot. Absent on balance-hold polls.
 - `GET /api/polls/:id/snapshot-proof` (key read). Poseidon membership proof that an address and its voting power are in the snapshot root. Query: address.
 - `GET /api/polls/:id/typed-data` (key read). EIP-712 typed data a holder signs. Query: address, choices.
 - `POST /api/polls/:id/ballots` (key voter). Submit a signed token-poll ballot. No account on this site is required. A read-only key is refused.
-- `POST /api/polls/:id/tally` (key voter, signed in). Any signed-in person may ask the Node to tally a closed token poll. Counts come from accepted ballots.
+- `POST /api/polls/:id/tally` (key officer, signed in). A tally operator (for the poll jurisdiction or the whole site) or a platform admin posts the official tally of a closed token poll. Other accounts receive 403. Counts come from accepted ballots. A cancelled poll is never tallied.
 - `GET /api/polls/:id/results` (key read). Token poll results after tally.
 - `GET /api/polls/:id/artifacts` (key read). Token poll auditor pack.
 - `GET /api/polls/:id/ballots.json` (key read). Disclosed token-poll ballots.

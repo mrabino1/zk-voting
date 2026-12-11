@@ -32,7 +32,7 @@ async function talliedPack() {
     },
   });
   const poll = created.json.poll;
-  await fx.api('POST', `/api/polls/${poll.id}/schedule`, { jar: admin.jar });
+  await fx.api('POST', `/api/polls/${poll.id}/schedule`, { jar: admin.jar, body: { startNow: true } });
   const typed = await fx.api(
     'GET',
     `/api/polls/${poll.id}/typed-data?address=${a.address}&choices=0&issuedAt=${fx.clock.t}`,

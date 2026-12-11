@@ -30,6 +30,9 @@ const R = (path, fields) => op('GET', path, 'read', fields);
 const V = (method, path, fields) => op(method, path, 'voter', fields);
 const O = (method, path, fields) => op(method, path, 'officer', fields);
 
+/** Token-poll administration: browser session of the site owner, never a key. */
+const OWN = 'The site owner account only, in a signed-in browser. An API key is refused.';
+
 /** Non-mutating POST lookups a read-only key may call. */
 function lookup(path, fields) {
   return op('POST', path, 'read', fields);
@@ -925,11 +928,67 @@ export const BOT_OPERATIONS = [
 
   R('/api/polls', {
     tag: 'Polls',
-    summary: 'Token polls when POLLS_ENABLED is on. Polls are signal, not binding elections. Omitted from the Node when the flag is off.',
+    summary:
+      'Token polls when POLLS_ENABLED is on. Polls are signal, not binding elections. Omitted from the Node when the flag is off. Drafts are not listed. Archived polls are hidden unless ?archived=only or ?archived=all.',
   }),
   R('/api/polls/:id', {
     tag: 'Polls',
-    summary: 'One token poll.',
+    summary:
+      'One token poll. A draft answers 404. state is ANNOUNCED, SCHEDULED, OPEN, CLOSED, TALLYING, TALLIED, or CANCELLED. A cancelled poll carries the public reason. corrections lists any notice that supersedes a published resultHash.',
+  }),
+  op('POST', '/api/polls', 'officer', {
+    tag: 'Polls',
+    auth: true,
+    apiKey: false,
+    summary: `Create a draft token poll. ${OWN} The draft is not public until it is scheduled.`,
+    body: 'title, pollType, options, startTime, cutoffTime, weightSource, weighting, snapshotTime or snapshotBlock (erc20_votes), quorum, passThresholdBps, minBallotWeight, summary, body, tags, discussionUrl, jurisdictionId (optional label)',
+  }),
+  op('PATCH', '/api/polls/:id', 'officer', {
+    tag: 'Polls',
+    auth: true,
+    apiKey: false,
+    summary: `Edit a draft, announced, or scheduled poll. ${OWN} An announced or scheduled poll gets a new pollParamsHash.`,
+    body: 'any create field',
+  }),
+  op('DELETE', '/api/polls/:id', 'officer', {
+    tag: 'Polls',
+    auth: true,
+    apiKey: false,
+    summary: `Delete a draft. ${OWN} A scheduled or open poll is cancelled instead.`,
+  }),
+  op('POST', '/api/polls/:id/schedule', 'officer', {
+    tag: 'Polls',
+    auth: true,
+    apiKey: false,
+    summary: `Publish a draft and commit pollParamsHash. ${OWN} A start time in the past is refused with START_IN_PAST unless startNow is true. An erc20_votes poll with a future snapshotTime becomes ANNOUNCED until that block is final.`,
+    body: 'startNow (optional)',
+  }),
+  op('POST', '/api/polls/:id/resolve-snapshot', 'officer', {
+    tag: 'Polls',
+    auth: true,
+    apiKey: false,
+    summary: `Fix the snapshot block of an announced erc20_votes poll now, if a finalized block is past snapshotTime. ${OWN} The Node also does this on its own.`,
+  }),
+  op('POST', '/api/polls/:id/cancel', 'officer', {
+    tag: 'Polls',
+    auth: true,
+    apiKey: false,
+    summary: `Cancel an announced, scheduled, or open poll. ${OWN} The reason is public. Accepted ballots are kept and never tallied.`,
+    body: 'reason',
+  }),
+  op('POST', '/api/polls/:id/archive', 'officer', {
+    tag: 'Polls',
+    auth: true,
+    apiKey: false,
+    summary: `Archive or unarchive a tallied or cancelled poll. ${OWN} An archived poll is hidden from the default list and still opens by id.`,
+    body: 'archived (default true)',
+  }),
+  op('POST', '/api/polls/:id/corrections', 'officer', {
+    tag: 'Polls',
+    auth: true,
+    apiKey: false,
+    summary: `Publish a correction notice for a tallied poll. ${OWN} The stored result is not edited. The notice names the resultHash it supersedes and the public reason.`,
+    body: 'reason, correctedOutcome (optional), replacementResultHash (optional)',
   }),
   R('/api/polls/:id/weight', {
     tag: 'Polls',
@@ -951,10 +1010,11 @@ export const BOT_OPERATIONS = [
     tag: 'Polls',
     summary: 'Submit a signed token-poll ballot. No account on this site is required. A read-only key is refused.',
   }),
-  V('POST', '/api/polls/:id/tally', {
+  O('POST', '/api/polls/:id/tally', {
     tag: 'Polls',
     auth: true,
-    summary: 'Any signed-in person may ask the Node to tally a closed token poll. Counts come from accepted ballots.',
+    summary:
+      'A tally operator (for the poll jurisdiction or the whole site) or a platform admin posts the official tally of a closed token poll. Other accounts receive 403. Counts come from accepted ballots. A cancelled poll is never tallied.',
   }),
   R('/api/polls/:id/results', {
     tag: 'Polls',
