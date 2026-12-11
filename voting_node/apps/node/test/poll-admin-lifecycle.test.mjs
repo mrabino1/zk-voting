@@ -165,7 +165,7 @@ describe('token poll administration', () => {
     assert.equal(late.status, 409);
     fx.clock.t += 1000;
     const tally = await login(fx.api, 'tally1', 'tally_operator');
-    const refused = await fx.api('POST', `/api/polls/${poll.id}/tally`, { jar: tally.jar });
+    const refused = await fx.api('POST', `/api/polls/${poll.id}/tally?wait=1`, { jar: tally.jar });
     assert.equal(refused.status, 409);
     const status = Object.values(fx.explorer.chain.txs).find((tx) => tx.type === 'poll_status' && tx.payload.pollId === poll.id);
     assert.equal(status.payload.status, 'CANCELLED');
@@ -196,7 +196,7 @@ describe('token poll administration', () => {
     const close = await fx.chain.blockBeforeTimestamp(fx.clock.t);
     fx.chain.finalizeThrough(close.number);
     const tally = await login(fx.api, 'tally1', 'tally_operator');
-    const done = await fx.api('POST', `/api/polls/${poll.id}/tally`, { jar: tally.jar });
+    const done = await fx.api('POST', `/api/polls/${poll.id}/tally?wait=1`, { jar: tally.jar });
     assert.equal(done.status, 200, done.text);
     const resultHash = done.json.resultHash;
 
@@ -303,6 +303,32 @@ describe('token poll administration', () => {
     assert.equal(view.audit.at(-1).actorHandle, 'system');
     const frozen = await fx.api('PATCH', `/api/polls/${poll.id}`, { jar: admin.jar, body: { snapshotTime: snapshotTime + 5 } });
     assert.equal(frozen.status, 409);
+  });
+
+  test('the background poll tick resolves an announced snapshot nobody opens', async () => {
+    const fx = await startPollNode();
+    stops.push(() => fx.stop());
+    const holder = freshAccount();
+    fx.chain.mint(holder.address, 500n);
+    fx.chain.mine({ timestamp: 1_700_000_050n, finalized: true });
+    const admin = await login(fx.api, 'admin');
+    const snapshotTime = fx.clock.t + 3600;
+    const poll = await draft(fx, admin.jar, {
+      weightSource: 'erc20_votes',
+      snapshotTime,
+      startTime: snapshotTime + 1800,
+      cutoffTime: snapshotTime + 7200,
+    });
+    const scheduled = await fx.api('POST', `/api/polls/${poll.id}/schedule`, { jar: admin.jar });
+    assert.equal(scheduled.json.state, 'ANNOUNCED');
+    fx.chain.delegate(holder.address, holder.address);
+    fx.clock.t = snapshotTime + 60;
+    const after = fx.chain.mine({ timestamp: BigInt(snapshotTime + 12) });
+    fx.chain.finalizeThrough(after.number);
+    // No route is called: only the tick the server arms on the writer.
+    await fx.pollTally.tick();
+    const stored = fx.store.getPoll(poll.id);
+    assert.equal(stored.snapshotBlock != null, true, 'the tick resolved the snapshot block');
   });
 
   test('the bot catalog lists every poll route and matches who may tally', () => {

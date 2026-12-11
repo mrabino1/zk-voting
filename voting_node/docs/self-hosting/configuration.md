@@ -35,13 +35,15 @@ they filled (never the values). A variable you set always wins.
 | `TRUST_PROXY` | `1` when Coolify is detected | Coolify always routes through its proxy. |
 | `DATABASE_URL` | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `POSTGRES_HOST` (default `db`), `POSTGRES_PORT` (default `5432`) | Values are URL-encoded. |
 | `L2_BALLOT_TOKEN` | `$INSTALL_DIR/l2-ballot-token` | Generated once by whichever of node and l2 starts first. |
-| `L1_RPC`, `L1_CHAIN_ID`, `ROLLUP_ADDRESS`, `ROLLUP_DEPLOYMENT_FILE`, `ROLLUP_JURISDICTION_ID`, `ROLLUP_DEPLOY_BLOCK`, `ROLLUP_PRIVATE_KEY`, `OPERATOR_PRIVATE_KEY`, `ZK_VOTING_ALLOW_MOCK_PROOFS` | `$INSTALL_DIR/voting.json` and the key files next to it | Written by `/setup`, "How civic votes are counted". Built-in test chain: the local Anvil chain and its public test keys (refused on any other chain). Public network: the address from [`networks.json`](../../packages/chain-client/networks.json) and keys generated on the server. |
+| `L1_RPC`, `L1_CHAIN_ID`, `ROLLUP_ADDRESS`, `ROLLUP_DEPLOYMENT_FILE`, `ROLLUP_JURISDICTION_ID`, `ROLLUP_DEPLOY_BLOCK`, `ROLLUP_PRIVATE_KEY`, `OPERATOR_PRIVATE_KEY`, `ZK_VOTING_ALLOW_MOCK_PROOFS` | `$INSTALL_DIR/voting.json` and the key files next to it | Written by `/setup`, "How civic votes are counted". Built-in test chain: the local Anvil chain and its public test keys (refused on any other chain). Public network: the address from [`networks.json`](../../packages/chain-client/networks.json) and keys generated on the server. `ROLLUP_JURISDICTION_ID` is saved by itself once the governor makes the node account a clerk. |
+| `POLLS_ENABLED`, `VOTING_TOKEN_ADDRESS`, `VOTING_TOKEN_CHAIN_ID`, `VOTING_TOKEN_START_BLOCK`, `TOKEN_RPC_1`, `TOKEN_RPC_1_2` | `$INSTALL_DIR/polls.json` | Written by `/setup`, "Token polls (ERC-20)", after live checks of the token and the RPC. Node only. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`, or `SES_FROM_ADDRESS`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | `$INSTALL_DIR/mail.json` | Written by `/setup`, "Email". Holds the password (mode 600); never sent back to the browser. Node only. |
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `INSTALL_DIR` | empty (`/install` in `docker-compose.coolify.yml`) | A directory shared by the node and l2 containers (mode 700, owned by the app user). Holds the shared ballot token, the setup screen's voting choice and any keys it generated. Empty: nothing is filled from it and `/setup` cannot change how civic votes are counted. **Back it up**: it holds this site's Ethereum keys. |
+| `INSTALL_DIR` | empty (`/install` in `docker-compose.coolify.yml`) | A directory shared by the node and l2 containers (mode 700, owned by the app user). Holds the shared ballot token, the setup screen's choices (civic votes, token polls, email) and any keys it generated. Empty: nothing is filled from it and `/setup` cannot change how civic votes are counted. **Back it up**: it holds this site's Ethereum keys. |
 | `POSTGRES_HOST`, `POSTGRES_PORT` | `db`, `5432` | Only used to build `DATABASE_URL` when it is empty. |
-| `RESTART_ON_SETUP` | empty (`1` in `docker-compose.coolify.yml`) | `1`: after `/setup` saves how civic votes are counted, the node restarts itself (the container's restart policy brings it back). Leave empty where nothing restarts the process (`npm start`); the setup screen then asks you to restart. |
+| `RESTART_ON_SETUP` | empty (`1` in `docker-compose.coolify.yml`) | `1`: after `/setup` saves how civic votes are counted, token polls or email, the node restarts itself (the container's restart policy brings it back). Leave empty where nothing restarts the process (`npm start`); the setup screen then asks you to restart. |
 | `OPERATOR_PRIVATE_KEY_SET` | set by `docker-compose.coolify.yml` | Tells the node that `OPERATOR_PRIVATE_KEY` is set for l2 (never the key), so `/setup` leaves the rollup settings alone. |
 
 ## Host and URLs
@@ -95,7 +97,10 @@ site", available any time to the super admin); a value saved there wins over the
 | `FIRST_RUN_REDIRECT` | `true` (`false` in tests) | Send visitors to `/setup` while no super admin exists, and the super admin until they press Finish. |
 | `SUPER_ADMIN_EMAIL` | empty | Contact email of that administrator. Applied on every boot by the active writer. Invalid values refuse to start. |
 | `IS_DEMO` | unset (not a demo) | `true` or `1` only on the disposable public demo, which then runs the monthly soft-delete. Omit the variable for a real election. Blank, `false`, `0`, and any other value are not a demo. |
-| `POLLS_ENABLED` | empty | `1` turns on token-weighted polls. |
+| `POLLS_ENABLED` | empty | `1` turns on token-weighted polls. With `docker-compose.coolify.yml`, `/setup` (Token polls) sets it and the token settings below; see [`POLLS.md`](../POLLS.md). |
+| `VOTING_TOKEN_ADDRESS`, `VOTING_TOKEN_START_BLOCK`, `TOKEN_RPC_1`, `TOKEN_RPC_1_2` | empty | The one ERC-20, its deployment block, and one or two Ethereum mainnet archive RPC addresses (the second must agree). **`TOKEN_RPC_*` are secrets** when the provider puts a key in the URL. |
+| `POLL_AUTO_TALLY` | on | A closed token poll is tallied by itself once its close block is final on Ethereum. `0` means a tally operator presses Tally. See [POLLS.md](../POLLS.md#tally). |
+| `POLL_TALLY_RPC_CONCURRENCY` | `4` | How many token RPC reads the tally runs at once. Lower it if your RPC provider rate-limits you. |
 
 ## Secrets
 
@@ -106,10 +111,15 @@ site", available any time to the super admin); a value saved there wins over the
 | `CREDENTIAL_PROVIDER_SECRET`, `CREDENTIAL_PROVIDER_ID` | Civil-credential connector. Empty secret means manual officer review. |
 | `ROLLUP_PRIVATE_KEY`, `OPERATOR_PRIVATE_KEY` | L1 keys of the node (the jurisdiction's clerk) and of the L2 operator. Runtime only. Never in git or an image. Anvil's public test keys are refused off chain 31337. |
 
-## Email (AWS SES)
+## Email (SMTP or AWS SES)
+
+`/setup` (Email) can save these for you and send a test email. A value set here wins. SES is used when both are configured.
 
 | Variable | Purpose |
 | --- | --- |
+| `SMTP_HOST`, `SMTP_FROM` | Both set (and SES not set): mail goes through this SMTP server, from this address. |
+| `SMTP_PORT`, `SMTP_SECURE` | Default 587 with STARTTLS required. 465 (or `SMTP_SECURE=1`) is TLS from the start. The password is never sent over a plain connection. |
+| `SMTP_USER`, `SMTP_PASSWORD` | **Secret** password. Leave both empty for a relay that needs no sign-in. |
 | `SES_FROM_ADDRESS`, `AWS_REGION` | Both set: every non-dev sign-in completes with a 6-digit email code, and Terms PDFs are mailed. |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Leave empty to use the host IAM role. |
 | `SES_CONFIGURATION_SET`, `SES_ENDPOINT`, `SES_DRY_RUN` | Optional SES tuning. |

@@ -1,6 +1,7 @@
 // NOT FOR PROFIT — civic public good, not a commercial product.
-// Transactional email via AWS SES (SESv2). Tests use an in-memory capture
-// mailer so OTP codes are never sent off-box.
+// Transactional email via AWS SES (SESv2) or any SMTP server (nodemailer).
+// SES wins when both are configured. Tests use an in-memory capture mailer so
+// OTP codes are never sent off-box.
 
 import { createHash, randomBytes } from 'node:crypto';
 
@@ -131,6 +132,57 @@ export function buildRawMime({ from, to, subject, text, html, attachments = [], 
   return Buffer.from(lines.join('\r\n'), 'utf8');
 }
 
+/** "ses", "smtp" or null: which delivery path this config can use. SES wins when both are set. */
+export function mailTransport(config = {}) {
+  if (config.sesFromAddress && config.awsRegion) return 'ses';
+  if (config.smtpHost && config.smtpFrom) return 'smtp';
+  return null;
+}
+
+/** nodemailer transport options for config.smtp* (port 465 = TLS from the start, else STARTTLS). */
+export function smtpTransportOptions(config = {}) {
+  const port = Number(config.smtpPort) || 587;
+  const secure = config.smtpSecure === undefined || config.smtpSecure === null || config.smtpSecure === ''
+    ? port === 465
+    : Boolean(config.smtpSecure);
+  return {
+    host: config.smtpHost,
+    port,
+    secure,
+    // Never send a password over a plain connection: STARTTLS is required unless the
+    // connection is TLS from the start.
+    requireTLS: !secure && !config.smtpAllowPlain,
+    ...(config.smtpUser ? { auth: { user: config.smtpUser, pass: config.smtpPassword || '' } } : {}),
+    connectionTimeout: 15_000,
+    greetingTimeout: 15_000,
+    socketTimeout: 30_000,
+  };
+}
+
+async function sendViaSmtp(config, { to, subject, text, html, attachments = [], replyTo }) {
+  let nodemailer;
+  try {
+    nodemailer = (await import('nodemailer')).default;
+  } catch (err) {
+    throw new HttpError(503, `SMTP support (nodemailer) is not installed: ${err.message || err}`);
+  }
+  const transport = nodemailer.createTransport(smtpTransportOptions(config));
+  const reply = safeReplyTo(replyTo);
+  try {
+    await transport.sendMail({
+      from: config.smtpFrom,
+      to,
+      subject,
+      text,
+      html,
+      ...(reply ? { replyTo: reply } : {}),
+      attachments: attachments.map((f) => ({ filename: f.filename, contentType: f.contentType, content: f.content })),
+    });
+  } finally {
+    transport.close?.();
+  }
+}
+
 async function sendViaSesv2(config, { to, subject, text, html, attachments = [], replyTo }) {
   let SESv2Client;
   let SendEmailCommand;
@@ -142,6 +194,9 @@ async function sendViaSesv2(config, { to, subject, text, html, attachments = [],
   const client = new SESv2Client({
     region: config.awsRegion,
     ...(config.sesEndpoint ? { endpoint: config.sesEndpoint } : {}),
+    // Only for /setup's "send test email" before the keys are saved; otherwise the SDK
+    // reads AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY from the environment.
+    ...(config.sesCredentials ? { credentials: config.sesCredentials } : {}),
   });
   const input = {
     FromEmailAddress: config.sesFromAddress,
@@ -186,8 +241,10 @@ export function createMailer(config = {}) {
   const sent = [];
   let sendCount = 0;
   let failureCount = 0;
-  const sesReady = Boolean(config.sesFromAddress && config.awsRegion);
-  const captureCodes = config.includeOtpInCapture !== false && (config.captureEmail || !sesReady);
+  const transport = mailTransport(config);
+  const sesReady = transport === 'ses';
+  const smtpReady = transport === 'smtp';
+  const captureCodes = config.includeOtpInCapture !== false && (config.captureEmail || !transport);
 
   async function send(input = {}) {
     try {
@@ -235,10 +292,22 @@ export function createMailer(config = {}) {
       return record;
     }
 
-    if (config.requireEmailMfa && !sesReady && config.allowCaptureMailer === false) {
+    if (smtpReady) {
+      await sendViaSmtp(config, {
+        to,
+        subject: record.subject,
+        text,
+        html,
+        attachments: files,
+        replyTo: reply || undefined,
+      });
+      return record;
+    }
+
+    if (config.requireEmailMfa && !transport && config.allowCaptureMailer === false) {
       throw new HttpError(
         503,
-        'email MFA is not configured — set SES_FROM_ADDRESS and AWS_REGION (AWS SES)',
+        'email MFA is not configured — set SES_FROM_ADDRESS and AWS_REGION (AWS SES), or SMTP_HOST and SMTP_FROM (SMTP), or choose on /setup',
       );
     }
     return record;
@@ -297,7 +366,8 @@ export function createMailer(config = {}) {
       return null;
     },
     sesReady,
-    vendor: 'ses',
+    smtpReady,
+    vendor: transport || 'ses',
     get sendCount() {
       return sendCount;
     },

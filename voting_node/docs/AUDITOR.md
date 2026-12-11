@@ -125,8 +125,20 @@ The Node also hosts `/outcomes`, which runs `verifyAuditorBundle` plus freeze-ro
 **NOT FOR PROFIT.** A token-poll pack is not a civic election pack. It lists the poll parameters, disclosed ballots (address, choice, signature, weight evidence), and the official result. It has no `userId` and no nullifier.
 
 ```bash
+# Download a poll pack from a Node's public HTTP, or download and verify in one go
+node tools/auditor/cli.mjs export-node --base https://vote.example.org --poll <poll-id> --out poll-bundle.json
+node tools/auditor/cli.mjs verify-node --base https://vote.example.org --poll <poll-id> [--rpc "$TOKEN_RPC_1"]
+
 node tools/auditor/cli.mjs verify --file poll-bundle.json --offline
 node tools/auditor/cli.mjs verify --file poll-bundle.json --rpc "$TOKEN_RPC_1"
 ```
 
 `--offline` checks signatures, one row per address, choices, weighted math, `resultHash`, and `ballotsRoot`. `--rpc` re-derives each final weight from the token chain. Civic `verifyAuditorBundle` is unchanged. The Node route is `GET /api/polls/:id/artifacts` when `POLLS_ENABLED=1`.
+
+The report has a `status`: `verified`, `failed`, or `pending_disclosure`. The CLI exits 0, 2, or 3 for them.
+
+**Pending disclosure.** Each ballot's choice stays private until its disclosure hour ends, but the result's `ballotsRoot` and counts cover every ballot. A pack downloaded right after the tally can therefore miss the last hour's ballots. The pack says so: `complete: false`, `ballotCount` (all ballots), and `pendingDisclosure` with the number withheld and `completeAfter` (unix time). The auditor still checks the disclosed ballots (signatures, choices, proofs, weights with `--rpc`) but does not recompute the root or the tally, and reports `pending_disclosure`. Download the pack again after `completeAfter` for a full check. We chose this over publishing hashes of the withheld rows: a row hash can be brute-forced over the few options and reveal a choice early. A pack that says `complete: true` but is missing a ballot fails.
+
+**Contract wallets (ERC-1271).** Offline, a contract-wallet ballot cannot be checked; the report lists it under `contractSignatures` as `unverified (contract wallet)` (`summary.contractWalletsUnverified`). With `--rpc`, the auditor calls `isValidSignature(hash, sig)` on the voter contract at the ballot's vote block, then at the latest block if that fails (a wallet deployed or rotated later). Each entry says which: `at: "vote_block"` or `at: "latest"`. A signature neither accepts fails the audit.
+
+**Exclusions.** If an operator excluded `erc20_votes` ballots after a checkpoint mismatch (see [POLLS.md](./POLLS.md#tally)), the result lists each one in `exclusions` (inside `resultHash`) with the `BALLOTS_EXCLUDED` flag. The auditor fails a pack where an excluded ballot is not listed, or a listed one is not marked excluded.

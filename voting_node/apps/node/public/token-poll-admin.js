@@ -7,6 +7,7 @@
  */
 
 import { t } from "./i18n.js";
+import { mountPollTally } from "./poll-tally-panel.js";
 
 export { deploymentMode, deploymentSummary } from "./deployment-mode.js";
 
@@ -331,23 +332,19 @@ export async function mountTokenPolls(root, { request, me, token }) {
         );
       }
     }
-    if (canTally && (state === "CLOSED" || state === "TALLYING" || state === "TALLIED")) {
-      actions.push(
-        button(state === "TALLIED" ? t("pollAdmin.viewTally") : t("pollAdmin.tally"), () =>
-          act(pollPath(poll, "/tally"), { method: "POST", body: {} }, (out) =>
-            t("pollAdmin.tallyDone", { outcome: (out && out.outcome) || "" })
-          )
-        )
-      );
-    }
     if (state !== "DRAFT") actions.push(el("a", { href: "/polls/" + encodeURIComponent(poll.id), text: t("pollAdmin.open") }));
-    return el(
+    const card = el(
       "article",
       { class: "election-card", "data-poll-id": poll.id, "data-state": state },
       ...lines,
       el("div", { class: "actions" }, ...actions),
       superAdmin ? historyView(poll) : null
     );
+    if (canTally && ["OPEN", "CLOSED", "TALLYING", "TALLIED"].includes(state)) {
+      // Tally job, progress, mismatch review and the live monitor (poll-tally-panel.js).
+      mountPollTally(card, poll, { request, onChange: () => loadList() });
+    }
+    return card;
   }
 
   async function loadList() {
