@@ -4,6 +4,7 @@
 
 import { normalizeEmail, userEmail } from './identity.mjs';
 import { getTermsDocument } from './terms.mjs';
+import { mailTransport } from './mailer.mjs';
 
 export const FEEDBACK_PATH = '/feedback';
 export const FEEDBACK_MESSAGE_MAX = 4000;
@@ -121,11 +122,11 @@ export function resolvePlatformOperatorEmail(store) {
   return null;
 }
 
-/** ses, dry-run, in-process capture, or unconfigured (fail closed). */
+/** ses, smtp, dry-run, in-process capture, or unconfigured (fail closed). */
 export function feedbackDeliveryMode(config = {}) {
-  const sesReady = Boolean(config.sesFromAddress && config.awsRegion);
-  if (sesReady && config.sesDryRun) return 'dry-run';
-  if (sesReady) return 'ses';
+  const transport = mailTransport(config);
+  if (transport === 'ses' && config.sesDryRun) return 'dry-run';
+  if (transport) return transport;
   if (config.captureEmail || config.allowCaptureMailer) return 'capture';
   return 'unconfigured';
 }

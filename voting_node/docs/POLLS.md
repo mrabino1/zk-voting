@@ -2,7 +2,7 @@
 
 **NOT FOR PROFIT** — civic public good, not a commercial product. AGPL-3.0-or-later. ZK-Voting issues **no token** and does not sell one. This feature **reads** one ERC-20 on **Ethereum mainnet** (chain id 1) as vote weight. An optional `SignalVotes` contract exists for an operator who wants a dedicated token. The Node does not deploy it. Results are **signal only** and **non-binding**. They trigger no on-chain action.
 
-Phase 1 ships behind `POLLS_ENABLED=1`. With the flag unset there are no poll HTTP routes and no poll nav entry. `balance_hold` records `poll_params`, `poll_vote` and `poll_tally` in the Node's explorer log. `erc20_votes` does not.
+Phase 1 ships behind `POLLS_ENABLED=1`. With the flag unset there are no poll HTTP routes and no poll nav entry. On a one-click Coolify install, `/setup` step "Token polls (ERC-20)" sets the flag, the token, its start block and the RPC addresses for you, after checking the token, the chain id and that the RPC is an archive node ([first launch](self-hosting/first-launch.md)). Variables set in the environment win. `balance_hold` records `poll_params`, `poll_vote` and `poll_tally` in the Node's explorer log. `erc20_votes` does not.
 
 Every poll reads one host token: `VOTING_TOKEN_ADDRESS`. Production accepts chain id **1** only. Any other chain id leaves polls disabled (`not_ethereum_l1`). The Node never sends a token transaction. If the address is unset or not an address, polls stay disabled and `/admin#deployment` shows that message. Creating a poll is on that host admin page, not the civic back office. A deployment is one mode: this ERC-20, or civic elections with no ERC-20. `pollParamsHash` commits the token address, the chain id, and the weight source that were in force when the poll was scheduled.
 
@@ -34,6 +34,18 @@ A token poll has **no** ZK-Voting account, passkey, PIN, registration roll, elig
 One ballot per address. It cannot be changed. Every poll includes an Abstain option. Quorum and pass threshold default to none. Phase 1 privacy is `public_weighted` only. That is a public weighted signal, not an anonymous ballot. Approval voting is phase 2.
 
 Only the platform super admin creates, edits, or schedules a poll. A tally operator (or a platform operator) posts the official tally after close. There is **no live provisional tally**.
+
+## How a holder votes (the poll page)
+
+The poll page needs no wallet SDK, relay, or third-party project id, so a fork works as installed.
+
+- **Browser wallet.** *Connect wallet* asks every installed wallet to announce itself (EIP-6963) and falls back to `window.ethereum`. With more than one wallet the page shows a picker. Before it signs, delegates, or wraps, the page compares `eth_chainId` with the poll's token chain and asks the wallet to switch (`wallet_switchEthereumChain`). If the wallet does not know that network (error 4902), refuses, or cannot switch from a web page, the page says which network to pick and stops. It never adds a network for you, because that needs an RPC address the Node does not publish.
+- **Another device, a hardware wallet, or a Safe.** *Sign on another device, a Safe, or a hardware wallet* shows the exact EIP-712 JSON (with `EIP712Domain`), the digest, and the domain and message hashes. Copy or download it, sign it elsewhere, and paste the signature back. Signing is free and sends no transaction. The Node tries an ordinary signature first, then ERC-1271 `isValidSignature(digest, signature)` on the voter address.
+  - *Hardware wallet:* the simplest path is to connect the device to a browser wallet on the same computer (MetaMask, Rabby, Frame) and use *Connect wallet*; the device shows the message. From a command line: `cast wallet sign --data --from-file message.json --ledger` (or `--trezor`). A device that blind-signs shows two hashes; compare them with the domain hash and message hash on the page.
+  - *Safe (v1.3 / v1.4, standard fallback handler):* enter the Safe address and tick *This address is a Safe*. Each owner signs the shown `SafeMessage` (its `message` is the ballot digest, its domain is the Safe address and chain) with their own wallet, either on this page while connected as that owner or anywhere else that can sign EIP-712 JSON. The page sorts the owner signatures by owner address and joins them; once the Safe's threshold is reached, submit. If the Safe instead approved the digest on chain (`signMessage` through `SignMessageLib`), submit `0x` as the signature.
+- **Phone.** Phone browsers have no wallet. The page links to *Open in MetaMask / Coinbase Wallet / Trust Wallet*, which open the same page inside that app's browser (links are built from the page's own address, so a fork links to itself, and only over https). On a computer it shows a QR code of the vote page (the Node's own QR encoder at `/vendor/qr.js`). Without a wallet app, use the other-device path.
+- **Receipt.** After the Node accepts the ballot the page offers *Download receipt (JSON)* (poll id, `pollParamsHash`, voter, choice, signature, ballot digest, the signed typed data, and the Node's answer) and *Print or save as PDF* (the browser's print dialog, receipt only). *Check this address later* jumps to the address lookup.
+- **SignalVotesWrapper.** If the poll token answers `underlying()`, the page shows the wrap steps: approve the underlying token, wrap (`depositFor`), delegate to yourself, and unwrap (`withdrawTo`). Each is the holder's own transaction and costs gas. Wrapped units have no voting power until delegated, and a delegation only counts for snapshots taken after it confirms. The section stays hidden for any other token.
 
 ## Double counting
 
@@ -74,9 +86,32 @@ A plurality poll's `decisionRule` is `simple_majority`: one option wins only whe
 
 `resultHash` is keccak256 of the canonical result without `resultHash`, `tallyAt`, `tallyBy`, or `l1TxHash`. `ballotsRoot` is a keccak Merkle root of canonical ballot rows sorted by voter.
 
+## Tally
+
+The tally is a background job on the Node. You do not have to press anything.
+
+- **Automatic.** Once a poll's cutoff has passed and its close block is finalized on Ethereum, the active Node tallies it by itself. It checks about once a minute (`POLL_TALLY_TICK_SECONDS`, default 60). Only the writer runs it; a standby Node never does. Set `POLL_AUTO_TALLY=0` to turn this off and tally by hand.
+- **By hand.** A tally operator (or a platform operator) presses **Tally** on Host this Node (`/admin#deployment`) or in the back office (**Token poll tally**). `POST /api/polls/:id/tally` answers `202` with a job id at once; `GET /api/polls/:id/tally` shows the job: state, phase, ballots processed out of the total, attempts, and the last error. `?wait=1` waits and answers with the result (scripts and tests).
+- **RPC errors.** Each RPC call is retried a few times. If the RPC is still down, the job waits and tries again with a growing pause (30 s, 60 s, … up to 15 min; `POLL_TALLY_BACKOFF_SECONDS`). After `POLL_TALLY_MAX_ATTEMPTS` (default 8) it stops as `failed` and waits for an operator. Weight reads run a few at a time (`POLL_TALLY_RPC_CONCURRENCY`, default 4).
+- **Safe to restart.** The job works on copies and saves nothing until the end, so a crash or a restart mid-tally loses nothing: the next run starts over.
+- **Events.** The job raises `poll.tallied` and `poll.tally_failed` (`deps.pollTally.on(...)`) for notifications.
+
+Job states: `queued`, `running`, `waiting_finality` (the close block is not final yet; this is not an error), `retrying`, `needs_review`, `failed`, `done`.
+
+### When a delegated-vote checkpoint does not match (`erc20_votes`)
+
+At tally time every ballot's `getPastVotes` is read again. If any differ from the weight accepted at voting time, **nothing is counted** and the job stops as `needs_review` with a report: each voter, the expected weight, the replayed weight, and whether the snapshot proof still holds. The operator then:
+
+1. **Retries on the second RPC** (`{ "rpc": "secondary" }`, needs `TOKEN_RPC_1_2`). A faulty provider is the usual cause.
+2. **Or, as a last resort, excludes** the listed ballots: `{ "exclude": [{ "voter": "0x…", "reason": "…" }], "confirmExclusion": true }`. Only voters in the last report can be excluded, and each needs a written reason. The result then lists every exclusion (voter, expected and replayed weight, reason) inside the hashed result, adds the `BALLOTS_EXCLUDED` flag, and the outcome PDF prints it. The auditor fails a pack whose excluded ballots are not published this way. A ballot is never dropped silently.
+
+### Monitoring
+
+`GET /api/polls/:id/monitor` (tally operators) shows the ballot count, the last ballot time, each token RPC (`TOKEN_RPC_1`, `TOKEN_RPC_1_2`) with its latest and finalized block and the lag between them, whether the two RPCs agree, the time to close, and the tally job. The **Monitor** button shows the same. `/health` adds a `polls` section with RPC status, agreement and tally job counts, and the super-admin diagnostics add the same plus which `TOKEN_RPC_*` are set. RPC URLs are never shown; they can carry an API key.
+
 ## Auditor
 
-`zk-voting.auditor.poll.v1` is a separate pack from the civic `zk-voting.auditor.v1`. `tools/auditor verify --offline` checks signatures, one address, choices, the math, `resultHash`, and `ballotsRoot`. With `--rpc` it re-derives every final weight. See [`AUDITOR.md`](./AUDITOR.md).
+`zk-voting.auditor.poll.v1` is a separate pack from the civic `zk-voting.auditor.v1`. `tools/auditor verify --offline` checks signatures, one address, choices, the math, `resultHash`, and `ballotsRoot`. With `--rpc` it re-derives every final weight and asks each contract wallet (ERC-1271) to confirm its signature. A pack downloaded while some ballots are still inside their disclosure hour says `complete: false`; the auditor reports **pending disclosure** instead of a failure. See [`AUDITOR.md`](./AUDITOR.md).
 
 ## Anchoring on L1 (not done)
 

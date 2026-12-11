@@ -87,7 +87,7 @@ describe('erc20_votes snapshot polls', () => {
     const close = fx.chain.mine({ timestamp: BigInt(fx.clock.t - 1), finalized: true });
     fx.chain.finalizeThrough(close.number);
     const tallyUser = await login(fx.api, 'tally1', 'tally_operator');
-    const tallied = await fx.api('POST', `/api/polls/${poll.id}/tally`, { jar: tallyUser.jar });
+    const tallied = await fx.api('POST', `/api/polls/${poll.id}/tally?wait=1`, { jar: tallyUser.jar });
     assert.equal(tallied.status, 200, tallied.text);
     assert.equal(tallied.json.participation, '1000');
     assert.equal(tallied.json.counts.a, '1000');

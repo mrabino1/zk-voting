@@ -4,6 +4,7 @@
  */
 
 export { deploymentMode, deploymentSummary } from "./deployment-mode.js";
+import { mountPollTally } from "./poll-tally-panel.js";
 
 function esc(value) {
   return String(value ?? "")
@@ -103,21 +104,9 @@ async function loadPollAdminList(request, superAdmin, canTally) {
         });
         article.append(schedule);
       }
-      if (canTally && (poll.state === "CLOSED" || poll.state === "TALLYING" || poll.state === "TALLIED")) {
-        const tally = document.createElement("button");
-        tally.type = "button";
-        tally.className = "btn btn-secondary";
-        tally.textContent = poll.state === "TALLIED" ? "View tally" : "Tally";
-        tally.addEventListener("click", async () => {
-          try {
-            const result = await request("/api/polls/" + encodeURIComponent(poll.id) + "/tally", { method: "POST", body: {} });
-            flash(document.getElementById("flash-polls"), "ok", "Outcome " + (result.outcome || "") + ". Signal only.");
-            await loadPollAdminList(request, superAdmin, canTally);
-          } catch (err) {
-            flash(document.getElementById("flash-polls"), "err", errText(err));
-          }
-        });
-        article.append(tally);
+      if (canTally && ["OPEN", "CLOSED", "TALLYING", "TALLIED"].includes(poll.state)) {
+        // Tally job, progress, mismatch review and the live monitor (poll-tally-panel.js).
+        mountPollTally(article, poll, { request, onChange: () => loadPollAdminList(request, superAdmin, canTally) });
       }
       const view = document.createElement("a");
       view.href = "/polls/" + encodeURIComponent(poll.id);
