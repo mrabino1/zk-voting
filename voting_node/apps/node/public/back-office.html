@@ -87,6 +87,8 @@
         data-lede="Clerks, registrars, and officers sign in with email, Ethereum, a smart-card reader, or a license/passport. Roles are unchanged; the Node still enforces them on each action."
       ></div>
 
+      <div id="ops-alerts" hidden></div>
+
       <nav class="local-nav" aria-label="Back-office sections" id="bo-sections">
         <a href="#overview" class="active" aria-current="true">Overview</a>
         <a href="#clerk">Clerk</a>
@@ -287,6 +289,9 @@
           <div class="flash" id="flash-freeze" role="status"></div>
         </form>
 
+        <!-- Cancel / archive (civic-roll-office.js fills this, localized). -->
+        <div id="civic-roll-lifecycle" data-civic-roll></div>
+
         <section class="danger-zone" id="election-danger" aria-labelledby="election-danger-heading" hidden>
           <h3 id="election-danger-heading">Danger Zone</h3>
           <div class="danger-row">
@@ -374,6 +379,9 @@
           </table>
         </div>
         <div class="flash" id="flash-requests" role="status"></div>
+
+        <!-- Eligibility list, copy roll, bulk review (civic-roll-office.js fills this, localized). -->
+        <div id="civic-roll-tools" data-civic-roll></div>
       </section>
 
       <section class="panel" id="person" aria-labelledby="person-heading">
@@ -657,6 +665,7 @@
               <div class="actions"><button class="btn btn-secondary" type="submit">Enroll guardian</button></div>
             </form>
           </details>
+          <div id="civic-roll-warning" role="status"></div>
           <div class="actions" id="ru-actions">
             <button class="btn" type="button" data-ru-action="publish">Publish to L1</button>
             <button class="btn btn-secondary" type="button" data-ru-action="finalize-key">Finalize key</button>
@@ -748,6 +757,7 @@
         <ul class="notice-list" id="notice-list">
           <li class="empty">Loading…</li>
         </ul>
+        <div id="notify-prefs" hidden></div>
       </section>
       </div>
     </main>
@@ -789,6 +799,8 @@
     <script type="module" src="/office-gate.js"></script>
     <script src="/office-next-step.js" defer></script>
     <script src="/back-office.js" defer></script>
+    <script type="module" src="/ops-alerts.js"></script>
+    <script type="module" src="/civic-roll-office.js"></script>
     <script type="module" src="/plugin-runtime.js"></script>
   </body>
 </html>

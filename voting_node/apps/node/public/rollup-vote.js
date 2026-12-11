@@ -80,7 +80,7 @@ export function describeRollupReceipt(r) {
     case "settled":
       return `Settled on L1 in batch ${r.batchNumber}. It is in the encrypted sum.`;
     case "rejected":
-      return `Rejected by the batch: ${r.reason || "no reason given"}. This ballot is not counted. Contact the election office with this receipt.`;
+      return `Rejected by the batch: ${r.reason || "no reason given"}. This ballot is not counted. You can cast your ballot again.`;
     default:
       return `Status: ${r.status}.`;
   }

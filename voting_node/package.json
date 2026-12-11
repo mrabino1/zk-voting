@@ -48,6 +48,7 @@
     "compose:logs": "docker compose logs -f --tail=80",
     "compose:ps": "docker compose ps",
     "l2:operator": "node l2/rollup/main.mjs",
+    "l2:rebuild": "node l2/rollup/scripts/rebuild-from-l1.mjs",
     "abi:export": "node scripts/export-rollup-abi.mjs",
     "fixture:contracts": "node l2/rollup/scripts/make-contract-fixture.mjs"
   },

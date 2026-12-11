@@ -5,14 +5,14 @@
 Site administration works like WordPress roles: each role is a set of
 **capabilities**, and every Site admin route checks a capability **on the server**.
 The UI only hides what you can't use. Screens live at `/site-admin`
-(Roles & users, Layout, Plugins, Audit).
+(Roles & users, Layout, Plugins, Audit, Backup).
 
 ## Roles
 
 | Role (id) | Aliases | Capabilities |
 | --- | --- | --- |
 | Super admin (`platform_super_admin`) | `super_admin`, `superadmin` | all |
-| Admin (`platform_admin`) | `admin` | all except `manage_admins` |
+| Admin (`platform_admin`) | `admin` | all except `manage_admins` and `export_backup` |
 | Designer (`designer`) | `editor` | `access_site_admin`, `edit_layout` |
 | Election manager (`election_manager`) | | `access_site_admin`, `manage_elections` |
 | Auditor (`auditor`) | | `access_site_admin`, `view_audit`, `view_users` |
@@ -47,6 +47,7 @@ checked on L1, so the role only decides who may ask the node to relay it.
 | `manage_elections` | election back-office plugin pages (e.g. backoffice-notes) |
 | `view_audit` | read and verify the site-admin audit chain |
 | `moderate_content` | reserved for moderation plugins |
+| `export_backup` | download an encrypted backup of the node ([backups](self-hosting/backups.md#download-a-backup-from-site-admin)) |
 
 ## Rules
 

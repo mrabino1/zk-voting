@@ -873,8 +873,11 @@
     setElectionType(election.electionType, true);
     ballotQuestions = hydrateQuestions(election.questions || []);
     storedElectionTitle = String(pick(election, ["title"]) || "");
-    setEditingElection(election.id, election.rollFrozen || Number(election.state) >= 1);
-    if (election.rollFrozen) {
+    setEditingElection(election.id, election.ballotLocked || election.rollFrozen || Number(election.state) >= 1);
+    const roll = globalThis.ZkVotingCivicRoll;
+    if (election.rollupElectionId && roll) {
+      flash($("flash-election"), "warn", roll.lockedText(election));
+    } else if (election.rollFrozen) {
       flash($("flash-election"), "warn", "Loaded frozen election " + election.id + ". Ballot metadata is read-only.");
     } else {
       flash($("flash-election"), "ok", "Loaded election " + election.id + ". Save ballot changes before freezing the roll.");
@@ -1415,6 +1418,11 @@
       .join(", ");
   }
 
+  function recoveryLabel(row) {
+    const roll = globalThis.ZkVotingCivicRoll;
+    return roll ? roll.recoveryLabel(row) : "Lost device: replaces " + shortHash(String(row.previousCommitment || ""));
+  }
+
   async function loadRegistrationRequests() {
     const table = $("table-registration-requests");
     if (!table) return;
@@ -1438,7 +1446,7 @@
           const commit = String(row.identityCommitment || "");
           return `<tr>
             <td>${esc(row.handle || row.userId || "—")}</td>
-            <td class="hash">${esc(shortHash(commit))}</td>
+            <td class="hash">${esc(shortHash(commit))}${row.kind === "recovery" ? '<br><span class="pill" data-recovery-request>' + esc(recoveryLabel(row)) + "</span>" : ""}</td>
             <td>${esc(String(row.requestedAt || "").slice(0, 16))}</td>
             <td>${esc(credentialSummary(row))}</td>
             <td>
@@ -2155,6 +2163,11 @@
       flash($("flash-rollup"), "ok", okText);
     } catch (err) {
       flash($("flash-rollup"), "err", errText(err));
+      // Start already passed: offer to move it N minutes out and publish again.
+      const roll = globalThis.ZkVotingCivicRoll;
+      if (path === "publish" && err.data && err.data.code === "START_PASSED" && roll) {
+        if (await roll.offerMoveStart(id)) return rollupPost(path, body, okText);
+      }
     }
     await loadRollup();
     await renderOverview();
@@ -2423,6 +2436,47 @@
     }
   }
 
+  /** ERC-20 deployments: tally operators run and watch token-poll tallies here too. */
+  async function mountPollTallyDesk(me) {
+    if (!hasOfficerRole(me, "tally_operator")) return;
+    try {
+      const cfg = await request("/api/config");
+      if (!cfg || !cfg.pollsEnabled) return;
+      const work = document.getElementById("office-work");
+      if (!work) return;
+      const data = await request("/api/polls");
+      const polls = ((data && data.polls) || []).filter((p) =>
+        ["OPEN", "CLOSED", "TALLYING", "TALLIED"].includes(p.state),
+      );
+      const desk = document.createElement("section");
+      desk.id = "poll-tally-desk";
+      desk.className = "panel";
+      const head = document.createElement("h2");
+      head.textContent = "Token poll tally";
+      const hint = document.createElement("p");
+      hint.className = "field-hint";
+      hint.textContent = polls.length
+        ? "A closed poll is tallied automatically once its close block is final on Ethereum. You can also start it here and watch each poll."
+        : "No open or closed token polls.";
+      desk.append(head, hint);
+      const { mountPollTally } = await import("/poll-tally-panel.js");
+      for (const poll of polls) {
+        const card = document.createElement("article");
+        card.className = "election-card";
+        const title = document.createElement("h3");
+        title.textContent = poll.title + " · " + poll.state;
+        card.append(title);
+        mountPollTally(card, poll, { request, onChange: () => mountPollTallyDesk(me) });
+        desk.append(card);
+      }
+      const old = document.getElementById("poll-tally-desk");
+      if (old) old.replaceWith(desk);
+      else work.prepend(desk);
+    } catch {
+      /* the civic back office still works without the poll desk */
+    }
+  }
+
   document.querySelectorAll(".local-nav a").forEach((link) => {
     link.addEventListener("click", () => {
       document.querySelectorAll(".local-nav a").forEach((a) => a.classList.remove("active"));
@@ -2442,6 +2496,7 @@
     const me = await loadMe();
     await Promise.all([loadJurisdictions(me), loadElections(), loadNotifications(), loadReasonCodes()]);
     noteErc20Deployment();
+    mountPollTallyDesk(me);
   })();
 })();
 

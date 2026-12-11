@@ -12,6 +12,8 @@
 //   - The setup screen (/setup) writes voting.json: how civic votes are settled
 //     ("polls only", the built-in test chain, or a shared ZkVotingRollup on a public
 //     network). Keys it generates sit next to it, readable by the owner only.
+//   - /setup also writes polls.json (token polls) and mail.json (email, with its
+//     password). Only the node reads those (role "node").
 //   - At start-up both containers call applyInstallEnv(process.env): every variable that
 //     is still empty is filled from these files. A variable set in the environment
 //     (Coolify's Environment Variables, .env) always wins, so nothing changes for an
@@ -45,6 +47,9 @@ const FILES = Object.freeze({
   voting: 'voting.json',
   nodeKey: 'node.key',
   operatorKey: 'operator.key',
+  // Node only (the l2 never reads them): token polls and outgoing email, saved on /setup.
+  polls: 'polls.json',
+  mail: 'mail.json',
 });
 
 function installDir(env = process.env) {
@@ -113,6 +118,27 @@ function readVotingConfig(dir) {
   }
 }
 
+/** A small JSON settings file on the install volume, or null. */
+function readJsonFile(dir, name) {
+  if (!dir) return null;
+  const raw = readText(path.join(dir, name));
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Save a node-only settings file (polls.json, mail.json). Owner-readable only: mail.json holds a password. */
+function writeJsonFile(dir, name, value) {
+  if (!dir) throw new Error('INSTALL_DIR is not set; setup cannot save this setting');
+  const out = { version: 1, ...value, savedAt: new Date().toISOString() };
+  writePrivate(path.join(dir, name), `${JSON.stringify(out, null, 2)}\n`);
+  return out;
+}
+
 /** Fingerprint of voting.json, so a running container can notice setup changed it. */
 function votingConfigStamp(dir) {
   if (!dir) return '';
@@ -144,14 +170,16 @@ function ensureKey(dir, role) {
 
 /**
  * Save the voting mode chosen on /setup. `settings` for mode "shared":
- *   { network, chainId, l1Rpc, rollupAddress, jurisdictionId?, deployBlock? }
+ *   { network, chainId, l1Rpc, rollupAddress, jurisdictionId?, deployBlock?, watchFromBlock? }
+ * watchFromBlock is the L1 block when the keys were made: setup looks for the governor's
+ * approval (ClerkSet for the node account) from there on.
  */
 function writeVotingConfig(dir, settings) {
   if (!dir) throw new Error('INSTALL_DIR is not set; setup cannot save the voting mode');
   if (!MODES.includes(settings?.mode)) throw new Error(`mode must be one of ${MODES.join(', ')}`);
   const out = { version: 1, mode: settings.mode, savedAt: new Date().toISOString() };
   if (settings.mode === 'shared') {
-    for (const key of ['network', 'chainId', 'l1Rpc', 'rollupAddress', 'jurisdictionId', 'deployBlock']) {
+    for (const key of ['network', 'chainId', 'l1Rpc', 'rollupAddress', 'jurisdictionId', 'deployBlock', 'watchFromBlock']) {
       if (settings[key] !== undefined && settings[key] !== null && settings[key] !== '') out[key] = settings[key];
     }
     ensureKey(dir, 'node');
@@ -202,6 +230,33 @@ function installEnv(env = process.env, { role = 'l2' } = {}) {
     if (isHex32(nodeKey)) fill('ROLLUP_PRIVATE_KEY', nodeKey);
     if (isHex32(operatorKey)) fill('OPERATOR_PRIVATE_KEY', operatorKey);
   }
+  if (role === 'node') {
+    const polls = readJsonFile(dir, FILES.polls);
+    if (polls && typeof polls.enabled === 'boolean') {
+      fill('POLLS_ENABLED', polls.enabled ? '1' : '0');
+      if (polls.enabled) {
+        fill('VOTING_TOKEN_ADDRESS', polls.tokenAddress);
+        fill('VOTING_TOKEN_CHAIN_ID', polls.chainId);
+        fill('VOTING_TOKEN_START_BLOCK', polls.startBlock);
+        if (polls.rpc1) fill(`TOKEN_RPC_${polls.chainId || 1}`, polls.rpc1);
+        if (polls.rpc2) fill(`TOKEN_RPC_${polls.chainId || 1}_2`, polls.rpc2);
+      }
+    }
+    const mail = readJsonFile(dir, FILES.mail);
+    if (mail?.transport === 'ses') {
+      fill('SES_FROM_ADDRESS', mail.from);
+      fill('AWS_REGION', mail.ses?.region);
+      fill('AWS_ACCESS_KEY_ID', mail.ses?.accessKeyId);
+      fill('AWS_SECRET_ACCESS_KEY', mail.ses?.secretAccessKey);
+    } else if (mail?.transport === 'smtp') {
+      fill('SMTP_FROM', mail.from);
+      fill('SMTP_HOST', mail.smtp?.host);
+      fill('SMTP_PORT', mail.smtp?.port);
+      fill('SMTP_SECURE', mail.smtp?.secure === undefined ? '' : mail.smtp.secure ? '1' : '0');
+      fill('SMTP_USER', mail.smtp?.user);
+      fill('SMTP_PASSWORD', mail.smtp?.password);
+    }
+  }
   return { env: out, sources, mode: voting?.mode || null };
 }
 
@@ -219,6 +274,8 @@ module.exports = {
   installDir,
   sharedSecret,
   readVotingConfig,
+  readJsonFile,
+  writeJsonFile,
   votingConfigStamp,
   writeVotingConfig,
   ensureKey,

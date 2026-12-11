@@ -137,6 +137,67 @@ Identifying a person (email, passkey, wallet, card, license) is **not** the same
 
 Officers may still insert a commitment immediately from the back office (kiosk / clerk desk). That path is the civil actor acting, not self-service.
 
+### When the roll closes, and what the voter is told
+
+A civic vote on L1 takes new voters only until its `startTime`. From then on the Node refuses
+new requests, approvals and officer inserts with `409 ROLL_CLOSED`, and the rollup tick freezes
+the Node roll too. `GET /api/elections/:id` returns `me.rollStage` so the register page says what
+is true:
+
+| `rollStage` | Meaning |
+| --- | --- |
+| `on_l1` | The commitment is in a `registerVoters` call on L1. The voter can vote once voting opens. |
+| `waiting_l1` | Approved here; the Node sends it to L1 at the next tick, before voting opens. |
+| `approved` | On the Node roll (polls, and civic votes not yet published). |
+| `pending` | Waiting for a registrar or clerk. |
+| `too_late` | Approved or requested, but voting opened before it reached L1. |
+| `closed` / `disqualified` / `not_registered` | As named. |
+
+The voter's notice for a civic vote says "Approved — waiting to be sent to L1", never just
+"registered". Officers see the count of approvals not yet on L1 and of waiting requests in the
+Guardians and tally panel, with a warning in the last 24 hours before voting opens.
+
+### Bulk roll tools (registrar or clerk of the jurisdiction)
+
+- **Eligibility list.** `POST /api/elections/:id/roll/eligibility-list` `{ list, dryRun, replace }`
+  takes a pasted CSV or one entry per line: email addresses or external voter ids. Voter ids are
+  stored only as `keccak256(id)` and match a person whose registrar `personKeyHash` is the same
+  hash. The default is a dry run that returns counts, invalid lines and how many waiting requests
+  it would approve; `dryRun: false` saves it and approves those requests. A later request from a
+  listed person is approved at once (`201 PRE_APPROVED`). `.../eligibility-list/invite` emails each
+  listed address once with a link to `/register?election=…`. The explorer records counts only.
+- **Copy a roll.** `POST /api/elections/:id/roll/copy-from` `{ sourceElectionId, dryRun }` re-uses
+  identity commitments from an earlier election of the same jurisdiction for people who opted in
+  (`POST /api/me/roll-carryover { optIn: true }`) or who are on the new election's eligibility list.
+  Only the commitment is copied; ballots are never read.
+- **Bulk review.** `POST /api/elections/:id/roll/bulk` `{ action: approve | deny, filter, requestIds, dryRun }`
+  with filters `onEligibilityList`, `hasCredential` and `requestedBefore`. Dry run first.
+  Lost-device requests are never in a bulk action.
+
+Every approval keeps `reviewedBy` (the officer, marked "bulk" or "eligibility list") and an
+explorer `register` event, as for a single approval.
+
+### "I lost my device"
+
+The vote identity comes from the passkey's PRF output, so a lost passkey means a lost identity
+commitment, and the plain request path is closed once a person is on the roll
+(`ALREADY_REGISTERED`). Recovery, before the roll closes only:
+
+1. The voter signs in another way (email), creates a new passkey on the new device.
+2. `POST /api/elections/:id/roll/recovery/start` emails a 6-digit code to the primary address
+   (15 minutes, 5 tries, one use).
+3. `POST /api/elections/:id/roll/recovery` `{ identityCommitment, code }` stores a request of
+   kind `recovery` with the old and new commitments (`202`). Nothing changes yet.
+4. A registrar or clerk reviews it like any request (credentials are listed) and approves it one
+   by one. Approval is one step: the old commitment is disqualified (reason code 4,
+   `DUPLICATE_IDENTITY`, evidence hash of the request id), the new one is added, and the
+   person's link moves to it. On L1 both go out through the next roll sync.
+
+Trade-off: anyone who controls both the person's Node account and their email can ask to move
+their vote identity to a device they hold. The officer approval is the check; offices should ask
+for ID again, as for a first registration. The officer sees the old and new commitments and the
+person (as for any registration), never a ballot. After the roll closes there is no recovery.
+
 ---
 
 ## Credential provider (manual today)
@@ -192,6 +253,14 @@ GET  /api/elections/:id/registration-requests
 POST /api/elections/:id/register     (voter → 202 pending; officer → 201 on the roll)
 POST /api/elections/:id/registration-requests/:requestId/approve
 POST /api/elections/:id/registration-requests/:requestId/deny
+GET  /api/elections/:id/roll/eligibility-list          (counts only)
+POST /api/elections/:id/roll/eligibility-list          ({ list, dryRun=true, replace })
+POST /api/elections/:id/roll/eligibility-list/invite   (emails each listed address once)
+POST /api/elections/:id/roll/copy-from                 ({ sourceElectionId, dryRun=true })
+POST /api/elections/:id/roll/bulk                      ({ action, filter, requestIds, dryRun=true })
+POST /api/elections/:id/roll/recovery/start            (voter; emails a code)
+POST /api/elections/:id/roll/recovery                  (voter; { identityCommitment, code })
+POST /api/me/roll-carryover                            ({ optIn })
 
 GET  /api/office/credentials         (clerk / registrar)
 GET  /api/persons/:id/identity

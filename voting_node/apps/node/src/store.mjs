@@ -68,6 +68,17 @@ import {
 import { disqualificationTree, emptyTree, insertLeaf, toBytes32 } from './merkle.mjs';
 import { isOfficerRole, isPlatformOperator, isRole } from './roles.mjs';
 import { isValidReasonCode, reasonName } from './reasonCodes.mjs';
+import {
+  assertArchivable,
+  assertRollOpenOnL1,
+  cancelledError,
+  listEntryForUser,
+  normalizeCancelReason,
+  RECOVERY_REASON_CODE,
+  recoveryEvidenceHash,
+  rollCloseTime,
+  rollStage,
+} from './civicRoll.mjs';
 import { newRankingId } from './rankedTally.mjs';
 import {
   defaultSite,
@@ -170,6 +181,12 @@ function emptyData() {
     receipts: [],
     envelopes: [],
     notifications: [],
+    // Notification emails waiting for the next digest flush (src/notify.mjs).
+    notifyQueue: [],
+    // Digest clock per recipient and the lifecycle de-duplication ledger.
+    notifyState: {},
+    // Operator alerts (src/alerts.mjs): severity, first/last seen, count, resolved.
+    opsAlerts: [],
     tallyGuardians: [],
     pages: [],
     site: defaultSite(),
@@ -336,6 +353,8 @@ const ARRAY_COLLECTIONS = [
   'receipts',
   'envelopes',
   'notifications',
+  'notifyQueue',
+  'opsAlerts',
   'tallyGuardians',
   'pages',
   'termsAcceptances',
@@ -507,6 +526,7 @@ export class Store {
       );
     }
     store.writerActive = config.writerActive !== false;
+    if (typeof config.nowFn === 'function') store.nowFn = config.nowFn;
     store.allowRevote = config.allowRevote === true;
     store.lease = config.writerLeaseHandle || null;
     store.resultsMinVotes = Number(config.resultsMinVotes) || 0;
@@ -806,8 +826,16 @@ export class Store {
     return this.data.elections.slice();
   }
 
-  listPublicElections() {
-    return this.listElections().filter((row) => row && !isSoftDeleted(row));
+  /** `archived`: false (default) hides archived elections, true lists only them, 'all' lists both. */
+  listPublicElections({ archived = false } = {}) {
+    return this.listElections().filter(
+      (row) => row && !isSoftDeleted(row) && (archived === 'all' || Boolean(row.archivedAt) === Boolean(archived)),
+    );
+  }
+
+  /** Unix seconds (config.nowFn when the app set one). */
+  nowSeconds() {
+    return typeof this.nowFn === 'function' ? Number(this.nowFn()) : Math.floor(Date.now() / 1000);
   }
 
 
@@ -1604,6 +1632,14 @@ export class Store {
     if (election.rollFrozen) {
       throw new HttpError(409, 'roll frozen; ballot spec is locked', { code: 'ROLL_FROZEN' });
     }
+    if (election.cancelled) throw cancelledError();
+    if (election.rollup?.electionId) {
+      // L1 holds the times, option count and ballotSpecHash from publish; an edit here
+      // would make the node's ballot disagree with the one voters are counted against.
+      throw new HttpError(409, 'published to L1: the ballot, options and times are locked', {
+        code: 'BALLOT_LOCKED',
+      });
+    }
     if (title != null) {
       const trimmed = String(title).trim();
       if (!trimmed) throw new HttpError(400, 'title required');
@@ -1697,6 +1733,7 @@ export class Store {
       throw new HttpError(409, 'roll is frozen', { code: 'ROLL_FROZEN' });
     }
     if (election.tally) throw new HttpError(409, 'election already tallied');
+    assertRollOpenOnL1(election, this.nowSeconds());
     const key = toBytes32(identityCommitment);
     if (this.isRegistered(electionId, key)) {
       throw new HttpError(409, 'already registered', { code: 'DUPLICATE_COMMITMENT' });
@@ -2808,6 +2845,9 @@ export class Store {
       userId: request.userId,
       handle: user?.handle || null,
       identityCommitment: request.identityCommitment,
+      kind: request.kind || 'registration',
+      previousCommitment: request.previousCommitment || null,
+      autoApproved: request.autoApproved || null,
       status: request.status,
       note: request.note || null,
       requestedAt: request.requestedAt,
@@ -2873,6 +2913,7 @@ export class Store {
       throw new HttpError(409, 'roll is frozen', { code: 'ROLL_FROZEN' });
     }
     if (election.tally) throw new HttpError(409, 'election already tallied');
+    assertRollOpenOnL1(election, this.nowSeconds());
     if (!userId) throw new HttpError(400, 'userId required');
     const key = toBytes32(identityCommitment);
     if (this.isRegistered(election.id, key)) {
@@ -2937,6 +2978,7 @@ export class Store {
         status: request.status,
       });
     }
+    if (request.kind === 'recovery') return this.approveRecoveryRequest(election, request, { reviewer });
     const result = await this.registerCommitment(election.id, request.identityCommitment, {
       userId: request.userId,
       persist: false,
@@ -2964,6 +3006,225 @@ export class Store {
     request.denyReason = reason ? String(reason).slice(0, 500) : 'DENIED';
     await this.persist();
     return { election, request };
+  }
+
+  /**
+   * "I lost my device": a person already on this roll asks to replace their identity
+   * commitment with one from a new passkey. Nothing changes until an officer approves.
+   */
+  async createRecoveryRequest(electionId, { userId, identityCommitment, note } = {}) {
+    const election = this.requireElection(electionId);
+    if (election.rollFrozen) throw new HttpError(409, 'roll is frozen', { code: 'ROLL_FROZEN' });
+    if (election.tally) throw new HttpError(409, 'election already tallied');
+    assertRollOpenOnL1(election, this.nowSeconds());
+    const link = this.findLink(election.id, userId);
+    if (!link) throw new HttpError(409, 'you are not on this roll yet; request registration instead', { code: 'NOT_ON_ROLL' });
+    const key = toBytes32(identityCommitment);
+    if (key === link.identityCommitment) {
+      throw new HttpError(409, 'this is the identity already on the roll; create a new passkey first', { code: 'SAME_COMMITMENT' });
+    }
+    if (this.isRegistered(election.id, key) || this.findPendingRequestForCommitment(election.id, key)) {
+      throw new HttpError(409, 'this identity commitment is already in use', { code: 'DUPLICATE_COMMITMENT' });
+    }
+    const pending = this.findPendingRequestForUser(election.id, userId);
+    if (pending) throw new HttpError(409, 'a request is already waiting for review', { code: 'REQUEST_PENDING', requestId: pending.id });
+    const request = {
+      id: randomUUID(),
+      kind: 'recovery',
+      electionId: String(election.id),
+      userId,
+      identityCommitment: key,
+      previousCommitment: link.identityCommitment,
+      status: 'pending',
+      note: note ? String(note).slice(0, 500) : null,
+      requestedAt: new Date().toISOString(),
+      reviewedAt: null,
+      reviewedBy: null,
+      denyReason: null,
+    };
+    this.data.registrationRequests.push(request);
+    await this.persist();
+    return { election, request };
+  }
+
+  /** One action: retire the old commitment (disqualify) and put the new one on the roll. */
+  async approveRecoveryRequest(election, request, { reviewer } = {}) {
+    if (election.rollFrozen) throw new HttpError(409, 'roll is frozen', { code: 'ROLL_FROZEN' });
+    assertRollOpenOnL1(election, this.nowSeconds());
+    const link = this.findLink(election.id, request.userId);
+    if (!link || link.identityCommitment !== request.previousCommitment) {
+      throw new HttpError(409, 'the roll changed since this request; ask the voter to request again', { code: 'RECOVERY_STALE' });
+    }
+    const old = request.previousCommitment;
+    if (!this.isDisqualified(election.id, old)) {
+      this.data.disqualifications.push({
+        electionId: String(election.id),
+        identityCommitment: old,
+        reasonCode: RECOVERY_REASON_CODE,
+        evidenceHash: toBytes32(recoveryEvidenceHash(request.id)),
+        issuer: reviewer?.handle || 'node',
+        issuedAt: new Date().toISOString(),
+        revokedAt: null,
+        recoveryRequestId: request.id,
+      });
+    }
+    const result = await this.registerCommitment(election.id, request.identityCommitment, { persist: false });
+    link.identityCommitment = result.identityCommitment;
+    link.previousCommitment = old;
+    link.replacedAt = new Date().toISOString();
+    this.rebuildDisqualificationTree(election);
+    this.rebuildEligibleTree(election);
+    request.status = 'approved';
+    request.reviewedAt = new Date().toISOString();
+    request.reviewedBy = reviewer?.id || reviewer?.handle || null;
+    await this.persist();
+    const leafIndex = election.eligibleTree.leaves.indexOf(result.identityCommitment);
+    return {
+      ...result,
+      leafIndex,
+      eligibleRoot: election.eligibleRoot,
+      request,
+      recovery: true,
+      previousCommitment: old,
+    };
+  }
+
+  /** Store an imported eligibility list (merge by default). Emails, and voter ids as hashes only. */
+  async saveEligibilityList(electionId, entries, { by = null, replace = false } = {}) {
+    const election = this.requireElection(electionId);
+    if (election.cancelled) throw cancelledError();
+    const list = election.eligibilityList || { entries: [], imports: [] };
+    if (replace) list.entries = [];
+    const known = new Set(list.entries.map((e) => `${e.kind}:${e.value}`));
+    const at = new Date().toISOString();
+    let added = 0;
+    for (const e of entries) {
+      const key = `${e.kind}:${e.value}`;
+      if (known.has(key)) continue;
+      known.add(key);
+      list.entries.push({ kind: e.kind, value: e.value, addedAt: at, invitedAt: null });
+      added += 1;
+    }
+    list.imports.push({ at, by, added, total: list.entries.length, replace: Boolean(replace) });
+    election.eligibilityList = list;
+    await this.persist();
+    return { election, added, total: list.entries.length };
+  }
+
+  eligibilityEntryForUser(election, user) {
+    return listEntryForUser(election, user);
+  }
+
+  /**
+   * Re-use commitments from an earlier election of the same jurisdiction, for people who
+   * opted in (rollCarryOver) or who are on this election's eligibility list. Only the
+   * commitment is copied; nothing about ballots is read.
+   */
+  async copyRollFrom(targetId, sourceId, { dryRun = true, by = null } = {}) {
+    const target = this.requireElection(targetId);
+    const source = this.requireElection(sourceId);
+    if (String(target.id) === String(source.id)) throw new HttpError(400, 'pick a different election to copy from', { code: 'SAME_ELECTION' });
+    if (String(target.jurisdictionId) !== String(source.jurisdictionId)) {
+      throw new HttpError(400, 'both elections must be in the same jurisdiction', { code: 'JURISDICTION_MISMATCH' });
+    }
+    if (!dryRun) {
+      if (target.rollFrozen) throw new HttpError(409, 'roll is frozen', { code: 'ROLL_FROZEN' });
+      assertRollOpenOnL1(target, this.nowSeconds());
+    }
+    const skipped = { noConsent: 0, disqualified: 0, already: 0, pendingRequest: 0 };
+    const plan = [];
+    for (const link of this.data.identityLinks) {
+      if (isSoftDeleted(link) || String(link.electionId) !== String(source.id)) continue;
+      const user = this.getUser(link.userId);
+      if (!user) continue;
+      if (this.isDisqualified(source.id, link.identityCommitment)) {
+        skipped.disqualified += 1;
+        continue;
+      }
+      const basis = user.rollCarryOver === true ? 'opt_in' : listEntryForUser(target, user) ? 'eligibility_list' : null;
+      if (!basis) {
+        skipped.noConsent += 1;
+        continue;
+      }
+      if (this.findLink(target.id, user.id) || this.isRegistered(target.id, link.identityCommitment)) {
+        skipped.already += 1;
+        continue;
+      }
+      if (this.findPendingRequestForUser(target.id, user.id)) {
+        skipped.pendingRequest += 1;
+        continue;
+      }
+      plan.push({ userId: user.id, identityCommitment: link.identityCommitment, basis });
+    }
+    const added = [];
+    if (!dryRun) {
+      for (const row of plan) {
+        const r = await this.registerCommitment(target.id, row.identityCommitment, { userId: row.userId, persist: false });
+        added.push({ ...row, leafIndex: r.leafIndex });
+      }
+      if (!Array.isArray(target.rollCopies)) target.rollCopies = [];
+      target.rollCopies.push({ from: String(source.id), at: new Date().toISOString(), by, added: added.length });
+      await this.persist();
+    }
+    return {
+      election: target,
+      source,
+      dryRun,
+      planned: plan.length,
+      byBasis: {
+        optIn: plan.filter((p) => p.basis === 'opt_in').length,
+        eligibilityList: plan.filter((p) => p.basis === 'eligibility_list').length,
+      },
+      skipped,
+      added,
+    };
+  }
+
+  async setRollCarryOver(userId, on) {
+    const user = this.getUser(userId);
+    if (!user) throw new HttpError(404, 'user not found');
+    user.rollCarryOver = on === true;
+    await this.persist();
+    return user;
+  }
+
+  /**
+   * Cancel an election before its cutoff, with a public reason. The L1 contract has no
+   * cancel, so a civic vote on L1 is left to close empty; the node stops taking passes,
+   * ballots and registrations and shows the reason.
+   */
+  async cancelElection(id, { reason, by = null } = {}) {
+    const election = this.requireElection(id);
+    if (election.cancelled) throw new HttpError(409, 'already cancelled', { code: 'ALREADY_CANCELLED' });
+    if (election.tally) throw new HttpError(409, 'election already tallied', { code: 'TALLIED' });
+    if (this.nowSeconds() >= Number(election.cutoffTime)) {
+      throw new HttpError(409, 'voting has already ended; the result stands', { code: 'VOTING_ENDED' });
+    }
+    const text = normalizeCancelReason(reason);
+    election.cancelled = { at: new Date().toISOString(), by, reason: text };
+    const recipients = new Set();
+    for (const l of this.data.identityLinks) {
+      if (!isSoftDeleted(l) && String(l.electionId) === String(election.id)) recipients.add(l.userId);
+    }
+    for (const r of this.data.registrationRequests) {
+      if (!isSoftDeleted(r) && String(r.electionId) === String(election.id) && r.status === 'pending') recipients.add(r.userId);
+    }
+    await this.persist();
+    return { election, recipients: [...recipients].filter(Boolean) };
+  }
+
+  async setElectionArchived(id, archived, { by = null } = {}) {
+    const election = this.requireElection(id);
+    if (archived) {
+      assertArchivable(election, this.nowSeconds());
+      election.archivedAt = election.archivedAt || new Date().toISOString();
+      election.archivedBy = by;
+    } else {
+      delete election.archivedAt;
+      delete election.archivedBy;
+    }
+    await this.persist();
+    return election;
   }
 
   getAuthMethod(userId, methodId) {
@@ -3290,7 +3551,7 @@ export class Store {
     return user;
   }
 
-  async addNotification({ userId, type, title, body, electionId }) {
+  async addNotification({ userId, type, title, body, electionId, key, vars, category, link, urgent, mailed, persist = true }) {
     if (!userId) return null;
     const n = {
       id: randomUUID(),
@@ -3301,9 +3562,16 @@ export class Store {
       electionId: electionId ? String(electionId) : null,
       read: false,
       createdAt: new Date().toISOString(),
+      ...(key ? { key: String(key), vars: vars || {}, category: category || null, link: link || null } : {}),
     };
     this.data.notifications.push(n);
-    await this.persist();
+    // Email per the person's notification settings (src/notify.mjs). Never blocks the notice.
+    try {
+      this.notificationHook?.(n, { category, urgent: Boolean(urgent), mailed: Boolean(mailed) });
+    } catch {
+      // the in-app notice stands even if queueing the email failed
+    }
+    if (persist) await this.persist();
     return n;
   }
 
@@ -3597,6 +3865,29 @@ export class Store {
   }
 
   voterStatus(electionId, userId) {
+    const status = this._voterStatus(electionId, userId);
+    const election = this.getElection(electionId);
+    if (!election) return status;
+    const link = this.findLink(electionId, userId);
+    const pending = this.findPendingRequestForUser(electionId, userId);
+    const user = this.getUser(userId);
+    return {
+      ...status,
+      rollStage: rollStage({
+        election,
+        link,
+        pending,
+        disqualified: status.disqualified,
+        now: this.nowSeconds(),
+      }),
+      rollClosesAt: rollCloseTime(election),
+      recoveryPending: pending?.kind === 'recovery',
+      onEligibilityList: Boolean(listEntryForUser(election, user)),
+      rollCarryOver: user?.rollCarryOver === true,
+    };
+  }
+
+  _voterStatus(electionId, userId) {
     const link = this.findLink(electionId, userId);
     const pending = this.findPendingRequestForUser(electionId, userId);
     const denied =
@@ -3637,12 +3928,22 @@ export class Store {
   }
 
   listPolls() {
-    return this.data.polls || [];
+    return (this.data.polls || []).filter((poll) => !isSoftDeleted(poll));
   }
 
   getPoll(id) {
     const want = String(id ?? '');
-    return (this.data.polls || []).find((poll) => poll.id === want) || null;
+    return (this.data.polls || []).find((poll) => !isSoftDeleted(poll) && poll.id === want) || null;
+  }
+
+  /** Soft delete (drafts only; the caller checks). The row stays with its audit trail. */
+  async deletePoll(id) {
+    const poll = this.getPoll(id);
+    if (!poll) return null;
+    poll.is_deleted = true;
+    poll.deleted_at = new Date().toISOString();
+    await this.persist();
+    return poll;
   }
 
   async savePoll(poll) {

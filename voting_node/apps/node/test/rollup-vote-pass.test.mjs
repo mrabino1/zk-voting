@@ -186,10 +186,16 @@ describe('vote pass gate for a civic vote on the rollup', () => {
 
     // Another voter's fresh pass cannot overwrite the ballot under nullifier 42.
     const other = created.store.getUserByHandle('voter-off-roll');
+    // A civic vote on L1 takes new names only before startTime (ROLL_CLOSED after), so
+    // register the second voter as if voting had not opened yet.
+    const election = created.store.requireElection(id);
+    const opened = election.startTime;
+    election.startTime = Math.floor(Date.now() / 1000) + 3600;
     const reg = await api('POST', `/api/elections/${id}/register`, {
       jar: adminJar,
       body: { identityCommitment: '0xfeed02', userId: other.id },
     });
+    election.startTime = opened;
     assert.equal(reg.status, 201, reg.text);
     const second = await requestPass(id, strangerJar, 'voter-off-roll');
     assert.equal(second.issued.status, 201, second.issued.text);

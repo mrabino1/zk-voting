@@ -254,6 +254,24 @@ Node from then on. A **civic vote** stays a draft on the Node until it is publis
 then it takes no vote pass and no ballot (`VOTE_NOT_ON_L1`). The Node's numeric
 `localElectionId` and the civic vote's `rollupElectionId` on L1 are different numbers.
 
+A civic vote created without a start time starts at the next full hour one day later, so it can
+still be published (publish refuses a start that has passed, `START_PASSED`; the back office then
+offers to move the start a number of minutes from now and publish again). Postponing before
+publish is just editing the times. Once published to L1 the title, options and times are locked
+(`409 BALLOT_LOCKED`): L1 holds them.
+
+**Cancel.** Clerk, back office > Election clerk > Cancel or archive, or
+`POST /api/elections/:id/cancel` `{ reason }` (a public reason of 10+ characters). Refused after
+the cutoff or a tally. The Node stops vote passes, ballots and registrations
+(`ELECTION_CANCELLED`), notifies everyone on the roll or waiting, and shows the reason on the vote
+and results pages. The rollup contract has no cancel: a civic vote already on L1 stays there and is
+closed by the tick after its cutoff with whatever ballots arrived before the cancel (normally none),
+and the Node shows it as cancelled rather than as a result. Cancel cannot be undone.
+
+**Archive.** `POST /api/elections/:id/archive` / `unarchive` (clerk), for an election past its
+cutoff, tallied or cancelled. `GET /api/elections` hides archived elections; `?archived=1` lists
+only those and `?archived=all` both. The public results list has a "Show archived elections" link.
+
 ### Civic votes on the rollup
 
 In `/back-office` > **Guardians and tally**, pick the civic vote:
@@ -276,7 +294,9 @@ In `/back-office` > **Guardians and tally**, pick the civic vote:
 4. **Key ceremony.** Guardians press **Take part in the key ceremony**, then **Check my shares**,
    on their guardian page (or run `guardian:rollup -- commit`, then `receive`). Click **Finalize key**.
 5. **Roll.** The Node tick (`ROLLUP_TICK_SECONDS`) syncs registrations and disqualifications to L1
-   until `startTime` (**Sync roll** forces one).
+   until `startTime` (**Sync roll** forces one). At `startTime` the tick freezes the Node roll and
+   new registrations are refused (`ROLL_CLOSED`). In the last 24 hours the panel warns when
+   approved voters are not on L1 yet or requests are still waiting: review and sync before then.
 6. **Voting.** Voters take one vote pass each and cast from the browser.
 7. **Close.** After the cutoff the tick closes the vote (or click **Close**).
 8. **Decrypt.** Guardians press **Open my part of the count** on their guardian page (or run
@@ -328,9 +348,58 @@ WebAuthn with PRF wraps a secp256k1 smart-account key. The Merkle leaf is Poseid
 
 Up to **5** addresses per person. Exactly one is **primary** whenever any email exists. MFA (except email-as-username login) and the Terms PDF use the primary inbox. Caps are code constants — **no new env vars**. [`docs/IDENTITY.md`](./IDENTITY.md).
 
+### Notifications and operator alerts
+
+**Notifications.** Every notice shows in the back office under *Notifications*. Each person chooses, per kind, whether it also comes by email (*Here and by email*) or not (*Here only*). Settings live on the same panel (`GET`/`PUT /api/me/notification-prefs`). The defaults are email for all three kinds; a person with no contact email (or sign-in email) gets in-app notices only. Notices and emails are written in the language the person last used the site in.
+
+| Kind | Who | What |
+| --- | --- | --- |
+| Voting | Voters on the roll of a civic election | Voting opened · closes in 24 hours · closed · results published. Also the older registration notices (pending, registered, denied, disqualified). |
+| Duties | Registrars and clerks | One digest a day per election while registration requests wait (only when new ones arrived). |
+| Duties | Clerks and election staff | Voting closed · results published · guardian reminders from the second stage on. |
+| Duties | Guardians (a rollup guardian record with `userId`, or `contactEmail` for someone with no account) | Key ceremony open (commit and deal shares) · decryption shares needed when the tick finds fewer than the threshold (`THRESHOLD_NOT_MET`). Reminders escalate: at once to the guardians, after 24 hours also to the clerks and staff, after 72 hours also to the super admin, marked urgent. |
+| Duties | Super admin and tally operators (ERC-20 polls) | Poll scheduled · open · closes in 24 hours · closed · tally due (reminders after 24 and 72 hours) · tallied · tally failed (a real error, not "close block not final yet"; at most once an hour). |
+| Alerts | Super admin | Node alerts (below). |
+
+How it works: a small event bus (`src/events.mjs`). The rollup tick and the poll tally route emit one event each; a scan every minute (`src/lifecycle.mjs`) turns clock times into events (opened, closing soon, closed) and records each in a ledger so nothing is sent twice, including after a restart. The first scan on a node only records what is already true, so upgrading does not mail everyone about past elections.
+
+**Email pacing.** Email goes through the same mailer as sign-in codes (AWS SES). Per person, at most one message per `NOTIFY_DIGEST_MINUTES` (default 15); several notices in that window go out as one digest. The whole node sends at most `NOTIFY_EMAIL_PER_MINUTE` (default 60) a minute; the rest wait for the next minute. Urgent notices (escalated guardian reminders, failed tallies, critical alerts) skip the per-person wait but not the node cap. A message that fails is retried twice, then dropped. Without SES (`SES_FROM_ADDRESS` + `AWS_REGION`), nothing is queued: notices stay in-app.
+
+**Operator alerts.** Background work used to fail into the log only (for example a node account out of ETH, so the tick cannot close or finalize a vote). Now the node keeps alert records — severity (notice, warning, critical), source, first seen, last seen, how many times, resolved — and shows open ones as a banner at the top of the back office and `/admin` for platform admins and the clerks and staff who run elections. The banner also shows the node account's L1 balance (and about how many transactions it still covers) and the L2 status, so the balance is visible after setup too. The super admin can mark an alert resolved; most resolve themselves when the check passes again.
+
+Checks run every `NOTIFY_SCAN_SECONDS` (default 60) on the active writer:
+
+| Alert | When |
+| --- | --- |
+| Node account low on ETH (warning) / out of ETH (critical) | Fewer than about 20 transactions left, or below the minimum set on `/admin`. |
+| L1 RPC unreachable (critical) | The balance read fails. |
+| L2 operator not healthy | `/health` says degraded, starting or standby (warning) or cannot be reached (critical). |
+| Writer lease lost (critical) | This copy was the writer and no longer holds the lease. It refuses changes; the alert still shows and still posts to the webhook. |
+| Email delivery failing (warning) | A send failed since the last check. Clears after a successful send. |
+| Background work failing for a vote | The rollup tick failed three times in a row for one election (critical when the error says insufficient funds). Clears on the next good tick. |
+
+A new alert, or one that becomes more severe, sends one notice to the super admin (email per their settings, urgent when critical). A critical alert still open after 24 hours is sent once more. Repeats only update *last seen* and the count.
+
+**Alert webhook.** Optional. Set `ALERT_WEBHOOK_URL`, or (when that is unset) the *Alert webhook URL* on `/admin`. Each new, escalated, reminded or resolved alert is POSTed as JSON:
+
+```json
+{ "nfp": true, "event": "alert.raised", "node": { "name": "<site name>", "url": "<PUBLIC_BASE_URL>" },
+  "alert": { "id": "…", "key": "l1_balance", "severity": "warning", "source": "l1", "message": "…",
+             "firstSeenAt": 0, "lastSeenAt": 0, "count": 1, "resolvedAt": null }, "at": "…" }
+```
+
+`event` is `alert.raised`, `alert.escalated`, `alert.reminder`, `alert.resolved`, or `test` (the *Send a test* button). Set `ALERT_WEBHOOK_SECRET` to add `x-zk-voting-signature: sha256=<HMAC-SHA256 of the body>`. Nothing in the payload names this project or its maintainers; a fork's alerts go only where its own operator points them. The same panel sets an optional minimum balance in ETH, and *Check now* runs the checks at once. API (super admin): `GET /api/ops/alerts`, `POST /api/ops/alerts/check`, `POST /api/ops/alerts/:id/resolve`, `GET`/`PUT /api/ops/alert-settings`, `POST /api/ops/alert-settings/test`.
+
 ### Civil registration approval and credential review
 
 A voter’s `POST /api/elections/:id/register` is **pending** until a registrar or clerk of that election’s jurisdiction approves (`POST .../registration-requests/:requestId/approve`) or denies. Officers of that jurisdiction may still insert a commitment immediately from the back office.
+
+For large rolls the Registrar panel has an **eligibility list** import (emails or external voter
+ids, preview first; listed people are approved as soon as they ask, and can be invited by email),
+**copy the roll** from an earlier election (opted-in or listed people only, commitments only), and
+**bulk approve / deny** with filters. A voter who lost their passkey asks from the register page
+("I lost my device"); the request shows as "Lost device" and is approved one by one. See
+[`docs/IDENTITY.md`](./IDENTITY.md).
 
 Smart cards and driver’s licenses / passports (up to **5** live of each) are listed at `GET /api/office/credentials`. Officers revoke an expired civil registration with `POST /api/persons/:id/methods/:methodId/revoke`. Login on a revoked or expired credential is `403 CREDENTIAL_REVOKED` / `CREDENTIAL_EXPIRED`.
 
