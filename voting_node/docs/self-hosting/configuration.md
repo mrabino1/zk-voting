@@ -88,6 +88,19 @@ site", available any time to the super admin); a value saved there wins over the
 
 `/health` returns `503` with `db.ok: false` when Postgres is configured but unreachable.
 
+## Site customization
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `LANDING_FILE` | `apps/node/site/landing.json` | The fork's default home page sections. |
+| `CUSTOM_CSS_FILE` | `apps/node/site/custom.css` | The fork's default custom CSS. |
+| `CUSTOM_HEADER_FILE` | `apps/node/site/header.html` | The fork's default header HTML. |
+| `CUSTOM_FOOTER_FILE` | `apps/node/site/footer.html` | The fork's default footer HTML. |
+
+Missing files are ignored. A file that fails validation is logged and the built-in default is
+used for that part. A version published from Site admin or the API takes precedence. See
+[Customizing the landing page](./customizing.md).
+
 ## Administration
 
 | Variable | Default | Purpose |

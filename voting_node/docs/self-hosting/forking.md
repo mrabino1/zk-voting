@@ -39,6 +39,7 @@ A fork that edits core files gets merge conflicts on every release. Put your cha
 | Name, tagline, logo, office subtitle | `BRAND_NAME`, `BRAND_SHORT_NAME`, `BRAND_TAGLINE`, `CLIENT_*` in `.env`, or Site admin > Appearance > Branding |
 | Colours, radius, spacing | Site admin > Appearance (layout theme tokens: `project` is the button and accent colour, `project-text` its light text form). For more, override the custom properties in the first `:root` block of `apps/node/public/voter-theme.css` (voter pages) or `styles.css` (office pages) from a stylesheet you add, not by editing rules. |
 | Home page and public text | The CMS at `/office/site` |
+| Home page sections, custom CSS, header and footer HTML | Site admin > Landing page and Custom CSS & HTML, or your own `apps/node/site/landing.json`, `custom.css`, `header.html`, `footer.html` (`LANDING_FILE`, `CUSTOM_CSS_FILE`, `CUSTOM_HEADER_FILE`, `CUSTOM_FOOTER_FILE`). See [Customizing the landing page](./customizing.md). |
 | Page layout | `LAYOUT_FILE` / `LAYOUT_OVERRIDE_MODULE`; `nav.placement` is `top` (default) or `sidebar` |
 | New behaviour | A plugin (`plugins/`, managed from Site admin; see `plugins/announcement-banner` for a small example) |
 | Languages | `apps/node/public/locales/*.js` (every locale must carry the same keys; `test/i18n.test.mjs` checks) |

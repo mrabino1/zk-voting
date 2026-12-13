@@ -132,6 +132,7 @@ them. They need a browser session.
 | `home` | top of `<main>` on `/` only (kept there across route renders) |
 | `sidebar` | aside at the end of the side navigation |
 | `footer` | top of the site footer |
+| `landing` | inside a `plugin` section of the landing page (placed by the operator; see [Customizing](../self-hosting/customizing.md)) |
 | `site-admin.page` | the plugin's own admin pages (`ctx.page` = page id) |
 | `site-admin.dashboard` | Site admin overview |
 
@@ -200,3 +201,6 @@ defaults → saved layout (Site admin, DB) → `apps/node/site/layout.json` (`LA
 full trust) → enabled plugin layout filters. Every layer is re-validated. The
 `*.example.*` files in `apps/node/site/` are inert templates. A file layer replaces
 the whole `nav` and `theme` it defines, plus any non-empty region.
+
+The home page itself (sections, custom CSS, header and footer HTML) is configured separately,
+without plugins: see [Customizing the landing page](../self-hosting/customizing.md).

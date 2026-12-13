@@ -25,6 +25,30 @@ import {
   validateTheme,
 } from '../src/landing.mjs';
 import { sanitizeCustomHtml, validateCustomCss } from '../src/themeSanitize.mjs';
+import { renderMarkdown } from '../public/markdown-lite.js';
+
+/** Minimal element factory so the Markdown renderer can run without a DOM. */
+function fakeH(tag, attrs = {}, ...children) {
+  const node = {
+    tag,
+    attrs: { ...attrs },
+    children: [],
+    append(...kids) {
+      this.children.push(...kids.flat());
+    },
+    get lastChild() {
+      return this.children[this.children.length - 1];
+    },
+  };
+  if (attrs.text != null) node.children.push(String(attrs.text));
+  node.append(...children);
+  return node;
+}
+const toHtml = (n) =>
+  typeof n === 'string'
+    ? n.replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    : `<${n.tag}${Object.entries(n.attrs).filter(([k]) => k !== 'text').map(([k, v]) => ` ${k}="${v}"`).join('')}>${n.children.map(toHtml).join('')}</${n.tag}>`;
+const md = (src) => renderMarkdown(fakeH, src).map(toHtml).join('');
 
 function applyCookies(res, jar) {
   const list = typeof res.headers.getSetCookie === 'function' ? res.headers.getSetCookie() : [];
@@ -170,6 +194,24 @@ describe('landing schema', () => {
     assert.ok(codes.includes('CSS_HIDES'));
     const none = validateTheme({ landing: { sections: [{ id: 'd', type: 'divider' }] } });
     assert.ok(themeWarnings(none).some((w) => w.code === 'NO_MAIN_HEADING'));
+  });
+});
+
+describe('rich text (Markdown subset)', () => {
+  test('headings start at h2, inline formatting and lists', () => {
+    assert.equal(md('# Title'), '<h2>Title</h2>');
+    assert.equal(md('### Small'), '<h4>Small</h4>');
+    assert.equal(md('Hello **bold** and *it* and `x<y`'), '<p>Hello <strong>bold</strong> and <em>it</em> and <code>x&lt;y</code></p>');
+    assert.equal(md('- a\n- b\n\n1. one\n2. two'), '<ul><li>a</li><li>b</li></ul><ol><li>one</li><li>two</li></ol>');
+    assert.equal(md('> quoted **text**'), '<blockquote><p>quoted <strong>text</strong></p></blockquote>');
+    assert.equal(md('a\n\n---\n\nb'), '<p>a</p><hr class="hr"></hr><p>b</p>');
+  });
+  test('links follow the safe URL rules; markup in text stays text', () => {
+    assert.equal(md('[FAQ](/faq)'), '<p><a href="/faq" data-nav="">FAQ</a></p>');
+    assert.equal(md('[City](https://city.example)'), '<p><a href="https://city.example" rel="noopener noreferrer">City</a></p>');
+    assert.equal(md('[x](javascript:alert(1))'), '<p>x)</p>');
+    assert.equal(md('[x](data:text/html,hi)'), '<p>x</p>');
+    assert.equal(md('<script>alert(1)</script>'), '<p>&lt;script>alert(1)&lt;/script></p>');
   });
 });
 
