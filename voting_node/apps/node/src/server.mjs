@@ -72,6 +72,8 @@ import { layoutPublicRouter, siteAdminRouter } from './routes/siteAdmin.mjs';
 import { backupRouter } from './routes/backup.mjs';
 import { escapeHtml, getBranding, renderBrandedHtml, setBrandingProvider } from './branding.mjs';
 import { createLayoutService } from './layout.mjs';
+import { createLandingService } from './landing.mjs';
+import { customCssRoute, landingRouter } from './routes/landing.mjs';
 import { createPluginManager } from './plugins/manager.mjs';
 import { canonicalPublicPath } from '../public/audience.js';
 import { assetVersion, renderPublicHtml, versionedPublicScripts } from './publicAssets.mjs';
@@ -246,7 +248,42 @@ function withNavPlacement(html, placement) {
   return html.replace(/<html\b/i, `<html data-nav="${placement === 'sidebar' ? 'sidebar' : 'top'}"`);
 }
 
-function spaFallback(config, layoutService, store) {
+/**
+ * Pages that never load the operator's custom CSS, so a broken stylesheet can
+ * never lock the operator out: site admin, admin, back office, office, setup.
+ */
+const NO_CUSTOM_CSS_RE = /^\/(admin|back-office|office|site-admin|setup)(\/|$)/i;
+const NO_CUSTOM_CSS_FILES = new Set(['admin.html', 'back-office.html', 'site-admin.html', 'admin-ceremony.html']);
+
+/** `?safe_mode=1` (Discourse-style recovery): the built-in page, no custom CSS / HTML / sections. */
+export function isSafeMode(query) {
+  return /^(1|true|yes|on)$/i.test(String(query?.safe_mode ?? query?.safeMode ?? ''));
+}
+
+/** Link the custom stylesheet after the page's last stylesheet (public and voter pages only). */
+export function withCustomCss(html, { pathname, file, safeMode, landingService }) {
+  if (safeMode || !landingService) return html;
+  if (NO_CUSTOM_CSS_RE.test(pathname) || NO_CUSTOM_CSS_FILES.has(path.basename(file || ''))) return html;
+  let css = '';
+  try {
+    css = landingService.published().css;
+  } catch {
+    return html;
+  }
+  if (!css) return html;
+  const link = `<link rel="stylesheet" href="/site/custom-${landingService.cssVersion()}.css" data-custom-css />`;
+  const head = /<\/head>/i.exec(html);
+  if (!head) return html;
+  const before = html.slice(0, head.index);
+  const re = /<link\b[^>]*rel=["']?stylesheet["']?[^>]*>/gi;
+  let last = null;
+  for (const m of before.matchAll(re)) last = m;
+  if (!last) return `${before}    ${link}\n  ${html.slice(head.index)}`;
+  const at = last.index + last[0].length;
+  return `${html.slice(0, at)}\n    ${link}${html.slice(at)}`;
+}
+
+function spaFallback(config, layoutService, store, landingService = null) {
   const currentBranding = () => {
     const b = layoutService.effective().layout.branding;
     const client = config.clientBrand;
@@ -286,7 +323,12 @@ function spaFallback(config, layoutService, store) {
           identity = null;
         }
         fs.promises.readFile(file, 'utf8').then(
-          (html) => res.send(renderPublicHtml(withIdentityMeta(applySiteIdentityHtml(withNavPlacement(brandHtml(html, branding), placement), identity), identity), {
+          (html) => res.send(renderPublicHtml(withCustomCss(withIdentityMeta(applySiteIdentityHtml(withNavPlacement(brandHtml(html, branding), placement), identity), identity), {
+            pathname: canonicalPublicPath(req.path),
+            file,
+            safeMode: isSafeMode(req.query),
+            landingService,
+          }), {
             voteFqdn: config.voteFqdn,
             assetVersion: config.assetVersion,
             clientBrand: config.clientBrand,
@@ -425,6 +467,8 @@ export async function createApp(overrides = {}) {
   const layoutService = await createLayoutService({ store, config });
   const plugins = await createPluginManager({ store, config, layout: layoutService });
   deps.layoutService = layoutService;
+  // Landing page builder + custom CSS / header / footer (src/landing.mjs). Bad fork files log and fall back.
+  deps.landingService = createLandingService({ store, config, log: (msg) => console.error(msg) });
   // Server modules (mail, PDFs, receipts, WebAuthn rpName) read the brand from here.
   setBrandingProvider(() => {
     const b = layoutService.effective().layout.branding;
@@ -520,6 +564,7 @@ export async function createApp(overrides = {}) {
   app.use('/api/site-admin/backup', backupRouter(deps));
   app.use('/api/site-admin', siteAdminRouter(deps));
   app.use('/api', layoutPublicRouter(deps));
+  app.use('/api/landing', landingRouter(deps));
   app.use('/api/plugins/:name', plugins.routeDispatcher());
   app.use(repoLlmsRouter());
   app.use(selfHostingDocsRouter());
@@ -559,6 +604,8 @@ export async function createApp(overrides = {}) {
     });
   });
   app.get('/plugins-assets/:name/*', plugins.assetHandler());
+  // /site/custom.css revalidates by ETag; /site/custom-<hash>.css (what pages link) is immutable.
+  app.get(/^\/site\/custom(?:-[0-9a-f]{16})?\.css$/, customCssRoute(deps));
   app.use(siteAdminCsp());
   app.use(electionShortLinks(store));
   app.use(cleanHtmlUrls());
@@ -567,7 +614,7 @@ export async function createApp(overrides = {}) {
   app.use(versionedPublicScripts(config.publicDir, config.assetVersion));
   app.use(serveStaticNoHtml(config.distDir));
   app.use(serveStaticNoHtml(config.publicDir));
-  app.use(spaFallback(config, layoutService, store));
+  app.use(spaFallback(config, layoutService, store, deps.landingService));
 
   app.use((req, res) => {
     if (req.path.startsWith('/api') || req.path === '/health') {

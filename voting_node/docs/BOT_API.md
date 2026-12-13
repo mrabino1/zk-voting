@@ -301,6 +301,38 @@ Machine-readable copies:
 - `GET /api/polls/:id/artifacts` (key read). Token poll auditor pack.
 - `GET /api/polls/:id/ballots.json` (key read). Disclosed token-poll ballots.
 - `GET /api/polls/:id/outcome.pdf` (key read). Token poll outcome PDF.
+### Landing page
+
+- `GET /api/landing` (key read). The published landing page for this caller: sections (already filtered by audience), sanitized header and footer HTML, and the custom CSS address. With ?preview=1 an account that holds edit_layout gets the draft instead; anyone else still gets the published page.
+  Response example: `{"landing":{"version":1,"sections":[{"id":"intro","type":"intro","visible":true,"audience":"all","langs":[],"cssClass":"","anchor":"","props":{"kicker":"","heading":"","lede":""}}]},"headerHtml":"","footerHtml":"","hasCustomCss":false,"preview":false,"cssVersion":"e3b0c44298fc1c14","cssUrl":null,"nfp":true}`
+- `GET /site/custom.css` (key read). The published custom CSS (text/css, ETag). ?preview=1 returns the draft to an account that holds edit_layout.
+- `GET /site/:file` (key read). Versioned custom CSS, /site/custom-<hash>.css, as linked from every public page (cached as immutable).
+- `GET /api/landing/draft` (key read, account holds edit_layout, signed in). The draft theme (landing sections, css, headerHtml, footerHtml) with revision, meta (published version, fork files, source), warnings, the section schema and limits. The ETag header is the revision. When there is no draft, the draft equals the published theme.
+  Response example: `{"draft":{"landing":{"version":1,"sections":[]},"css":"","headerHtml":"","footerHtml":""},"revision":7,"meta":{"revision":7,"hasDraft":true,"publishedVersion":3,"source":"published"},"warnings":[],"nfp":true}`
+- `PUT /api/landing/draft` (key officer, account holds edit_layout, signed in). Replace the draft. Parts you leave out keep their draft value. Validated exactly like the editor, an import or a fork file. Send If-Match: "<revision>" or baseRevision; a stale revision gets 409 REVISION_CONFLICT. Nothing goes live until publish. Body: landing { sections[] }, css, headerHtml, footerHtml, baseRevision.
+  Request example: `{"baseRevision":7,"landing":{"sections":[{"id":"welcome","type":"hero","props":{"heading":"Welcome to the Springfield vote","buttons":[{"label":"Register","href":"/register"}]}}]},"css":".landing-hero { border-radius: 1rem; }"}`
+  Response example: `{"revision":8,"draft":{"landing":{"version":1,"sections":["…"]}},"warnings":[],"nfp":true}`
+- `POST /api/landing/draft/sections` (key officer, account holds edit_layout, signed in). Add one section to the draft (at position, default the end). A missing or taken id is replaced with a new one. Returns 201 with sectionId. Body: section { id?, type, visible, audience, langs, cssClass, anchor, props }, position, baseRevision.
+  Request example: `{"baseRevision":8,"position":1,"section":{"type":"rich_text","props":{"markdown":"## Polling places\n\nOpen **7am to 8pm**. See [the FAQ](/faq)."}}}`
+  Response example: `{"sectionId":"rich-text-1","revision":9,"nfp":true}`
+- `PATCH /api/landing/draft/sections/:sectionId` (key officer, account holds edit_layout, signed in). Update one draft section: visible, audience, langs, cssClass, anchor, and props (merged into the current props). The type cannot change. Body: visible, audience, langs, cssClass, anchor, props, baseRevision.
+  Request example: `{"baseRevision":9,"visible":false,"props":{"heading":"New heading"}}`
+- `DELETE /api/landing/draft/sections/:sectionId` (key officer, account holds edit_layout, signed in). Delete one draft section. Send If-Match with the revision.
+- `POST /api/landing/draft/sections/:sectionId/move` (key officer, account holds edit_layout, signed in). Move one draft section up or down by one, or to a position (0 is the top). Body: direction (up or down) or to, baseRevision.
+  Request example: `{"baseRevision":10,"direction":"up"}`
+  Response example: `{"sectionId":"rich-text-1","position":0,"revision":11,"nfp":true}`
+- `POST /api/landing/draft/sections/:sectionId/duplicate` (key officer, account holds edit_layout, signed in). Copy one draft section just below itself (the copy gets a new id and no anchor). Body: baseRevision.
+- `POST /api/landing/publish` (key officer, account holds edit_layout, signed in). Make the draft live on "/" and every public page, and keep it in the history (last 20 versions). Written to the site-admin audit log. Body: baseRevision.
+  Request example: `{"baseRevision":11}`
+  Response example: `{"version":4,"revision":12,"nfp":true}`
+- `POST /api/landing/discard` (key officer, account holds edit_layout, signed in). Throw the draft away. The published page does not change. Body: baseRevision.
+- `POST /api/landing/reset` (key officer, account holds edit_layout, signed in). Go back to the fork default: the files in site/ (landing.json, custom.css, header.html, footer.html) or the built-in page. Drops the draft and the published theme; the history stays. Body: baseRevision.
+- `GET /api/landing/history` (key read, account holds edit_layout, signed in). The last 20 published versions: version, publishedAt, by, keyId, section count, CSS size.
+- `GET /api/landing/history/:version` (key read, account holds edit_layout, signed in). One published version with its full theme.
+- `POST /api/landing/history/:version/restore` (key officer, account holds edit_layout, signed in). Copy a published version into the draft. With publish true it goes live at once. Body: publish, baseRevision.
+- `GET /api/landing/export` (key read, account holds edit_layout, signed in). Download the published theme (or ?source=draft) as one JSON theme file another fork can import.
+  Response example: `{"format":"zk-voting-theme","formatVersion":1,"name":"","exportedAt":"2026-12-13T12:00:00.000Z","theme":{"landing":{"version":1,"sections":["…"]},"css":"","headerHtml":"","footerHtml":""}}`
+- `POST /api/landing/import` (key officer, account holds edit_layout, signed in). Import a theme file into the draft, validated exactly like a normal save. Publish to make it live. Body: the theme file (format zk-voting-theme), or { file, baseRevision }.
 ### Mail
 
 - `GET /api/mail/templates` (key read, signed in). Platform admin lists operator mail templates stored on the Node. Mail is never written on chain.
