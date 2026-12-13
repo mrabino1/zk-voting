@@ -4214,3 +4214,118 @@ html[data-client-host="1"] .site-footer {
   display: flex;
   align-items: center;
 }
+
+/* Landing page builder sections (public/landing.js) and the operator's custom
+   header / footer HTML (public/site-theme.js). Forks restyle these with custom
+   CSS: every section also carries [data-section="<id>"] and its CSS class. */
+.landing-section {
+  margin-block: 1.5rem;
+}
+.landing-hero {
+  display: grid;
+  gap: 1.5rem;
+  padding: 1.5rem 0;
+  border-radius: var(--radius-card, 12px);
+  background-size: cover;
+  background-position: center;
+}
+.landing-hero.has-background {
+  padding: 2.5rem 2rem;
+}
+.landing-hero h1,
+.landing-hero h2 {
+  margin-top: 0;
+}
+.landing-hero.align-center {
+  text-align: center;
+  justify-items: center;
+}
+.landing-hero.align-center .cta-row {
+  justify-content: center;
+}
+.landing-hero-media img,
+.landing-image img,
+.landing-card-image {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+@media (min-width: 48rem) {
+  .landing-hero:has(.landing-hero-media) {
+    grid-template-columns: 3fr 2fr;
+    align-items: center;
+  }
+}
+.landing-image figcaption {
+  margin-top: 0.5rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+.landing-cards {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: 1fr;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+@media (min-width: 40rem) {
+  .landing-cards.cols-2,
+  .landing-cards.cols-3,
+  .landing-cards.cols-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (min-width: 64rem) {
+  .landing-cards.cols-3 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .landing-cards.cols-4 {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+.landing-card-icon {
+  display: block;
+  font-size: 2rem;
+  line-height: 1;
+}
+.landing-card-image {
+  border-radius: var(--radius, 8px);
+}
+.landing-stat-grid {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  margin: 0;
+}
+.landing-stat dt {
+  color: var(--muted);
+}
+.landing-stat dd {
+  margin: 0;
+  font-size: 2rem;
+  font-weight: 700;
+}
+.landing-spacer.size-small {
+  height: 0.5rem;
+}
+.landing-spacer.size-medium {
+  height: 2rem;
+}
+.landing-spacer.size-large {
+  height: 4.5rem;
+}
+.custom-header,
+.custom-footer {
+  max-width: var(--measure, 72rem);
+  margin-inline: auto;
+}
+.custom-header img,
+.custom-footer img {
+  max-width: 100%;
+  height: auto;
+}
+.site-mode-banner {
+  max-width: var(--measure, 72rem);
+  margin: 0.5rem auto;
+}

@@ -27,6 +27,8 @@ export const CLIENT_SLOTS = Object.freeze([
   'sidebar',
   'home',
   'footer',
+  // Inside a landing page "plugin" section (Site admin > Landing page).
+  'landing',
   'site-admin.page',
   'site-admin.dashboard',
 ]);

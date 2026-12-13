@@ -31,7 +31,8 @@ export async function appendSiteAudit(store, event) {
   const rows = store.data.siteAudit;
   const entry = nextAuditEntry(rows[rows.length - 1] || null, {
     timestamp: new Date().toISOString(),
-    keyId: null,
+    // Writes made with a personal API key carry its id (never the secret).
+    keyId: event.keyId || null,
     sessionUser: event.actor?.handle || event.actorHandle || null,
     method: event.method || 'INTERNAL',
     path: event.path || null,

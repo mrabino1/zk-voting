@@ -7,7 +7,8 @@ zk-voting is built to be forked and run by anyone who needs to read the will of 
 The same pages are served by every running Node at `/docs`, so operators can read them without leaving the app.
 
 > **Your fork, your name.** "ZK-Voting" is only the default. Set `BRAND_NAME`, the `CLIENT_*`
-> variables and the theme from Site admin; a fork changes configuration, not code, so it can keep
+> variables and the theme from Site admin, and rebuild the home page with the
+> [landing page builder](./customizing.md); a fork changes configuration, not code, so it can keep
 > merging upstream releases.
 
 ## Install
@@ -32,6 +33,7 @@ The same pages are served by every running Node at `/docs`, so operators can rea
 | [Rollback](./rollback.md) | An upgrade went wrong and you need the previous build back. |
 | [Rolling updates](./rolling-updates.md) | You want zero-downtime deploys (old and new containers overlap). |
 | [Forking and staying current](./forking.md) | You run your own fork and want to keep taking upstream releases without conflicts. |
+| [Customizing the landing page](./customizing.md) | You want your own home page sections, custom CSS, or header and footer HTML, from Site admin, the JSON API or files in your fork. |
 
 ## Trusted setup
 

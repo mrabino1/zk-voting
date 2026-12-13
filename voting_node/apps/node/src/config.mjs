@@ -707,6 +707,19 @@ function applySiteAdminConfig(config, overrides) {
     pick(overrides, 'layoutOverrideModule', process.env.LAYOUT_OVERRIDE_MODULE) ||
       path.join(PKG_ROOT, 'site', 'layout.override.mjs'),
   );
+  // Landing page builder: the fork's committed defaults (docs/self-hosting/customizing.md).
+  config.landingFile = String(
+    pick(overrides, 'landingFile', process.env.LANDING_FILE) || path.join(PKG_ROOT, 'site', 'landing.json'),
+  );
+  config.customCssFile = String(
+    pick(overrides, 'customCssFile', process.env.CUSTOM_CSS_FILE) || path.join(PKG_ROOT, 'site', 'custom.css'),
+  );
+  config.customHeaderFile = String(
+    pick(overrides, 'customHeaderFile', process.env.CUSTOM_HEADER_FILE) || path.join(PKG_ROOT, 'site', 'header.html'),
+  );
+  config.customFooterFile = String(
+    pick(overrides, 'customFooterFile', process.env.CUSTOM_FOOTER_FILE) || path.join(PKG_ROOT, 'site', 'footer.html'),
+  );
   config.appVersion = String(pick(overrides, 'appVersion', '') || readPackageVersion());
 }
 
