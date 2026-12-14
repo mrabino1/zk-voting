@@ -5,6 +5,7 @@
 
 import { applyLayout, fetchLayout, renderSlot } from '/plugin-runtime.js';
 import { brandName } from '/brand.js';
+import { renderCustomizeView, renderLandingView } from '/site-admin-landing.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const view = $('#sa-view');
@@ -732,10 +733,18 @@ async function renderPluginPage(name, page) {
   if (!ok) host.append(h('p', { text: 'The plugin did not render this page.' }));
 }
 
+// --------------------------------------------------------------- landing page builder
+/** What the landing editors (site-admin-landing.js) get from this page. */
+function landingEnv() {
+  return { h, call, say, confirmDialog, titleEl, view, can };
+}
+
 // --------------------------------------------------------------- router
 const VIEWS = {
   roles: { cap: 'access_site_admin', render: renderRoles },
   layout: { cap: 'edit_layout', render: renderLayout },
+  landing: { cap: 'edit_layout', render: () => renderLandingView(landingEnv()) },
+  customize: { cap: 'edit_layout', render: () => renderCustomizeView(landingEnv()) },
   plugins: { cap: 'manage_plugins', render: renderPlugins },
   audit: { cap: 'view_audit', render: renderAudit },
   backup: { cap: 'export_backup', render: renderBackup },

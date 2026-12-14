@@ -27,6 +27,7 @@ A person creates API keys on the signed-in profile `/me`.
 - `README.md` — what ZK-Voting is for and how to run it
 - `docs/ARCHITECTURE.md` — packages and interfaces
 - `docs/BOT_API.md` — every bot route
+- `docs/self-hosting/customizing.md` — landing page builder, custom CSS and header / footer HTML, and their API
 - `docs/IDENTITY.md` — person, emails, passkeys, vote PIN
 - `apps/node` — Express API and vanilla JS pages
 - `../smart-contracts/` (repository root) — ZkVotingRollup, the one L1 contract

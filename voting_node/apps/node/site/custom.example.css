@@ -1,0 +1,33 @@
+/* NOT FOR PROFIT — example custom CSS for a fork.
+ * Copy to site/custom.css (or paste into Site admin > Custom CSS & HTML).
+ * Loaded after styles.css on public and voter pages, never on /site-admin,
+ * /admin, /back-office, /office or /setup. Add ?safe_mode=1 to any page to
+ * see it without this stylesheet.
+ *
+ * You are responsible for what voters see: never hide a ballot option, a
+ * notice, or a receipt. No @import, no url() outside this site or https.
+ */
+
+:root {
+  --project: #0b2545;
+}
+
+.landing-hero {
+  border-radius: 1rem;
+}
+
+.landing-hero h1 {
+  letter-spacing: -0.02em;
+}
+
+.landing-features .landing-card {
+  border-top: 4px solid var(--project);
+}
+
+.custom-header {
+  text-align: center;
+}
+
+.office-hours table {
+  width: 100%;
+}

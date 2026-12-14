@@ -23,6 +23,7 @@ function op(method, path, minLevel, fields) {
     tag: fields.tag,
     summary: fields.summary,
     body: fields.body || '',
+    ...(fields.example ? { example: fields.example } : {}),
   };
 }
 
@@ -1109,6 +1110,140 @@ export const BOT_OPERATIONS = [
     summary: 'Token poll outcome PDF.',
   }),
 
+  R('/api/landing', {
+    tag: 'Landing page',
+    summary:
+      'The published landing page for this caller: sections (already filtered by audience), sanitized header and footer HTML, and the custom CSS address. With ?preview=1 an account that holds edit_layout gets the draft instead; anyone else still gets the published page.',
+    example: {
+      response: { landing: { version: 1, sections: [{ id: 'intro', type: 'intro', visible: true, audience: 'all', langs: [], cssClass: '', anchor: '', props: { kicker: '', heading: '', lede: '' } }] }, headerHtml: '', footerHtml: '', hasCustomCss: false, preview: false, cssVersion: 'e3b0c44298fc1c14', cssUrl: null, nfp: true },
+    },
+  }),
+  R('/site/custom.css', {
+    tag: 'Landing page',
+    summary: 'The published custom CSS (text/css, ETag). ?preview=1 returns the draft to an account that holds edit_layout.',
+  }),
+  R('/site/:file', {
+    tag: 'Landing page',
+    summary: 'Versioned custom CSS, /site/custom-<hash>.css, as linked from every public page (cached as immutable).',
+  }),
+  R('/api/landing/draft', {
+    tag: 'Landing page',
+    auth: true,
+    gate: 'key read, account holds edit_layout',
+    summary:
+      'The draft theme (landing sections, css, headerHtml, footerHtml) with revision, meta (published version, fork files, source), warnings, the section schema and limits. The ETag header is the revision. When there is no draft, the draft equals the published theme.',
+    example: {
+      response: { draft: { landing: { version: 1, sections: [] }, css: '', headerHtml: '', footerHtml: '' }, revision: 7, meta: { revision: 7, hasDraft: true, publishedVersion: 3, source: 'published' }, warnings: [], nfp: true },
+    },
+  }),
+  O('PUT', '/api/landing/draft', {
+    tag: 'Landing page',
+    auth: true,
+    gate: 'key officer, account holds edit_layout',
+    summary:
+      'Replace the draft. Parts you leave out keep their draft value. Validated exactly like the editor, an import or a fork file. Send If-Match: "<revision>" or baseRevision; a stale revision gets 409 REVISION_CONFLICT. Nothing goes live until publish.',
+    body: 'landing { sections[] }, css, headerHtml, footerHtml, baseRevision',
+    example: {
+      request: { baseRevision: 7, landing: { sections: [{ id: 'welcome', type: 'hero', props: { heading: 'Welcome to the Springfield vote', buttons: [{ label: 'Register', href: '/register' }] } }] }, css: '.landing-hero { border-radius: 1rem; }' },
+      response: { revision: 8, draft: { landing: { version: 1, sections: ['…'] } }, warnings: [], nfp: true },
+    },
+  }),
+  O('POST', '/api/landing/draft/sections', {
+    tag: 'Landing page',
+    auth: true,
+    gate: 'key officer, account holds edit_layout',
+    summary: 'Add one section to the draft (at position, default the end). A missing or taken id is replaced with a new one. Returns 201 with sectionId.',
+    body: 'section { id?, type, visible, audience, langs, cssClass, anchor, props }, position, baseRevision',
+    example: {
+      request: { baseRevision: 8, position: 1, section: { type: 'rich_text', props: { markdown: '## Polling places\n\nOpen **7am to 8pm**. See [the FAQ](/faq).' } } },
+      response: { sectionId: 'rich-text-1', revision: 9, nfp: true },
+    },
+  }),
+  O('PATCH', '/api/landing/draft/sections/:sectionId', {
+    tag: 'Landing page',
+    auth: true,
+    gate: 'key officer, account holds edit_layout',
+    summary: 'Update one draft section: visible, audience, langs, cssClass, anchor, and props (merged into the current props). The type cannot change.',
+    body: 'visible, audience, langs, cssClass, anchor, props, baseRevision',
+    example: { request: { baseRevision: 9, visible: false, props: { heading: 'New heading' } } },
+  }),
+  O('DELETE', '/api/landing/draft/sections/:sectionId', {
+    tag: 'Landing page',
+    auth: true,
+    gate: 'key officer, account holds edit_layout',
+    summary: 'Delete one draft section. Send If-Match with the revision.',
+  }),
+  O('POST', '/api/landing/draft/sections/:sectionId/move', {
+    tag: 'Landing page',
+    auth: true,
+    gate: 'key officer, account holds edit_layout',
+    summary: 'Move one draft section up or down by one, or to a position (0 is the top).',
+    body: 'direction (up or down) or to, baseRevision',
+    example: { request: { baseRevision: 10, direction: 'up' }, response: { sectionId: 'rich-text-1', position: 0, revision: 11, nfp: true } },
+  }),
+  O('POST', '/api/landing/draft/sections/:sectionId/duplicate', {
+    tag: 'Landing page',
+    auth: true,
+    gate: 'key officer, account holds edit_layout',
+    summary: 'Copy one draft section just below itself (the copy gets a new id and no anchor).',
+    body: 'baseRevision',
+  }),
+  O('POST', '/api/landing/publish', {
+    tag: 'Landing page',
+    auth: true,
+    gate: 'key officer, account holds edit_layout',
+    summary: 'Make the draft live on "/" and every public page, and keep it in the history (last 20 versions). Written to the site-admin audit log.',
+    body: 'baseRevision',
+    example: { request: { baseRevision: 11 }, response: { version: 4, revision: 12, nfp: true } },
+  }),
+  O('POST', '/api/landing/discard', {
+    tag: 'Landing page',
+    auth: true,
+    gate: 'key officer, account holds edit_layout',
+    summary: 'Throw the draft away. The published page does not change.',
+    body: 'baseRevision',
+  }),
+  O('POST', '/api/landing/reset', {
+    tag: 'Landing page',
+    auth: true,
+    gate: 'key officer, account holds edit_layout',
+    summary: 'Go back to the fork default: the files in site/ (landing.json, custom.css, header.html, footer.html) or the built-in page. Drops the draft and the published theme; the history stays.',
+    body: 'baseRevision',
+  }),
+  R('/api/landing/history', {
+    tag: 'Landing page',
+    auth: true,
+    gate: 'key read, account holds edit_layout',
+    summary: 'The last 20 published versions: version, publishedAt, by, keyId, section count, CSS size.',
+  }),
+  R('/api/landing/history/:version', {
+    tag: 'Landing page',
+    auth: true,
+    gate: 'key read, account holds edit_layout',
+    summary: 'One published version with its full theme.',
+  }),
+  O('POST', '/api/landing/history/:version/restore', {
+    tag: 'Landing page',
+    auth: true,
+    gate: 'key officer, account holds edit_layout',
+    summary: 'Copy a published version into the draft. With publish true it goes live at once.',
+    body: 'publish, baseRevision',
+  }),
+  R('/api/landing/export', {
+    tag: 'Landing page',
+    auth: true,
+    gate: 'key read, account holds edit_layout',
+    summary: 'Download the published theme (or ?source=draft) as one JSON theme file another fork can import.',
+    example: { response: { format: 'zk-voting-theme', formatVersion: 1, name: '', exportedAt: '2026-12-13T12:00:00.000Z', theme: { landing: { version: 1, sections: ['…'] }, css: '', headerHtml: '', footerHtml: '' } } },
+  }),
+  O('POST', '/api/landing/import', {
+    tag: 'Landing page',
+    auth: true,
+    gate: 'key officer, account holds edit_layout',
+    summary: 'Import a theme file into the draft, validated exactly like a normal save. Publish to make it live.',
+    body: 'the theme file (format zk-voting-theme), or { file, baseRevision }',
+  }),
+
   R('/api/mail/templates', {
     tag: 'Mail',
     auth: true,
@@ -1228,6 +1363,7 @@ export function botDiscovery() {
       tag: entry.tag,
       summary: entry.summary,
       ...(entry.body ? { body: entry.body } : {}),
+      ...(entry.example ? { example: entry.example } : {}),
     })),
   };
 }
@@ -1302,8 +1438,15 @@ export function renderOpenApi() {
               type: 'object',
               description: entry.body,
             },
+            ...(entry.example?.request ? { example: entry.example.request } : {}),
           },
         },
+      };
+    }
+    if (entry.example?.response) {
+      operation.responses[200] = {
+        description: 'JSON body. nfp is true.',
+        content: { 'application/json': { example: entry.example.response } },
       };
     }
     item[entry.method.toLowerCase()] = operation;
@@ -1436,6 +1579,8 @@ function guideBody() {
     const gate = entry.apiKey ? `${who}${entry.auth ? ', signed in' : ''}` : 'API key refused';
     const body = entry.body ? ` Body: ${entry.body}.` : '';
     lines.push(`- \`${entry.method} ${entry.path}\` (${gate}). ${entry.summary}${body}`);
+    if (entry.example?.request) lines.push(`  Request example: \`${JSON.stringify(entry.example.request)}\``);
+    if (entry.example?.response) lines.push(`  Response example: \`${JSON.stringify(entry.example.response)}\``);
   }
   lines.push('');
   lines.push('Routes that are not listed here reject a personal API key.');
@@ -1482,6 +1627,7 @@ export function renderRepoLlmsTxt() {
     `- \`README.md\` — what ${brandName()} is for and how to run it`,
     '- `docs/ARCHITECTURE.md` — packages and interfaces',
     '- `docs/BOT_API.md` — every bot route',
+    '- `docs/self-hosting/customizing.md` — landing page builder, custom CSS and header / footer HTML, and their API',
     '- `docs/IDENTITY.md` — person, emails, passkeys, vote PIN',
     '- `apps/node` — Express API and vanilla JS pages',
     '- `../smart-contracts/` (repository root) — ZkVotingRollup, the one L1 contract',

@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "sections": [
+    { "id": "welcome", "type": "hero", "props": {
+        "heading": "Springfield votes here",
+        "subheading": "Register, cast a private ballot, and check the published tally.",
+        "imageUrl": "/brand-mark.svg", "imageAlt": "", "imageDecorative": true,
+        "background": "#0b2545", "textColor": "#ffffff", "align": "center",
+        "buttons": [
+          { "label": "Register", "href": "/register", "style": "primary" },
+          { "label": "Check a receipt", "href": "/receipt", "style": "secondary" }
+        ] } },
+    { "id": "intro", "type": "intro", "visible": false, "props": { "kicker": "", "heading": "", "lede": "" } },
+    { "id": "cta-row", "type": "cta_row" },
+    { "id": "demo-note", "type": "demo_note" },
+    { "id": "open-count", "type": "open_count" },
+    { "id": "numbers", "type": "stats", "props": { "heading": "At a glance", "items": ["open_elections", "upcoming_elections", "finished_elections"] } },
+    { "id": "why", "type": "features", "props": {
+        "heading": "Why vote online with us",
+        "columns": 3,
+        "items": [
+          { "icon": "🔒", "title": "Private", "text": "Your choice is encrypted on your device before it is sent.", "href": "/faq" },
+          { "icon": "🧾", "title": "Checkable", "text": "Your receipt proves your ballot was counted, without showing your choice.", "href": "/receipt" },
+          { "icon": "📊", "title": "Public tally", "text": "Anyone can re-check the final count.", "href": "/outcomes" }
+        ] } },
+    { "id": "news", "type": "rich_text", "props": { "markdown": "## Polling news\n\nThe **spring ballot** opens on *April 2*. Read the [voter guide](/faq).\n\n- Register before March 20\n- Bring the passkey you registered with\n\n> Questions? Write to the clerk's office." } },
+    { "id": "news-es", "type": "rich_text", "langs": ["es"], "props": { "markdown": "## Noticias\n\nLa **boleta de primavera** abre el *2 de abril*." } },
+    { "id": "cms-home", "type": "cms_home" },
+    { "id": "how-it-works", "type": "how_it_works", "props": { "heading": "" } },
+    { "id": "open-now", "type": "elections", "props": { "heading": "Open now", "filter": "open", "limit": 6 } },
+    { "id": "calendar", "type": "calendar", "props": { "heading": "", "text": "" } },
+    { "id": "seal", "type": "image", "props": { "url": "/brand-mark.svg", "alt": "The city seal", "caption": "Office of the City Clerk", "href": "/about" } },
+    { "id": "gap", "type": "spacer", "props": { "size": "medium" } },
+    { "id": "questions", "type": "faq", "props": { "heading": "Questions", "items": [
+        { "q": "Who can vote?", "a": "Every resident on the roll for this election." },
+        { "q": "Is my vote secret?", "a": "Yes. Nobody, including the clerk, can see your choice." }
+      ] } },
+    { "id": "line", "type": "divider" },
+    { "id": "volunteer", "type": "cta", "props": { "heading": "Help run the election", "text": "Poll workers are paid and trained.", "label": "Contact the clerk", "href": "mailto:clerk@example.org", "style": "primary" } },
+    { "id": "office-hours", "type": "html", "cssClass": "office-hours", "anchor": "hours", "props": { "html": "<h2>Office hours</h2><table><thead><tr><th scope=\"col\">Day</th><th scope=\"col\">Hours</th></tr></thead><tbody><tr><td>Mon–Fri</td><td>8am–5pm</td></tr></tbody></table>" } },
+    { "id": "partner-widget", "type": "plugin", "audience": "signed_in", "props": { "plugin": "announcement-banner", "slot": "landing" } },
+    { "id": "footer-hint", "type": "footer_hint" }
+  ]
+}

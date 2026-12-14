@@ -43,6 +43,8 @@ import {
 } from "./audience.js";
 import { allowSampleRoll, footerMetaKey, namedVotingHost, paintClientHost, showsDemoChrome } from "./host-chrome.js";
 import { renderAbout, renderFaq, renderOffice, renderPublicHome, renderSignIn } from "./public-pages.js";
+import { renderLandingPage } from "./landing.js";
+import { loadSiteTheme } from "./site-theme.js";
 import { civicContestCard, contestGrid } from "./contests.js";
 import { renderPollDetail, renderPollResults, renderPollVote, renderPollsIndex } from "./polls.js";
 import { renderTerms } from "./terms.js";
@@ -1175,6 +1177,19 @@ async function loadDeskBundle() {
   };
 }
 
+/**
+ * "/" from the published landing sections (Site admin > Landing page, or the
+ * fork's site/landing.json). Safe mode, or no landing data, shows the built-in home.
+ */
+async function renderHome(main, context, bundle) {
+  const theme = await loadSiteTheme();
+  if (theme?.landing?.sections) {
+    await renderLandingPage(main, context, bundle, theme);
+    return;
+  }
+  renderPublicHome(main, context, bundle);
+}
+
 async function renderRoute(route) {
   const main = document.getElementById("main");
   if (!main) return;
@@ -1217,10 +1232,10 @@ async function renderRoute(route) {
         return;
       }
       const bundle = await loadDeskBundle();
-      renderPublicHome(main, { ...context, me: bundle.me }, { ...bundle, audience: "public", cms });
+      await renderHome(main, { ...context, me: bundle.me }, { ...bundle, audience: "public", cms });
     } else if (route.name === "publicHome") {
       const bundle = await loadDeskBundle();
-      renderPublicHome(main, { ...context, me: bundle.me }, { ...bundle, audience: audienceOf(bundle.me), cms });
+      await renderHome(main, { ...context, me: bundle.me }, { ...bundle, audience: audienceOf(bundle.me), cms });
     } else if (route.name === "desk") {
       setTitle("My desk");
       const bundle = await loadDeskBundle();

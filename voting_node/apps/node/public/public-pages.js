@@ -24,7 +24,7 @@ import { logout, mountSignInPanel } from "./signin.js";
 const DEMO_NOTE =
   `This Node is a working demo. Civic votes settle on ZkVotingRollup, but the circuit that proves each batch is not built yet, so they run only on a local test chain with a mock batch verifier. Eligibility is checked by this Node (a blind vote pass), not yet proven in zero knowledge. Poll keys are UNTRUSTED (no ceremony), and the poll guardian tally is NON-PRODUCTION. ${brandName()} is not claiming this deploy is court-ready.`;
 
-function mount(node, ...children) {
+export function mount(node, ...children) {
   node.replaceChildren(...children.flat(Infinity).filter((c) => c != null && c !== false));
 }
 
@@ -32,7 +32,7 @@ function paragraphs(h, texts) {
   return (Array.isArray(texts) ? texts : [texts]).filter(Boolean).map((text) => h("p", { text }));
 }
 
-function ctaRow(h, audience) {
+export function ctaRow(h, audience) {
   if (audience === "public") {
     return h(
       "div",
@@ -58,7 +58,7 @@ function cardIcon(h, icon) {
   return h("span", { class: `card-icon card-icon-${icon}`, "aria-hidden": "true" });
 }
 
-function demoBanner(h) {
+export function demoBanner(h) {
   return h(
     "div",
     { class: "notice notice-warn", role: "note" },
@@ -97,7 +97,7 @@ export function homeIntro({
   };
 }
 
-function publicCalendar(h, ctx, elections, source) {
+export function publicCalendar(h, ctx, elections, source) {
   const { formatTime, electionStateInfo } = ctx;
   if (!elections.length) {
     return h("div", { class: "notice notice-warn" }, h("p", { text: source === "unavailable" ? "The election list could not be loaded." : "No elections are published on this Node yet." }));
@@ -155,7 +155,7 @@ function publicCalendar(h, ctx, elections, source) {
  * Demo home: the voting flow only. What ZK Voting is and why it matters
  * lives on the main site (MAIN_SITE_URL); discussion on the community forum.
  */
-function votingSteps(h, ctx) {
+export function votingSteps(h, ctx) {
   const steps = [
     {
       n: "1",
@@ -224,12 +224,11 @@ function votingSteps(h, ctx) {
   );
 }
 
-export function renderPublicHome(main, ctx, bundle) {
-  const { h, setTitle } = ctx;
-  const { elections, source, audience } = bundle;
+/** Shared state of the built-in home: CMS overlay, intro copy, open count. */
+export function homeState(ctx, bundle) {
+  const { elections } = bundle;
   const overlay = bundle.cms?.overlays?.home;
   const siteTitle = bundle.cms?.site?.title;
-  setTitle(siteTitle || brandName());
   const openCount = elections.filter((e) => e.state === 2).length;
   const replace = Boolean(overlay?.replaceBuiltin && overlay.blocks?.length);
   const intro = homeIntro({
@@ -239,56 +238,99 @@ export function renderPublicHome(main, ctx, bundle) {
     siteTitle,
     brand: brandName(),
   });
+  return { overlay, siteTitle, openCount, replace, intro };
+}
+
+/** Kicker, h1 and lede of the home opening. `override` comes from a landing "intro" section. */
+export function introNodes(h, intro, override = {}) {
+  const kicker = override.kicker || intro.kicker;
+  const lede = override.lede || intro.lede;
+  return [
+    kicker ? h("p", { class: "kicker", text: kicker }) : null,
+    h("h1", { text: override.heading || intro.heading }),
+    lede ? h("p", { class: "lede", text: lede }) : null,
+  ];
+}
+
+export function openCountNotice(h, openCount) {
+  return h(
+    "div",
+    { class: "notice", role: "status" },
+    h("p", {
+      text: `${openCount} election${openCount === 1 ? "" : "s"} currently listed as open on this Node.`,
+    })
+  );
+}
+
+/** The CMS "home" overlay: replaces the intro + steps, or adds a "From this Node" section. */
+export function cmsHomeNode(h, state) {
+  const { overlay, replace } = state;
+  if (replace) return h("div", { class: "prose cms-prose" }, ...renderBlocks(h, overlay.blocks));
+  if (overlay && overlay.blocks?.length) {
+    return h("section", { class: "prose cms-prose", "aria-label": "From this Node" }, ...renderBlocks(h, overlay.blocks));
+  }
+  return null;
+}
+
+export function howItWorksSection(h, ctx, heading = "") {
+  return h(
+    "section",
+    { id: "how-it-works", tabindex: "-1", "aria-labelledby": "steps-heading" },
+    h("h2", { id: "steps-heading", text: heading || "How a vote works" }),
+    votingSteps(h, ctx)
+  );
+}
+
+export function calendarSection(h, ctx, elections, source, { heading = "", text = "" } = {}) {
+  return h(
+    "section",
+    { "aria-labelledby": "calendar-heading" },
+    h("h2", { id: "calendar-heading", text: heading || "Open elections calendar" }),
+    h("p", {
+      text: text || "Pick an election to register for, vote in, or follow. Sign in to see your personal status.",
+    }),
+    publicCalendar(h, ctx, elections, source)
+  );
+}
+
+export function footerHint(h, ctx) {
+  if (ctx.namedHost) return null;
+  return h(
+    "p",
+    { class: "field-hint" },
+    "Officials create ballots and freeze the roll from the ",
+    h("a", { href: "/office", text: "admin hub" }),
+    ".",
+    MAIN_SITE_URL ? [" Want to know what ZK Voting is and why it matters? ", h("a", { href: MAIN_SITE_URL, text: `Visit ${hostOf(MAIN_SITE_URL)}` })] : null,
+    MAIN_SITE_URL && COMMUNITY_URL ? " · " : COMMUNITY_URL ? " " : null,
+    COMMUNITY_URL ? h("a", { href: COMMUNITY_URL, text: "Community forum" }) : null
+  );
+}
+
+/**
+ * The built-in home. Also what `?safe_mode=1` shows. A landing page made in
+ * Site admin > Landing page (public/landing.js) reuses these same pieces;
+ * its default section list renders this exact page.
+ */
+export function renderPublicHome(main, ctx, bundle) {
+  const { h, setTitle } = ctx;
+  const { elections, source, audience } = bundle;
+  const state = homeState(ctx, bundle);
+  const { siteTitle, openCount, replace, intro } = state;
+  setTitle(siteTitle || brandName());
   mount(main,
     h(
       "div",
       { class: "page-head" },
-      intro.kicker ? h("p", { class: "kicker", text: intro.kicker }) : null,
-      h("h1", { text: intro.heading }),
-      intro.lede ? h("p", { class: "lede", text: intro.lede }) : null,
+      ...introNodes(h, intro),
       ctaRow(h, audience || "public"),
       intro.demoNote ? demoBanner(h) : null,
-      h(
-        "div",
-        { class: "notice", role: "status" },
-        h("p", {
-          text: `${openCount} election${openCount === 1 ? "" : "s"} currently listed as open on this Node.`,
-        })
-      )
+      openCountNotice(h, openCount)
     ),
-    replace ? h("div", { class: "prose cms-prose" }, ...renderBlocks(h, overlay.blocks)) : null,
-    overlay && !replace && overlay.blocks?.length
-      ? h("section", { class: "prose cms-prose", "aria-label": "From this Node" }, ...renderBlocks(h, overlay.blocks))
-      : null,
-    replace
-      ? null
-      : h(
-          "section",
-          { id: "how-it-works", tabindex: "-1", "aria-labelledby": "steps-heading" },
-          h("h2", { id: "steps-heading", text: "How a vote works" }),
-          votingSteps(h, ctx)
-        ),
-    h(
-      "section",
-      { "aria-labelledby": "calendar-heading" },
-      h("h2", { id: "calendar-heading", text: "Open elections calendar" }),
-      h("p", {
-        text: "Pick an election to register for, vote in, or follow. Sign in to see your personal status.",
-      }),
-      publicCalendar(h, ctx, elections, source)
-    ),
-    ctx.namedHost
-      ? null
-      : h(
-          "p",
-          { class: "field-hint" },
-          "Officials create ballots and freeze the roll from the ",
-          h("a", { href: "/office", text: "admin hub" }),
-          ".",
-          MAIN_SITE_URL ? [" Want to know what ZK Voting is and why it matters? ", h("a", { href: MAIN_SITE_URL, text: `Visit ${hostOf(MAIN_SITE_URL)}` })] : null,
-          MAIN_SITE_URL && COMMUNITY_URL ? " · " : COMMUNITY_URL ? " " : null,
-          COMMUNITY_URL ? h("a", { href: COMMUNITY_URL, text: "Community forum" }) : null
-        )
+    cmsHomeNode(h, state),
+    replace ? null : howItWorksSection(h, ctx),
+    calendarSection(h, ctx, elections, source),
+    footerHint(h, ctx)
   );
 }
 

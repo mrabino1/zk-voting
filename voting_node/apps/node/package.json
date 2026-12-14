@@ -28,6 +28,7 @@
     "express": "4.21.2",
     "nodemailer": "^10.6.6",
     "pg": "^8.23.1",
+    "sanitize-html": "^2.18.2",
     "snarkjs": "0.7.6",
     "viem": "2.56.5"
   },
