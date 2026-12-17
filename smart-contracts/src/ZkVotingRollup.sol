@@ -7,6 +7,7 @@ import {IBatchVerifier} from "./interfaces/IBatchVerifier.sol";
 import {IDesertVerifier} from "./interfaces/IDesertVerifier.sol";
 import {IZkVotingRollup} from "./interfaces/IZkVotingRollup.sol";
 import {BabyJub} from "./libraries/BabyJub.sol";
+import {BallotLayout} from "./libraries/BallotLayout.sol";
 import {Guardians} from "./libraries/Guardians.sol";
 import {Ops} from "./libraries/Ops.sol";
 import {ReasonCodes} from "./libraries/ReasonCodes.sol";
@@ -30,7 +31,9 @@ contract ZkVotingRollup is IZkVotingRollup {
     uint256 public constant PRIORITY_EXPIRATION = 3 days;
     /// @notice A batch timestamp may trail the L1 block by at most this much.
     uint256 public constant MAX_TIMESTAMP_LAG = 15 minutes;
-    uint8 public constant MAX_OPTIONS = 8;
+    /// @notice Options over all questions, and questions per election (`BallotLayout`).
+    uint8 public constant MAX_OPTIONS = BallotLayout.MAX_OPTIONS;
+    uint8 public constant MAX_QUESTIONS = BallotLayout.MAX_QUESTIONS;
     uint256 public constant MAX_FORCED_PAYLOAD_BYTES = 16 * 1024;
 
     uint256 internal constant FIELD = StateTree.FIELD;
@@ -182,9 +185,10 @@ contract ZkVotingRollup is IZkVotingRollup {
     function createElection(ElectionConfig calldata config) external notDesert returns (uint32 electionId) {
         _jurisdiction(config.jurisdictionId);
         if (!isClerk[config.jurisdictionId][msg.sender]) revert NotClerk();
+        (bool layoutOk, uint8 optionCount, uint8 questionStarts) = BallotLayout.encode(config.questionSizes);
         if (
-            config.optionCount < 2 || config.optionCount > MAX_OPTIONS || config.minBallots == 0
-                || config.startTime <= block.timestamp || config.cutoffTime <= config.startTime
+            !layoutOk || config.minBallots == 0 || config.startTime <= block.timestamp
+                || config.cutoffTime <= config.startTime
         ) revert BadElectionConfig();
         if (config.registrar == address(0) || config.officer == address(0)) revert ZeroAddress();
 
@@ -198,7 +202,8 @@ contract ZkVotingRollup is IZkVotingRollup {
             startTime: config.startTime,
             cutoffTime: config.cutoffTime,
             createdAt: uint64(block.timestamp),
-            optionCount: config.optionCount,
+            optionCount: optionCount,
+            questionStarts: questionStarts,
             threshold: config.threshold,
             guardianCount: uint8(config.guardians.length),
             minBallots: config.minBallots,
@@ -217,7 +222,7 @@ contract ZkVotingRollup is IZkVotingRollup {
             configHash,
             config.startTime,
             config.cutoffTime,
-            config.optionCount,
+            config.questionSizes,
             config.metadataURI
         );
     }
@@ -281,7 +286,9 @@ contract ZkVotingRollup is IZkVotingRollup {
         emit KeyFinalized(electionId, x, y);
         _enqueue(
             Ops.CREATE_ELECTION,
-            Ops.encodeCreateElection(electionId, e.configHash, e.startTime, e.cutoffTime, e.optionCount, x, y)
+            Ops.encodeCreateElection(
+                electionId, e.configHash, e.startTime, e.cutoffTime, e.optionCount, e.questionStarts, x, y
+            )
         );
     }
 
@@ -495,13 +502,18 @@ contract ZkVotingRollup is IZkVotingRollup {
 
     /// @inheritdoc IZkVotingRollup
     /// @dev The only decryption L1 accepts: `c2 − Σ λ D = count · G` for every option of the final
-    ///      sum, with the counts adding up to the ballot count. Anyone may call.
+    ///      sum, with each question's counts adding up to the ballot count (every ballot chose
+    ///      exactly one option per question). `counts` is flat, in option order. Anyone may call.
     function finalizeResult(uint32 electionId, uint256[] calldata counts, uint8[] calldata guardianIndexes) external {
         ElectionInfo storage e = _election(electionId);
         if (e.status != Status.Closed) revert WrongStatus(e.status);
         if (counts.length != e.optionCount) revert CountMismatch();
         uint256 total;
         for (uint256 o; o < counts.length; ++o) {
+            if (o != 0 && BallotLayout.opensQuestion(e.questionStarts, o)) {
+                if (total != e.ballotCount) revert CountMismatch();
+                total = 0;
+            }
             total += counts[o];
         }
         if (total != e.ballotCount) revert CountMismatch();
@@ -540,6 +552,12 @@ contract ZkVotingRollup is IZkVotingRollup {
     /// @inheritdoc IZkVotingRollup
     function accumulator(uint32 electionId) external view returns (uint256[4][] memory) {
         return _accumulators[electionId];
+    }
+
+    /// @inheritdoc IZkVotingRollup
+    function questionSizes(uint32 electionId) external view returns (uint8[] memory) {
+        ElectionInfo storage e = _election(electionId);
+        return BallotLayout.sizes(e.optionCount, e.questionStarts);
     }
 
     function guardian(uint32 electionId, uint8 index)

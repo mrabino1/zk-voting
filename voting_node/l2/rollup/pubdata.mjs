@@ -61,7 +61,7 @@ export function sizeAt(b, offset) {
   const type = b[offset];
   switch (type) {
     case OP.CREATE_ELECTION:
-      return { type, size: 118, request: 118 };
+      return { type, size: 119, request: 119 };
     case OP.REGISTER: {
       const count = b[offset + 5];
       if (!count || count > MAX_REGISTER_PER_OP) throw new Error('malformed REGISTER');
@@ -94,7 +94,9 @@ export function decodeRequest(bytes) {
         startTime: Number(readUint(b, 37, 8)),
         cutoffTime: Number(readUint(b, 45, 8)),
         optionCount: b[53],
-        jointKey: [readUint(b, 54, 32), readUint(b, 86, 32)],
+        // Bit i set when option i opens a question (BallotLayout.sol).
+        questionStarts: b[54],
+        jointKey: [readUint(b, 55, 32), readUint(b, 87, 32)],
       };
     case OP.REGISTER: {
       const count = b[5];

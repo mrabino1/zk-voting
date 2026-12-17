@@ -37,6 +37,7 @@ const ELECTION_INFO_FIELDS = [
   "cutoffTime",
   "createdAt",
   "optionCount",
+  "questionStarts",
   "threshold",
   "guardianCount",
   "minBallots",
@@ -61,8 +62,15 @@ function decodeElectionInfo(info) {
     const v = get(name, i);
     out[name] = typeof v === "bigint" ? (v <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(v) : v.toString()) : v;
   });
-  out.status = ELECTION_STATUS[Number(get("status", 11))] || "none";
-  out.jointKey = [String(get("jointKeyX", 16)), String(get("jointKeyY", 17))];
+  const at = (name) => ELECTION_INFO_FIELDS.indexOf(name);
+  out.status = ELECTION_STATUS[Number(get("status", at("status")))] || "none";
+  out.jointKey = [String(get("jointKeyX", at("jointKeyX"))), String(get("jointKeyY", at("jointKeyY")))];
+  // Options per question (BallotLayout.sol: bit i of questionStarts opens a question at option i).
+  out.questionSizes = [];
+  for (let i = 0; i < out.optionCount; i += 1) {
+    if (i === 0 || (out.questionStarts >> i) & 1) out.questionSizes.push(0);
+    out.questionSizes[out.questionSizes.length - 1] += 1;
+  }
   delete out.jointKeyX;
   delete out.jointKeyY;
   return out;

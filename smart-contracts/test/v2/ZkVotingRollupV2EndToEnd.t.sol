@@ -140,6 +140,14 @@ contract ZkVotingRollupV2EndToEndTest is Test {
         rollup.verifyBatch(s, vm.readFileBinary(string.concat(DIR, "proof1.bin")));
     }
 
+    function _questionSizes() internal view returns (uint8[] memory sizes) {
+        uint256[] memory raw = vm.parseJsonUintArray(json, ".election.question_sizes");
+        sizes = new uint8[](raw.length);
+        for (uint256 q; q < raw.length; ++q) {
+            sizes[q] = uint8(raw[q]);
+        }
+    }
+
     /// L1 requests: create, then register both voters, before the start (50).
     function _requests() internal returns (uint32 id) {
         vm.warp(40);
@@ -153,7 +161,7 @@ contract ZkVotingRollupV2EndToEndTest is Test {
             vm.parseJsonBytes32(json, ".election.config"),
             uint32(vm.parseJsonUint(json, ".election.start")),
             uint32(vm.parseJsonUint(json, ".election.cutoff")),
-            uint8(vm.parseJsonUint(json, ".election.options")),
+            _questionSizes(),
             key
         );
         assertEq(id, vm.parseJsonUint(json, ".election.id"));

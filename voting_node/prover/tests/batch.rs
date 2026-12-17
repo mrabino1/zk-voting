@@ -52,8 +52,8 @@ fn world() -> &'static World {
                 election_id,
                 eligible_root: root,
                 joint_key: key,
-                option_count: OPTIONS,
-                choice,
+                question_sizes: vec![OPTIONS],
+                choices: vec![choice],
                 randomness: (0..OPTIONS).map(|i| BigUint::from(1_000 + 10 * who + i + choice)).collect(),
             };
             voter.prove(&secret, &statement).unwrap()
@@ -72,9 +72,9 @@ fn world() -> &'static World {
 fn state() -> State {
     let w = world();
     let mut s = State::new();
-    s.create_election(7, [1u8; 32], w.key, OPTIONS, &w.roll, 500, 2_000);
-    s.create_election(8, [2u8; 32], w.key, OPTIONS, &w.roll, 500, 2_000);
-    s.create_election(9, [1u8; 32], w.key, OPTIONS, &w.roll[..3], 500, 2_000);
+    s.create_election(7, [1u8; 32], w.key, &[OPTIONS], &w.roll, 500, 2_000);
+    s.create_election(8, [2u8; 32], w.key, &[OPTIONS], &w.roll, 500, 2_000);
+    s.create_election(9, [1u8; 32], w.key, &[OPTIONS], &w.roll[..3], 500, 2_000);
     s
 }
 

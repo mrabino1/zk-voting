@@ -73,7 +73,8 @@ All hashes are Poseidon(2) over BN254 (`PoseidonT3.hashLeftRight`, circomlib com
 
 A ballot is a vector of per-option ElGamal ciphertexts under the election's joint key, together with a
 ballot proof. The proof shows that the voter's commitment is in `eligibleRoot`, that
-`nullifier = Poseidon(nullifierSecret, electionId)`, and that the vector encrypts a one-hot choice.
+`nullifier = Poseidon(nullifierSecret, electionId)`, and that the vector encrypts exactly one
+choice per question of the election's [ballot layout](#ballot-layout).
 A revote under the same nullifier subtracts the old vector and adds the new one, so only the last
 ballot counts.
 
@@ -85,7 +86,7 @@ The **request** part of a priority operation must hash (keccak256) to the queued
 
 | Type | Op | Request bytes | Response bytes | Source |
 | --- | --- | --- | --- | --- |
-| `0x01` | CREATE_ELECTION | `type·1 id·4 configHash·32 start·8 cutoff·8 options·1 jointX·32 jointY·32` (118) | none | priority |
+| `0x01` | CREATE_ELECTION | `type·1 id·4 configHash·32 start·8 cutoff·8 options·1 questionStarts·1 jointX·32 jointY·32` (119) | none | priority |
 | `0x02` | REGISTER | `type·1 id·4 count·1 commitment·32×count` | none | priority |
 | `0x03` | DISQUALIFY | `type·1 id·4 commitment·32 reason·2` (39) | none | priority |
 | `0x04` | BALLOT | `type·1 id·4 nullifier·32 ballotCommitment·32` (69) | none | L2 |
@@ -157,14 +158,67 @@ with no such proof stays `Halted`. Nobody can produce a result for it.
 3. Each guardian `g` posts `D_{g,i} = s_g·c1_i` for every option `i`, with a Chaum-Pedersen proof that
    `log_G(PK_g) = log_{c1_i}(D_{g,i})`. `PK_g` is derived on L1 from the posted Feldman commitments.
 4. `finalizeResult(counts, subset)`, anyone. For a set of `k` guardians, it checks
-   `c2_i − Σ λ_g·D_{g,i} = counts_i·G` for every option, and that `Σ counts_i = ballotCount`. It stores
+   `c2_i − Σ λ_g·D_{g,i} = counts_i·G` for every option, and, for **each question** of the layout,
+   that its options' counts add up to `ballotCount` (every ballot chose exactly once there). It stores
    the counts and `resultHash = keccak256(abi.encode(block.chainid, address(this), electionId, counts))`.
 
 There is no other decryption entry point. There are no interim results, hourly partials or
 per-batch ciphertexts. L1 never stores an individual ballot outside the voluntary forced path.
 The pubdata of an L2 ballot is a nullifier and a hiding commitment. So even a threshold of colluding
-guardians can decrypt nothing but the final totals from public data. The one-hot check in the
-ballot proof makes those totals an exact count of ballots.
+guardians can decrypt nothing but the final totals from public data. The one-choice-per-question
+check in the ballot proof makes those totals an exact count of ballots, question by question.
+
+## Ballot layout
+
+An election has 1 to `MAX_QUESTIONS = 4` questions. Each is **choose exactly one** of at least
+two options; the options of all questions form one flat vector of at most `MAX_OPTIONS = 8`
+ciphertexts, question after question (`src/libraries/BallotLayout.sol`).
+
+- The clerk passes `ElectionConfig.questionSizes` (options per question, e.g. `[3, 2]`). It is
+  part of the config, so `configHash` binds it, and `ElectionCreated` emits it.
+- L1 stores it compactly as `optionCount` and the bitmask `questionStarts` (bit `i` set when
+  option `i` opens a question; bit 0 always; `[3, 2]` is `0b01001`). `questionSizes(id)` and
+  `elections(id)` return it. The CREATE_ELECTION op carries both bytes, so the L2 and the batch
+  proof check ballots against the same layout.
+- A ballot proves, per question, that its options' ciphertexts are each 0 or 1 and sum to 1
+  (one disjunctive proof per option, one sum proof per question with the question index and
+  the layout in its Fiat-Shamir challenge). A ballot that skips a question, or chooses twice in
+  one, does not verify. `finalizeResult` checks the same thing on the decrypted totals.
+- **Skipping a question** is an explicit option: the clerk adds "Abstain" (or "No opinion")
+  where voters may skip, and that option is counted like any other.
+- **Choose-up-to-k** (approval, "pick two") is later work. It needs either `k` dummy slots per
+  question (so the sum proof stays "= k" and the vector does not reveal how many real options
+  were picked) or a range proof on the sum, a different voter circuit and a different
+  `finalizeResult` invariant (`Σ = k·ballotCount` only with dummies). Ranked ballots stay polls
+  only.
+
+**Why the caps.** The voter circuit, the batch's ballot chunks and the v2 ballot commitment are
+fixed at `MAX_OPTIONS` slots, and **every ballot pays for every slot**, whatever its layout.
+`MAX_QUESTIONS = MAX_OPTIONS / 2` is implied (each question has two options at least).
+Measured costs of the cap (`forge test --match-contract LayoutGas -vv`,
+`cargo test --release --test voter`):
+
+| Cost | 2 options | 4 | 8 (one question) | 8 as `[2,2,2,2]` | Per option |
+| --- | --- | --- | --- | --- | --- |
+| `postDecryptionShares`, one guardian (3 guardians) | 2.54M gas | 4.53M | 8.47M | 8.40M | about 0.99M |
+| `finalizeResult`, k = 2 | 0.94M gas | 1.80M | 3.54M | 3.60M | about 0.43M (grows with k) |
+| v2 ballot commitment (`COMMITMENT_INPUTS = 1 + 20·MAX_OPTIONS`) | | | 161 Goldilocks limbs | | 20 limbs |
+| Voter circuit (any layout) | | | 2^16 rows | | fixed |
+
+The per-question check in `finalizeResult` costs a few hundred gas; `[2,2,2,2]` differs from a
+single question of 8 only because four counts are nonzero (`counts_i·G`). Each guardian's
+`postDecryptionShares` is one transaction: at 16 options it would need about 16.4M gas, at the
+EIP-7825 per-transaction limit (2^24 ≈ 16.8M) before any growth in the committee, and
+`finalizeResult` at 16 options and a larger `k` would pass it. The voter circuit stayed at 2^16
+rows after the per-question constraints were added.
+
+Raising `MAX_OPTIONS` to 16 would double the per-ballot work everywhere: the browser's voter
+proof (16 ciphertexts on ecGFp5 and their one-hot constraints), each ballot chunk of the batch
+proof (2^17 rows for 8 ballots today; twice the ciphertext work per ballot would likely need
+2^18, not measured), the v2 `COMMITMENT_INPUTS`
+(`1 + 20·MAX_OPTIONS` Goldilocks limbs hashed per ballot), forced-ballot calldata, and the L1
+cost per option above. Eight options in up to four questions covers a ballot of a few
+measures with Yes / No / Abstain each; larger ballots are polls, or several civic votes.
 
 ## Residual trust
 

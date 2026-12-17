@@ -6,6 +6,7 @@ pragma solidity 0.8.24;
 import {Test} from "forge-std/Test.sol";
 
 import {BabyJub} from "../src/libraries/BabyJub.sol";
+import {BallotLayout} from "../src/libraries/BallotLayout.sol";
 import {Ops} from "../src/libraries/Ops.sol";
 import {PoseidonT3} from "../src/libraries/PoseidonT3.sol";
 import {StateTree} from "../src/libraries/StateTree.sol";
@@ -98,10 +99,76 @@ contract LibrariesTest is Test {
         assertEq(my2, threeY);
     }
 
+    // ------------------------------------------------------------ BallotLayout
+
+    function layout(uint8[] calldata sizes) external pure returns (bool, uint8, uint8) {
+        return BallotLayout.encode(sizes);
+    }
+
+    function _sizes(uint8 a, uint8 b, uint8 c) internal pure returns (uint8[] memory s) {
+        uint256 n = c != 0 ? 3 : b != 0 ? 2 : 1;
+        s = new uint8[](n);
+        s[0] = a;
+        if (n > 1) s[1] = b;
+        if (n > 2) s[2] = c;
+    }
+
+    function _assertSizes(uint8[] memory have, uint8[] memory want) internal pure {
+        assertEq(keccak256(abi.encode(have)), keccak256(abi.encode(want)), "question sizes");
+    }
+
+    function test_BallotLayoutMarksWhereQuestionsStart() public view {
+        (bool ok, uint8 count, uint8 starts) = this.layout(_sizes(3, 0, 0));
+        assertTrue(ok);
+        assertEq(count, 3);
+        assertEq(starts, 0x01);
+        (ok, count, starts) = this.layout(_sizes(3, 2, 3));
+        assertTrue(ok);
+        assertEq(count, 8);
+        // Questions open at options 0, 3 and 5.
+        assertEq(starts, 0x29);
+        _assertSizes(BallotLayout.sizes(count, starts), _sizes(3, 2, 3));
+        uint8[] memory pairs = new uint8[](4);
+        for (uint256 q; q < 4; ++q) {
+            pairs[q] = 2;
+        }
+        _assertSizes(BallotLayout.sizes(8, 0x55), pairs);
+    }
+
+    function test_BallotLayoutRefusesBadShapes() public view {
+        (bool ok,,) = this.layout(new uint8[](0));
+        assertFalse(ok);
+        (ok,,) = this.layout(_sizes(1, 0, 0));
+        assertFalse(ok);
+        (ok,,) = this.layout(_sizes(2, 1, 0));
+        assertFalse(ok);
+        (ok,,) = this.layout(_sizes(4, 3, 2));
+        assertFalse(ok);
+        uint8[] memory five = new uint8[](5);
+        for (uint256 q; q < 5; ++q) {
+            five[q] = 2;
+        }
+        (ok,,) = this.layout(five);
+        assertFalse(ok);
+    }
+
+    function testFuzz_BallotLayoutRoundTrips(uint8 a, uint8 b, uint8 c) public view {
+        a = uint8(bound(a, 2, 4));
+        b = uint8(bound(b, 0, 3));
+        c = uint8(bound(c, 0, 2));
+        if (b < 2) b = 0;
+        if (b == 0 || c < 2 || uint256(a) + b + c > BallotLayout.MAX_OPTIONS) c = 0;
+        uint8[] memory sizes = _sizes(a, b, c);
+        (bool ok, uint8 count, uint8 starts) = this.layout(sizes);
+        assertTrue(ok);
+        assertEq(count, uint256(a) + b + c);
+        _assertSizes(BallotLayout.sizes(count, starts), sizes);
+    }
+
     // -------------------------------------------------------------------- Ops
 
     function test_OpSizes() public view {
-        _assertSize(abi.encodePacked(Ops.CREATE_ELECTION, new bytes(117)), 118, 118);
+        _assertSize(abi.encodePacked(Ops.CREATE_ELECTION, new bytes(118)), 119, 119);
         _assertSize(abi.encodePacked(Ops.REGISTER, uint32(1), uint8(3), new bytes(96)), 102, 102);
         _assertSize(abi.encodePacked(Ops.DISQUALIFY, new bytes(38)), 39, 39);
         _assertSize(abi.encodePacked(Ops.BALLOT, new bytes(68)), 69, 0);

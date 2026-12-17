@@ -125,7 +125,8 @@ export function createL1V2({ rpcUrl, chainId, rollup, privateKey, submit = { mod
             configHash: a.configHash,
             startTime: Number(a.startTime),
             cutoffTime: Number(a.cutoffTime),
-            optionCount: Number(a.optionCount),
+            questionSizes: a.questionSizes.map(Number),
+            optionCount: a.questionSizes.reduce((n, q) => n + Number(q), 0),
           });
         } else if (ev.eventName === 'CloseRequested') {
           elections.push({ event: 'closing', id: Number(a.electionId) });

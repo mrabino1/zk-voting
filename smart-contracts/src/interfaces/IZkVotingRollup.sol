@@ -34,7 +34,11 @@ interface IZkVotingRollup {
         bytes32 jurisdictionId;
         uint64 startTime;
         uint64 cutoffTime;
-        uint8 optionCount;
+        /// @notice Options per question, in ballot order (each at least 2, at most 8 options
+        ///         and 4 questions in all). The voter chooses exactly one option in every
+        ///         question; a question that may be skipped carries an "Abstain" option. See
+        ///         `BallotLayout`.
+        uint8[] questionSizes;
         /// @notice Anonymity floor. A smaller turnout is never decrypted.
         uint32 minBallots;
         address registrar;
@@ -42,7 +46,7 @@ interface IZkVotingRollup {
         /// @notice Guardian identity keys on Baby Jubjub, in index order (index = position + 1).
         uint256[2][] guardians;
         uint8 threshold;
-        /// @notice Hash of the ballot text the voters see (question, options, language).
+        /// @notice Hash of the ballot text the voters see (questions, options, language).
         bytes32 ballotSpecHash;
         string metadataURI;
     }
@@ -54,7 +58,10 @@ interface IZkVotingRollup {
         uint64 startTime;
         uint64 cutoffTime;
         uint64 createdAt;
+        /// @dev Total options over all questions.
         uint8 optionCount;
+        /// @dev Bit `i` set when option `i` opens a question (`BallotLayout`).
+        uint8 questionStarts;
         uint8 threshold;
         uint8 guardianCount;
         uint32 minBallots;
@@ -106,7 +113,7 @@ interface IZkVotingRollup {
         bytes32 configHash,
         uint64 startTime,
         uint64 cutoffTime,
-        uint8 optionCount,
+        uint8[] questionSizes,
         string metadataURI
     );
     event GuardianCommitted(uint32 indexed electionId, uint8 indexed guardianIndex);
@@ -215,4 +222,7 @@ interface IZkVotingRollup {
     function result(uint32 electionId) external view returns (uint256[] memory counts, bytes32 resultHash);
 
     function accumulator(uint32 electionId) external view returns (uint256[4][] memory);
+
+    /// @notice Options per question, in ballot order (from `optionCount` and `questionStarts`).
+    function questionSizes(uint32 electionId) external view returns (uint8[] memory);
 }

@@ -66,7 +66,7 @@ test('a v2 election settles on L1 with real FRI proofs', { skip, timeout: 3_600_
     for (const v of voters) commitments.push((await prover.request('identity', v)).commitment);
 
     const now = await anvil.now();
-    await clerk.send('createElection', [`0x${'09'.repeat(32)}`, now + 600, now + 3600, 3, joint_key.map(BigInt)]);
+    await clerk.send('createElection', [`0x${'09'.repeat(32)}`, now + 600, now + 3600, [3], joint_key.map(BigInt)]);
     await clerk.send('registerVoters', [1, commitments]);
 
     const settle = async (label) => {
@@ -82,13 +82,13 @@ test('a v2 election settles on L1 with real FRI proofs', { skip, timeout: 3_600_
     // Voting opens. Voter 1 votes through L2; voter 2 forces a ballot through L1.
     await anvil.warp(700);
     await op.sync();
-    const ballot = strip(await prover.request('voter_prove', { election_id: 1, ...voters[0], choice: 2, seed: 7 }));
+    const ballot = strip(await prover.request('voter_prove', { election_id: 1, ...voters[0], choices: [2], seed: 7 }));
     const receipt = await op.submitBallot({ electionId: 1, nullifier: ballot.nullifier, ciphertexts: ballot.ciphertexts, proof: ballot.proof });
     assert.equal(receipt.status, 'pending');
     const b2 = await settle('one L2 ballot');
     assert.equal(b2.ballotRecords, 1);
 
-    const late = strip(await prover.request('voter_prove', { election_id: 1, ...voters[1], choice: 1, seed: 8 }));
+    const late = strip(await prover.request('voter_prove', { election_id: 1, ...voters[1], choices: [1], seed: 8 }));
     t = Date.now();
     const forced = await prover.forceProve(late);
     log(`forced ballot proved in ${((Date.now() - t) / 1000).toFixed(1)} s`);

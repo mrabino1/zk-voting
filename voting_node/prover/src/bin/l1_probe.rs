@@ -143,7 +143,7 @@ fn main() -> anyhow::Result<()> {
     let domain = domain_of(chain, &rollup);
     let mut s = State::new();
     let prev = s.root();
-    let op = s.create(1, [9; 32], generator().mul(&BigUint::from(31_337u32)), 3, 50, 500)?;
+    let op = s.create(1, [9; 32], generator().mul(&BigUint::from(31_337u32)), &[3], 50, 500)?;
     let priority = PriorityCircuit::build(1);
     let lane = priority.prove(domain, prev, OPS_START, ts, &[op.clone()])?;
     let fin = CommitmentCircuit::build(&priority.data);
