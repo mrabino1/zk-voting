@@ -134,6 +134,7 @@ export function parseRoute(loc = window.location) {
     };
   }
   if (path === "/polls") return { name: "polls", path, params: {}, query };
+  if (path === "/polls/propose") return { name: "pollPropose", path, params: {}, query };
   const pollVote = path.match(/^\/polls\/([^/]+)\/vote$/);
   if (pollVote) {
     return {

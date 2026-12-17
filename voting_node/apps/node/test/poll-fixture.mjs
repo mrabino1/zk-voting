@@ -59,6 +59,7 @@ export async function startPollNode({
   disclosureIntervalSeconds = 0,
   votingTokenAddress,
   votingTokenChainId,
+  pollProposals,
 } = {}) {
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'zk-voting-poll-'));
   const chain = createMemoryTokenChain({ chainId: 31337 });
@@ -74,6 +75,7 @@ export async function startPollNode({
     tokenRegistry: registry,
     votingTokenAddress: votingTokenAddress === undefined ? chain.token : votingTokenAddress,
     votingTokenChainId: votingTokenChainId === undefined ? chain.chainId : votingTokenChainId,
+    ...(pollProposals ? { pollProposals } : {}),
   });
   const server = await listen(created.app);
   const port = server.address().port;

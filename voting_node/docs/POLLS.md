@@ -60,7 +60,7 @@ Every admin action is recorded on the poll (`audit`: action, account id and hand
 
 ## Polling, not an executive
 
-This follows the MakerDAO **governance polling** shape: one fixed window, one question, plurality or ranked-choice IRV. It is not the continuous executive / “hat” model. There is no token lock, no spell, and no execution.
+This follows the MakerDAO **governance polling** shape: one fixed window; one question (plurality or ranked-choice IRV) or several (plurality, IRV, approval or weighted, see [Ballot types](#ballot-types-and-several-questions)). It is not the continuous executive / “hat” model. There is no token lock, no spell, and no execution.
 
 ZK-Voting is stricter than a single snapshot. **Final weight is the minimum end-of-block `balanceOf` from the vote block through the close block.** Tokens that leave reduce the vote, down to removal at zero. Tokens that arrive after the vote never raise it. `closeBlock` is the last token-chain block whose timestamp is before `cutoffTime`.
 
@@ -68,9 +68,53 @@ ZK-Voting is stricter than a single snapshot. **Final weight is the minimum end-
 
 A token poll has **no** ZK-Voting account, passkey, PIN, registration roll, eligible root, nullifier, or disqualification check. The voter signs an EIP-712 `TokenPollBallot` with the address that holds the tokens (ERC-1271 for a contract wallet). That signature proves control of the address. It is not identity verification.
 
-One ballot per address. It cannot be changed. Every poll includes an Abstain option. Quorum and pass threshold default to none. Phase 1 privacy is `public_weighted` only. That is a public weighted signal, not an anonymous ballot. Approval voting is phase 2.
+One ballot per address. By default it cannot be changed; a poll created with **Changing a vote: allowed** lets the holder replace it until close (see [Changing a vote](#changing-a-vote)). Every question includes an Abstain option. Quorum and pass threshold default to none. Phase 1 privacy is `public_weighted` only. That is a public weighted signal, not an anonymous ballot.
 
-Only the platform super admin creates, edits, schedules, cancels, archives, or corrects a poll, from a signed-in browser (an API key is refused). A tally operator (for the poll's jurisdiction or the whole site) or a platform admin posts the official tally after close. There is **no live provisional tally**.
+Who creates polls is set by `POLL_PROPOSERS` (see [Who proposes](#who-proposes-poll_proposers)). With the default, `super_admin`, only the platform super admin creates, edits, schedules, cancels, archives, or corrects a poll, from a signed-in browser (an API key is refused). A tally operator (for the poll's jurisdiction or the whole site) or a platform admin posts the official tally after close. There is **no live provisional tally**.
+
+## Who proposes (`POLL_PROPOSERS`)
+
+| Value | Who creates polls | The site owner |
+| --- | --- | --- |
+| `super_admin` (default) | The site owner, from `/admin` | Creates, edits, schedules, cancels, archives, corrects |
+| `holders` | ERC-20 holders, from `/polls/propose` | Moderates only: cancel with a public reason, archive, correct. Cannot create, edit or reschedule |
+| `both` | Both | As `super_admin`, but cannot edit or reschedule a holder's poll |
+
+A holder's proposal works like a ballot: no account on this site, just a signature from the address that holds the tokens (EOA or ERC-1271, so a Safe can propose).
+
+1. The page sends the poll text and settings to `POST /api/polls/proposals/typed-data`. The Node normalizes them exactly as it will store them and returns an EIP-712 `TokenPollProposal` (`nodeDomain`, `token`, `proposer`, `title`, `draftHash`, `issuedAt`). `draftHash` is the hash of the canonical poll parameters, proposer included, so the Node cannot change a word, an option or a time after the holder signs. `nodeDomain` binds the signature to this Node.
+2. The holder signs (free, no transaction) and `POST /api/polls/proposals` submits it within 10 minutes of `issuedAt`.
+3. The Node checks the signature, then the holder's weight at the **latest finalized block**: `balanceOf` (`POLL_PROPOSAL_WEIGHT=balance`, the default) or `getPastVotes` (`votes`, delegated power). It must reach `POLL_PROPOSAL_THRESHOLD`: a percent of total supply at that block (`1%`, the default; rounded up) or base units (`5000000000000000000000`).
+4. Timing: voting opens at least `POLL_PROPOSAL_MIN_DELAY_SECONDS` (3600) after submission and lasts between `POLL_PROPOSAL_MIN_DURATION_SECONDS` (86400) and `POLL_PROPOSAL_MAX_DURATION_SECONDS` (30 days). One address may have at most `POLL_PROPOSAL_MAX_ACTIVE` (3) announced, scheduled or open polls. The same signed proposal cannot be submitted twice. A holder may not pick a snapshot block; an `erc20_votes` proposal uses a snapshot time or the finalized block at scheduling.
+5. The poll is created and scheduled at once. Its public view carries `proposer` and `proposal` (the signature, digest, `draftHash`, weight, block and threshold), and `pollParamsHash` commits `proposer`. Anyone can re-check the signature and the weight.
+
+The site owner cannot edit or reschedule a holder's poll (`409 HOLDER_POLL`); they can cancel it with a public reason, which is shown on the poll. `/api/config` publishes the rules as `pollProposals`.
+
+## Ballot types and several questions
+
+A poll is plurality or ranked choice (IRV) with one question (**ballot format 1**, unchanged), or **ballot format 2**: one or more questions (at most 16), each with its own type and options, plus Abstain.
+
+| Question type | A ballot gives | Count | Wins |
+| --- | --- | --- | --- |
+| `plurality` | One option | Full weight to it | Simple majority of the non-abstain weight |
+| `ranked_irv` | A ranking | Weighted IRV | IRV, as format 1 |
+| `approval` | Up to `maxSelections` options | Full weight to each approved option | Most approval weight. Pass threshold compares it with the weight of the voters who approved anything |
+| `weighted` | Options with positive integer shares (up to 1,000,000 each) | Weight split by share, rounded down per option. The rounding remainder is published as `roundingDust` | Simple majority of the non-abstain weight |
+
+Create a format 2 poll with `questions: [{ id?, prompt, pollType, options, maxSelections? }]`, or with `pollType: "approval"` or `"weighted"` and `options` for a single question. In `/admin`, pick **Several questions** and write one block per question: the first line is `prompt | type` (`approval 2` caps approvals at 2), then one option per line.
+
+A format 2 ballot answers every question (Abstain skips one; Abstain must then be the only choice). It is signed as EIP-712 domain version `2`, with `answers: Answer[]` where `Answer` is `{ question uint16, choices uint16[], shares uint32[] }`, so a format 1 signature can never be read as a format 2 ballot. Use `POST /api/polls/:id/typed-data` with `{ address, answers }` (or `GET … ?answers=<JSON>`), then `POST /api/polls/:id/ballots` with `{ voter, answers, sig, issuedAt }`.
+
+Participation, turnout and quorum are the poll's (every ballot answers every question). The result has `ballotFormat: 2` and `questions: [{ questionId, pollType, decisionRule, counts, irvRounds, outcome, flags, winner }]`. A poll with several questions has the top-level outcome `DECIDED` (or `QUORUM_NOT_MET`, `NO_BALLOTS`); a poll with one question repeats that question's outcome. `pollParamsHash` commits `ballotFormat` and the questions; a format 1 poll's hash is unchanged.
+
+## Changing a vote
+
+`allowRevote: true` (**Changing a vote: allowed** in `/admin`) lets a holder replace their ballot until the cutoff. The setting is committed in `pollParamsHash` (absent when off, so older hashes are unchanged).
+
+- The replacement must be signed with a later `issuedAt` than the ballot it replaces (`409 STALE_BALLOT` otherwise), so an old signature can never be replayed to undo a newer choice.
+- The poll keeps one row per address: the latest. It carries `revision` and `replaced: [{ ballotDigest, issuedAt, acceptedAt, sig, sigKind }]`. A replaced ballot's choices are not kept.
+- `balance_hold` weight is measured from the replacement's vote block. `erc20_votes` weight stays the snapshot's.
+- With revoting off, a second ballot is refused with `409 ALREADY_VOTED`, as before.
 
 ## How a holder votes (the poll page)
 

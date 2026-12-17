@@ -3979,6 +3979,27 @@ export class Store {
     return ballot;
   }
 
+  /** Revoting: the new ballot takes the old one's place. The poll keeps one row per address. */
+  async replacePollBallot(previous, ballot) {
+    if (ballot.userId != null) delete ballot.userId;
+    this.data.pollBallots = this.data.pollBallots || [];
+    const index = this.data.pollBallots.indexOf(previous);
+    if (index === -1) {
+      const at = this.data.pollBallots.findIndex(
+        (row) =>
+          !isSoftDeleted(row) &&
+          row.pollId === ballot.pollId &&
+          String(row.voter).toLowerCase() === String(ballot.voter).toLowerCase(),
+      );
+      if (at === -1) this.data.pollBallots.push(ballot);
+      else this.data.pollBallots[at] = ballot;
+    } else {
+      this.data.pollBallots[index] = ballot;
+    }
+    await this.persist();
+    return ballot;
+  }
+
   async savePollBallot(ballot) {
     if (ballot.userId != null) delete ballot.userId;
     this.data.pollBallots = this.data.pollBallots || [];

@@ -4,6 +4,7 @@ import { brandName } from '../branding.mjs';
 import { Router } from 'express';
 
 import { asyncHandler } from '../http.mjs';
+import { publicProposalRules } from '../pollProposals.mjs';
 import { mailTransport } from '../mailer.mjs';
 import { publicDisclosureView } from '../disclosure.mjs';
 import { AUTH_METHOD_TYPES, identityCaps } from '../identity.mjs';
@@ -99,6 +100,7 @@ export function configRouter(deps) {
         chainId: deps.config.chainId,
         pollsEnabled: Boolean(deps.config.pollsEnabled),
         pollsReady: Boolean(deps.config.pollsReady),
+        pollProposals: publicProposalRules(deps.config.pollProposals),
         votingToken: {
           configured: Boolean(deps.config.votingToken?.configured),
           chainId: deps.config.votingToken?.chainId || 1,

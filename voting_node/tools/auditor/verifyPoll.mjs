@@ -8,15 +8,17 @@ import { hashTypedData, verifyTypedData } from 'viem';
 import { finalWeight } from '../../apps/node/src/holdWeight.mjs';
 import {
   SIGNAL_LABEL,
+  ballotTypedData,
   ballotsRootOf,
+  pollBallotFormat,
   pollDecisionRule,
+  pollQuestions,
   pollWeighting,
   resultHashOf,
-  tokenPollTypedData,
 } from '../../apps/node/src/pollTypedData.mjs';
 import { snapshotRootOf, verifySnapshotProof } from '../../apps/node/src/snapshotTree.mjs';
 import { createViemTokenSource } from '../../apps/node/src/tokenSource.mjs';
-import { evaluateWeightedPoll, publicPollTally } from '../../apps/node/src/weightedTally.mjs';
+import { evaluatePoll, publicPollTally } from '../../apps/node/src/weightedTally.mjs';
 
 export const POLL_AUDITOR_SCHEMA = 'zk-voting.auditor.poll.v1';
 
@@ -42,16 +44,18 @@ export const CONTRACT_WALLET_UNVERIFIED = 'unverified (contract wallet)';
 export const PENDING_DISCLOSURE = 'pending disclosure';
 
 function typedFor(poll, ballot) {
-  return tokenPollTypedData({
-    tokenChainId: poll.tokenChainId,
-    pollDomain: poll.pollDomain,
-    token: poll.token,
-    voter: ballot.voter,
-    choiceIndexes: ballot.choiceIndexes,
-    ballotSpecHash: poll.ballotSpecHash,
-    issuedAt: ballot.issuedAt,
-    weightSource: poll.weightSource,
-    snapshotRoot: poll.snapshotRoot,
+  return ballotTypedData(poll, ballot);
+}
+
+/** Format 2: every answer's ids match its indexes and the question's options. */
+function answersMatch(poll, ballot) {
+  const questions = pollQuestions(poll);
+  if (!Array.isArray(ballot.answers) || ballot.answers.length !== questions.length) return false;
+  return ballot.answers.every((a, qi) => {
+    const q = questions[qi];
+    if (!q || a.questionId !== q.id || Number(a.question) !== qi) return false;
+    const ids = (a.choiceIndexes || []).map((i) => q.options[i]?.id);
+    return JSON.stringify(ids) === JSON.stringify(a.choices || []);
   });
 }
 
@@ -84,17 +88,7 @@ async function checkContractSignature(chain, poll, ballot) {
 
 async function checkSignature(poll, ballot) {
   if (ballot.sigKind === 'erc1271') return 'erc1271';
-  const typed = tokenPollTypedData({
-    tokenChainId: poll.tokenChainId,
-    pollDomain: poll.pollDomain,
-    token: poll.token,
-    voter: ballot.voter,
-    choiceIndexes: ballot.choiceIndexes,
-    ballotSpecHash: poll.ballotSpecHash,
-    issuedAt: ballot.issuedAt,
-    weightSource: poll.weightSource,
-    snapshotRoot: poll.snapshotRoot,
-  });
+  const typed = typedFor(poll, ballot);
   try {
     const ok = await verifyTypedData({ address: ballot.voter, ...typed, signature: ballot.sig });
     return ok ? 'eoa' : null;
@@ -137,10 +131,14 @@ export async function verifyPollBundle(bundle, { offline = true, rpcUrl = '', so
     }
     if (seen.has(who)) errors.push(`duplicate address at ballot[${i}]`);
     seen.add(who);
-    const optionIds = (poll.options || []).map((o) => o.id);
-    const fromIndex = (ballot.choiceIndexes || []).map((index) => optionIds[index]);
-    if (JSON.stringify(fromIndex) !== JSON.stringify(ballot.choices || [])) {
-      errors.push(`ballot[${i}] choices do not match choiceIndexes`);
+    if (pollBallotFormat(poll) === 2) {
+      if (!answersMatch(poll, ballot)) errors.push(`ballot[${i}] choices do not match the poll's questions`);
+    } else {
+      const optionIds = (poll.options || []).map((o) => o.id);
+      const fromIndex = (ballot.choiceIndexes || []).map((index) => optionIds[index]);
+      if (JSON.stringify(fromIndex) !== JSON.stringify(ballot.choices || [])) {
+        errors.push(`ballot[${i}] choices do not match choiceIndexes`);
+      }
     }
     if (ballot.sigKind === 'erc1271') {
       check(`sig-${i}`, Boolean(ballot.sig), `ballot[${i}] missing contract signature`);
@@ -207,25 +205,15 @@ export async function verifyPollBundle(bundle, { offline = true, rpcUrl = '', so
       if (ballot.consistent === false && !votesMode) drift = true;
       // erc20_votes weight is fixed at the snapshot; nothing is withdrawn by transfer.
       if (votesMode) {
-        if (ballot.status === 'counted') counted.push({ choices: ballot.choices, weight: fin });
+        if (ballot.status === 'counted') counted.push({ choices: ballot.choices, answers: ballot.answers, weight: fin });
       } else if (ballot.status !== 'counted') withdrawn += prov;
       else {
-        counted.push({ choices: ballot.choices, weight: fin });
+        counted.push({ choices: ballot.choices, answers: ballot.answers, weight: fin });
         if (prov > fin) withdrawn += prov - fin;
       }
     }
     const supply = BigInt(poll.totalSupplyAtClose || '0');
-    const again = evaluateWeightedPoll({
-      pollType: poll.pollType,
-      optionIds: (poll.options || []).map((o) => o.id),
-      ballots: counted,
-      quorum: poll.quorum,
-      passThresholdBps: poll.passThresholdBps,
-      totalSupply: supply,
-      weighting: pollWeighting(poll),
-      decisionRule: pollDecisionRule(poll),
-      decimals: Number(poll.decimals || 0),
-    });
+    const again = evaluatePoll(poll, counted, supply);
     if (drift) again.flags = [...again.flags, 'TOKEN_DRIFT'];
     if (exclusions.length) again.flags = [...again.flags, 'BALLOTS_EXCLUDED'];
     const publicResult = publicPollTally({
@@ -246,6 +234,9 @@ export async function verifyPollBundle(bundle, { offline = true, rpcUrl = '', so
     if (publicResult.ballotsRoot !== result.ballotsRoot) errors.push('ballotsRoot does not match ballot rows');
     if (JSON.stringify(publicResult.counts) !== JSON.stringify(result.counts)) {
       errors.push('counts do not match tally');
+    }
+    if (JSON.stringify(publicResult.questions || null) !== JSON.stringify(result.questions || null)) {
+      errors.push('per-question counts do not match tally');
     }
   }
 
