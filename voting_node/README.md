@@ -269,6 +269,23 @@ commitments.
 Voter statuses: not registered, pending review, registered, eligible, disqualified (with the
 public reason code), ballot recorded.
 
+**Proxy voting (member elections, opt-in).** For co-ops, HOAs, unions and clubs with a hand-kept
+roll, the clerk can turn on `proxyVoting` (`{ enabled, maxPerProxy, deadline, disclosure }`) when
+creating or editing a draft. It is off by default and bound into `ballotSpecHash`. A member on
+the roll appoints another member on the same roll (`POST /api/elections/:id/proxies`); the proxy
+accepts, then takes the member's one vote pass with `onBehalfOf` and casts a normal blind ballot
+for them. Rules: both are on the roll and not disqualified; no chains (a member who appointed a
+proxy cannot hold one, and a proxy cannot appoint one); a proxy holds at most `maxPerProxy`
+(default 1, pending offers count); appointments close at the deadline (default the start); the
+member may revoke until the proxy takes the pass, and the clerk or a registrar may revoke with a
+reason; one pass per member, so whoever takes it first wins, and a member who takes their own
+pass ends their appointment. With proxy voting on, the vote pass is the roll gate (signed in, on
+the roll) and every ballot needs one. **A proxy ballot is not secret from the proxy**, and the
+appointment is public by default (`disclosure: "officers"` keeps names to the clerk and
+registrars). Civic votes settled on the rollup refuse it (`PROXY_NOT_SUPPORTED`): the ballot
+nullifier there comes from the voter's own passkey secret, which a proxy cannot produce without a
+protocol change. See [`docs/research/vote-delegation.md`](./docs/research/vote-delegation.md).
+
 ---
 
 ## Disqualification and due process
@@ -311,10 +328,11 @@ The ballot definition is hashed, so the UI cannot later show a different questio
 
 | Role | Node | L1 (civic votes) |
 | --- | --- | --- |
-| Voter | Register, see status, vote, keep a receipt | Can force a refused ballot in |
-| Registrar | Approve registrations | Roll changes until the start (via the Node account) |
+| Voter | Register, see status, vote, keep a receipt; appoint, accept or revoke a proxy where the election allows it | Can force a refused ballot in |
+| Proxy (member elections) | Votes for a member who appointed them, with that member's vote pass; sees that vote | — (refused on rollup civic votes) |
+| Registrar | Approve registrations; view and revoke proxy appointments with a reason | Roll changes until the start (via the Node account) |
 | Disqualification officer | Apply and revoke reason codes | Disqualify until the start |
-| Clerk | Create, publish and close elections | The jurisdiction's clerk account |
+| Clerk | Create, publish and close elections; turn proxy voting on for a member election; view and revoke proxy appointments | The jurisdiction's clerk account |
 | Guardian | Holds a key share | Key ceremony; one decryption share per option after close |
 | Tally operator | Poll tallies on the Node | — |
 | Platform admin / super admin | Host, branding, users | — |
@@ -334,6 +352,7 @@ censor a ballot (it can be forced in) or invent a result.
 | Verifiability | L1 checks the civic result against the guardians' shares; anyone can read the rollup's events and batches; the outcomes monitor and explorer show public state. |
 | Coercion | Receipts list hashes only and cannot prove a choice. Polls may allow revoting. MACI-style collusion resistance is not implemented. |
 | Disqualification transparency | Reason codes are public so a mass purge cannot hide. |
+| Proxy voting (opt-in, member elections) | **Not secret from the proxy**: the proxy marks the ballot. The ballot itself is still blind and cookie-less. The appointment (member → proxy) and its use are public by default, or visible to officers only; the explorer logs each step (an officer's revoke reason as a hash). Off by default; refused on rollup civic votes. |
 
 Brief for officials: [`docs/how_voters_privacy_is_protected.md`](./docs/how_voters_privacy_is_protected.md).
 Threat model: [`docs/THREAT_MODEL.md`](./docs/THREAT_MODEL.md).

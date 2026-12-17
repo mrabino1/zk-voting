@@ -51,6 +51,15 @@ import { buildAuditorPack } from '../auditorPack.mjs';
 import { dispatchOfficialOutcomeReports } from '../outcomeReports.mjs';
 import { createVotePassService } from '../votePass.mjs';
 import { partiesRouter } from './parties.mjs';
+import { proxiesRouter } from './proxies.mjs';
+import {
+  assertProxyAllowed,
+  createProxyService,
+  normalizeProxyVoting,
+  proxyPassSubject,
+  proxyRollupError,
+  proxyVotingEnabled,
+} from '../proxyVoting.mjs';
 import { tallyCountsHash } from '../results.mjs';
 import { isRollupElection } from '../rollup/service.mjs';
 import { publicUser } from '../roles.mjs';
@@ -130,6 +139,7 @@ async function revokeHandler(req, store, explorer) {
 export function electionsRouter(deps) {
   const { store, explorer, config, pin, rollup } = deps;
   const votePass = deps.votePass || createVotePassService(config, { store });
+  const proxies = deps.proxies || createProxyService(deps);
   const router = Router();
   router.param('id', uuidParam('id'));
   router.param('requestId', uuidParam('requestId'));
@@ -191,11 +201,15 @@ export function electionsRouter(deps) {
       }
       const questions = withQuestionMethods(questionsFromCreateBody(body), ballotMethod);
       const sealedRankedChoice = sealedRankedChoiceFromCreateBody(body, electionType);
+      // Proxy voting is off unless the clerk turns it on; a rollup civic vote refuses it.
+      const proxyVoting = normalizeProxyVoting(body.proxyVoting, { cutoffTime });
+      assertProxyAllowed({ electionType, proxyVoting }, { rollupEnabled: Boolean(rollup?.enabled) });
       const ballotSpecHash = resolveBallotSpecHash({
         title,
         questions,
         ballotSpecHash: body.ballotSpecHash,
         sealedRankedChoice,
+        proxyVoting,
       });
       const jurisdiction = store.getJurisdiction(String(body.jurisdictionId || 'demo'));
       if (!jurisdiction) {
@@ -223,6 +237,7 @@ export function electionsRouter(deps) {
         verifier: body.verifier || '',
         lateUpdateAllowed: Boolean(body.lateUpdateAllowed),
         sealedRankedChoice,
+        proxyVoting,
         tallyScheme: body.tallyScheme,
         opensBallots: body.opensBallots,
         threshold: body.threshold,
@@ -237,6 +252,7 @@ export function electionsRouter(deps) {
         jurisdictionId: election.jurisdictionId,
         startTime: election.startTime,
         cutoffTime: election.cutoffTime,
+        ...(proxyVoting ? { proxyVoting: true } : {}),
       });
       const dto = presentElection(election, deps);
       res.status(201).json({
@@ -252,6 +268,7 @@ export function electionsRouter(deps) {
   );
 
   router.use('/:id/parties', partiesRouter(deps));
+  router.use('/:id/proxies', proxiesRouter(deps, proxies));
 
   router.get(
     '/:id/staff',
@@ -375,11 +392,22 @@ export function electionsRouter(deps) {
         code: 'SETTING_LOCKED',
       });
     }
+    let proxyVoting;
+    if (Object.prototype.hasOwnProperty.call(body, 'proxyVoting')) {
+      proxyVoting = normalizeProxyVoting(body.proxyVoting, { cutoffTime });
+      assertProxyAllowed({ ...election, proxyVoting }, { rollupEnabled: Boolean(rollup?.enabled) });
+      if (proxies.list(election.id).length && JSON.stringify(proxyVoting) !== JSON.stringify(election.proxyVoting || null)) {
+        throw new HttpError(409, 'proxy appointments exist; the proxy settings are locked', { code: 'PROXY_SETTINGS_LOCKED' });
+      }
+    } else if (election.proxyVoting?.deadline != null && election.proxyVoting.deadline > cutoffTime) {
+      throw new HttpError(400, 'proxyVoting.deadline must be before the election closes', { code: 'PROXY_SETTINGS_BAD' });
+    }
     const ballotSpecHash = resolveBallotSpecHash({
       title,
       questions,
       ballotSpecHash: body.ballotSpecHash,
       sealedRankedChoice: election.sealedRankedChoice === true,
+      proxyVoting: proxyVoting !== undefined ? proxyVoting : election.proxyVoting,
     });
     const updated = await store.updateElectionBallot(req.params.id, {
       title,
@@ -389,6 +417,7 @@ export function electionsRouter(deps) {
       ballotMethod,
       startTime,
       cutoffTime,
+      proxyVoting,
     });
     res.json({
       ok: true,
@@ -422,6 +451,8 @@ export function electionsRouter(deps) {
       const dto = presentElection(election, deps, { user: req.user });
       if (req.user && req.user.role !== 'observer') {
         dto.me = store.voterStatus(election.id, req.user.id);
+        const proxy = proxies.personView(election, req.user.id);
+        if (proxy) dto.me.proxy = proxy;
       }
       res.json(dto);
     }),
@@ -759,43 +790,88 @@ export function electionsRouter(deps) {
         throw new HttpError(400, 'blinded vote pass required', { code: 'VOTE_PASS_BAD' });
       }
       const hasParties = store.listActiveExternalParties(election.id).length > 0;
+      const onBehalfOf = body.onBehalfOf == null || body.onBehalfOf === '' ? null : String(body.onBehalfOf);
       let commitmentSubject = null;
-      if (hasParties) {
-        const rawCommitment = body.identityCommitment;
-        if (rawCommitment == null || rawCommitment === '') {
-          throw new HttpError(400, 'identityCommitment required for external party clearance', {
-            code: 'IDENTITY_COMMITMENT_REQUIRED',
-          });
-        }
-        await assertExternalClearance(store, election.id, rawCommitment, { now: config.nowFn() });
-        commitmentSubject = `c:${String(rawCommitment)}`;
+      // Proxy voting: the pass is the roll gate (one per member, signed in), and a proxy may
+      // take an absent member's pass. The pass stays blind either way.
+      let proxyClaim = null;
+      if (onBehalfOf && !proxyVotingEnabled(election)) {
+        throw new HttpError(409, 'proxy voting is off for this election', { code: 'PROXY_VOTING_OFF' });
       }
-      if (isRollupElection(election)) {
-        // A civic vote's ballot reaches the L2 operator with no eligibility proof yet
-        // (the batch circuit is not built), so the pass is the gate: only a signed-in
-        // voter whose registered commitment is on the roll, and one pass each. The pass
-        // stays blind, so the ballot still cannot be tied to this request.
+      if (proxyVotingEnabled(election)) {
+        if (isRollupElection(election)) throw proxyRollupError();
         if (!req.user) throw new HttpError(401, 'sign in to get a vote pass', { code: 'SIGN_IN_REQUIRED' });
-        const link = store.findLink(election.id, req.user.id);
-        if (!link || !store.isEligible(election.id, link.identityCommitment)) {
-          throw new HttpError(403, 'you are not on the roll for this vote', { code: 'NOT_ON_ROLL' });
+        let personId = req.user.id;
+        let personCommitment;
+        if (onBehalfOf) {
+          proxyClaim = proxies.prepareOnBehalf(election, req.user, onBehalfOf);
+          personId = proxyClaim.grantorUserId;
+          personCommitment = proxyClaim.grantorCommitment;
+        } else {
+          const link = store.findLink(election.id, req.user.id);
+          if (!link || !store.isEligible(election.id, link.identityCommitment)) {
+            throw new HttpError(403, 'you are not on the roll for this election', { code: 'NOT_ON_ROLL' });
+          }
+          proxies.assertSelfPassOpen(election, req.user.id);
+          personCommitment = link.identityCommitment;
         }
-        commitmentSubject = commitmentSubject || `u:${req.user.id}`;
+        if (hasParties) await assertExternalClearance(store, election.id, personCommitment, { now: config.nowFn() });
+        commitmentSubject = proxyPassSubject(personId);
+      } else {
+        if (hasParties) {
+          const rawCommitment = body.identityCommitment;
+          if (rawCommitment == null || rawCommitment === '') {
+            throw new HttpError(400, 'identityCommitment required for external party clearance', {
+              code: 'IDENTITY_COMMITMENT_REQUIRED',
+            });
+          }
+          await assertExternalClearance(store, election.id, rawCommitment, { now: config.nowFn() });
+          commitmentSubject = `c:${String(rawCommitment)}`;
+        }
+        if (isRollupElection(election)) {
+          // A civic vote's ballot reaches the L2 operator with no eligibility proof yet
+          // (the batch circuit is not built), so the pass is the gate: only a signed-in
+          // voter whose registered commitment is on the roll, and one pass each. The pass
+          // stays blind, so the ballot still cannot be tied to this request.
+          if (!req.user) throw new HttpError(401, 'sign in to get a vote pass', { code: 'SIGN_IN_REQUIRED' });
+          const link = store.findLink(election.id, req.user.id);
+          if (!link || !store.isEligible(election.id, link.identityCommitment)) {
+            throw new HttpError(403, 'you are not on the roll for this vote', { code: 'NOT_ON_ROLL' });
+          }
+          commitmentSubject = commitmentSubject || `u:${req.user.id}`;
+        }
       }
       if (req.user && pin) {
         pin.assertVoteAllowed(req.user, body.pinToken);
       }
       votePass.assertNotIssued(election.id, commitmentSubject);
       const blindSignature = await votePass.signBlinded(body.blinded);
+      // Proxy: mark the appointment used (or, for a member's own pass, end their active
+      // appointment) in the same tick as the poll-book write, so a revoke cannot race it.
+      let proxyStep = null;
+      if (proxyClaim) {
+        proxyStep = { undo: proxies.beginUse(proxyClaim.row), row: proxyClaim.row, used: true };
+      } else if (proxyVotingEnabled(election)) {
+        proxyStep = proxies.beginSelfPass(election, req.user.id);
+      }
       // One pass per cleared commitment or voter, recorded in the store's poll book
       // before the signature leaves, so a restart cannot issue a second pass.
-      await votePass.claimIssue(election.id, commitmentSubject);
+      try {
+        await votePass.claimIssue(election.id, commitmentSubject);
+      } catch (err) {
+        proxyStep?.undo();
+        throw err;
+      }
+      if (proxyStep?.used) await proxies.finishUse(election, proxyStep.row);
+      else if (proxyStep?.row) await proxies.finishSelfPass(election, proxyStep.row);
       res.status(201).json({
         ok: true,
         nfp: true,
         blindSignature,
-        message:
-          'Vote pass signed blind. Unblind it in this browser and cast the ballot without your session; the Node cannot tie the pass to this request.',
+        ...(proxyClaim ? { onBehalfOf: proxyClaim.row.id, notSecretFromProxy: true } : {}),
+        message: proxyClaim
+          ? 'Vote pass signed blind for the member you represent. Cast their ballot without your session. You know this vote: a proxy ballot is not secret from the proxy.'
+          : 'Vote pass signed blind. Unblind it in this browser and cast the ballot without your session; the Node cannot tie the pass to this request.',
       });
     }),
   );
@@ -832,6 +908,9 @@ export function electionsRouter(deps) {
         if (spent && !storedBallot && !recast) {
           throw new HttpError(409, 'vote pass already used', { code: 'VOTE_PASS_SPENT' });
         }
+      } else if (electionForGate && proxyVotingEnabled(electionForGate)) {
+        // With proxy voting on, the pass is the roll gate: one per member, taken by them or their proxy.
+        throw new HttpError(403, 'a vote pass is required in an election with proxy voting', { code: 'VOTE_PASS_REQUIRED' });
       } else if (electionForGate && store.listActiveExternalParties(electionForGate.id).length) {
         // Clearance now happens on POST /vote-pass, never on the ballot request.
         throw new HttpError(403, 'a vote pass is required: external party clearance happens before the ballot', {

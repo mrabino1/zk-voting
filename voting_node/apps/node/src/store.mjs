@@ -207,6 +207,8 @@ function emptyData() {
     superAdminAudit: [],
     // Phase-2 trusted-setup ceremonies (src/ceremony/service.mjs).
     ceremonies: [],
+    // Proxy appointments for member elections (src/proxyVoting.mjs). Never holds a ballot.
+    proxyAppointments: [],
     // electionId -> sorted hashes of spent vote passes. An unlinked set:
     // a hash is never stored on, or keyed by, a nullifier or a ballot.
     votePassSpent: {},
@@ -372,6 +374,7 @@ const ARRAY_COLLECTIONS = [
   'superAdminKeys',
   'superAdminAudit',
   'ceremonies',
+  'proxyAppointments',
 ];
 
 const PG_NAMESPACE = 'store';
@@ -1594,6 +1597,7 @@ export class Store {
       verifier: params.verifier || '',
       lateUpdateAllowed: Boolean(params.lateUpdateAllowed),
       sealedRankedChoice: params.sealedRankedChoice === true,
+      proxyVoting: params.proxyVoting || null,
       tallyScheme,
       tallyPubKey,
       tallyPubKeyX,
@@ -1626,7 +1630,7 @@ export class Store {
    * Update ballot title / questions / metadata URI before the roll is frozen.
    * `ballotSpecHash` must already be the keccak of the canonical ballot JSON.
    */
-  async updateElectionBallot(id, { title, metadataURI, questions, ballotSpecHash, ballotMethod, startTime, cutoffTime }) {
+  async updateElectionBallot(id, { title, metadataURI, questions, ballotSpecHash, ballotMethod, startTime, cutoffTime, proxyVoting }) {
     const election = this.requireElection(id);
     if (election.tally) throw new HttpError(409, 'election already tallied', { code: 'TALLIED' });
     if (election.rollFrozen) {
@@ -1654,6 +1658,8 @@ export class Store {
       election.questions = questions;
       election.questionCount = questions.length;
     }
+    // undefined keeps the setting; null turns proxy voting off.
+    if (proxyVoting !== undefined) election.proxyVoting = proxyVoting;
     if (ballotSpecHash) election.ballotSpecHash = ballotSpecHash;
     await this.persist();
     return election;
@@ -1694,7 +1700,8 @@ export class Store {
       tied(this.data.envelopes) ||
       tied(this.data.receipts) ||
       tied(this.data.identityLinks) ||
-      tied(this.data.externalParties)
+      tied(this.data.externalParties) ||
+      tied(this.data.proxyAppointments)
     ) {
       throw new HttpError(409, 'election already has a roll or ballots', { code: 'NOT_EMPTY' });
     }

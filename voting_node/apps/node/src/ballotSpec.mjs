@@ -14,6 +14,7 @@ import {
   voteResultsSealed,
 } from './electionType.mjs';
 import { HttpError } from './http.mjs';
+import { proxySpecFields } from './proxyVoting.mjs';
 
 export const MAX_OPTION_LINKS = 8;
 export const MAX_URL_LENGTH = 2048;
@@ -225,7 +226,7 @@ export function normalizeQuestions(input) {
   });
 }
 
-export function canonicalBallotSpec({ title, questions, sealedRankedChoice }) {
+export function canonicalBallotSpec({ title, questions, sealedRankedChoice, proxyVoting }) {
   const spec = {
     title: String(title || '').trim(),
     questions: normalizeQuestions(questions),
@@ -234,16 +235,19 @@ export function canonicalBallotSpec({ title, questions, sealedRankedChoice }) {
   // into ballotSpecHash (and the on-chain election params) at creation. Absent
   // when off, so existing hashes do not change.
   if (sealedRankedChoice === true) spec.sealedRankedChoice = true;
+  // Proxy voting (src/proxyVoting.mjs) is bound the same way: absent when off.
+  const proxy = proxySpecFields(proxyVoting);
+  if (proxy) spec.proxyVoting = proxy;
   return spec;
 }
 
-export function hashBallotSpec({ title, questions, sealedRankedChoice }) {
-  const canonical = canonicalBallotSpec({ title, questions, sealedRankedChoice });
+export function hashBallotSpec({ title, questions, sealedRankedChoice, proxyVoting }) {
+  const canonical = canonicalBallotSpec({ title, questions, sealedRankedChoice, proxyVoting });
   return keccak256(stringToHex(stableStringify(canonical)));
 }
 
-export function resolveBallotSpecHash({ title, questions, ballotSpecHash, sealedRankedChoice }) {
-  const computed = hashBallotSpec({ title, questions, sealedRankedChoice });
+export function resolveBallotSpecHash({ title, questions, ballotSpecHash, sealedRankedChoice, proxyVoting }) {
+  const computed = hashBallotSpec({ title, questions, sealedRankedChoice, proxyVoting });
   if (ballotSpecHash) {
     const given = String(ballotSpecHash).trim().toLowerCase();
     if (given && given !== computed.toLowerCase()) {

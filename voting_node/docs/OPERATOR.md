@@ -268,6 +268,20 @@ and results pages. The rollup contract has no cancel: a civic vote already on L1
 closed by the tick after its cutoff with whatever ballots arrived before the cancel (normally none),
 and the Node shows it as cancelled rather than as a result. Cancel cannot be undone.
 
+**Proxy voting (member elections).** Off by default. For a poll counted on this Node (a co-op,
+HOA, union or club with a hand-kept roll), the clerk can tick **Proxy voting** on the create form,
+or send `proxyVoting: { enabled: true, maxPerProxy, deadline, disclosure }` on
+`POST /api/elections` or `PATCH /api/elections/:id` before the roll is frozen. The settings are
+part of `ballotSpecHash` and lock once anyone is appointed (`PROXY_SETTINGS_LOCKED`). Members
+appoint, accept and revoke on the register page; the proxy then votes from the ballot page
+("Vote on behalf of …", `/vote/:id?onBehalfOf=<appointment>`). Officers see and revoke
+appointments (with a reason) under Registrar > Proxy appointments
+(`POST /api/elections/:id/proxies/:appointmentId/office-revoke`). With proxy voting on, every
+ballot needs a vote pass and a pass needs a signed-in member on the roll. Tell members plainly:
+a proxy ballot is not secret from the proxy, and appointments are public unless `disclosure` is
+`officers`. A civic vote on the rollup refuses proxy voting (`PROXY_NOT_SUPPORTED`), and publish
+refuses an election that has it on.
+
 **Archive.** `POST /api/elections/:id/archive` / `unarchive` (clerk), for an election past its
 cutoff, tallied or cancelled. `GET /api/elections` hides archived elections; `?archived=1` lists
 only those and `?archived=all` both. The public results list has a "Show archived elections" link.
@@ -539,6 +553,9 @@ identity commitment. The Node-side mechanics:
   records who took part, never which pass or ballot is theirs (the pass is
   blind). Deleting it reopens the double-pass gap until the batch circuit
   proves eligibility.
+- **Proxy voting.** A proxy takes a member's pass with `onBehalfOf`; the poll book entry is the
+  member's, so the member and the proxy cannot both take it. The appointment row
+  (`proxyAppointments`) records that it was used, never which ballot: the pass is still blind.
 - **No identity on the ballot request.** `sanitizeVoteBody` strips
   `identityCommitment`, `userId`, `pinToken`, `userOpHash`, `address`,
   `credentialId` and choice keys. The API-key "last used" stamp is not touched

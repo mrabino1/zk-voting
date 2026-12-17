@@ -254,6 +254,91 @@ function buildRegistrarTools(host) {
   if ($("rr-election")) $("rr-election").addEventListener("change", fillSources);
 }
 
+// ------------------------------------------------------------ proxy appointments
+
+/** Officers' list of proxy appointments (src/proxyVoting.mjs) with revoke-with-reason. */
+function buildProxyOffice(host) {
+  const out = el("div", { class: "flash", role: "status", id: "proxy-office-out" });
+  const list = el("div", { id: "proxy-office-list" });
+  const load = async () => {
+    const id = requestElection();
+    if (!id) return show(out, "err", t("civicRoll.office.pickElection"));
+    try {
+      const view = await request(`/api/elections/${encodeURIComponent(id)}/proxies`);
+      if (!view.proxyVoting) {
+        list.replaceChildren();
+        return show(out, "warn", t("proxy.office.off"));
+      }
+      out.className = "flash";
+      out.textContent = "";
+      const rows = view.appointments || [];
+      list.replaceChildren(
+        el("p", { class: "field-hint", text: t("proxy.office.counts", view.counts) }),
+        rows.length
+          ? el(
+              "table",
+              { class: "table" },
+              el(
+                "thead",
+                {},
+                el("tr", {}, ...["grantor", "proxy", "status"].map((k) => el("th", { text: t(`proxy.office.${k}`) })), el("th", { text: "" }))
+              ),
+              el(
+                "tbody",
+                {},
+                ...rows.map((row) =>
+                  el(
+                    "tr",
+                    { "data-proxy-status": row.status },
+                    el("td", { text: row.grantor }),
+                    el("td", { text: row.proxy }),
+                    el("td", { text: `${t(`proxy.status.${row.status}`)}${row.revokeReason ? ` — ${row.revokeReason}` : ""}` }),
+                    el(
+                      "td",
+                      {},
+                      ["pending", "accepted"].includes(row.status)
+                        ? el("button", {
+                            class: "btn btn-secondary",
+                            type: "button",
+                            text: t("proxy.office.revoke"),
+                            onClick: async () => {
+                              const reason = window.prompt(t("proxy.office.reasonPrompt"), "");
+                              if (!reason) return;
+                              try {
+                                await request(`/api/elections/${encodeURIComponent(id)}/proxies/${encodeURIComponent(row.id)}/office-revoke`, {
+                                  method: "POST",
+                                  body: { reason },
+                                });
+                                show(out, "ok", t("proxy.office.revokedDone"));
+                                await load();
+                              } catch (err) {
+                                show(out, "err", errorText(err));
+                              }
+                            },
+                          })
+                        : null
+                    )
+                  )
+                )
+              )
+            )
+          : el("p", { class: "field-hint", text: t("proxy.office.empty") })
+      );
+    } catch (err) {
+      show(out, "err", errorText(err));
+    }
+  };
+  host.replaceChildren(
+    el("hr", { class: "hr-office" }),
+    el("h3", { text: t("proxy.office.heading") }),
+    el("p", { class: "field-hint", text: t("proxy.office.hint") }),
+    el("div", { class: "actions" }, el("button", { class: "btn btn-secondary", type: "button", id: "proxy-office-load", text: t("proxy.office.load"), onClick: load })),
+    out,
+    list
+  );
+  if ($("rr-election")) $("rr-election").addEventListener("change", () => list.replaceChildren());
+}
+
 // ---------------------------------------------------------------- clerk tools
 
 function buildLifecycle(host) {
@@ -370,6 +455,8 @@ globalThis.ZkVotingCivicRoll = { offerMoveStart, recoveryLabel, lockedText, roll
 if (typeof document !== "undefined" && document.getElementById) {
   const tools = $("civic-roll-tools");
   if (tools) buildRegistrarTools(tools);
+  const proxyOffice = $("proxy-office");
+  if (proxyOffice) buildProxyOffice(proxyOffice);
   const life = $("civic-roll-lifecycle");
   if (life) buildLifecycle(life);
   if ($("t-election")) $("t-election").addEventListener("change", refreshWarning);

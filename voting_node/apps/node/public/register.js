@@ -9,6 +9,7 @@ import { renderPinManager } from "./pin-pad.js";
 import { atEmailCap, atPasskeyCap, identityCapNote, renderCivicCredentials, renderEmailAccounts, renderEthAccounts, renderPasskeyAccounts } from "./identity-accounts.js";
 import { mountSignInPanel } from "./signin.js";
 import { renderRollPanel, rollErrorText } from "./civic-roll.js";
+import { renderProxyPanel } from "./proxy-voting.js";
 
 export async function renderRegister(main, ctx) {
   const {
@@ -65,6 +66,8 @@ export async function renderRegister(main, ctx) {
   const root = h("div", { class: "register-page" });
   // "Your place on the roll" for the selected election (civic-roll.js); kept across paints.
   const rollHost = h("div", { id: "roll-status-root" });
+  // "Proxy voting" for the selected election when the clerk turned it on (proxy-voting.js).
+  const proxyHost = h("div", { id: "proxy-voting-root" });
   main.replaceChildren(signInHost, root);
   mountSignInPanel(signInHost);
 
@@ -761,7 +764,8 @@ export async function renderRegister(main, ctx) {
             )
           )
         ),
-        rollHost
+        rollHost,
+        proxyHost
       ),
       me?.user
         ? h(
@@ -801,6 +805,7 @@ export async function renderRegister(main, ctx) {
     const id = state.selected;
     if (!id || source !== "api" || !(me?.user || me?.me)) {
       rollHost.replaceChildren();
+      proxyHost.replaceChildren();
       return;
     }
     try {
@@ -818,8 +823,20 @@ export async function renderRegister(main, ctx) {
           onChange: refreshRollPanel,
         })
       );
+      const proxyPanel = renderProxyPanel(h, {
+        api,
+        electionId: id,
+        election: dto,
+        me: dto.me,
+        formatTime,
+        announce,
+        onChange: refreshRollPanel,
+      });
+      if (proxyPanel) proxyHost.replaceChildren(proxyPanel);
+      else proxyHost.replaceChildren();
     } catch {
       rollHost.replaceChildren();
+      proxyHost.replaceChildren();
     }
   }
 
