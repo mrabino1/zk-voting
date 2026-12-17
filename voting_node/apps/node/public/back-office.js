@@ -1557,6 +1557,16 @@
       body.sealedRankedChoice = true;
       body.sealedRankedDisclosureAck = true;
     }
+    // Proxy voting (off by default): settings are bound into the ballot spec hash.
+    if ($("e-proxy-on") && $("e-proxy-on").checked) {
+      const deadline = $("e-proxy-deadline") && $("e-proxy-deadline").value ? Math.floor(new Date($("e-proxy-deadline").value).getTime() / 1000) : null;
+      body.proxyVoting = {
+        enabled: true,
+        maxPerProxy: Number(($("e-proxy-max") && $("e-proxy-max").value) || 1),
+        deadline,
+        disclosure: ($("e-proxy-disclosure") && $("e-proxy-disclosure").value) || "public",
+      };
+    }
     if (body.tallyScheme === "opens_ballots") {
       body.threshold = Number($("e-threshold") ? $("e-threshold").value : 2);
       body.guardianCount = Number($("e-guardian-count") ? $("e-guardian-count").value : 3);
