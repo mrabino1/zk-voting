@@ -20,7 +20,10 @@ interface IZkVotingRollupV2 {
 
     struct Election {
         Status status;
+        /// Total options over all questions.
         uint8 optionCount;
+        /// Bit i set when option i opens a question (`BallotLayout`).
+        uint8 questionStarts;
         uint32 startTime;
         uint32 cutoffTime;
         uint32 ballotCount;
@@ -28,7 +31,8 @@ interface IZkVotingRollupV2 {
         bytes32 configHash;
         /// Poseidon digest of the final ElGamal sums (ecGFp5), from the CLOSE record.
         bytes32 accumulatorDigest;
-        /// Poseidon(joint key, option count): the election key voter proofs commit to.
+        /// Poseidon(joint key, option count, question starts): the election key voter proofs
+        /// commit to, so a voter proof is bound to the ballot layout.
         bytes32 electionKey;
     }
 
@@ -67,7 +71,7 @@ interface IZkVotingRollupV2 {
     event OperatorSet(address indexed operator, bool active);
     event ClerkSet(address indexed clerk, bool active);
     event ElectionCreated(
-        uint32 indexed electionId, bytes32 configHash, uint32 startTime, uint32 cutoffTime, uint8 optionCount
+        uint32 indexed electionId, bytes32 configHash, uint32 startTime, uint32 cutoffTime, uint8[] questionSizes
     );
     event CloseRequested(uint32 indexed electionId);
     event ElectionClosed(uint32 indexed electionId, uint32 ballotCount, bytes32 accumulatorDigest);

@@ -72,7 +72,7 @@ fn an_election_lifecycle_proves_and_matches_the_native_state() {
     let mut s = State::new();
     let r0 = s.root();
     let ops = vec![
-        s.create(7, [1u8; 32], key(), 3, 50, 500).unwrap(),
+        s.create(7, [1u8; 32], key(), &[3], 50, 500).unwrap(),
         s.register(7, commitment(1)).unwrap(),
         s.register(7, commitment(2)).unwrap(),
         s.register(7, commitment(3)).unwrap(),
@@ -114,7 +114,7 @@ fn the_priority_lane_joins_a_ballot_lane() {
     let mut s = State::new();
     let r0 = s.root();
     let ops = vec![
-        s.create(7, [1u8; 32], key(), 3, 50, 500).unwrap(),
+        s.create(7, [1u8; 32], key(), &[3], 50, 500).unwrap(),
         s.register(7, commitment(1)).unwrap(),
         s.register(7, commitment(2)).unwrap(),
     ];
@@ -133,8 +133,8 @@ fn the_priority_lane_joins_a_ballot_lane() {
                 election_id: 7,
                 eligible_root: tree.root(),
                 joint_key: key(),
-                option_count: 3,
-                choice: 2,
+                question_sizes: vec![3],
+                choices: vec![2],
                 randomness: vec![BigUint::from(1_111u32), BigUint::from(2_222u32), BigUint::from(3_333u32)],
             },
         )
@@ -166,7 +166,7 @@ fn the_priority_lane_joins_a_ballot_lane() {
 
 fn open_election() -> State {
     let mut s = State::new();
-    s.create(7, [1u8; 32], key(), 3, 50, 500).unwrap();
+    s.create(7, [1u8; 32], key(), &[3], 50, 500).unwrap();
     s.register(7, commitment(1)).unwrap();
     s
 }
@@ -197,6 +197,17 @@ fn refuses_a_bad_election_config() {
     let mut one_option = good.clone();
     one_option.option_count = 1;
     assert!(!proves(s.root(), &[one_option]));
+    // Two questions (3 and 2 options): questions open at options 0 and 3.
+    let mut two_questions = good.clone();
+    two_questions.option_count = 5;
+    two_questions.question_starts = 0b01001;
+    assert!(proves(s.root(), &[two_questions.clone()]));
+    // A one-option question (last, then first), no question at option 0, a question past the options.
+    for starts in [0b10001u8, 0b00011, 0b01000, 0b100001] {
+        let mut bad = two_questions.clone();
+        bad.question_starts = starts;
+        assert!(!proves(s.root(), &[bad]), "layout {starts:#b}");
+    }
     let mut backwards = good.clone();
     backwards.start = 600;
     assert!(!proves(s.root(), &[backwards]));

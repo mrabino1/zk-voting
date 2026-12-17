@@ -188,4 +188,98 @@ contract ResultsTest is RollupTest {
             assertEq(y, ey);
         }
     }
+
+    // ------------------------------------------------------- several questions
+
+    /// @dev Question 1 has options 0..2, question 2 options 3..4 (yes / no / abstain, then yes / no).
+    function _twoQuestions() internal view returns (IZkVotingRollup.ElectionConfig memory c) {
+        c = defaultConfig();
+        c.questionSizes = sizes2(3, 2);
+    }
+
+    function _pair(uint256 a, uint256 b) internal pure returns (uint256[] memory v) {
+        v = new uint256[](2);
+        (v[0], v[1]) = (a, b);
+    }
+
+    /// @dev Four voters, one choice per question (global option indexes).
+    function _twoQuestionBallots() internal pure returns (uint256[][] memory b) {
+        b = new uint256[][](4);
+        b[0] = _pair(0, 3);
+        b[1] = _pair(2, 4);
+        b[2] = _pair(2, 3);
+        b[3] = _pair(1, 3);
+    }
+
+    function _twoQuestionCounts() internal pure returns (uint256[] memory c) {
+        c = new uint256[](5);
+        (c[0], c[1], c[2], c[3], c[4]) = (1, 1, 2, 3, 1);
+    }
+
+    function test_ElectionCommitsItsQuestionLayout() public {
+        IZkVotingRollup.ElectionConfig memory c = _twoQuestions();
+        vm.expectEmit(true, true, false, false, address(rollup));
+        emit IZkVotingRollup.ElectionCreated(1, JURISDICTION, bytes32(0), 0, 0, c.questionSizes, "");
+        uint32 id = createElection(c);
+        IZkVotingRollup.ElectionInfo memory e = info(id);
+        assertEq(e.optionCount, 5);
+        assertEq(e.questionStarts, 0x09);
+        uint8[] memory sizes = rollup.questionSizes(id);
+        assertEq(sizes.length, 2);
+        assertEq(sizes[0], 3);
+        assertEq(sizes[1], 2);
+        // The layout is part of the config, so of the config hash the L2 leaf carries.
+        IZkVotingRollup.ElectionConfig memory other = _twoQuestions();
+        other.questionSizes = sizes2(2, 3);
+        uint32 id2 = createElection(other);
+        assertTrue(info(id2).configHash != keccak256(abi.encode(block.chainid, address(rollup), id2, c)));
+        assertEq(info(id2).configHash, keccak256(abi.encode(block.chainid, address(rollup), id2, other)));
+        assertEq(info(id2).questionStarts, 0x05);
+    }
+
+    function test_MultiQuestionElectionFinalizesEachQuestion() public {
+        uint32 id = runElection(_twoQuestions(), _twoQuestionBallots());
+        assertEq(info(id).ballotCount, 4);
+        assertEq(rollup.accumulator(id).length, 5);
+        postShares(id, 2);
+        postShares(id, 3);
+        rollup.finalizeResult(id, _twoQuestionCounts(), _subset(2, 3));
+        (uint256[] memory counts,) = rollup.result(id);
+        assertEq(counts, _twoQuestionCounts());
+        assertEq(uint8(info(id).status), uint8(IZkVotingRollup.Status.Finalized));
+    }
+
+    function test_EachQuestionMustAddUpToTheBallotCount() public {
+        uint32 id = runElection(_twoQuestions(), _twoQuestionBallots());
+        postShares(id, 1);
+        postShares(id, 2);
+        // Eight votes in all (two per ballot), but five in question 1 and three in question 2.
+        uint256[] memory wrong = new uint256[](5);
+        (wrong[0], wrong[1], wrong[2], wrong[3], wrong[4]) = (2, 1, 2, 2, 1);
+        vm.expectRevert(IZkVotingRollup.CountMismatch.selector);
+        rollup.finalizeResult(id, wrong, _subset(1, 2));
+        // One count short in the last question.
+        wrong = _twoQuestionCounts();
+        wrong[4] = 0;
+        vm.expectRevert(IZkVotingRollup.CountMismatch.selector);
+        rollup.finalizeResult(id, wrong, _subset(1, 2));
+        // The flat vector must cover every option of every question.
+        vm.expectRevert(IZkVotingRollup.CountMismatch.selector);
+        rollup.finalizeResult(id, _expected(), _subset(1, 2));
+    }
+
+    /// @dev A vector with two votes in question 1 and none in question 2 has as many 1s as a
+    ///      valid ballot. The operator must refuse it (the ballot proof fails); if one slipped
+    ///      through, the true totals break the per-question sums and L1 refuses to certify.
+    function test_ABallotThatSkipsAQuestionCannotBeCertified() public {
+        uint256[][] memory b = _twoQuestionBallots();
+        b[3] = _pair(0, 1);
+        uint32 id = runElection(_twoQuestions(), b);
+        postShares(id, 1);
+        postShares(id, 2);
+        uint256[] memory truth = new uint256[](5);
+        (truth[0], truth[1], truth[2], truth[3], truth[4]) = (2, 1, 2, 2, 1);
+        vm.expectRevert(IZkVotingRollup.CountMismatch.selector);
+        rollup.finalizeResult(id, truth, _subset(1, 2));
+    }
 }

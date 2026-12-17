@@ -5,7 +5,8 @@
 //!
 //! Each slot is one of:
 //! - CREATE_ELECTION: the election's slot in the state tree is empty; the new leaf has the
-//!   given config, window and key (on the curve, 2..8 options), an empty roll, members and
+//!   given config, window, ballot layout (2..8 options in questions of at least 2) and key
+//!   (on the curve; the election key binds the layout), an empty roll, members and
 //!   nullifier tree, an accumulator at (G, PK), no ballots, status open.
 //! - REGISTER: a commitment not yet in the members tree is appended to the roll at index
 //!   rollSize and marked [1, index]; a known or disqualified one changes nothing.
@@ -35,6 +36,9 @@ use crate::state::{
 };
 use crate::voter::MAX_OPTIONS;
 
+// The CREATE record carries the question starts as one byte, a bit per option slot.
+const _: () = assert!(MAX_OPTIONS == 8);
+
 const KINDS: [PriorityKind; 5] = [
     PriorityKind::Create,
     PriorityKind::Register,
@@ -52,6 +56,7 @@ struct PrioritySlot {
     joint_key: PointTarget,
     option_count: Target,
     options: Vec<BoolTarget>,
+    starts: Vec<BoolTarget>,
     start: Target,
     cutoff: Target,
     commitment: HashOutTarget,
@@ -129,13 +134,15 @@ impl PriorityCircuit {
             let option_count = b.add_virtual_target();
             let options = option_prefix(&mut b, option_count);
             assert_eq_if(&mut b, create, options[1].target, one);
+            // Every slot's witness holds a valid layout (fillers use one question).
+            let (question_starts, starts) = question_starts(&mut b, &options);
             let start = b.add_virtual_target();
             let cutoff = b.add_virtual_target();
             b.range_check(start, 32);
             b.range_check(cutoff, 32);
             let ordered = less_than_32(&mut b, start, cutoff);
             assert_eq_if(&mut b, create, ordered.target, one);
-            let key = election_key_of(&mut b, joint_key, option_count);
+            let key = election_key_of(&mut b, joint_key, option_count, question_starts);
             let init: CiphertextTargets = (0..MAX_OPTIONS).map(|_| (g, joint_key)).collect();
             let init_acc = accumulator_of(&mut b, &init);
             let created = LeafTargets {
@@ -243,14 +250,14 @@ impl PriorityCircuit {
             let commitment_bits: Vec<BoolTarget> =
                 commitment.elements.iter().flat_map(|&e| sha::element_bits(&mut b, e)).collect();
             let mut body_create = config_bits.clone();
-            body_create.extend(sha::falses(&mut b, 32));
             body_create.extend(sha::be_bits(&mut b, start, 32));
-            body_create.extend(sha::falses(&mut b, 32));
             body_create.extend(sha::be_bits(&mut b, cutoff, 32));
             body_create.extend(sha::be_bits(&mut b, option_count, 8));
+            body_create.extend(starts.iter().rev().copied());
             for e in joint_key.limbs() {
                 body_create.extend(sha::element_bits(&mut b, e));
             }
+            let body_create = pad(&mut b, body_create);
             let body_register = pad(&mut b, commitment_bits.clone());
             let mut body_disqualify = commitment_bits.clone();
             body_disqualify.extend(sha::be_bits(&mut b, reason, 16));
@@ -297,6 +304,7 @@ impl PriorityCircuit {
                 joint_key,
                 option_count,
                 options,
+                starts,
                 start,
                 cutoff,
                 commitment,
@@ -362,6 +370,9 @@ impl PriorityCircuit {
             pw.set_target(t.option_count, F::from_canonical_usize(w.option_count))?;
             for (i, on) in t.options.iter().enumerate() {
                 pw.set_bool_target(*on, i < w.option_count)?;
+            }
+            for (i, on) in t.starts.iter().enumerate() {
+                pw.set_bool_target(*on, (w.question_starts >> i) & 1 == 1)?;
             }
             pw.set_target(t.start, F::from_canonical_u64(w.start))?;
             pw.set_target(t.cutoff, F::from_canonical_u64(w.cutoff))?;

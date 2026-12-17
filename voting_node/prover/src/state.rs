@@ -12,7 +12,9 @@
 //!   disqualified entry is 0. Members: depth-256 tree keyed by commitment (canonical 32-bit
 //!   limbs), value [1, index, 0, 0] when registered, [2, 0, 0, 0] when disqualified, so
 //!   REGISTER can prove a commitment is new and DISQUALIFY can find its roll entry.
-//!   electionKey = Poseidon(joint key, option count), as the voter proof exposes it.
+//!   electionKey = Poseidon(joint key, option count, question starts), as the voter proof
+//!   exposes it (the ballot layout: bit i of question starts set when option i opens a
+//!   question).
 //! - Accumulator: per option i < 8, the ElGamal sum (A1_i, A2_i) on ecGFp5, starting at
 //!   (G, PK), an encryption of 0, so no sum is ever the identity. Its digest is Poseidon of the
 //!   16 points' limbs. Decryption: A2 - s A1 = (sum of votes) G.
@@ -23,7 +25,7 @@
 use std::collections::HashMap;
 
 use crate::ecgfp5::{generator, Point};
-use crate::voter::{election_key, Ciphertext, MAX_OPTIONS};
+use crate::voter::{election_key, layout, Ciphertext, MAX_OPTIONS};
 
 use anyhow::{bail, Result};
 use plonky2::field::goldilocks_field::GoldilocksField;
@@ -213,6 +215,8 @@ pub struct PriorityWitness {
     pub config: [u32; 8],
     pub joint_key: Point,
     pub option_count: usize,
+    /// Bit i set when option i opens a question.
+    pub question_starts: u8,
     pub start: u64,
     pub cutoff: u64,
     // REGISTER, DISQUALIFY (commitment); FORCED_BALLOT (commitment, nullifier)
@@ -260,6 +264,7 @@ impl PriorityWitness {
             config: [0; 8],
             joint_key: filler(700),
             option_count: 2,
+            question_starts: 1,
             start: 0,
             cutoff: 1,
             commitment: z,
@@ -295,6 +300,7 @@ pub struct BallotWitness {
     pub voter_proof: crate::circuit::Proof,
     pub joint_key: Point,
     pub option_count: usize,
+    pub question_starts: u8,
     /// The ballot's ciphertexts, padded to `MAX_OPTIONS` with fillers.
     pub ciphertexts: Vec<Ciphertext>,
     /// The ciphertexts this nullifier stored before (a revote), or fillers.
@@ -389,7 +395,7 @@ pub fn ballot_op(ops: OpsHash, election_id: u32, nullifier: &[u32; NULLIFIER_LIM
 }
 
 /// Priority record (134 bytes): type(1) id(4) body(129), the body zero-padded.
-/// CREATE: config(32) start(8) cutoff(8) options(1) jointKey(80).
+/// CREATE: config(32) start(4) cutoff(4) options(1) questionStarts(1) jointKey(80).
 /// REGISTER: commitment(32). DISQUALIFY: commitment(32) reason(2).
 /// CLOSE: ballotCount(4) accumulatorDigest(32).
 /// FORCED_BALLOT rejected: nullifier(32) forced_binding(32) accepted(1) = 0.
@@ -400,9 +406,10 @@ pub fn priority_record(w: &PriorityWitness) -> Vec<u8> {
             v.push(OP_CREATE);
             v.extend_from_slice(&w.election_id.to_be_bytes());
             v.extend(limb_bytes(&w.config));
-            v.extend_from_slice(&w.start.to_be_bytes());
-            v.extend_from_slice(&w.cutoff.to_be_bytes());
+            v.extend_from_slice(&(w.start as u32).to_be_bytes());
+            v.extend_from_slice(&(w.cutoff as u32).to_be_bytes());
             v.push(w.option_count as u8);
+            v.push(w.question_starts);
             for e in w.joint_key.limbs() {
                 v.extend_from_slice(&element_bytes(e));
             }
@@ -488,8 +495,8 @@ pub struct State {
     pub elections: SparseTree,
     pub leaves: HashMap<u32, ElectionLeaf>,
     pub nullifiers: HashMap<u32, SparseTree>,
-    /// (joint key, option count) per election.
-    pub keys: HashMap<u32, (Point, usize)>,
+    /// (joint key, option count, question starts) per election.
+    pub keys: HashMap<u32, (Point, usize, u8)>,
     pub accumulators: HashMap<u32, Accumulator>,
     pub rolls: HashMap<u32, SparseTree>,
     pub members: HashMap<u32, SparseTree>,
@@ -526,27 +533,30 @@ impl State {
         self.leaves.insert(id, leaf);
     }
 
-    /// CREATE_ELECTION. The roll and members start empty; the accumulator at (G, PK).
+    /// CREATE_ELECTION with its ballot layout (`question_sizes`: options per question). The
+    /// roll and members start empty; the accumulator at (G, PK).
     #[allow(clippy::too_many_arguments)]
     pub fn create(
         &mut self,
         id: u32,
         config: [u8; 32],
         joint_key: Point,
-        option_count: usize,
+        question_sizes: &[usize],
         start: u64,
         cutoff: u64,
     ) -> Result<PriorityWitness> {
         if self.leaves.contains_key(&id) {
             bail!("election {id} exists");
         }
-        if !(2..=MAX_OPTIONS).contains(&option_count) || start >= cutoff || cutoff >= 1 << 32 {
+        let Ok((option_count, question_starts)) = layout(question_sizes) else { bail!("bad ballot layout") };
+        if start >= cutoff || cutoff >= 1 << 32 {
             bail!("bad election config");
         }
         let mut w = self.priority_witness(PriorityKind::Create, id);
         w.config = config_limbs(&config);
         w.joint_key = joint_key;
         w.option_count = option_count;
+        w.question_starts = question_starts;
         w.start = start;
         w.cutoff = cutoff;
         let nullifiers = SparseTree::new(NULLIFIER_DEPTH);
@@ -555,7 +565,7 @@ impl State {
         let acc = empty_accumulator(joint_key);
         let leaf = ElectionLeaf {
             config: config_digest(&config),
-            election_key: election_key(joint_key, option_count),
+            election_key: election_key(joint_key, option_count, question_starts),
             eligible_root: roll.root(),
             members_root: members.root(),
             nullifier_root: nullifiers.root(),
@@ -569,7 +579,7 @@ impl State {
         self.nullifiers.insert(id, nullifiers);
         self.rolls.insert(id, roll);
         self.members.insert(id, members);
-        self.keys.insert(id, (joint_key, option_count));
+        self.keys.insert(id, (joint_key, option_count, question_starts));
         self.accumulators.insert(id, acc);
         self.put(id, leaf);
         Ok(w)
@@ -582,12 +592,12 @@ impl State {
         id: u32,
         config: [u8; 32],
         joint_key: Point,
-        option_count: usize,
+        question_sizes: &[usize],
         roll: &[Digest],
         start: u64,
         cutoff: u64,
     ) {
-        self.create(id, config, joint_key, option_count, start, cutoff).unwrap();
+        self.create(id, config, joint_key, question_sizes, start, cutoff).unwrap();
         for c in roll {
             self.register(id, *c).unwrap();
         }
@@ -741,7 +751,7 @@ impl State {
         if commitment == zero_digest() {
             bail!("zero commitment");
         }
-        let (_, option_count) = self.keys[&election_id];
+        let (_, option_count, _) = self.keys[&election_id];
         if ballot.ciphertexts.len() != option_count {
             bail!("wrong number of options");
         }
@@ -774,7 +784,7 @@ impl State {
     pub fn witness_at(&self, election_id: u32, ballot: &crate::voter::SignedBallot) -> BallotWitness {
         let (nullifier, commitment) = (ballot.nullifier, ballot.commitment);
         let leaf = self.leaves[&election_id];
-        let (joint_key, option_count) = self.keys[&election_id];
+        let (joint_key, option_count, question_starts) = self.keys[&election_id];
         let old = self.ballots.get(&(election_id, nullifier)).cloned().unwrap_or_default();
         let tree = &self.nullifiers[&election_id];
         let bits = nullifier_bits(&nullifier);
@@ -791,6 +801,7 @@ impl State {
             voter_proof: ballot.proof.clone(),
             joint_key,
             option_count,
+            question_starts,
             ciphertexts: padded(&ballot.ciphertexts, 0),
             old_ciphertexts: padded(&old, 100),
             accumulator: self.accumulators[&election_id].clone(),

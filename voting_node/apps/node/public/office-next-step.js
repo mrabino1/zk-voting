@@ -6,7 +6,9 @@
  * globalThis.ZkVotingNextStep.
  *
  * The civic-vote rules follow ZkVotingRollup (smart-contracts/src/ZkVotingRollup.sol):
- *   - createElection needs now < startTime < cutoffTime, one question, 2–8 options.
+ *   - createElection needs now < startTime < cutoffTime and a ballot layout of 1–4
+ *     questions, each choose-one with at least 2 options, at most 8 options in all
+ *     (libraries/BallotLayout.sol). A question voters may skip needs an Abstain option.
  *   - The guardian key must be finalized before startTime; after that the only
  *     transition left from KeyGen is haltElection.
  *   - finalizeKey needs every live guardian committed + 1 h complaint window,
@@ -246,7 +248,7 @@
     UnknownJurisdiction: "L1 does not know this jurisdiction. Check JURISDICTION settings.",
     UnknownElection: "L1 does not know this election.",
     WrongStatus: "Not allowed at this stage of the election. Refresh to see its current status.",
-    BadElectionConfig: "The contract rejected the setup: it needs 2–8 options, an anonymity floor of at least 1, and a start time in the future before the cutoff.",
+    BadElectionConfig: "The contract rejected the setup: it needs 1–4 questions with at least 2 options each and at most 8 options in all, an anonymity floor of at least 1, and a start time in the future before the cutoff.",
     BadInput: "A value was malformed.",
     TooEarly: "Too early: the window for this step has not opened yet.",
     TooLate: "Too late: the window for this step has closed (for example, the roll can only change before voting starts).",
@@ -264,7 +266,7 @@
     MissingPriorityOps: "The batch skipped queued L1 requests (registrations, closes) it must include.",
     OnchainOpsMismatch: "The batch's on-chain operations do not match its data.",
     PriorityOpMismatch: "The batch's L1 requests do not match the queue.",
-    CountMismatch: "The counts do not match the number of options or the ballot total.",
+    CountMismatch: "The counts do not match the number of options, or a question's counts do not add up to the ballot total.",
     DecryptionMismatch: "The counts do not match the guardians' decryption.",
     BadCommittee: "The guardian set or threshold is invalid (1–16 guardians, 1 ≤ k ≤ n).",
     NotMember: "That guardian is not in this committee, or was excluded.",
@@ -282,7 +284,7 @@
     SharesAlreadyPosted: "This guardian already posted decryption shares.",
     BadSubset: "Finalizing needs exactly k guardians who have posted shares.",
     START_PASSED: "The start time has passed. A civic vote must be published to L1 before it starts.",
-    BAD_BALLOT_SHAPE: "A civic vote has exactly one question with 2 to 8 options.",
+    BAD_BALLOT_SHAPE: "A civic vote has 1 to 4 choose-one questions, each with at least 2 options and at most 8 options in all.",
     NO_GUARDIANS: "Enroll guardians and set the threshold first.",
     GUARDIAN_KEY_MISSING: "Every invited guardian must make their key on their guardian page first, or be removed.",
     ROSTER_CLOSED: "Guardians are fixed once the vote is on L1.",
@@ -305,6 +307,15 @@
    * created in a shape the contract will refuse at publish time.
    * @returns {string[]} problems (blocking) and the key "warnings" on the array.
    */
+  const MAX_OPTIONS = 8;
+  const MAX_QUESTIONS = 4;
+
+  function hasAbstain(q) {
+    return Array.isArray(q && q.options) && q.options.some(function (o) {
+      return /abstain|no opinion|skip/i.test(String((o && (o.label || o.name || o.id)) || ""));
+    });
+  }
+
   function checkNewElection({ civic, startTime, cutoffTime, questions }, now = Math.floor(Date.now() / 1000)) {
     const problems = [];
     const warnings = [];
@@ -314,13 +325,29 @@
       else if (startTime - now < KEYGEN_LEAD_SECONDS) {
         warnings.push("Voting starts in " + relative(startTime - now) + ". Guardians need about 2 hours after publishing to finish the key ceremony; a later start is safer.");
       }
+      // Same rules as rollupBallotProblems in rollup-vote.js (this file is a classic script).
       const qs = Array.isArray(questions) ? questions : [];
-      const q0 = qs[0] || {};
-      const given = Array.isArray(q0.options) ? q0.options.length : 0;
-      // The Node fills Yes / No when a YES_NO question arrives without options.
-      const n = given === 0 && q0.type === "YES_NO" ? 2 : given;
-      if (qs.length !== 1) problems.push("A civic vote has exactly one question (it has " + qs.length + ").");
-      else if (n < 2 || n > 8) problems.push("A civic vote's question needs 2 to 8 options (it has " + n + ").");
+      if (qs.length < 1 || qs.length > MAX_QUESTIONS) {
+        problems.push("A civic vote has 1 to " + MAX_QUESTIONS + " questions (it has " + qs.length + ").");
+      }
+      let total = 0;
+      qs.forEach(function (q, i) {
+        const given = Array.isArray(q && q.options) ? q.options.length : 0;
+        const type = String((q && q.type) || "YES_NO").toUpperCase();
+        // The Node fills Yes / No when a YES_NO question arrives without options.
+        const n = given === 0 && type === "YES_NO" ? 2 : given;
+        total += n;
+        const name = qs.length > 1 ? "Question " + (i + 1) : "The question";
+        if (n < 2) problems.push(name + " needs at least 2 options (it has " + n + ").");
+        if (type === "RANKED") problems.push(name + " is ranked; a civic vote counts one choice per question.");
+        if (type === "MULTI_CHOICE" && Number(q.maxSelections == null ? 2 : q.maxSelections) > 1) {
+          problems.push(name + " lets voters pick several options; a civic vote counts one choice per question.");
+        }
+      });
+      if (total > MAX_OPTIONS) problems.push("A civic vote has at most " + MAX_OPTIONS + " options over all its questions (it has " + total + ").");
+      if (qs.length > 1 && !qs.every(hasAbstain)) {
+        warnings.push("Every question must be answered. Add an \"Abstain\" option to any question voters may skip.");
+      }
     }
     problems.warnings = warnings;
     return problems;

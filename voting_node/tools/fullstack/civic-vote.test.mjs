@@ -253,7 +253,10 @@ describe('full stack: one civic vote through real processes', { skip }, () => {
         startTime: now + 2 * 3600,
         cutoffTime: now + 3 * 3600,
         treeDepth: 16,
-        questions: [{ type: 'SINGLE_CHOICE', prompt: 'Pick one', options: [{ label: 'North' }, { label: 'South' }, { label: 'East' }] }],
+        questions: [
+          { type: 'SINGLE_CHOICE', prompt: 'Pick one', options: [{ label: 'North' }, { label: 'South' }, { label: 'East' }] },
+          { type: 'SINGLE_CHOICE', prompt: 'Build a pool too?', options: [{ label: 'Yes' }, { label: 'No' }, { label: 'Abstain' }] },
+        ],
       },
     }), 201);
     const id = draft.id;
@@ -308,8 +311,10 @@ describe('full stack: one civic vote through real processes', { skip }, () => {
     // --- Voting opens (L1 time).
     await warp(3601);
     const context = ok(await api('GET', roll('/ballot-context')));
-    assert.deepEqual(context.options.map((o) => o.label), ['North', 'South', 'East']);
-    const choices = [2, 0, 2, 2];
+    assert.deepEqual(context.questions.map((q) => q.options.map((o) => o.label)), [['North', 'South', 'East'], ['Yes', 'No', 'Abstain']]);
+    assert.deepEqual(context.questionSizes, [3, 3], 'the layout L1 stored');
+    // One choice per question: [park, pool].
+    const choices = [[2, 0], [0, 2], [2, 1], [2, 0]];
     const passKey = ok(await api('GET', `/api/elections/${id}/vote-pass`));
     for (const [n, v] of voters.entries()) {
       const pin = ok(await api('POST', '/api/me/pin/verify', { jar: v.jar, body: { pin: '258046', purpose: 'vote' } }));
@@ -319,7 +324,7 @@ describe('full stack: one civic vote through real processes', { skip }, () => {
         body: { blinded: pending.blinded, pinToken: pin.pinToken },
       }), 201);
       v.pass = await unblindVotePass(passKey, id, pending, issued.blindSignature);
-      const ballot = encryptRollupBallot({ context, choice: choices[n], nullifier: v.nullifier });
+      const ballot = encryptRollupBallot({ context, choices: choices[n], nullifier: v.nullifier });
       // No cookie: the ballot request carries only the unlinkable pass.
       const cast = ok(await api('POST', `/api/elections/${id}/vote`, {
         body: { ...ballot, votePass: { token: v.pass.token, signature: v.pass.signature } },
@@ -337,7 +342,7 @@ describe('full stack: one civic vote through real processes', { skip }, () => {
       });
       assert.equal(again.status, 409, again.text);
       const replay = await api('POST', `/api/elections/${id}/vote`, {
-        body: { ...encryptRollupBallot({ context, choice: 1, nullifier: v.nullifier }), votePass: { token: v.pass.token, signature: v.pass.signature } },
+        body: { ...encryptRollupBallot({ context, choices: [1, 0], nullifier: v.nullifier }), votePass: { token: v.pass.token, signature: v.pass.signature } },
       });
       assert.equal(replay.status, 409, replay.text);
     }
@@ -359,7 +364,7 @@ describe('full stack: one civic vote through real processes', { skip }, () => {
 
     const view = ok(await api('GET', roll('')));
     assert.equal(view.l1.status, 'finalized');
-    assert.deepEqual(view.result.counts.map(String), ['1', '0', '3']);
+    assert.deepEqual(view.result.counts.map(String), ['1', '0', '3', '2', '1', '1']);
 
     // --- Independent audit from L1 alone, then the node's outcomes page running the same audit.
     let audit;
@@ -375,7 +380,8 @@ describe('full stack: one civic vote through real processes', { skip }, () => {
     assert.equal(audit.summary.status, 'finalized');
     assert.equal(Number(audit.summary.ballotCount), 4);
     assert.equal(Number(audit.summary.ballotsInPubdata), 4, 'every ballot is in executed batch pubdata');
-    assert.deepEqual(audit.summary.counts, ['1', '0', '3']);
+    assert.deepEqual(audit.summary.counts, ['1', '0', '3', '2', '1', '1']);
+    assert.deepEqual(audit.summary.questionSizes, [3, 3]);
     assert.ok(audit.checks.length > 0);
 
     const outcome = ok(await api('GET', `/api/outcomes/${id}`));

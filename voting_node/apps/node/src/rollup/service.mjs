@@ -11,6 +11,7 @@
 
 import { createHash, timingSafeEqual } from 'node:crypto';
 import * as bc from '../../public/ballot-crypto.js';
+import { rollupBallotProblems, rollupQuestionSizes } from '../../public/rollup-vote.js';
 import { ELECTION_TYPE_VOTE, electionTypeOf } from '../electionType.mjs';
 import { HttpError } from '../http.mjs';
 import { redactL1RpcAuth } from '../../../../l2/l1RpcAuth.js';
@@ -22,7 +23,6 @@ import { ROLL_CLOSE_WARNING_SECONDS } from '../civicRoll.mjs';
 const PAST_VOTING = new Set(['closing', 'closed', 'finalized', 'withheld', 'halted']);
 export const DEFAULT_MIN_BALLOTS = 5;
 const MAX_GUARDIANS = 16;
-const MAX_OPTIONS = 8;
 const L1_JURISDICTION_RE = /^0x[0-9a-fA-F]{64}$/;
 const actorOf = (user) => (user ? { userId: user.id, handle: user.handle || null } : null);
 
@@ -97,17 +97,19 @@ export class RollupService {
 
   // ------------------------------------------------------------------- setup
 
-  /** Turn a VOTE draft into a rollup election: one question, 2–8 options, guardians by key. */
+  /**
+   * Turn a VOTE draft into a rollup election: 1 to 4 questions, one choice each, 2 or more
+   * options a question and at most 8 in all (BallotLayout.sol); guardians by key.
+   */
   async prepare(electionId, { threshold, minBallots } = {}) {
     const election = this.store.requireElection(electionId);
     if (electionTypeOf(election) !== ELECTION_TYPE_VOTE) {
       throw new HttpError(409, 'only civic votes run on the rollup; polls stay on this node', { code: 'NOT_A_VOTE' });
     }
     if (election.rollup?.electionId) throw new HttpError(409, 'already published to L1', { code: 'ALREADY_PUBLISHED' });
-    const questions = election.questions || [];
-    const options = questions[0]?.options || [];
-    if (questions.length !== 1 || options.length < 2 || options.length > MAX_OPTIONS) {
-      throw new HttpError(400, `a rollup vote has one question with 2 to ${MAX_OPTIONS} options`, { code: 'BAD_BALLOT_SHAPE' });
+    const problems = rollupBallotProblems(election.questions || []);
+    if (problems.length) {
+      throw new HttpError(400, `this ballot cannot run on the rollup: ${problems.join(' ')}`, { code: 'BAD_BALLOT_SHAPE', problems });
     }
     election.rollup = {
       ...(election.rollup || {}),
@@ -374,7 +376,7 @@ export class RollupService {
       jurisdictionId: l1JurisdictionId,
       startTime: BigInt(election.startTime),
       cutoffTime: BigInt(election.cutoffTime),
-      optionCount: election.questions[0].options.length,
+      questionSizes: rollupQuestionSizes(election.questions),
       minBallots: r.minBallots,
       registrar: this.client.account,
       officer: this.client.account,
@@ -484,7 +486,13 @@ export class RollupService {
       rollup: this.client.address,
       jointKey: info.jointKey,
       optionCount: info.optionCount,
-      options: election.questions[0].options.map((o) => ({ id: o.id, label: o.label ?? o.text ?? String(o.id) })),
+      // The layout L1 stored; the browser encrypts against it, not against the draft.
+      questionSizes: info.questionSizes,
+      questions: election.questions.map((q) => ({
+        id: q.id,
+        prompt: q.prompt ?? '',
+        options: q.options.map((o) => ({ id: o.id, label: o.label ?? o.text ?? String(o.id) })),
+      })),
       startTime: info.startTime,
       cutoffTime: info.cutoffTime,
       status: info.status,

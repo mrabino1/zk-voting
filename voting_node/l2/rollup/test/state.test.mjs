@@ -21,8 +21,8 @@ const be = (v, n) => {
   }
   return out;
 };
-const create = (id, start = 100, cutoff = 200, options = 3) =>
-  concat([Uint8Array.of(OP.CREATE_ELECTION), be(id, 4), be(42, 32), be(start, 8), be(cutoff, 8), Uint8Array.of(options), be(jointKey[0], 32), be(jointKey[1], 32)]);
+const create = (id, start = 100, cutoff = 200, options = 3, questionStarts = 1) =>
+  concat([Uint8Array.of(OP.CREATE_ELECTION), be(id, 4), be(42, 32), be(start, 8), be(cutoff, 8), Uint8Array.of(options, questionStarts), be(jointKey[0], 32), be(jointKey[1], 32)]);
 const register = (id, cs) => concat([Uint8Array.of(OP.REGISTER), be(id, 4), Uint8Array.of(cs.length), ...cs.map((c) => be(c, 32))]);
 const disqualify = (id, c) => concat([Uint8Array.of(OP.DISQUALIFY), be(id, 4), be(c, 32), be(5, 2)]);
 const close = (id) => concat([Uint8Array.of(OP.CLOSE), be(id, 4)]);
@@ -39,7 +39,13 @@ test('requests decode as Ops.sol lays them out', () => {
   assert.equal(r.electionId, 9);
   assert.equal(r.startTime, 1000);
   assert.equal(r.optionCount, 3);
+  assert.equal(r.questionStarts, 1);
   assert.deepEqual(r.jointKey, jointKey);
+  const two = decodeRequest(create(9, 1000, 2000, 5, 0b01001));
+  assert.equal(two.optionCount, 5);
+  assert.equal(two.questionStarts, 0b01001);
+  assert.deepEqual(two.jointKey, jointKey);
+  assert.deepEqual(bc.questionSizesOf(5, 0b01001), [3, 2]);
   assert.deepEqual(decodeRequest(register(9, [5n, 6n])).commitments, [5n, 6n]);
 });
 
@@ -133,6 +139,46 @@ test('state survives a save and load with the same root', () => {
   assert.equal(copy.root, s.root);
   copy.applyBallot({ electionId: 1, nullifier: 11n, ...ballot(1, 2) }, 150);
   assert.deepEqual(decryptSum(copy.election(1).accumulator, 1), [0n, 0n, 1n], 'revote after reload subtracts the stored vector');
+});
+
+test('ballot layouts: question sizes and starts as BallotLayout.sol', () => {
+  assert.deepEqual(bc.ballotLayout({ questionSizes: [3, 2, 3] }), { questionSizes: [3, 2, 3], optionCount: 8, questionStarts: 0x29 });
+  assert.deepEqual(bc.ballotLayout({ optionCount: 4 }), { questionSizes: [4], optionCount: 4, questionStarts: 1 });
+  assert.deepEqual(bc.questionSizesOf(8, 0x55), [2, 2, 2, 2]);
+  for (const bad of [[], [1], [3, 1], [5, 4], [2, 2, 2, 2, 2]]) {
+    assert.throws(() => bc.ballotLayout({ questionSizes: bad }), undefined, JSON.stringify(bad));
+  }
+});
+
+test('a multi-question ballot proves one choice per question', () => {
+  const questionSizes = [3, 2];
+  const enc = (choices, id = 1) => bc.encryptBallot({ ctx, electionId: id, jointKey, questionSizes, choices });
+  const verify = (b, extra = {}) => bc.verifyBallot({ ctx, electionId: 1, jointKey, questionSizes, ...b, ...extra });
+  const ok = enc([2, 1]);
+  assert.equal(ok.proof.sums.length, 2);
+  assert.equal(verify(ok), true);
+  assert.deepEqual(decryptSum(ok.ciphertexts, 1), [0n, 0n, 1n, 0n, 1n]);
+  // Two votes in the first question and none in the second: as many 1s as a valid ballot.
+  // Each swapped ciphertext keeps its own valid 0-or-1 proof, so only the sum proofs fail.
+  const moved = enc([0, 0]);
+  const graft = (to, from, o) => {
+    to.ciphertexts[o] = from.ciphertexts[o];
+    to.proof.bits[o] = from.proof.bits[o];
+  };
+  graft(moved, enc([1, 0]), 1);
+  graft(moved, enc([0, 1]), 3);
+  assert.deepEqual(decryptSum(moved.ciphertexts, 2), [1n, 1n, 0n, 0n, 0n]);
+  assert.equal(verify(moved), false);
+  // Nor with another ballot's sum proofs.
+  assert.equal(verify({ ...moved, proof: { ...moved.proof, sums: enc([0, 0]).proof.sums } }), false);
+  // The sum proofs are bound to their question and the layout.
+  const swapped = enc([0, 0]);
+  swapped.proof.sums = [swapped.proof.sums[1], swapped.proof.sums[0]];
+  assert.equal(verify(swapped), false);
+  assert.equal(verify(ok, { questionSizes: [2, 3] }), false);
+  assert.equal(verify(ok, { questionSizes: undefined, optionCount: 5 }), false);
+  assert.throws(() => enc([3, 0]), /choice out of range/);
+  assert.throws(() => enc([0]), /one choice per question/);
 });
 
 test('ballot proofs reject a vote for two options or for none', () => {

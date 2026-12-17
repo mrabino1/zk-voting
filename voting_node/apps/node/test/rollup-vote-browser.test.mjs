@@ -12,7 +12,9 @@ import {
   fetchRollupReceipt,
   isRollupVote,
   loadBallotContext,
-  rollupChoiceIndex,
+  rollupBallotProblems,
+  rollupChoices,
+  rollupQuestionSizes,
 } from '../public/rollup-vote.js';
 
 const rollup = '0x00000000000000000000000000000000000000aa';
@@ -22,9 +24,19 @@ const context = bc.toJSONSafe({
   rollup,
   jointKey: bc.mulBase(12345n),
   optionCount: 3,
-  options: [{ id: 'a', label: 'North' }, { id: 'b', label: 'South' }, { id: 'c', label: 'East' }],
+  questionSizes: [3],
+  questions: [{ id: 'q', prompt: 'Where?', options: [{ id: 'a', label: 'North' }, { id: 'b', label: 'South' }, { id: 'c', label: 'East' }] }],
   status: 'scheduled',
 });
+const two = {
+  ...context,
+  optionCount: 5,
+  questionSizes: [3, 2],
+  questions: [
+    context.questions[0],
+    { id: 'p', prompt: 'Pool?', options: [{ id: 'y', label: 'Yes' }, { id: 'n', label: 'No' }] },
+  ],
+};
 
 test('only a vote published on the rollup takes the rollup path', () => {
   assert.equal(isRollupVote({ chainMode: 'rollup', rollupElectionId: '7' }), true);
@@ -33,23 +45,48 @@ test('only a vote published on the rollup takes the rollup path', () => {
 });
 
 test('the choice is the option position; blank, unknown or several options are refused', () => {
-  assert.equal(rollupChoiceIndex([{ questionId: 'q', optionId: 'b' }], context), 1);
-  assert.equal(rollupChoiceIndex([{ questionId: 'q', optionIds: ['c'] }], context), 2);
-  assert.throws(() => rollupChoiceIndex([{ questionId: 'q' }], context), /Choose an option/);
-  assert.throws(() => rollupChoiceIndex([{ questionId: 'q', optionId: 'z' }], context), /not on this ballot/);
-  assert.throws(() => rollupChoiceIndex([{ questionId: 'q', optionIds: ['a', 'b'] }], context), /exactly one/);
-  assert.throws(() => rollupChoiceIndex([], context), /exactly one question/);
+  assert.deepEqual(rollupChoices([{ questionId: 'q', optionId: 'b' }], context), [1]);
+  assert.deepEqual(rollupChoices([{ questionId: 'q', optionIds: ['c'] }], context), [2]);
+  assert.throws(() => rollupChoices([{ questionId: 'q' }], context), /Choose an option/);
+  assert.throws(() => rollupChoices([{ questionId: 'q', optionId: 'z' }], context), /not on this ballot/);
+  assert.throws(() => rollupChoices([{ questionId: 'q', optionIds: ['a', 'b'] }], context), /exactly one/);
+  assert.throws(() => rollupChoices([], context), /Answer every question/);
+});
+
+test('several questions: one choice each, matched by question id, none skipped', () => {
+  assert.deepEqual(rollupChoices([{ questionId: 'p', optionId: 'n' }, { questionId: 'q', optionId: 'c' }], two), [2, 1]);
+  assert.deepEqual(rollupChoices([{ optionId: 'a' }, { optionId: 'y' }], two), [0, 0], 'by position without ids');
+  assert.throws(() => rollupChoices([{ questionId: 'q', optionId: 'a' }], two), /Answer every question/);
+  assert.throws(() => rollupChoices([{ questionId: 'q', optionId: 'a' }, { questionId: 'p' }], two), /question 2/);
+  assert.throws(() => rollupChoices([{ questionId: 'q', optionId: 'a' }, { questionId: 'p', optionId: 'a' }], two), /not on this ballot for question 2/);
+  assert.throws(() => rollupChoices([{ optionId: 'a' }, { optionId: 'y' }], { ...two, questionSizes: [2, 3] }), /disagree/);
+});
+
+test('ballot shape rules: 1–4 choose-one questions, 2+ options each, at most 8 options', () => {
+  const q = (n, extra = {}) => ({ type: 'SINGLE_CHOICE', options: Array.from({ length: n }, (_, i) => ({ id: `o${i}` })), ...extra });
+  assert.deepEqual(rollupBallotProblems([q(3)]), []);
+  assert.deepEqual(rollupBallotProblems([{ type: 'YES_NO' }]), []);
+  assert.deepEqual(rollupQuestionSizes([q(3), q(2), { type: 'YES_NO' }]), [3, 2, 2]);
+  assert.equal(rollupBallotProblems([]).length, 1);
+  assert.equal(rollupBallotProblems([q(1)]).length, 1);
+  assert.equal(rollupBallotProblems([q(9)]).length, 1);
+  assert.equal(rollupBallotProblems([q(3), q(3), q(3)]).length, 1);
+  assert.equal(rollupBallotProblems([q(2), q(2), q(2), q(2), q(2)]).length, 2);
+  assert.equal(rollupBallotProblems([q(3, { type: 'RANKED' })]).length, 1);
+  assert.equal(rollupBallotProblems([q(3, { type: 'MULTI_CHOICE', maxSelections: 2 })]).length, 1);
+  assert.deepEqual(rollupBallotProblems([q(3, { type: 'MULTI_CHOICE', maxSelections: 1 })]), []);
+  assert.throws(() => rollupQuestionSizes([q(1)]), /at least 2 options/);
 });
 
 test('the encrypted ballot verifies as the operator checks it, and carries no choice', () => {
-  const body = encryptRollupBallot({ context, choice: 2, nullifier: '987654321' });
+  const body = encryptRollupBallot({ context, choices: [2], nullifier: '987654321' });
   assert.equal(body.nullifier, '987654321');
   const parsed = bc.fromJSONSafe(body);
   const ok = bc.verifyBallot({
     ctx: bc.contextOf({ chainId: 31337, rollup }),
     electionId: 7,
     jointKey: bc.mulBase(12345n),
-    optionCount: 3,
+    questionSizes: [3],
     ciphertexts: parsed.ciphertexts,
     proof: parsed.proof,
   });
@@ -57,9 +94,19 @@ test('the encrypted ballot verifies as the operator checks it, and carries no ch
   assert.deepEqual(Object.keys(body).sort(), ['ciphertexts', 'nullifier', 'proof']);
   // Bound to the election: the same ballot does not verify for another one.
   assert.equal(
-    bc.verifyBallot({ ctx: bc.contextOf({ chainId: 31337, rollup }), electionId: 8, jointKey: bc.mulBase(12345n), optionCount: 3, ciphertexts: parsed.ciphertexts, proof: parsed.proof }),
+    bc.verifyBallot({ ctx: bc.contextOf({ chainId: 31337, rollup }), electionId: 8, jointKey: bc.mulBase(12345n), questionSizes: [3], ciphertexts: parsed.ciphertexts, proof: parsed.proof }),
     false,
   );
+});
+
+test('a two-question ballot verifies with its layout and not as one flat question', () => {
+  const body = encryptRollupBallot({ context: two, choices: [1, 0], nullifier: '5' });
+  const parsed = bc.fromJSONSafe(body);
+  const args = { ctx: bc.contextOf({ chainId: 31337, rollup }), electionId: 7, jointKey: bc.mulBase(12345n), ciphertexts: parsed.ciphertexts, proof: parsed.proof };
+  assert.equal(parsed.ciphertexts.length, 5);
+  assert.equal(bc.verifyBallot({ ...args, questionSizes: [3, 2] }), true);
+  assert.equal(bc.verifyBallot({ ...args, questionSizes: [2, 3] }), false);
+  assert.equal(bc.verifyBallot({ ...args, optionCount: 5 }), false);
 });
 
 test('ballot context and receipts come from the node routes', async () => {

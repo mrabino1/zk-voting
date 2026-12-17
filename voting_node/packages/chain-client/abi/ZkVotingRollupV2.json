@@ -48,6 +48,19 @@
   },
   {
     "type": "function",
+    "name": "MAX_QUESTIONS",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint8",
+        "internalType": "uint8"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "MAX_TIMESTAMP_LAG",
     "inputs": [],
     "outputs": [
@@ -204,9 +217,9 @@
         "internalType": "uint32"
       },
       {
-        "name": "optionCount",
-        "type": "uint8",
-        "internalType": "uint8"
+        "name": "sizes_",
+        "type": "uint8[]",
+        "internalType": "uint8[]"
       },
       {
         "name": "jointKey",
@@ -310,6 +323,11 @@
           },
           {
             "name": "optionCount",
+            "type": "uint8",
+            "internalType": "uint8"
+          },
+          {
+            "name": "questionStarts",
             "type": "uint8",
             "internalType": "uint8"
           },
@@ -615,6 +633,25 @@
         "name": "opType",
         "type": "uint8",
         "internalType": "uint8"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "questionSizes",
+    "inputs": [
+      {
+        "name": "electionId",
+        "type": "uint32",
+        "internalType": "uint32"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint8[]",
+        "internalType": "uint8[]"
       }
     ],
     "stateMutability": "view"
@@ -1053,10 +1090,10 @@
         "internalType": "uint32"
       },
       {
-        "name": "optionCount",
-        "type": "uint8",
+        "name": "questionSizes",
+        "type": "uint8[]",
         "indexed": false,
-        "internalType": "uint8"
+        "internalType": "uint8[]"
       }
     ],
     "anonymous": false
