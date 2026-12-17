@@ -15,6 +15,8 @@ import {
   keccak256,
   parseAbi,
   parseAbiParameters,
+  recoverTypedDataAddress,
+  serializeSignature,
   stringToHex,
   toHex,
 } from 'viem';
@@ -37,6 +39,12 @@ const VOTES_ABI = parseAbi([
   'function getPastVotes(address,uint256) view returns (uint256)',
   'event DelegateChanged(address indexed delegator, address indexed fromDelegate, address indexed toDelegate)',
   'event DelegateVotesChanged(address indexed delegate, uint256 previousBalance, uint256 newBalance)',
+]);
+
+/** Reads for gasless delegation (ERC20Votes delegateBySig, EIP-2612 nonces, ERC-5267). */
+const DELEGATION_ABI = parseAbi([
+  'function nonces(address) view returns (uint256)',
+  'function eip712Domain() view returns (bytes1 fields, string name, string version, uint256 chainId, address verifyingContract, bytes32 salt, uint256[] extensions)',
 ]);
 
 export const DELEGATE_VOTES_CHANGED_TOPIC = keccak256(
@@ -176,6 +184,20 @@ async function readTokenAt(client, token, fn, args, blockNumber) {
     args,
     blockNumber,
   });
+}
+
+async function pullVoteRows(client, address, from, to) {
+  const power = await pagedLogs(
+    (a, b) => client.getLogs({ address, fromBlock: a, toBlock: b, topics: [DELEGATE_VOTES_CHANGED_TOPIC] }),
+    from,
+    to,
+  );
+  const changed = await pagedLogs(
+    (a, b) => client.getLogs({ address, fromBlock: a, toBlock: b, topics: [DELEGATE_CHANGED_TOPIC] }),
+    from,
+    to,
+  );
+  return rowsFromVoteLogs(power, changed);
 }
 
 export function createViemTokenSource({ chainId, primaryUrl, secondaryUrl }) {
@@ -393,36 +415,53 @@ export function createViemTokenSource({ chainId, primaryUrl, secondaryUrl }) {
         }),
       );
     },
+    /**
+     * Delegators per delegate from the replayed DelegateChanged logs, without the
+     * per-row getPastVotes check that votingPowerAt does. For the delegate directory.
+     */
+    async delegatorCountsAt(token, snapshotBlock, startBlock) {
+      const address = getAddress(token);
+      const from = BigInt(startBlock);
+      const to = BigInt(snapshotBlock);
+      if (to < from) return [];
+      return pullVoteRows(primary, address, from, to);
+    },
+    /** ERC-5267 eip712Domain(), or null when the token does not have it. */
+    async eip712Domain(token) {
+      const address = getAddress(token);
+      try {
+        const [fields, name, version, chain, verifyingContract, salt, extensions] = await both('eip712Domain', (c) =>
+          c.readContract({ address, abi: DELEGATION_ABI, functionName: 'eip712Domain' }),
+        );
+        return { fields: Number(fields), name, version, chainId: chain, verifyingContract, salt, extensions };
+      } catch (err) {
+        if (err?.extra?.code === 'RPC_DISAGREEMENT') throw err;
+        return null;
+      }
+    },
+    async tokenName(token) {
+      const address = getAddress(token);
+      return both('name', (c) => c.readContract({ address, abi: ERC20_ABI, functionName: 'name' }));
+    },
+    /** EIP-2612 / ERC20Votes nonces(holder). blockNumber is optional (latest). */
+    async nonces(token, addr, blockNumber) {
+      const address = getAddress(token);
+      const at = blockNumber == null ? {} : { blockNumber: BigInt(blockNumber) };
+      try {
+        return await both('nonces', (c) =>
+          c.readContract({ address, abi: DELEGATION_ABI, functionName: 'nonces', args: [getAddress(addr)], ...at }),
+        );
+      } catch (err) {
+        if (err instanceof HttpError) throw err;
+        throw new HttpError(400, 'token has no delegateBySig nonces', { code: 'TOKEN_UNSUPPORTED' });
+      }
+    },
     async votingPowerAt(token, snapshotBlock, startBlock) {
       const address = getAddress(token);
       const from = BigInt(startBlock);
       const to = BigInt(snapshotBlock);
       if (to < from) return [];
-      const pull = async (client) => {
-        const power = await pagedLogs(
-          (a, b) =>
-            client.getLogs({
-              address,
-              fromBlock: a,
-              toBlock: b,
-              topics: [DELEGATE_VOTES_CHANGED_TOPIC],
-            }),
-          from,
-          to,
-        );
-        const changed = await pagedLogs(
-          (a, b) =>
-            client.getLogs({
-              address,
-              fromBlock: a,
-              toBlock: b,
-              topics: [DELEGATE_CHANGED_TOPIC],
-            }),
-          from,
-          to,
-        );
-        return rowsFromVoteLogs(power, changed);
-      };
+      const pull = (client) => pullVoteRows(client, address, from, to);
       const rows = await pull(primary);
       if (secondary) {
         assertRpcAgreement('vote-power', rows, await pull(secondary));
@@ -502,16 +541,29 @@ export function resolveVotingToken({
   };
 }
 
+/** The EIP-712 types ERC20Votes.delegateBySig checks. */
+export const DELEGATION_TYPES = Object.freeze({
+  Delegation: [
+    { name: 'delegatee', type: 'address' },
+    { name: 'nonce', type: 'uint256' },
+    { name: 'expiry', type: 'uint256' },
+  ],
+});
+
 export function createMemoryTokenChain({
   chainId = 31337,
   symbol = 'TEST',
+  name = 'Test Token',
   decimals = 18,
   token = '0x1111111111111111111111111111111111111111',
+  // false: no ERC-5267 eip712Domain(), so readers fall back to name() and version "1".
+  eip5267 = true,
 } = {}) {
   const tokenAddress = getAddress(token);
   const balances = new Map();
   const voteBalances = new Map();
   const delegateOf = new Map();
+  const nonceOf = new Map();
   let supply = 0n;
   let nextNumber = 1n;
   let nextTimestamp = 1_700_000_000n;
@@ -565,6 +617,7 @@ export function createMemoryTokenChain({
       supply,
       votes: new Map(voteBalances),
       delegates: new Map(delegateOf),
+      nonces: new Map(nonceOf),
     });
     for (const log of openLogs) {
       logs.push({ ...log, block: number });
@@ -639,6 +692,30 @@ export function createMemoryTokenChain({
         to: dest,
       });
       moveVotes(from, dest, balance);
+    },
+    /** The EIP-712 domain this token signs delegations with (OpenZeppelin ERC20Votes). */
+    delegationDomain() {
+      return { name, version: '1', chainId: Number(chainId), verifyingContract: tokenAddress };
+    },
+    /**
+     * ERC20Votes.delegateBySig: recovers the signer of Delegation(delegatee, nonce, expiry),
+     * checks expiry against the open block and the signer's nonce, then delegates.
+     * Tests call this as the submitter; the Node only reads.
+     */
+    async delegateBySig(delegatee, nonce, expiry, v, r, sig_s) {
+      if (BigInt(expiry) < nextTimestamp) throw new Error('VotesExpiredSignature');
+      const signer = await recoverTypedDataAddress({
+        domain: api.delegationDomain(),
+        types: DELEGATION_TYPES,
+        primaryType: 'Delegation',
+        message: { delegatee: getAddress(delegatee), nonce: BigInt(nonce), expiry: BigInt(expiry) },
+        signature: serializeSignature({ r, s: sig_s, v: BigInt(v) }),
+      });
+      const current = nonceOf.get(lower(signer)) || 0n;
+      if (current !== BigInt(nonce)) throw new Error('InvalidAccountNonce');
+      nonceOf.set(lower(signer), current + 1n);
+      api.delegate(signer, delegatee);
+      return signer;
     },
     mine,
     finalizeThrough(number) {
@@ -726,6 +803,33 @@ export function createMemoryTokenChain({
       const snap = history.get(BigInt(blockNumber).toString());
       if (!snap) throw new HttpError(400, 'unknown token block', { code: 'RPC_UNAVAILABLE' });
       return snap.delegates.get(lower(addr)) || ZERO;
+    },
+    async eip712Domain(addrToken) {
+      if (!eip5267 || getAddress(addrToken) !== tokenAddress) return null;
+      const d = api.delegationDomain();
+      return {
+        fields: 0x0f,
+        name: d.name,
+        version: d.version,
+        chainId: BigInt(d.chainId),
+        verifyingContract: d.verifyingContract,
+        salt: `0x${'0'.repeat(64)}`,
+        extensions: [],
+      };
+    },
+    async tokenName(addrToken) {
+      if (getAddress(addrToken) !== tokenAddress) throw new HttpError(400, 'token is not a readable ERC-20', { code: 'TOKEN_UNSUPPORTED' });
+      return name;
+    },
+    async nonces(addrToken, addr, blockNumber) {
+      if (getAddress(addrToken) !== tokenAddress) return 0n;
+      if (blockNumber == null) return nonceOf.get(lower(addr)) || 0n;
+      const snap = history.get(BigInt(blockNumber).toString());
+      if (!snap) throw new HttpError(400, 'unknown token block', { code: 'RPC_UNAVAILABLE' });
+      return snap.nonces.get(lower(addr)) || 0n;
+    },
+    async delegatorCountsAt(addrToken, snapshotBlock, startBlock) {
+      return this.votingPowerAt(addrToken, snapshotBlock, startBlock);
     },
     async votingPowerAt(addrToken, snapshotBlock, startBlock) {
       if (getAddress(addrToken) !== tokenAddress) return [];

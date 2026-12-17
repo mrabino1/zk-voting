@@ -21,6 +21,38 @@ import { resolveVotingToken, tokenRpcMap } from './tokenSource.mjs';
 
 const PKG_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
+/** POLL_PROPOSERS and the holder-proposal rules. Bad values fall back to the safe default. */
+export function pollProposalConfig(overrides = {}) {
+  const env = process.env;
+  const rawMode = String(overrides.mode ?? env.POLL_PROPOSERS ?? 'super_admin').trim().toLowerCase();
+  const mode = ['super_admin', 'holders', 'both'].includes(rawMode) ? rawMode : 'super_admin';
+  const rawThreshold = String(overrides.threshold ?? env.POLL_PROPOSAL_THRESHOLD ?? '1%').trim();
+  let threshold = { kind: 'bps_of_supply', value: '100' };
+  const pct = rawThreshold.match(/^(\d+(?:\.\d{1,2})?)%$/);
+  if (pct) {
+    const bps = Math.round(Number(pct[1]) * 100);
+    if (bps >= 1 && bps <= 10000) threshold = { kind: 'bps_of_supply', value: String(bps) };
+  } else if (/^\d+$/.test(rawThreshold) && rawThreshold !== '0') {
+    threshold = { kind: 'absolute', value: BigInt(rawThreshold).toString() };
+  }
+  const weight = String(overrides.weight ?? env.POLL_PROPOSAL_WEIGHT ?? 'balance').trim().toLowerCase() === 'votes' ? 'votes' : 'balance';
+  const num = (value, fallback, min) => {
+    const n = Number(value);
+    return Number.isFinite(n) && n >= min ? Math.floor(n) : fallback;
+  };
+  return {
+    mode,
+    holders: mode === 'holders' || mode === 'both',
+    superAdmin: mode === 'super_admin' || mode === 'both',
+    threshold,
+    weight,
+    minDelaySeconds: num(overrides.minDelaySeconds ?? env.POLL_PROPOSAL_MIN_DELAY_SECONDS, 3600, 0),
+    minDurationSeconds: num(overrides.minDurationSeconds ?? env.POLL_PROPOSAL_MIN_DURATION_SECONDS, 86400, 60),
+    maxDurationSeconds: num(overrides.maxDurationSeconds ?? env.POLL_PROPOSAL_MAX_DURATION_SECONDS, 30 * 86400, 60),
+    maxActivePerProposer: num(overrides.maxActivePerProposer ?? env.POLL_PROPOSAL_MAX_ACTIVE, 3, 1),
+  };
+}
+
 function csv(value) {
   return String(value || '')
     .split(',')
@@ -509,6 +541,9 @@ export function getConfig(overrides = {}) {
         ? Boolean(overrides.pollsEnabled)
         : envFlag(process.env.POLLS_ENABLED, false),
     pollMaxOptions: Number(process.env.POLL_MAX_OPTIONS || 32),
+    // Who may create token polls (docs/POLLS.md#who-proposes): super_admin (default),
+    // holders (ERC-20 holders over a threshold; the site owner only moderates), or both.
+    pollProposals: pollProposalConfig(overrides.pollProposals || {}),
     // Tally a closed poll by itself once its close block is finalized (docs/POLLS.md#tally).
     pollAutoTally:
       overrides.pollAutoTally !== undefined
@@ -615,6 +650,8 @@ export function getConfig(overrides = {}) {
       : process.env.VOTING_TOKEN_START_BLOCK || '0',
   );
   config.pollsReady = Boolean(config.pollsEnabled) && config.votingToken.configured;
+  // Overrides are merged over the defaults above; normalize the proposal rules after that.
+  config.pollProposals = pollProposalConfig(overrides.pollProposals || {});
   config.superAdminEmail = resolveSuperAdminEmail(
     Object.prototype.hasOwnProperty.call(overrides, 'superAdminEmail')
       ? overrides.superAdminEmail

@@ -22,6 +22,8 @@ import {
   snapshotProofView,
   listPolls,
   pollOutcomePdf,
+  proposalTypedDataFor,
+  proposePoll,
   resolveAnnouncedSnapshot,
   resolveDueSnapshots,
   resultsView,
@@ -69,6 +71,22 @@ export function pollsRouter(deps) {
     asyncHandler(async (req, res) => {
       const created = await createPoll(deps, req.user, req.body || {});
       res.status(201).json(created);
+    }),
+  );
+
+  // ERC-20 holders propose polls (POLL_PROPOSERS=holders or both). No account:
+  // the signature of the holding address is the credential, as for a ballot.
+  router.post(
+    '/proposals/typed-data',
+    asyncHandler(async (req, res) => {
+      res.json(proposalTypedDataFor(deps, req.body || {}));
+    }),
+  );
+
+  router.post(
+    '/proposals',
+    asyncHandler(async (req, res) => {
+      res.status(201).json(await proposePoll(deps, req.body || {}));
     }),
   );
 
@@ -175,7 +193,16 @@ export function pollsRouter(deps) {
         .split(',')
         .map((part) => part.trim())
         .filter(Boolean);
-      res.json(typedDataFor(deps, req.params.id, req.query.address, choices, req.query.issuedAt));
+      res.json(typedDataFor(deps, req.params.id, req.query.address, choices, req.query.issuedAt, req.query.answers));
+    }),
+  );
+
+  // Same, with the selection in the body (format 2 answers can be long).
+  router.post(
+    '/:id/typed-data',
+    asyncHandler(async (req, res) => {
+      const body = req.body || {};
+      res.json(typedDataFor(deps, req.params.id, body.address, body.choices, body.issuedAt, body.answers));
     }),
   );
 

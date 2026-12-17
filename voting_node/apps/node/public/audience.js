@@ -132,7 +132,13 @@ export const COMMUNITY_URL = siteMeta("site-forum-url", "https://community.zk-vo
 
 export function mainNav(audience, extraNav = [], options = {}) {
   const extra = Array.isArray(extraNav) ? extraNav.filter((i) => i && i.href && i.label) : [];
-  const polls = options && options.pollsEnabled ? [{ href: "/polls", label: t("polls.nav") }] : [];
+  const polls =
+    options && options.pollsEnabled
+      ? [
+          { href: "/polls", label: t("polls.nav") },
+          { href: "/delegates", label: t("delegates.nav") },
+        ]
+      : [];
   // The demo Node shows the voting flow only (register, sign in, vote,
   // receipt, tally). Informational content lives on the main site.
   // A deployed client (VOTE_FQDN) is that client's face, so the About link
@@ -191,6 +197,7 @@ export function navItemIsCurrent(item, currentPath, routeName) {
   if (href === "/register" && routeName === "register") return true;
   if (href === "/elections" && (routeName === "results" || routeName === "resultsIndex")) return true;
   if (href === "/polls" && (path === "/polls" || path.startsWith("/polls/"))) return true;
+  if (href === "/delegates" && (path === "/delegates" || path.startsWith("/delegates/"))) return true;
   if (href === "/docs" && path.startsWith("/docs/")) return true;
   return false;
 }

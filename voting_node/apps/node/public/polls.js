@@ -24,6 +24,7 @@ import {
   ensurePollChain,
   otherDevicePanel,
   phonePanel,
+  pollDelegationTools,
   richReceiptView,
   sendDelegate,
   signWithWallet,
@@ -91,6 +92,22 @@ function optionLabel(poll, id) {
   return id === "abstain" ? t("polls.abstain") : String(id);
 }
 
+/** A question's options in the shape optionLabel and countBars expect. */
+function questionView(poll, q) {
+  return { ...poll, options: q?.options || [] };
+}
+
+function questionTypeLabel(q) {
+  if (q.pollType === "approval") return t("polls.typeApproval", { max: String(q.maxSelections ?? "") });
+  if (q.pollType === "weighted") return t("polls.typeWeighted");
+  if (q.pollType === "ranked_irv") return t("polls.typeIrv");
+  return t("polls.typePlurality");
+}
+
+function isFormat2(poll) {
+  return Number(poll?.ballotFormat) === 2 && Array.isArray(poll.questions);
+}
+
 function weightingLabel(poll) {
   return poll?.weighting === "quadratic" ? t("polls.weightQuadratic") : t("polls.weightGross");
 }
@@ -98,6 +115,8 @@ function weightingLabel(poll) {
 function ruleLabel(poll) {
   if (poll?.pollType === "ranked_irv" || poll?.decisionRule === "ranked_irv") return t("polls.typeIrv");
   if (poll?.decisionRule === "plurality") return t("polls.ruleMost");
+  if (poll?.decisionRule === "per_question") return t("polls.perQuestion");
+  if (poll?.decisionRule === "approval") return t("polls.typeApproval", { max: String(poll.questions?.[0]?.maxSelections ?? "") });
   return t("polls.ruleMajority");
 }
 
@@ -168,6 +187,19 @@ function rankList(h, poll, order, redraw) {
       )
     )
   );
+}
+
+/** Receipt lines: the flat choice ids, or "question: labels" per answer. */
+export function receiptChoices(poll, picked) {
+  if (!isFormat2(poll)) return picked;
+  return picked.map((a) => {
+    const q = poll.questions.find((row) => row.id === a.questionId) || { options: [], prompt: a.questionId };
+    const view = questionView(poll, q);
+    const labels = a.choices.map((id, i) =>
+      a.shares && a.shares.length ? `${optionLabel(view, id)} (${a.shares[i]})` : optionLabel(view, id)
+    );
+    return `${q.prompt}: ${labels.join(q.pollType === "ranked_irv" ? " → " : ", ")}`;
+  });
 }
 
 function receiptView(h, poll, cast, signed) {
@@ -307,6 +339,12 @@ export async function renderPollsIndex(main, ctx) {
   ctx.setTitle(t("polls.listTitle"));
   const data = await ctx.api("/api/polls");
   const polls = Array.isArray(data.polls) ? data.polls : [];
+  let holdersPropose = false;
+  try {
+    holdersPropose = Boolean((await ctx.api("/api/config"))?.pollProposals?.holders);
+  } catch {
+    holdersPropose = false;
+  }
   let tab = "all";
 
   function paint() {
@@ -344,7 +382,14 @@ export async function renderPollsIndex(main, ctx) {
           { class: "page-head" },
           ctx.h("h1", { text: t("polls.listTitle") }),
           ctx.h("p", { class: "lede", text: t("polls.listLede") }),
-          ctx.h("p", {}, ctx.h("a", { href: "/elections", "data-nav": "", text: t("polls.civicLink") }))
+          ctx.h("p", {}, ctx.h("a", { href: "/elections", "data-nav": "", text: t("polls.civicLink") })),
+          holdersPropose
+            ? ctx.h(
+                "p",
+                {},
+                ctx.h("a", { class: "btn", href: "/polls/propose", "data-nav": "", "data-testid": "poll-propose-link", text: t("polls.proposeTitle") })
+              )
+            : null
         ),
         contestStats(ctx.h, [
           { label: t("polls.statOpen"), value: String(open.length), hint: open.length ? t("polls.voteLink") : t("polls.empty") },
@@ -483,9 +528,10 @@ function flagBadges(h, result) {
   );
 }
 
-function countBars(h, poll, counts, grossCounts) {
+function countBars(h, poll, counts, grossCounts, denominator = null) {
   const entries = Object.entries(counts || {});
-  const total = nonAbstainTotal(counts);
+  // Approval: each bar is a share of the voters' weight, not of all approvals.
+  const total = denominator != null ? BigInt(denominator) : nonAbstainTotal(counts);
   return h(
     "ul",
     { class: "poll-bars", "data-testid": "poll-bars" },
@@ -501,6 +547,23 @@ function countBars(h, poll, counts, grossCounts) {
         h("div", { class: "poll-bar contest-meter", role: "presentation" }, h("span", { style: { width: `${pct}%` } }))
       );
     })
+  );
+}
+
+function questionResult(h, poll, qr, participation) {
+  const q = poll.questions.find((row) => row.id === qr.questionId) || { options: [] };
+  const view = questionView(poll, q);
+  return h(
+    "section",
+    { class: "poll-question-result", "data-testid": `poll-question-result-${qr.questionId}` },
+    h("h3", { text: q.prompt || qr.questionId }),
+    h("p", { class: "field-hint", text: questionTypeLabel(q) }),
+    flagBadges(h, qr),
+    contestFacts(h, [
+      { label: t("polls.outcome"), value: qr.outcome || "—" },
+      { label: t("polls.winner"), value: qr.winner ? optionLabel(view, qr.winner) : "—" },
+    ]),
+    countBars(h, view, qr.counts, qr.grossCounts, q.pollType === "approval" ? participation : null)
   );
 }
 
@@ -527,7 +590,9 @@ function resultPanel(h, ctx, poll, result) {
       { label: t("polls.turnout"), value: turnout },
       { label: t("polls.countLabel"), value: weightingLabel(result.weighting ? result : poll) },
     ]),
-    countBars(h, poll, result.counts, result.grossCounts),
+    ...(Array.isArray(result.questions) && isFormat2(poll)
+      ? result.questions.map((qr) => questionResult(h, poll, qr, result.participation))
+      : [countBars(h, poll, result.counts, result.grossCounts)]),
     h(
       "p",
       {},
@@ -538,8 +603,132 @@ function resultPanel(h, ctx, poll, result) {
   );
 }
 
+/**
+ * Format 2 ballot: one block per question. Each block keeps its own state and
+ * returns its answer: { questionId, choices, shares }.
+ */
+function questionBlock(h, poll, q, redraw) {
+  const view = questionView(poll, q);
+  const real = q.options.filter((o) => o.id !== "abstain");
+  const state = {
+    abstain: false,
+    single: q.pollType === "plurality" ? real[0]?.id || null : null,
+    picked: new Set(),
+    order: real.map((o) => o.id),
+    shares: Object.fromEntries(real.map((o) => [o.id, 0])),
+  };
+  const mount = h("div", { class: "poll-question-body" });
+  const name = `poll-q-${q.id}`;
+
+  function body() {
+    if (state.abstain) return [h("p", { class: "field-hint", text: t("polls.abstainQuestion") })];
+    if (q.pollType === "ranked_irv") {
+      return [h("p", { text: t("polls.rankHintQuestion") }), rankList(h, view, state.order, paint)];
+    }
+    if (q.pollType === "weighted") {
+      return [
+        h("p", { class: "field-hint", text: t("polls.weightedHint") }),
+        ...real.map((opt) =>
+          h(
+            "label",
+            { class: "poll-option" },
+            h("span", { text: opt.label }),
+            h("input", {
+              type: "number",
+              min: "0",
+              max: "100",
+              step: "1",
+              class: "poll-share-input",
+              style: { width: "6rem", marginLeft: "auto" },
+              value: String(state.shares[opt.id]),
+              "aria-label": t("polls.shareFor", { option: opt.label }),
+              onInput: (ev) => {
+                state.shares[opt.id] = Math.max(0, Math.floor(Number(ev.target.value) || 0));
+              },
+            })
+          )
+        ),
+      ];
+    }
+    const multi = q.pollType === "approval";
+    return [
+      multi ? h("p", { class: "field-hint", text: t("polls.approvalHint", { max: String(q.maxSelections) }) }) : null,
+      ...real.map((opt) =>
+        h(
+          "label",
+          { class: "poll-option" },
+          h("input", {
+            type: multi ? "checkbox" : "radio",
+            name,
+            value: opt.id,
+            checked: multi ? state.picked.has(opt.id) : state.single === opt.id,
+            onChange: (ev) => {
+              if (!multi) {
+                state.single = opt.id;
+                return;
+              }
+              if (ev.target.checked) {
+                if (state.picked.size >= Number(q.maxSelections)) {
+                  ev.target.checked = false;
+                  return;
+                }
+                state.picked.add(opt.id);
+              } else state.picked.delete(opt.id);
+            },
+          }),
+          h("span", { text: opt.label })
+        )
+      ),
+    ];
+  }
+
+  function paint() {
+    mount.replaceChildren(...body().filter(Boolean));
+    if (redraw) redraw();
+  }
+
+  function answer() {
+    if (state.abstain) return { questionId: q.id, choices: ["abstain"] };
+    if (q.pollType === "ranked_irv") return { questionId: q.id, choices: [...state.order] };
+    if (q.pollType === "weighted") {
+      const rows = real.filter((o) => state.shares[o.id] > 0);
+      if (!rows.length) throw new Error(t("polls.answerMissing", { question: q.prompt }));
+      return { questionId: q.id, choices: rows.map((o) => o.id), shares: rows.map((o) => state.shares[o.id]) };
+    }
+    if (q.pollType === "approval") {
+      if (!state.picked.size) throw new Error(t("polls.answerMissing", { question: q.prompt }));
+      return { questionId: q.id, choices: real.map((o) => o.id).filter((id) => state.picked.has(id)) };
+    }
+    if (!state.single) throw new Error(t("polls.answerMissing", { question: q.prompt }));
+    return { questionId: q.id, choices: [state.single] };
+  }
+
+  paint();
+  const el = h(
+    "fieldset",
+    { class: "poll-question", "data-testid": `poll-question-${q.id}` },
+    h("legend", { text: q.prompt }),
+    h("p", { class: "field-hint", text: questionTypeLabel(q) }),
+    h(
+      "label",
+      { class: "poll-option poll-abstain" },
+      h("input", {
+        type: "checkbox",
+        onChange: (ev) => {
+          state.abstain = ev.target.checked;
+          paint();
+        },
+      }),
+      h("span", { text: t("polls.abstainOn") })
+    ),
+    mount
+  );
+  return { el, answer };
+}
+
 function votePanel(h, ctx, poll) {
   const order = (poll.options || []).map((o) => o.id);
+  const blocks = isFormat2(poll) ? poll.questions.map((q) => questionBlock(h, poll, q)) : null;
   let selected = poll.pollType === "plurality" ? order.find((id) => id !== "abstain") || order[0] : null;
   let address = "";
   const session = {};
@@ -552,6 +741,10 @@ function votePanel(h, ctx, poll) {
   function paintBallot() {
     if (poll.state !== "OPEN") {
       ballotMount.replaceChildren();
+      return;
+    }
+    if (blocks) {
+      ballotMount.replaceChildren(...blocks.map((b) => b.el));
       return;
     }
     if (poll.pollType === "ranked_irv") {
@@ -607,8 +800,22 @@ function votePanel(h, ctx, poll) {
   }
 
   function choices() {
+    if (blocks) return blocks.map((b) => b.answer());
     if (poll.pollType === "ranked_irv") return [...order];
     return selected ? [selected] : [];
+  }
+
+  /** Typed data for either format: a flat choice list, or one answer per question. */
+  async function typedFor(voter, picked) {
+    if (blocks) {
+      return ctx.api(`/api/polls/${encodeURIComponent(poll.id)}/typed-data`, {
+        method: "POST",
+        body: { address: voter, answers: picked },
+      });
+    }
+    return ctx.api(
+      `/api/polls/${encodeURIComponent(poll.id)}/typed-data?address=${encodeURIComponent(voter)}&choices=${encodeURIComponent(picked.join(","))}`
+    );
   }
 
   // Network check right after connecting, so the wallet is on the token's chain before anything is signed.
@@ -652,6 +859,13 @@ function votePanel(h, ctx, poll) {
       ? h("p", { class: "notice", "data-testid": "poll-custody", text: poll.custodyNote || t("polls.custody") })
       : null,
     poll.state === "OPEN"
+      ? h("p", {
+          class: "field-hint",
+          "data-testid": "poll-revote-rule",
+          text: poll.allowRevote ? t("polls.revoteAllowed") : t("polls.revoteOff"),
+        })
+      : null,
+    poll.state === "OPEN"
       ? h(
       "p",
       {},
@@ -688,6 +902,7 @@ function votePanel(h, ctx, poll) {
           })
         )
       : null,
+    pollDelegationTools(h, ctx, poll, session),
     status,
     poll.state === "OPEN" ? wrapper.el : null,
     poll.state === "OPEN" ? weightLine : null,
@@ -705,16 +920,15 @@ function votePanel(h, ctx, poll) {
           if (!address) address = await connectWallet(h, picker, session);
           const picked = choices();
           if (!picked.length) throw new Error(t("polls.sign"));
-          const typed = await ctx.api(
-            `/api/polls/${encodeURIComponent(poll.id)}/typed-data?address=${encodeURIComponent(address)}&choices=${encodeURIComponent(picked.join(","))}`
-          );
+          const typed = await typedFor(address, picked);
           const sig = await signWithWallet(h, session, poll, typed.typedData, status);
+          const selection = blocks ? { answers: picked } : { choices: picked };
           const cast = await ctx.api(`/api/polls/${encodeURIComponent(poll.id)}/ballots`, {
             method: "POST",
-            body: { voter: address, choices: picked, sig, issuedAt: typed.issuedAt },
+            body: { voter: address, ...selection, sig, issuedAt: typed.issuedAt },
           });
           status.replaceChildren(
-            receiptView(h, poll, cast, { choices: picked, sig, typed: typed.typedData, digest: typed.digest })
+            receiptView(h, poll, cast, { choices: receiptChoices(poll, picked), sig, typed: typed.typedData, digest: typed.digest })
           );
         } catch (err) {
           status.replaceChildren(h("p", { class: "notice notice-error", role: "alert", text: err.message }));
@@ -750,7 +964,8 @@ function detailShell(h, ctx, poll, extra) {
       h("h1", { text: poll.title }),
       h("p", { class: "contest-id", text: t("polls.pollId", { id: shortContestId(poll.id) }) }),
       contestTags(h, pollTags(poll)),
-      poll.summary ? h("p", { class: "lede", text: poll.summary }) : h("p", { class: "lede", text: t("polls.listLede") })
+      poll.summary ? h("p", { class: "lede", text: poll.summary }) : h("p", { class: "lede", text: t("polls.listLede") }),
+      poll.proposer ? h("p", { class: "field-hint", "data-testid": "poll-proposer", text: t("polls.proposedBy", { address: poll.proposer }) }) : null
     ),
     ...extra,
   ]);
