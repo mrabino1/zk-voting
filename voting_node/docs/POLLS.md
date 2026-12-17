@@ -19,18 +19,50 @@ The snapshot leaf is Poseidon(`address`, `weight`), sorted by address, depth 16,
 
 `VOTING_TOKEN_START_BLOCK` is required for a real RPC so `DelegateChanged` and `DelegateVotesChanged` are not scanned from genesis. The replayed logs must match `getPastVotes` or the snapshot fails. The in-memory test chain does not use that setting.
 
-Delegation is `delegate(address)` on the token. The holder pays the gas in their own wallet. The Node does not send it. Signing a ballot stays an EIP-712 signature and includes `snapshotRoot` only in this mode.
+Delegation is `delegate(address)` on the token, sent by the holder, or `delegateBySig` with the holder's signature, sent by anyone (see [Delegates](#delegates)). Whoever sends it pays the gas. The Node never sends either. Signing a ballot stays an EIP-712 signature and includes `snapshotRoot` only in this mode.
 
 ## Announcement window (`erc20_votes`)
 
 An undelegated balance is zero at the snapshot, so holders need warning. The site owner can set `snapshotTime` (Unix seconds, UTC) instead of a block. Voting must start after it (`startTime > snapshotTime`); leave at least 30 minutes, because Ethereum finality takes about 15.
 
-1. **Schedule.** The poll becomes `ANNOUNCED`. The public page says "delegate before {snapshotTime}" and shows **Delegate to myself**. `pollParamsHash` commits `snapshotTime` with `snapshotBlock`, `snapshotBlockHash` and `snapshotRoot` all `null`. That hash is kept as `announcedParamsHash`.
+1. **Schedule.** The poll becomes `ANNOUNCED`. The public page says "delegate before {snapshotTime}" and shows **Delegate to myself**, **Choose a delegate** (the [delegate directory](#delegates)) and **Delegate to myself without gas** (a signed `delegateBySig` that anyone can submit). `pollParamsHash` commits `snapshotTime` with `snapshotBlock`, `snapshotBlockHash` and `snapshotRoot` all `null`. That hash is kept as `announcedParamsHash`.
 2. **Resolve.** Once a finalized block has a timestamp after `snapshotTime`, the Node fixes the snapshot at the last block with `timestamp <= snapshotTime` and builds the Poseidon root. It does this in the background when someone opens the poll list or a poll page, at most every 30 seconds per poll, and only on the active writer. The site owner can also press **Take snapshot now** (`POST /api/polls/:id/resolve-snapshot`).
 3. **Recommit.** `pollParamsHash` is recomputed with the resolved block, hash and root, and still includes `snapshotTime`. `announcedParamsHash` stays published, so anyone can check that only the snapshot fields changed. After this the snapshot time cannot be edited.
 4. **Vote.** The poll is `SCHEDULED`, then `OPEN` at `startTime`. If the start arrives before the block is final, the poll stays `ANNOUNCED` and no ballot is accepted until it resolves.
 
 Polls without `snapshotTime` do not have the field in their canonical params, so their `pollParamsHash` is unchanged.
+
+## Delegates
+
+With polls on, `/delegates` lists delegates for the host token and `/delegates/<address>` shows one. The nav shows **Delegates** next to **Polls**. Nothing here sends a transaction from the Node.
+
+**Profiles.** Any address can publish a profile by signing EIP-712 typed data. Ask `POST /api/delegates/typed-data` for the exact message, sign it, then `POST /api/delegates`.
+
+| | |
+| --- | --- |
+| Domain | `{ name: "ZK-Voting Delegate Profile", version: "1", chainId: <token chain> }` |
+| `DelegateProfile` | `delegate` (address), `token` (address), `name` (string, up to 80 characters), `statementHash` (bytes32, keccak256 of the UTF-8 statement), `links` (string[], up to 5 http(s) addresses), `issuedAt` (uint256, Unix seconds) |
+| `DelegateProfileWithdrawal` | `delegate`, `token`, `issuedAt` |
+
+- The statement is Markdown, up to 8,000 characters, and is shown with the Node's safe Markdown subset (DOM nodes only; raw HTML stays text).
+- The Node checks an ordinary signature first, then ERC-1271 `isValidSignature(digest, signature)` on the address, so a Safe can publish a profile (use **Sign on another device, a Safe or a hardware wallet** on the page).
+- `issuedAt` must be within the last day and not more than five minutes ahead. A newer `issuedAt` replaces the profile and adds one to `revision`; the same or an older one is refused (`409 STALE_PROFILE`), so an old signature cannot come back.
+- The address must hold the token now or have voting power at the latest finalized block (`NO_BALANCE` otherwise), so a fresh key cannot fill the directory.
+- **Withdraw.** The delegate signs `DelegateProfileWithdrawal` (`POST /api/delegates/<address>/withdraw`). The name, statement and links are deleted; the address, the revision count and the signed withdrawal stay. A later profile must be signed after the withdrawal.
+- **Moderation.** The site owner can hide a profile with a public reason (`POST /api/delegates/<address>/moderation`, signed-in browser only). The page then shows the address and the reason, not the text. A new revision does not undo a hide. Hide and show are appended to the site audit log (area `delegates`).
+
+**Voting power.** The directory reads `getPastVotes(address, latest finalized block)`. The delegator count comes from replaying `DelegateChanged` logs from `VOTING_TOKEN_START_BLOCK` (the same replay the `erc20_votes` snapshot uses), cached for five minutes; while it is computing, the list answers without counts.
+
+**Gasless delegation (`delegateBySig`).** The holder signs the token's own `Delegation(address delegatee, uint256 nonce, uint256 expiry)` in their wallet. That costs nothing.
+
+1. `GET /api/delegates/delegation-typed-data?holder=&delegatee=&expiry=` returns the typed data. The domain is the token's ERC-5267 `eip712Domain()` when it has one, else `name()`, version `"1"`, the chain id and the token address (the OpenZeppelin default). The nonce is `nonces(holder)`. The default expiry is a week; it must be at least ten minutes and at most a year ahead.
+2. `POST /api/delegates/delegations` stores it after checking that the signature recovers to the holder (65 bytes, low `s`), that the nonce is the holder's current one, that it has not expired, that the delegatee is not the zero address or the current delegate, and that the holder holds the token. `delegateBySig` uses `ecrecover`, so a contract wallet cannot use this path; it sends `delegate()` itself.
+3. Each delegate page shows **N signed delegations waiting**, and `/delegates` shows all of them. **Submit with my wallet** sends one `delegateBySig(delegatee, nonce, expiry, v, r, s)` per signature to the host token from the visitor's own wallet, which pays the gas. The browser builds that calldata from the signed fields; it can only delegate to the address the holder chose.
+4. Entries are re-checked on read, at most every 15 seconds each: `done` when `delegates(holder)` is the delegatee, `stale` when the holder's nonce moved on for something else, `expired` after the expiry. A newer signature from the same holder for the same nonce marks the older one `superseded`. A standby Node shows the fresh status without writing it.
+
+The holder can also press **Delegate (pay gas myself)**, which sends `delegate(delegatee)` from their wallet, as **Delegate to myself** does on a poll page.
+
+A delegation counts for an `erc20_votes` poll only when it is on chain before that poll's snapshot block.
 
 ## Running a poll from `/admin`
 
@@ -60,7 +92,7 @@ Every admin action is recorded on the poll (`audit`: action, account id and hand
 
 ## Polling, not an executive
 
-This follows the MakerDAO **governance polling** shape: one fixed window, one question, plurality or ranked-choice IRV. It is not the continuous executive / “hat” model. There is no token lock, no spell, and no execution.
+This follows the MakerDAO **governance polling** shape: one fixed window; one question (plurality or ranked-choice IRV) or several (plurality, IRV, approval or weighted, see [Ballot types](#ballot-types-and-several-questions)). It is not the continuous executive / “hat” model. There is no token lock, no spell, and no execution.
 
 ZK-Voting is stricter than a single snapshot. **Final weight is the minimum end-of-block `balanceOf` from the vote block through the close block.** Tokens that leave reduce the vote, down to removal at zero. Tokens that arrive after the vote never raise it. `closeBlock` is the last token-chain block whose timestamp is before `cutoffTime`.
 
@@ -68,9 +100,53 @@ ZK-Voting is stricter than a single snapshot. **Final weight is the minimum end-
 
 A token poll has **no** ZK-Voting account, passkey, PIN, registration roll, eligible root, nullifier, or disqualification check. The voter signs an EIP-712 `TokenPollBallot` with the address that holds the tokens (ERC-1271 for a contract wallet). That signature proves control of the address. It is not identity verification.
 
-One ballot per address. It cannot be changed. Every poll includes an Abstain option. Quorum and pass threshold default to none. Phase 1 privacy is `public_weighted` only. That is a public weighted signal, not an anonymous ballot. Approval voting is phase 2.
+One ballot per address. By default it cannot be changed; a poll created with **Changing a vote: allowed** lets the holder replace it until close (see [Changing a vote](#changing-a-vote)). Every question includes an Abstain option. Quorum and pass threshold default to none. Phase 1 privacy is `public_weighted` only. That is a public weighted signal, not an anonymous ballot.
 
-Only the platform super admin creates, edits, schedules, cancels, archives, or corrects a poll, from a signed-in browser (an API key is refused). A tally operator (for the poll's jurisdiction or the whole site) or a platform admin posts the official tally after close. There is **no live provisional tally**.
+Who creates polls is set by `POLL_PROPOSERS` (see [Who proposes](#who-proposes-poll_proposers)). With the default, `super_admin`, only the platform super admin creates, edits, schedules, cancels, archives, or corrects a poll, from a signed-in browser (an API key is refused). A tally operator (for the poll's jurisdiction or the whole site) or a platform admin posts the official tally after close. There is **no live provisional tally**.
+
+## Who proposes (`POLL_PROPOSERS`)
+
+| Value | Who creates polls | The site owner |
+| --- | --- | --- |
+| `super_admin` (default) | The site owner, from `/admin` | Creates, edits, schedules, cancels, archives, corrects |
+| `holders` | ERC-20 holders, from `/polls/propose` | Moderates only: cancel with a public reason, archive, correct. Cannot create, edit or reschedule |
+| `both` | Both | As `super_admin`, but cannot edit or reschedule a holder's poll |
+
+A holder's proposal works like a ballot: no account on this site, just a signature from the address that holds the tokens (EOA or ERC-1271, so a Safe can propose).
+
+1. The page sends the poll text and settings to `POST /api/polls/proposals/typed-data`. The Node normalizes them exactly as it will store them and returns an EIP-712 `TokenPollProposal` (`nodeDomain`, `token`, `proposer`, `title`, `draftHash`, `issuedAt`). `draftHash` is the hash of the canonical poll parameters, proposer included, so the Node cannot change a word, an option or a time after the holder signs. `nodeDomain` binds the signature to this Node.
+2. The holder signs (free, no transaction) and `POST /api/polls/proposals` submits it within 10 minutes of `issuedAt`.
+3. The Node checks the signature, then the holder's weight at the **latest finalized block**: `balanceOf` (`POLL_PROPOSAL_WEIGHT=balance`, the default) or `getPastVotes` (`votes`, delegated power). It must reach `POLL_PROPOSAL_THRESHOLD`: a percent of total supply at that block (`1%`, the default; rounded up) or base units (`5000000000000000000000`).
+4. Timing: voting opens at least `POLL_PROPOSAL_MIN_DELAY_SECONDS` (3600) after submission and lasts between `POLL_PROPOSAL_MIN_DURATION_SECONDS` (86400) and `POLL_PROPOSAL_MAX_DURATION_SECONDS` (30 days). One address may have at most `POLL_PROPOSAL_MAX_ACTIVE` (3) announced, scheduled or open polls. The same signed proposal cannot be submitted twice. A holder may not pick a snapshot block; an `erc20_votes` proposal uses a snapshot time or the finalized block at scheduling.
+5. The poll is created and scheduled at once. Its public view carries `proposer` and `proposal` (the signature, digest, `draftHash`, weight, block and threshold), and `pollParamsHash` commits `proposer`. Anyone can re-check the signature and the weight.
+
+The site owner cannot edit or reschedule a holder's poll (`409 HOLDER_POLL`); they can cancel it with a public reason, which is shown on the poll. `/api/config` publishes the rules as `pollProposals`.
+
+## Ballot types and several questions
+
+A poll is plurality or ranked choice (IRV) with one question (**ballot format 1**, unchanged), or **ballot format 2**: one or more questions (at most 16), each with its own type and options, plus Abstain.
+
+| Question type | A ballot gives | Count | Wins |
+| --- | --- | --- | --- |
+| `plurality` | One option | Full weight to it | Simple majority of the non-abstain weight |
+| `ranked_irv` | A ranking | Weighted IRV | IRV, as format 1 |
+| `approval` | Up to `maxSelections` options | Full weight to each approved option | Most approval weight. Pass threshold compares it with the weight of the voters who approved anything |
+| `weighted` | Options with positive integer shares (up to 1,000,000 each) | Weight split by share, rounded down per option. The rounding remainder is published as `roundingDust` | Simple majority of the non-abstain weight |
+
+Create a format 2 poll with `questions: [{ id?, prompt, pollType, options, maxSelections? }]`, or with `pollType: "approval"` or `"weighted"` and `options` for a single question. In `/admin`, pick **Several questions** and write one block per question: the first line is `prompt | type` (`approval 2` caps approvals at 2), then one option per line.
+
+A format 2 ballot answers every question (Abstain skips one; Abstain must then be the only choice). It is signed as EIP-712 domain version `2`, with `answers: Answer[]` where `Answer` is `{ question uint16, choices uint16[], shares uint32[] }`, so a format 1 signature can never be read as a format 2 ballot. Use `POST /api/polls/:id/typed-data` with `{ address, answers }` (or `GET … ?answers=<JSON>`), then `POST /api/polls/:id/ballots` with `{ voter, answers, sig, issuedAt }`.
+
+Participation, turnout and quorum are the poll's (every ballot answers every question). The result has `ballotFormat: 2` and `questions: [{ questionId, pollType, decisionRule, counts, irvRounds, outcome, flags, winner }]`. A poll with several questions has the top-level outcome `DECIDED` (or `QUORUM_NOT_MET`, `NO_BALLOTS`); a poll with one question repeats that question's outcome. `pollParamsHash` commits `ballotFormat` and the questions; a format 1 poll's hash is unchanged.
+
+## Changing a vote
+
+`allowRevote: true` (**Changing a vote: allowed** in `/admin`) lets a holder replace their ballot until the cutoff. The setting is committed in `pollParamsHash` (absent when off, so older hashes are unchanged).
+
+- The replacement must be signed with a later `issuedAt` than the ballot it replaces (`409 STALE_BALLOT` otherwise), so an old signature can never be replayed to undo a newer choice.
+- The poll keeps one row per address: the latest. It carries `revision` and `replaced: [{ ballotDigest, issuedAt, acceptedAt, sig, sigKind }]`. A replaced ballot's choices are not kept.
+- `balance_hold` weight is measured from the replacement's vote block. `erc20_votes` weight stays the snapshot's.
+- With revoting off, a second ballot is refused with `409 ALREADY_VOTED`, as before.
 
 ## How a holder votes (the poll page)
 

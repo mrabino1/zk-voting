@@ -50,6 +50,7 @@ import { authRouter } from './routes/auth.mjs';
 import { setupRouter } from './routes/setup.mjs';
 import { electionsRouter } from './routes/elections.mjs';
 import { pollsRouter } from './routes/polls.mjs';
+import { delegatesRouter } from './routes/delegates.mjs';
 import { createPollTallyService } from './pollTally.mjs';
 import { createTokenRegistry } from './tokenSource.mjs';
 import { explorerRouter } from './routes/explorer.mjs';
@@ -544,6 +545,7 @@ export async function createApp(overrides = {}) {
   app.use('/api/elections', electionsRouter(deps));
   if (config.pollsReady) {
     app.use('/api/polls', pollsRouter(deps));
+    app.use('/api/delegates', delegatesRouter(deps));
   }
   app.use('/api/explorer', explorerRouter(deps));
   app.use('/api', identityRouter(deps));

@@ -201,6 +201,10 @@ function emptyData() {
     polls: [],
     pollBallots: [],
     pollResults: [],
+    // Delegate directory (src/delegates.mjs): signed profiles and signed
+    // delegateBySig messages waiting for someone to submit them on chain.
+    delegateProfiles: [],
+    delegations: [],
     mailOutbox: [],
     apiKeys: [],
     superAdminKeys: [],
@@ -367,6 +371,8 @@ const ARRAY_COLLECTIONS = [
   'polls',
   'pollBallots',
   'pollResults',
+  'delegateProfiles',
+  'delegations',
   'mailOutbox',
   'apiKeys',
   'superAdminKeys',
@@ -3979,6 +3985,27 @@ export class Store {
     return ballot;
   }
 
+  /** Revoting: the new ballot takes the old one's place. The poll keeps one row per address. */
+  async replacePollBallot(previous, ballot) {
+    if (ballot.userId != null) delete ballot.userId;
+    this.data.pollBallots = this.data.pollBallots || [];
+    const index = this.data.pollBallots.indexOf(previous);
+    if (index === -1) {
+      const at = this.data.pollBallots.findIndex(
+        (row) =>
+          !isSoftDeleted(row) &&
+          row.pollId === ballot.pollId &&
+          String(row.voter).toLowerCase() === String(ballot.voter).toLowerCase(),
+      );
+      if (at === -1) this.data.pollBallots.push(ballot);
+      else this.data.pollBallots[at] = ballot;
+    } else {
+      this.data.pollBallots[index] = ballot;
+    }
+    await this.persist();
+    return ballot;
+  }
+
   async savePollBallot(ballot) {
     if (ballot.userId != null) delete ballot.userId;
     this.data.pollBallots = this.data.pollBallots || [];
@@ -3996,6 +4023,47 @@ export class Store {
 
   getPollResult(pollId) {
     return (this.data.pollResults || []).find((row) => !isSoftDeleted(row) && row.pollId === pollId) || null;
+  }
+
+  listDelegateProfiles() {
+    return (this.data.delegateProfiles || []).filter((row) => !isSoftDeleted(row));
+  }
+
+  getDelegateProfile(address) {
+    const want = String(address || '').toLowerCase();
+    return (
+      (this.data.delegateProfiles || []).find(
+        (row) => !isSoftDeleted(row) && String(row.address || '').toLowerCase() === want,
+      ) || null
+    );
+  }
+
+  async saveDelegateProfile(profile) {
+    this.data.delegateProfiles = this.data.delegateProfiles || [];
+    const want = String(profile.address).toLowerCase();
+    const index = this.data.delegateProfiles.findIndex(
+      (row) => !isSoftDeleted(row) && String(row.address || '').toLowerCase() === want,
+    );
+    if (index === -1) this.data.delegateProfiles.push(profile);
+    else this.data.delegateProfiles[index] = profile;
+    await this.persist();
+    return profile;
+  }
+
+  listDelegations() {
+    return (this.data.delegations || []).filter((row) => !isSoftDeleted(row));
+  }
+
+  /** Upserts by id. One persist for the whole list. */
+  async saveDelegations(rows) {
+    this.data.delegations = this.data.delegations || [];
+    for (const row of rows) {
+      const index = this.data.delegations.findIndex((item) => item.id === row.id);
+      if (index === -1) this.data.delegations.push(row);
+      else this.data.delegations[index] = row;
+    }
+    await this.persist();
+    return rows;
   }
 
   async commitPollTally(poll, ballots, result) {

@@ -142,6 +142,44 @@ export function scheduleSummary(poll) {
   });
 }
 
+const QUESTION_TYPES = ["plurality", "ranked_irv", "approval", "weighted"];
+
+/**
+ * Several questions as text. Blocks are separated by a blank line. A block's
+ * first line is "prompt | type", where type is plurality, ranked_irv,
+ * approval (optionally followed by the most choices, e.g. "approval 2") or
+ * weighted; each further line is an option.
+ */
+export function parseQuestionsText(text) {
+  const blocks = String(text || "")
+    .replace(/\r\n/g, "\n")
+    .split(/\n\s*\n/)
+    .map((block) => block.split("\n").map((line) => line.trim()).filter(Boolean))
+    .filter((lines) => lines.length);
+  return blocks.map((lines, index) => {
+    const [head, ...options] = lines;
+    const bar = head.lastIndexOf("|");
+    const prompt = (bar === -1 ? head : head.slice(0, bar)).replace(/^\?\s*/, "").trim();
+    const spec = bar === -1 ? "plurality" : head.slice(bar + 1).trim().toLowerCase();
+    const [type, max] = spec.split(/\s+/);
+    if (!QUESTION_TYPES.includes(type)) throw new Error(`question ${index + 1}: type must be ${QUESTION_TYPES.join(", ")}`);
+    const question = { id: `q${index + 1}`, prompt, pollType: type, options };
+    if (type === "approval" && max) question.maxSelections = Number(max);
+    return question;
+  });
+}
+
+/** The same text from stored questions (Abstain is implied and left out). */
+export function questionsText(questions) {
+  return (questions || [])
+    .map((q) => {
+      const spec = q.pollType === "approval" && q.maxSelections ? `approval ${q.maxSelections}` : q.pollType;
+      const options = (q.options || []).filter((o) => o.id !== "abstain").map((o) => o.label);
+      return [`${q.prompt} | ${spec}`, ...options].join("\n");
+    })
+    .join("\n\n");
+}
+
 export async function mountTokenPolls(root, { request, me, token }) {
   if (!root || !request) return;
   const role = me && me.user && me.user.role;
@@ -425,10 +463,29 @@ export async function mountTokenPolls(root, { request, me, token }) {
         t("pollAdmin.ballot"),
         el(
           "select",
-          { id: "p-type" },
+          { id: "p-type", onchange: syncType },
           el("option", { value: "plurality", text: t("pollAdmin.ballotSingle") }),
-          el("option", { value: "ranked_irv", text: t("pollAdmin.ballotRanked") })
+          el("option", { value: "ranked_irv", text: t("pollAdmin.ballotRanked") }),
+          el("option", { value: "approval", text: t("pollAdmin.ballotApproval") }),
+          el("option", { value: "weighted", text: t("pollAdmin.ballotWeighted") }),
+          el("option", { value: "multi", text: t("pollAdmin.ballotMulti") })
         )
+      ),
+      el(
+        "div",
+        { id: "p-maxsel-field" },
+        field("p-maxsel", t("pollAdmin.maxSelections"), el("input", { id: "p-maxsel", inputmode: "numeric" }), t("pollAdmin.maxSelectionsHint"))
+      ),
+      el(
+        "div",
+        { id: "p-questions-field" },
+        field("p-questions", t("pollAdmin.questions"), el("textarea", { id: "p-questions", rows: "10", spellcheck: "false" }), t("pollAdmin.questionsHint"))
+      ),
+      field(
+        "p-revote",
+        t("pollAdmin.revote"),
+        el("select", { id: "p-revote" }, el("option", { value: "no", text: t("pollAdmin.revoteNo") }), el("option", { value: "yes", text: t("pollAdmin.revoteYes") })),
+        t("pollAdmin.revoteHint")
       ),
       field(
         "p-weighting",
@@ -463,7 +520,7 @@ export async function mountTokenPolls(root, { request, me, token }) {
         field("p-start", t("pollAdmin.start"), el("span", {}, start, " ", startUtc)),
         field("p-cutoff", t("pollAdmin.cutoff"), el("span", {}, cutoff, " ", cutoffUtc))
       ),
-      field("p-options", t("pollAdmin.options"), el("textarea", { id: "p-options", rows: "4" })),
+      el("div", { id: "p-options-field" }, field("p-options", t("pollAdmin.options"), el("textarea", { id: "p-options", rows: "4" }))),
       field("p-min", t("pollAdmin.minWeight"), el("input", { id: "p-min", value: "1", inputmode: "numeric" })),
       field(
         "p-quorum-mode",
@@ -502,6 +559,14 @@ export async function mountTokenPolls(root, { request, me, token }) {
     resetTimes();
     syncCredential();
     syncQuorum();
+    syncType();
+  }
+
+  function syncType() {
+    const type = $("p-type").value;
+    $("p-maxsel-field").hidden = type !== "approval";
+    $("p-questions-field").hidden = type !== "multi";
+    $("p-options-field").hidden = type === "multi";
   }
 
   function resetTimes() {
@@ -535,7 +600,11 @@ export async function mountTokenPolls(root, { request, me, token }) {
     $("p-body").value = poll.body || "";
     $("p-tags").value = (poll.tags || []).join(", ");
     $("p-discussion").value = poll.discussionUrl || "";
-    $("p-type").value = poll.pollType || "plurality";
+    const several = Number(poll.ballotFormat) === 2 && (poll.questions || []).length > 1;
+    $("p-type").value = several ? "multi" : poll.pollType || "plurality";
+    $("p-questions").value = several ? questionsText(poll.questions) : "";
+    $("p-maxsel").value = poll.pollType === "approval" && poll.questions?.[0]?.maxSelections ? String(poll.questions[0].maxSelections) : "";
+    $("p-revote").value = poll.allowRevote ? "yes" : "no";
     $("p-weighting").value = poll.weighting || "gross";
     $("p-weight").value = poll.weightSource || "balance_hold";
     $("p-snaptime").value = poll.snapshotTime != null ? isoLocal(new Date(Number(poll.snapshotTime) * 1000)) : "";
@@ -553,6 +622,7 @@ export async function mountTokenPolls(root, { request, me, token }) {
     $("p-threshold").value = bpsToPercent(poll.passThresholdBps);
     syncCredential();
     syncQuorum();
+    syncType();
     refreshPreviews();
     form.scrollIntoView({ behavior: "smooth", block: "start" });
     $("p-title").focus();
@@ -566,9 +636,11 @@ export async function mountTokenPolls(root, { request, me, token }) {
     $("p-stop-edit").hidden = true;
     $("p-options").value = "Yes\nNo";
     $("p-min").value = "1";
+    $("p-questions").value = "";
     resetTimes();
     syncCredential();
     syncQuorum();
+    syncType();
   }
 
   /** Keep option ids stable on edit; give a new label an id that is not taken. */
@@ -583,6 +655,19 @@ export async function mountTokenPolls(root, { request, me, token }) {
       used.add("o" + n);
       return { id: "o" + n, label };
     });
+  }
+
+  /** pollType and options, or questions for a poll with several. */
+  function ballotBody(lines) {
+    const type = $("p-type").value;
+    if (type === "multi") {
+      const questions = parseQuestionsText($("p-questions").value);
+      if (questions.length < 1) throw new Error(t("pollAdmin.questionsHint"));
+      return { pollType: questions.length === 1 ? questions[0].pollType : "multi", questions };
+    }
+    const out = { pollType: type, options: optionsBody(lines) };
+    if (type === "approval" && $("p-maxsel").value.trim()) out.maxSelections = Number($("p-maxsel").value.trim());
+    return out;
   }
 
   function snapshotTimeBody() {
@@ -625,14 +710,14 @@ export async function mountTokenPolls(root, { request, me, token }) {
         body: $("p-body").value,
         tags: $("p-tags").value.split(",").map((tag) => tag.trim()).filter(Boolean),
         discussionUrl: $("p-discussion").value.trim() || null,
-        pollType: $("p-type").value,
+        ...ballotBody(lines),
+        allowRevote: $("p-revote").value === "yes",
         weighting: $("p-weighting").value,
         weightSource: $("p-weight").value,
         snapshotTime: votes ? snapshotTimeBody() : null,
         snapshotBlock: votes ? $("p-snap").value.trim() || undefined : undefined,
         startTime: toUnix($("p-start").value),
         cutoffTime: toUnix($("p-cutoff").value),
-        options: optionsBody(lines),
         minBallotWeight: $("p-min").value.trim() || "1",
         quorum: quorumBody(),
         passThresholdBps: percentToBps($("p-threshold").value),

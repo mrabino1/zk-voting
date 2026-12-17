@@ -12,6 +12,7 @@ import { t } from "./i18n.js";
 import {
   chainName,
   combineSafeSignatures,
+  delegateBySigCall,
   discoverWallets,
   encodeCall,
   ensureChain,
@@ -38,6 +39,17 @@ function pickChoiceLabels(poll, ids) {
     const row = (poll?.options || []).find((o) => o.id === id);
     if (id === "abstain") return t("polls.abstain");
     return row ? row.label : String(id);
+  });
+}
+
+/** Format 2: "prompt: labels" for each answer. */
+function answerLines(poll, answers) {
+  return (answers || []).map((a) => {
+    const q = (poll?.questions || []).find((row) => row.id === a.questionId) || { options: [], prompt: a.questionId };
+    const labels = pickChoiceLabels({ options: q.options }, a.choices || []).map((label, i) =>
+      a.shares && a.shares.length ? `${label} (${a.shares[i]})` : label
+    );
+    return `${q.prompt}: ${labels.join(", ")}`;
   });
 }
 
@@ -114,12 +126,99 @@ function txError(err) {
 
 /** delegate(self) on the poll token, after the network check. Returns the tx hash. */
 export async function sendDelegate(h, session, poll, status) {
-  await ensurePollChain(session, poll, (msg) => status.replaceChildren(h("p", { text: msg })));
+  return sendDelegateTo(h, session, { chainId: poll.tokenChainId, token: poll.token, delegatee: session.address }, status);
+}
+
+/** delegate(delegatee) paid by the connected holder. Returns the tx hash. */
+export async function sendDelegateTo(h, session, { chainId, token, delegatee }, status) {
+  await ensurePollChain(session, { tokenChainId: chainId }, (msg) => status.replaceChildren(h("p", { text: msg })));
   return sendTx(session.provider, {
     from: session.address,
-    to: poll.token,
-    data: encodeCall("delegate", session.address),
+    to: token,
+    data: encodeCall("delegate", delegatee),
   });
+}
+
+/**
+ * Gasless delegation: the connected holder signs the token's own
+ * Delegation(delegatee, nonce, expiry) and the Node queues it. No transaction.
+ */
+export async function signGaslessDelegation(h, ctx, session, { chainId, delegatee }, status) {
+  await ensurePollChain(session, { tokenChainId: chainId }, (msg) => status.replaceChildren(h("p", { text: msg })));
+  const q = new URLSearchParams({ holder: session.address, delegatee });
+  const typed = await ctx.api(`/api/delegates/delegation-typed-data?${q}`);
+  const signature = await session.provider.request({
+    method: "eth_signTypedData_v4",
+    params: [session.address, JSON.stringify(walletTypedData(typed.typedData))],
+  });
+  return ctx.api("/api/delegates/delegations", {
+    method: "POST",
+    body: { holder: session.address, delegatee, nonce: typed.nonce, expiry: typed.expiry, signature },
+  });
+}
+
+/**
+ * Send one queued delegateBySig from the connected wallet; the sender pays the gas.
+ * The calldata is built here from the signed fields, never taken from the server,
+ * and goes to the host token the page already knows.
+ */
+export async function submitQueuedDelegation(h, session, { chainId, token, entry }, status) {
+  await ensurePollChain(session, { tokenChainId: chainId }, (msg) => status.replaceChildren(h("p", { text: msg })));
+  const hash = await sendTx(session.provider, { from: session.address, to: token, data: delegateBySigCall(entry) });
+  status.replaceChildren(h("p", { text: t("delegates.txSent", { hash }) }));
+  try {
+    await waitForTx(session.provider, hash);
+  } catch (err) {
+    throw txError(err);
+  }
+  return hash;
+}
+
+/**
+ * Poll page, erc20_votes in the ANNOUNCED window: a link to the delegate
+ * directory and a gasless "delegate to myself" (signed now, submitted by anyone).
+ * Returns null otherwise.
+ */
+export function pollDelegationTools(h, ctx, poll, session) {
+  if (poll?.weightSource !== "erc20_votes" || poll.state !== "ANNOUNCED") return null;
+  const picker = h("div");
+  const status = h("div", { "data-testid": "poll-gasless-status" });
+  return h(
+    "div",
+    { class: "poll-delegation-tools", "data-testid": "poll-delegation-tools" },
+    h("p", { text: t("delegates.pollLede") }),
+    h(
+      "p",
+      { class: "cluster" },
+      h("a", {
+        class: "btn btn-secondary",
+        href: `/delegates?poll=${encodeURIComponent(poll.id)}`,
+        "data-nav": "",
+        "data-testid": "poll-choose-delegate",
+        text: t("delegates.chooseDelegate"),
+      }),
+      h("button", {
+        type: "button",
+        class: "btn btn-secondary",
+        "data-testid": "poll-delegate-gasless",
+        text: t("delegates.selfGasless"),
+        onClick: async () => {
+          try {
+            if (!session.address) await connectWithPicker(h, picker, session);
+            await signGaslessDelegation(h, ctx, session, { chainId: poll.tokenChainId, delegatee: session.address }, status);
+            status.replaceChildren(
+              h("p", { role: "status", text: t("delegates.gaslessDone") }),
+              h("p", {}, h("a", { href: `/delegates/${encodeURIComponent(session.address)}`, "data-nav": "", text: t("delegates.viewQueue") }))
+            );
+          } catch (err) {
+            status.replaceChildren(errorNote(h, err));
+          }
+        },
+      })
+    ),
+    picker,
+    status
+  );
 }
 
 /** Sign the ballot with the connected wallet, after the network check. */
@@ -361,9 +460,16 @@ export function otherDevicePanel(h, ctx, poll, { getChoices, session, onCast }) 
     if (!isAddressLike(voter)) throw new Error(t("polls.otherBadAddress"));
     const picked = getChoices();
     if (!picked.length) throw new Error(t("polls.sign"));
-    const typed = await ctx.api(
-      `/api/polls/${encodeURIComponent(poll.id)}/typed-data?address=${encodeURIComponent(voter)}&choices=${encodeURIComponent(picked.join(","))}`
-    );
+    // Format 2 polls answer per question; the selection travels in the body.
+    const answersMode = Number(poll.ballotFormat) === 2;
+    const typed = answersMode
+      ? await ctx.api(`/api/polls/${encodeURIComponent(poll.id)}/typed-data`, {
+          method: "POST",
+          body: { address: voter, answers: picked },
+        })
+      : await ctx.api(
+          `/api/polls/${encodeURIComponent(poll.id)}/typed-data?address=${encodeURIComponent(voter)}&choices=${encodeURIComponent(picked.join(","))}`
+        );
     const sigInput = h("textarea", {
       id: "poll-other-signature",
       rows: "3",
@@ -377,7 +483,10 @@ export function otherDevicePanel(h, ctx, poll, { getChoices, session, onCast }) 
       h("p", { text: t("polls.otherStep2") }),
       contestFacts(h, [
         { label: t("polls.address"), value: voter },
-        { label: t("polls.receiptChoice"), value: pickChoiceLabels(poll, picked).join(" → ") },
+        {
+          label: t("polls.receiptChoice"),
+          value: answersMode ? answerLines(poll, picked).join(" · ") : pickChoiceLabels(poll, picked).join(" → "),
+        },
         { label: t("polls.chain"), value: chainName(poll.tokenChainId) },
         typed.digest ? { label: t("polls.otherDigest"), value: typed.digest } : null,
         typed.domainHash ? { label: t("polls.otherDomainHash"), value: typed.domainHash } : null,
@@ -402,10 +511,17 @@ export function otherDevicePanel(h, ctx, poll, { getChoices, session, onCast }) 
             if (!isHexSignature(sig)) throw new Error(t("polls.otherBadSig"));
             const cast = await ctx.api(`/api/polls/${encodeURIComponent(poll.id)}/ballots`, {
               method: "POST",
-              body: { voter, choices: picked, sig, issuedAt: typed.issuedAt },
+              body: { voter, ...(answersMode ? { answers: picked } : { choices: picked }), sig, issuedAt: typed.issuedAt },
             });
             status.replaceChildren();
-            onCast({ cast, choices: picked, sig, typed: typed.typedData, digest: typed.digest, voter });
+            onCast({
+              cast,
+              choices: answersMode ? answerLines(poll, picked) : picked,
+              sig,
+              typed: typed.typedData,
+              digest: typed.digest,
+              voter,
+            });
           } catch (err) {
             status.replaceChildren(errorNote(h, err));
           }

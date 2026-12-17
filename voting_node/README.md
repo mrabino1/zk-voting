@@ -112,9 +112,9 @@ The creator of each contest picks one:
 | Where it is counted | **ZkVotingRollup** on Ethereum L1, through an L2 operator | On your Node |
 | What is ever decrypted | **Only the final per-option sum**, by k-of-n guardians, checked by L1 | The Node opens ballots for the tally (guardian threshold on `opens_ballots` polls) |
 | Interim results | None. No partial sum exists in decryptable form. | Hourly disclosure blocks; per-choice counts after a turnout gate |
-| Ballot methods | One question, choose one | Plurality, multi-choice, ranked choice (IRV), several questions |
+| Ballot methods | One question, choose one | Plurality, multi-choice, ranked choice (IRV), several questions; token polls also approval and weighted (split) |
 | Anonymity floor | Below `minBallots` the result is **Withheld** | `RESULTS_MIN_VOTES` gate on per-choice counts |
-| Token weighting | No | ERC-20 token polls (`POLLS_ENABLED`) |
+| Token weighting | No | ERC-20 token polls (`POLLS_ENABLED`); created by the site owner, by token holders over a threshold, or both (`POLL_PROPOSERS`) |
 | Privacy | Strongest this stack offers | Weaker, and the app labels it so |
 
 ![ZK-Voting civic vote workflow: identity is not the ballot; publish, register, vote, close, decrypt the sum, results; Node, L2 operator and Ethereum L1](./docs/images/election-workflow.png)
@@ -247,7 +247,11 @@ choice (IRV), interim disclosure, and token weighting.
   [`docs/TALLY_GUARDIANS.md`](./docs/TALLY_GUARDIANS.md)).
 - Token polls weight by an ERC-20 on Ethereum mainnet; they are public, signal-only polls
   ([`docs/POLLS.md`](./docs/POLLS.md)).
+- With token polls on, `/delegates` is a delegate directory with signed profiles and gasless
+  delegation (`delegateBySig`): the holder signs, anyone submits and pays the gas, and the
+  Node never sends a transaction ([`docs/POLLS.md#delegates`](./docs/POLLS.md#delegates)).
 - `ALLOW_REVOTE` lets a poll voter replace their ballot until the deadline.
+- Token polls can allow changing a vote per poll (`allowRevote`), and token holders can propose polls (`POLL_PROPOSERS=holders` or `both`).
 
 ---
 

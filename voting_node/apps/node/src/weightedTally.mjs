@@ -3,7 +3,7 @@
 // Tie breaks match irv.mjs: lexicographically first id wins a first-place
 // tie; lexicographically last id is eliminated from a last-place tie.
 
-import { ABSTAIN_ID, SIGNAL_LABEL } from './pollTypedData.mjs';
+import { ABSTAIN_ID, SIGNAL_LABEL, pollBallotFormat, pollDecisionRule, pollQuestions, pollWeighting } from './pollTypedData.mjs';
 import { firstPlaceTieWinner, lastPlaceTieEliminated } from './irv.mjs';
 
 function asBig(value) {
@@ -152,15 +152,64 @@ export function computeWeightedIrv(optionIds, ballots) {
 }
 
 export function tallyWeightedPlurality(optionIds, ballots) {
+  return tallyWeightedByType('plurality', optionIds, ballots);
+}
+
+/** Largest share of a weighted ballot. Shares are positive integers; the split is shares[i] / sum. */
+const MAX_SHARE = 1_000_000;
+
+/**
+ * One count for plurality, approval and weighted (split) ballots.
+ * - plurality: the whole weight goes to the first choice.
+ * - approval: the whole weight goes to every approved option.
+ * - weighted: the weight is split by `shares`, rounded down per option (the
+ *   rounding remainder of each ballot, at most one base unit per option, is dropped).
+ * `nonAbstain` is the weight of ballots that chose something other than Abstain
+ * (for approval: the voters, not the sum of approvals).
+ */
+export function tallyWeightedByType(pollType, optionIds, ballots) {
   const ids = (optionIds || []).map(String);
   const counts = {};
   for (const id of ids) counts[id] = 0n;
+  let nonAbstain = 0n;
+  let roundingDust = 0n;
   for (const ballot of ballots || []) {
     const weight = asBig(ballot.weight);
     if (weight <= 0n) continue;
-    const choice = String((ballot.choices || [])[0] || '');
-    if (!Object.prototype.hasOwnProperty.call(counts, choice)) continue;
+    const picks = (ballot.choices || []).map(String).filter((id) => Object.prototype.hasOwnProperty.call(counts, id));
+    if (!picks.length) continue;
+    if (pollType === 'approval') {
+      const real = [...new Set(picks.filter((id) => id !== ABSTAIN_ID))];
+      if (!real.length) {
+        counts[ABSTAIN_ID] = (counts[ABSTAIN_ID] || 0n) + weight;
+        continue;
+      }
+      for (const id of real) counts[id] += weight;
+      nonAbstain += weight;
+      continue;
+    }
+    if (pollType === 'weighted') {
+      const shares = (ballot.shares || []).map((n) => asBig(n));
+      const total = shares.reduce((sum, n) => sum + n, 0n);
+      if (picks.length === 1 || total <= 0n || shares.length !== (ballot.choices || []).length) {
+        counts[picks[0]] += weight;
+        if (picks[0] !== ABSTAIN_ID) nonAbstain += weight;
+        continue;
+      }
+      let given = 0n;
+      (ballot.choices || []).map(String).forEach((id, i) => {
+        if (!Object.prototype.hasOwnProperty.call(counts, id)) return;
+        const part = (weight * shares[i]) / total;
+        counts[id] += part;
+        given += part;
+        if (id !== ABSTAIN_ID) nonAbstain += part;
+      });
+      roundingDust += weight - given;
+      continue;
+    }
+    const choice = picks[0];
     counts[choice] += weight;
+    if (choice !== ABSTAIN_ID) nonAbstain += weight;
   }
   const contenders = ids.filter((id) => id !== ABSTAIN_ID);
   let top = null;
@@ -177,13 +226,13 @@ export function tallyWeightedPlurality(optionIds, ballots) {
       top = firstPlaceTieWinner(top, id);
     }
   }
-  let nonAbstain = 0n;
-  for (const id of contenders) nonAbstain += counts[id];
-  if (nonAbstain === 0n) {
-    return { counts, winner: null, tie: false, nonAbstain };
+  if (nonAbstain === 0n || topWeight === 0n) {
+    return { counts, winner: null, tie: false, nonAbstain, roundingDust };
   }
-  return { counts, winner: top, tie, nonAbstain };
+  return { counts, winner: top, tie, nonAbstain, roundingDust };
 }
+
+export { MAX_SHARE };
 
 export function quorumMet(quorum, participation, totalSupply) {
   if (!quorum) return true;
@@ -226,9 +275,11 @@ export function evaluateWeightedPoll({
   const raw = (ballots || []).filter((b) => asBig(b.weight) > 0n);
   let participation = 0n;
   for (const ballot of raw) participation += asBig(ballot.weight);
-  const grossCounts = tallyWeightedPlurality(optionIds, raw).counts;
+  const countType = pollType === 'approval' || pollType === 'weighted' ? pollType : 'plurality';
+  const grossCounts = tallyWeightedByType(countType, optionIds, raw).counts;
   const counted = raw.map((ballot) => ({
     choices: ballot.choices,
+    shares: ballot.shares,
     weight: countedWeight(ballot.weight, mode, decimals),
   }));
   const supply = asBig(totalSupply);
@@ -290,7 +341,7 @@ export function evaluateWeightedPoll({
     };
   }
 
-  const plurality = tallyWeightedPlurality(optionIds, counted);
+  const plurality = tallyWeightedByType(countType, optionIds, counted);
   if (plurality.tie) flags.push('TIE');
   let winner = plurality.winner;
   let leader = plurality.tie ? null : plurality.winner;
@@ -328,6 +379,74 @@ export function evaluateWeightedPoll({
     tie: plurality.tie,
     flags,
     outcome,
+    ...(countType === 'weighted' ? { roundingDust: plurality.roundingDust } : {}),
+  };
+}
+
+/** The decision rule each format-2 question type uses. */
+export function questionDecisionRule(pollType) {
+  if (pollType === 'ranked_irv') return 'ranked_irv';
+  if (pollType === 'approval') return 'approval';
+  return 'simple_majority';
+}
+
+/**
+ * Count a format-2 poll: every ballot answers every question, so participation,
+ * turnout and quorum are the poll's; each question gets its own count and outcome.
+ * ballots: [{ answers: [{ questionId, choices, shares }], weight }]
+ */
+export function evaluatePollQuestions({
+  questions,
+  ballots,
+  quorum,
+  passThresholdBps,
+  totalSupply,
+  weighting = 'gross',
+  decimals = 0,
+}) {
+  const perQuestion = (questions || []).map((q) => {
+    const rows = (ballots || []).map((ballot) => {
+      const answer = (ballot.answers || []).find((a) => a.questionId === q.id) || null;
+      return { choices: answer ? answer.choices : [], shares: answer ? answer.shares : [], weight: ballot.weight };
+    });
+    const decisionRule = questionDecisionRule(q.pollType);
+    const math = evaluateWeightedPoll({
+      pollType: q.pollType,
+      optionIds: (q.options || []).map((o) => o.id),
+      ballots: rows,
+      quorum,
+      passThresholdBps,
+      totalSupply,
+      weighting,
+      decisionRule,
+      decimals,
+    });
+    return { questionId: q.id, pollType: q.pollType, decisionRule, math };
+  });
+  let participation = 0n;
+  for (const ballot of ballots || []) if (asBig(ballot.weight) > 0n) participation += asBig(ballot.weight);
+  const supply = asBig(totalSupply);
+  const turnoutBps = supply === 0n ? 0n : (participation * 10000n) / supply;
+  const flags = [];
+  if (!quorumMet(quorum, participation, supply)) flags.push('QUORUM_NOT_MET');
+  let outcome;
+  if (perQuestion.length === 1) outcome = perQuestion[0].math.outcome;
+  else if (flags.includes('QUORUM_NOT_MET')) outcome = 'QUORUM_NOT_MET';
+  else if (participation === 0n) outcome = 'NO_BALLOTS';
+  else outcome = 'DECIDED';
+  const single = perQuestion.length === 1 ? perQuestion[0].math : null;
+  return {
+    participation,
+    turnoutBps,
+    counts: single ? single.counts : {},
+    grossCounts: single ? single.grossCounts : {},
+    irv: single ? single.irv : null,
+    winner: single ? single.winner : null,
+    leader: single ? single.leader : null,
+    tie: single ? single.tie : false,
+    flags: single ? single.flags : flags,
+    outcome,
+    questions: perQuestion,
   };
 }
 
@@ -382,9 +501,55 @@ export function publicPollTally({
   };
   if (mode === 'quadratic') body.grossCounts = mapDec(math.grossCounts);
   if (math.outcome === 'NO_MAJORITY' && math.leader) body.leader = math.leader;
+  if (Array.isArray(math.questions)) {
+    body.ballotFormat = 2;
+    body.questions = math.questions.map(({ questionId, pollType, decisionRule: rule, math: q }) => ({
+      questionId,
+      pollType,
+      decisionRule: rule,
+      counts: mapDec(q.counts),
+      ...(mode === 'quadratic' ? { grossCounts: mapDec(q.grossCounts) } : {}),
+      irvRounds: serializeRounds(q.irv),
+      outcome: q.outcome,
+      flags: q.flags || [],
+      winner: q.winner ?? null,
+      ...(q.outcome === 'NO_MAJORITY' && q.leader ? { leader: q.leader } : {}),
+      ...(q.roundingDust != null ? { roundingDust: decStr(q.roundingDust) } : {}),
+    }));
+  }
   if (snapshotRoot) {
     body.snapshotRoot = snapshotRoot;
     body.snapshotBlock = Number(snapshotBlock);
   }
   return body;
+}
+
+/**
+ * Count a poll's counted ballots, either format. Used by the Node's tally and
+ * by the independent auditor, so both run the same arithmetic.
+ * counted: [{ choices, answers?, weight }]
+ */
+export function evaluatePoll(poll, counted, totalSupply) {
+  if (pollBallotFormat(poll) === 2) {
+    return evaluatePollQuestions({
+      questions: pollQuestions(poll),
+      ballots: counted.map((b) => ({ answers: b.answers || [], weight: b.weight })),
+      quorum: poll.quorum,
+      passThresholdBps: poll.passThresholdBps,
+      totalSupply,
+      weighting: pollWeighting(poll),
+      decimals: Number(poll.decimals || 0),
+    });
+  }
+  return evaluateWeightedPoll({
+    pollType: poll.pollType,
+    optionIds: (poll.options || []).map((o) => o.id),
+    ballots: counted,
+    quorum: poll.quorum,
+    passThresholdBps: poll.passThresholdBps,
+    totalSupply,
+    weighting: pollWeighting(poll),
+    decisionRule: pollDecisionRule(poll),
+    decimals: Number(poll.decimals || 0),
+  });
 }

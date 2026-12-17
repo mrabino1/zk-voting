@@ -9,6 +9,7 @@
 
 export const SELECTORS = Object.freeze({
   delegate: "0x5c19a95c",
+  delegateBySig: "0xc3cda520",
   approve: "0x095ea7b3",
   allowance: "0xdd62ed3e",
   balanceOf: "0x70a08231",
@@ -232,6 +233,15 @@ export function encodeCall(name, ...args) {
   if (!sel) throw walletError("UNKNOWN_CALL");
   const body = args.map((arg) => (typeof arg === "string" && arg.startsWith("0x") && arg.length === 42 ? addrWord(arg) : word(arg)));
   return `${sel}${body.join("")}`;
+}
+
+/** delegateBySig(delegatee, nonce, expiry, v, r, s) calldata from a queued, signed delegation. */
+export function delegateBySigCall({ delegatee, nonce, expiry, v, r, s }) {
+  const bytes32 = (x) => /^0x[0-9a-fA-F]{64}$/.test(String(x || ""));
+  if (!bytes32(r) || !bytes32(s)) throw walletError("BAD_SIGNATURE");
+  const vv = Number(v);
+  if (vv !== 27 && vv !== 28) throw walletError("BAD_SIGNATURE");
+  return encodeCall("delegateBySig", delegatee, String(nonce), String(expiry), vv, r, s);
 }
 
 export function decodeUint(hex) {

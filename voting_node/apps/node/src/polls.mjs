@@ -26,24 +26,41 @@ import { buildVoteSnapshot } from './voteSnapshot.mjs';
 import { buildDeterministicPdf } from './pdf.mjs';
 import {
   ABSTAIN_ID,
+  QUESTION_TYPES,
   SIGNAL_LABEL,
+  ballotTypedData,
   ballotsRootOf,
   canonicalPollParams,
   choicesHashOf,
   dec,
   hashCanonical,
   pollDecisionRule,
+  pollBallotFormat,
   pollDomainOf,
+  pollQuestions,
   pollWeighting,
   resultHashOf,
-  tokenPollTypedData,
 } from './pollTypedData.mjs';
 import { buildPollReceipt } from './receipts.mjs';
+import {
+  PROPOSAL_FRESH_SECONDS,
+  proposalNodeDomain,
+  proposalThresholdUnits,
+  proposalTypedData,
+} from './pollProposals.mjs';
 import { tokenPollResultsDto } from './results.mjs';
-import { evaluateWeightedPoll, publicPollTally, quadraticVotes } from './weightedTally.mjs';
+import {
+  MAX_SHARE,
+  evaluatePoll,
+  publicPollTally,
+  quadraticVotes,
+  questionDecisionRule,
+} from './weightedTally.mjs';
 
 export const ZK_VOTING_L2_CHAIN_ID = 27427;
 const MAX_OPTIONS_DEFAULT = 32;
+const MAX_QUESTIONS = 16;
+const PROMPT_MAX = 300;
 
 function fail(status, message, code) {
   throw new HttpError(status, message, { code });
@@ -74,6 +91,20 @@ export function pollPhase(poll, now) {
   return 'CLOSED';
 }
 
+function publicProposal(row) {
+  return {
+    proposer: row.proposer,
+    issuedAt: row.issuedAt,
+    sig: row.sig,
+    sigKind: row.sigKind,
+    digest: row.digest,
+    draftHash: row.draftHash,
+    weight: row.weight,
+    weightBlock: row.weightBlock,
+    threshold: row.threshold,
+  };
+}
+
 function publicCorrection(row) {
   return {
     id: row.id,
@@ -100,6 +131,18 @@ export function presentPoll(poll, now, { admin = false } = {}) {
     options: poll.options,
     includeAbstain: true,
     pollType: poll.pollType,
+    ballotFormat: pollBallotFormat(poll),
+    questions: pollQuestions(poll).map((q) => ({
+      id: q.id,
+      prompt: q.prompt,
+      pollType: q.pollType,
+      decisionRule: pollBallotFormat(poll) === 2 ? questionDecisionRule(q.pollType) : pollDecisionRule(poll),
+      options: q.options,
+      ...(q.pollType === 'approval' ? { maxSelections: q.maxSelections } : {}),
+    })),
+    allowRevote: poll.allowRevote === true,
+    proposer: poll.proposer || null,
+    proposal: poll.proposal ? publicProposal(poll.proposal) : null,
     weighting: pollWeighting(poll),
     decisionRule: pollDecisionRule(poll),
     token: poll.token,
@@ -247,27 +290,89 @@ function normalizeOptions(raw, maxOptions) {
   return options;
 }
 
+const SPEC_TYPE = { plurality: 'SINGLE_CHOICE', ranked_irv: 'RANKED', approval: 'MULTI_CHOICE', weighted: 'WEIGHTED' };
+
 function ballotSpecFor(poll) {
-  const type = poll.pollType === 'ranked_irv' ? 'RANKED' : 'SINGLE_CHOICE';
+  if (pollBallotFormat(poll) === 1) {
+    const type = poll.pollType === 'ranked_irv' ? 'RANKED' : 'SINGLE_CHOICE';
+    return hashBallotSpec({
+      title: poll.title,
+      questions: [
+        {
+          id: 'q1',
+          type,
+          prompt: poll.title,
+          options: poll.options.map((o) => ({ id: o.id, label: o.label })),
+        },
+      ],
+    });
+  }
   return hashBallotSpec({
     title: poll.title,
-    questions: [
-      {
-        id: 'q1',
-        type,
-        prompt: poll.title,
-        options: poll.options.map((o) => ({ id: o.id, label: o.label })),
-      },
-    ],
+    questions: pollQuestions(poll).map((q) => ({
+      id: q.id,
+      type: SPEC_TYPE[q.pollType],
+      prompt: q.prompt,
+      options: q.options.map((o) => ({ id: o.id, label: o.label })),
+      ...(q.pollType === 'approval' ? { maxSelections: q.maxSelections } : {}),
+    })),
+  });
+}
+
+/**
+ * Format 2 questions. Each question has its own type and options, plus Abstain.
+ * Approval takes maxSelections (default: every option). Ids are q1, q2... unless given.
+ */
+function normalizeQuestions(raw, maxOptions) {
+  if (!Array.isArray(raw) || !raw.length) fail(400, 'questions must be a non-empty array', 'INVALID_CHOICES');
+  if (raw.length > MAX_QUESTIONS) fail(400, `at most ${MAX_QUESTIONS} questions`, 'INVALID_CHOICES');
+  const seen = new Set();
+  return raw.map((item, index) => {
+    if (!item || typeof item !== 'object') fail(400, `questions[${index}] is invalid`, 'INVALID_CHOICES');
+    const id = String(item.id || `q${index + 1}`).trim();
+    if (!/^[A-Za-z0-9_-]{1,40}$/.test(id)) fail(400, `questions[${index}].id is invalid`, 'INVALID_CHOICES');
+    if (seen.has(id)) fail(400, `duplicate question id ${id}`, 'INVALID_CHOICES');
+    seen.add(id);
+    const prompt = String(item.prompt || item.title || '').trim();
+    if (!prompt) fail(400, `questions[${index}] needs a prompt`, 'INVALID_CHOICES');
+    if (prompt.length > PROMPT_MAX) fail(400, `questions[${index}].prompt is too long`, 'INVALID_CHOICES');
+    const pollType = String(item.pollType || item.type || 'plurality');
+    if (!QUESTION_TYPES.includes(pollType)) {
+      fail(400, `questions[${index}].pollType must be one of ${QUESTION_TYPES.join(', ')}`, 'INVALID_CHOICES');
+    }
+    const options = normalizeOptions(item.options, maxOptions);
+    const question = { id, prompt, pollType, options };
+    if (pollType === 'approval') {
+      const real = options.length - 1;
+      const max = item.maxSelections == null || item.maxSelections === '' ? real : Number(item.maxSelections);
+      if (!Number.isInteger(max) || max < 1 || max > real) {
+        fail(400, `questions[${index}].maxSelections must be 1..${real}`, 'INVALID_CHOICES');
+      }
+      question.maxSelections = max;
+    }
+    return question;
   });
 }
 
 function applyParams(poll, body, config) {
   const title = String(body.title ?? poll.title ?? '').trim();
   if (!title) fail(400, 'title required', 'INVALID_CHOICES');
-  const pollType = String(body.pollType ?? poll.pollType ?? '');
-  if (pollType !== 'plurality' && pollType !== 'ranked_irv') {
-    fail(400, 'pollType must be plurality or ranked_irv', 'INVALID_CHOICES');
+  const maxOptions = Number(config.pollMaxOptions || MAX_OPTIONS_DEFAULT);
+  // Format 2: several questions, or one approval or weighted question.
+  // A plain plurality or ranked poll keeps format 1 (and its pollParamsHash).
+  let questions = null;
+  const rawType = String(body.pollType ?? poll.pollType ?? '');
+  if (Array.isArray(body.questions) && body.questions.length) {
+    questions = normalizeQuestions(body.questions, maxOptions);
+  } else if (rawType === 'approval' || rawType === 'weighted') {
+    questions = normalizeQuestions(
+      [{ id: 'q1', prompt: title, pollType: rawType, options: body.options || poll.options, maxSelections: body.maxSelections }],
+      maxOptions,
+    );
+  }
+  const pollType = questions ? (questions.length === 1 ? questions[0].pollType : 'multi') : rawType;
+  if (!questions && pollType !== 'plurality' && pollType !== 'ranked_irv') {
+    fail(400, 'pollType must be plurality, ranked_irv, approval or weighted (or send questions)', 'INVALID_CHOICES');
   }
   if (body.privacyMode && body.privacyMode !== 'public_weighted') {
     fail(400, 'phase 1 privacyMode is public_weighted', 'INVALID_CHOICES');
@@ -307,8 +412,11 @@ function applyParams(poll, body, config) {
   if (snapshotTime != null && startTime <= snapshotTime) {
     fail(400, 'voting must start after the snapshot time', 'INVALID_CHOICES');
   }
-  const maxOptions = Number(config.pollMaxOptions || MAX_OPTIONS_DEFAULT);
-  const options = body.options ? normalizeOptions(body.options, maxOptions) : poll.options;
+  const options = questions
+    ? questions[0].options
+    : body.options
+      ? normalizeOptions(body.options, maxOptions)
+      : poll.options;
   if (!options || options.length < 3) fail(400, 'a poll needs at least 2 options', 'INVALID_CHOICES');
   // A label only. A token poll has no roll, so the jurisdiction is optional.
   const jurisdictionId = String(body.jurisdictionId ?? poll.jurisdictionId ?? '').trim() || null;
@@ -330,8 +438,23 @@ function applyParams(poll, body, config) {
       ? poll.discussionUrl
       : normalizeDiscussion(body.discussionUrl);
   poll.pollType = pollType;
+  if (questions) {
+    poll.ballotFormat = 2;
+    poll.questions = questions;
+  } else {
+    delete poll.ballotFormat;
+    delete poll.questions;
+  }
+  poll.allowRevote =
+    body.allowRevote === undefined ? poll.allowRevote === true : body.allowRevote === true || body.allowRevote === 'true';
   poll.weighting = normalizeWeighting(body.weighting === undefined ? poll.weighting : body.weighting);
-  poll.decisionRule = pollType === 'ranked_irv' ? 'ranked_irv' : 'simple_majority';
+  poll.decisionRule = questions
+    ? questions.length === 1
+      ? questionDecisionRule(questions[0].pollType)
+      : 'per_question'
+    : pollType === 'ranked_irv'
+      ? 'ranked_irv'
+      : 'simple_majority';
   poll.token = getAddress(token.address);
   poll.tokenChainId = token.chainId;
   poll.startTime = startTime;
@@ -438,6 +561,13 @@ export async function createPoll(deps, actor, body) {
   if (!actor || actor.role !== 'platform_super_admin') {
     fail(403, 'only the platform super admin can create token polls', 'FORBIDDEN');
   }
+  if (deps.config.pollProposals && deps.config.pollProposals.superAdmin === false) {
+    fail(
+      403,
+      'POLL_PROPOSERS=holders: token holders propose polls on this Node; the site owner moderates them',
+      'PROPOSALS_BY_HOLDERS',
+    );
+  }
   const store = deps.store;
   const poll = {
     id: randomUUID(),
@@ -524,6 +654,7 @@ export async function updatePoll(deps, actor, id, body) {
   requireOwner(actor, 'edit');
   const poll = deps.store.getPoll(id);
   if (!poll) fail(404, 'poll not found', 'NOT_FOUND');
+  refuseHolderPoll(poll, 'edited');
   const now = deps.config.nowFn();
   const phase = pollPhase(poll, now);
   if (phase !== 'DRAFT' && phase !== 'SCHEDULED' && phase !== 'ANNOUNCED') {
@@ -531,7 +662,16 @@ export async function updatePoll(deps, actor, id, body) {
   }
   const input = body || {};
   const { token: _ignoredToken, tokenChainId: _ignoredChain, ...editable } = input;
-  applyParams(poll, { ...poll, ...editable, options: input.options || poll.options }, deps.config);
+  applyParams(
+    poll,
+    {
+      ...poll,
+      ...editable,
+      options: input.options || poll.options,
+      questions: input.questions || (input.pollType || input.options ? undefined : poll.questions),
+    },
+    deps.config,
+  );
   checkJurisdiction(deps.store, poll);
   await probe(deps, poll);
   if (phase === 'SCHEDULED' || phase === 'ANNOUNCED') {
@@ -566,6 +706,18 @@ export async function schedulePoll(deps, actor, id, body = {}) {
   requireOwner(actor, 'schedule');
   const poll = deps.store.getPoll(id);
   if (!poll) fail(404, 'poll not found', 'NOT_FOUND');
+  refuseHolderPoll(poll, 'rescheduled');
+  return scheduleLoaded(deps, actor, poll, body);
+}
+
+/** A holder signed these exact parameters; the site owner can cancel, not change them. */
+function refuseHolderPoll(poll, verb) {
+  if (poll.proposer) {
+    fail(409, `a poll proposed by a token holder cannot be ${verb}; cancel it with a public reason instead`, 'HOLDER_POLL');
+  }
+}
+
+async function scheduleLoaded(deps, actor, poll, body = {}) {
   const now = deps.config.nowFn();
   const phase = pollPhase(poll, now);
   if (phase !== 'DRAFT' && phase !== 'SCHEDULED' && phase !== 'ANNOUNCED') {
@@ -604,6 +756,174 @@ export async function schedulePoll(deps, actor, id, body = {}) {
   await deps.store.savePoll(poll);
   if (announced && now >= Number(poll.snapshotTime)) await resolveAnnouncedSnapshot(deps, poll);
   return presentPoll(poll, now, { admin: true });
+}
+
+/* ---------- polls proposed by ERC-20 holders ---------- */
+
+function proposalRules(deps) {
+  const rules = deps.config.pollProposals;
+  if (!rules?.holders) {
+    fail(403, 'token holders cannot propose polls on this Node (POLL_PROPOSERS=super_admin)', 'PROPOSALS_DISABLED');
+  }
+  return rules;
+}
+
+/**
+ * Normalize a holder's poll parameters exactly as they will be stored, and hash
+ * them. The holder signs this hash, so the Node cannot change a word or a time.
+ */
+function proposalDraft(deps, params, proposer) {
+  const input = { ...(params || {}) };
+  if (input.snapshotBlock != null && input.snapshotBlock !== '') {
+    fail(400, 'a holder proposal takes a snapshot time, not a snapshot block', 'INVALID_CHOICES');
+  }
+  delete input.snapshotBlock;
+  const poll = { kind: 'token_poll', state: 'DRAFT', pollParamsHash: null, pollDomain: null };
+  applyParams(poll, input, deps.config);
+  checkJurisdiction(deps.store, poll);
+  poll.proposer = proposer;
+  const draft = { schema: 'zk-voting.token-poll-proposal.v1', params: canonicalPollParams(poll) };
+  return { poll, draftHash: hashCanonical(draft) };
+}
+
+function proposalTiming(rules, poll, now) {
+  if (Number(poll.startTime) < now + rules.minDelaySeconds) {
+    fail(400, `voting must start at least ${rules.minDelaySeconds} seconds from now`, 'PROPOSAL_TIMING');
+  }
+  const length = Number(poll.cutoffTime) - Number(poll.startTime);
+  if (length < rules.minDurationSeconds || length > rules.maxDurationSeconds) {
+    fail(
+      400,
+      `voting must last between ${rules.minDurationSeconds} and ${rules.maxDurationSeconds} seconds`,
+      'PROPOSAL_TIMING',
+    );
+  }
+}
+
+/** The proposal to sign, for the holder's wallet. Nothing is stored. */
+export function proposalTypedDataFor(deps, body = {}) {
+  const rules = proposalRules(deps);
+  if (!isAddress(String(body.proposer || ''))) fail(400, 'proposer address required', 'INVALID_CHOICES');
+  const proposer = getAddress(body.proposer);
+  const now = deps.config.nowFn();
+  const { poll, draftHash } = proposalDraft(deps, body.params, proposer);
+  proposalTiming(rules, poll, now);
+  const issuedAt = body.issuedAt == null ? now : intField(body.issuedAt, 'issuedAt');
+  const typed = proposalTypedData({
+    tokenChainId: poll.tokenChainId,
+    nodeDomain: proposalNodeDomain(deps.store.nodeId()),
+    token: poll.token,
+    proposer,
+    title: poll.title,
+    draftHash,
+    issuedAt,
+  });
+  return {
+    nfp: true,
+    binding: false,
+    typedData: { ...typed, message: { ...typed.message, issuedAt: typed.message.issuedAt.toString() } },
+    draftHash,
+    issuedAt,
+    digest: hashTypedData(typed),
+    rules: {
+      threshold: rules.threshold,
+      weight: rules.weight,
+    },
+  };
+}
+
+async function proposerWeight(deps, rules, poll, proposer) {
+  const source = sourceFor(deps, poll);
+  const finalized = await source.finalizedBlock();
+  if (!finalized) fail(409, 'finalized Ethereum block unavailable', 'CLOSE_NOT_FINAL');
+  const block = BigInt(finalized.number);
+  const weight =
+    rules.weight === 'votes'
+      ? await source.getPastVotes(poll.token, proposer, block)
+      : await source.balanceAt(poll.token, proposer, block);
+  const supply = await source.totalSupplyAt(poll.token, block);
+  return { source, weight, supply, block: Number(block) };
+}
+
+/**
+ * Create and schedule a poll from a holder's signed proposal. The holder must hold
+ * (or, with POLL_PROPOSAL_WEIGHT=votes, have delegated to them) at least the
+ * threshold at the latest finalized block.
+ */
+export async function proposePoll(deps, body = {}) {
+  const rules = proposalRules(deps);
+  if (!isAddress(String(body.proposer || ''))) fail(400, 'proposer address required', 'INVALID_CHOICES');
+  const proposer = getAddress(body.proposer);
+  const now = deps.config.nowFn();
+  const issuedAt = intField(body.issuedAt, 'issuedAt');
+  if (Math.abs(now - issuedAt) > PROPOSAL_FRESH_SECONDS) {
+    fail(409, 'the proposal signature is too old or from the future; sign it again', 'STALE_PROPOSAL');
+  }
+  const sig = String(body.sig || body.signature || '');
+  if (!sig.startsWith('0x')) fail(400, 'signature required', 'BAD_SIGNATURE');
+  const { poll, draftHash } = proposalDraft(deps, body.params, proposer);
+  proposalTiming(rules, poll, now);
+  const typed = proposalTypedData({
+    tokenChainId: poll.tokenChainId,
+    nodeDomain: proposalNodeDomain(deps.store.nodeId()),
+    token: poll.token,
+    proposer,
+    title: poll.title,
+    draftHash,
+    issuedAt,
+  });
+  const digest = hashTypedData(typed);
+  const existing = deps.store.listPolls();
+  if (existing.some((row) => row.proposal?.digest === digest)) {
+    fail(409, 'this proposal was already submitted', 'DUPLICATE_PROPOSAL');
+  }
+  const active = existing.filter((row) => {
+    if (String(row.proposer || '').toLowerCase() !== proposer.toLowerCase()) return false;
+    const phase = pollPhase(row, now);
+    return phase === 'ANNOUNCED' || phase === 'SCHEDULED' || phase === 'OPEN';
+  }).length;
+  if (active >= rules.maxActivePerProposer) {
+    fail(409, `an address may have at most ${rules.maxActivePerProposer} upcoming or open polls`, 'PROPOSAL_LIMIT');
+  }
+  const { source, weight, supply, block } = await proposerWeight(deps, rules, poll, proposer);
+  let sigKind = null;
+  try {
+    if (await verifyTypedData({ address: proposer, ...typed, signature: sig })) sigKind = 'eoa';
+  } catch {
+    sigKind = null;
+  }
+  if (!sigKind && (await source.isValidSignature(proposer, digest, sig))) sigKind = 'erc1271';
+  if (!sigKind) fail(400, 'signature does not match the proposer address', 'BAD_SIGNATURE');
+  const threshold = proposalThresholdUnits(rules, supply);
+  if (weight < threshold) {
+    fail(
+      403,
+      `proposing needs ${threshold} base units ${rules.weight === 'votes' ? 'of delegated votes' : 'held'} at block ${block}; this address has ${weight}`,
+      'BELOW_PROPOSAL_THRESHOLD',
+    );
+  }
+  poll.id = randomUUID();
+  poll.createdBy = `holder:${proposer}`;
+  poll.createdAt = new Date(Number(now) * 1000).toISOString();
+  poll.proposal = {
+    proposer,
+    issuedAt,
+    sig,
+    sigKind,
+    digest,
+    draftHash,
+    weight: dec(weight),
+    weightSource: rules.weight,
+    weightBlock: block,
+    threshold: dec(threshold),
+  };
+  poll.pollDomain = pollDomainOf(deps.store.nodeId(), poll.id);
+  const actor = { id: `holder:${proposer}`, handle: proposer, role: 'token_holder' };
+  await probe(deps, poll);
+  await noteAdminAction(deps, poll, actor, 'propose', { proposer, draftHash, weight: dec(weight), threshold: dec(threshold) });
+  await deps.store.savePoll(poll);
+  await scheduleLoaded(deps, actor, poll, {});
+  return { nfp: true, binding: false, poll: presentPoll(deps.store.getPoll(poll.id), deps.config.nowFn()) };
 }
 
 /**
@@ -860,6 +1180,18 @@ function compactResult(result, poll) {
     decisionRule: result.decisionRule || pollDecisionRule(poll),
     participation: result.participation,
     turnoutBps: result.turnoutBps,
+    ...(Array.isArray(result.questions)
+      ? {
+          questions: result.questions.map((q) => ({
+            questionId: q.questionId,
+            pollType: q.pollType,
+            outcome: q.outcome,
+            winner: q.winner ?? null,
+            leader: q.leader ?? null,
+            counts: q.counts,
+          })),
+        }
+      : {}),
   };
 }
 
@@ -1019,26 +1351,92 @@ function choiceIndexesFrom(poll, choices) {
   return indexes;
 }
 
-export function typedDataFor(deps, id, address, choices, issuedAt) {
+function optionIndex(options, choice) {
+  if (typeof choice === 'number' || (typeof choice === 'string' && /^\d+$/.test(choice))) {
+    const n = Number(choice);
+    if (!Number.isInteger(n) || n < 0 || n >= options.length) fail(400, 'choice index out of range', 'INVALID_CHOICES');
+    return n;
+  }
+  const index = options.findIndex((o) => o.id === String(choice));
+  if (index < 0) fail(400, `unknown option ${choice}`, 'INVALID_CHOICES');
+  return index;
+}
+
+/**
+ * Format 2 answers: one per question, in question order. A question is skipped by
+ * choosing Abstain, never by leaving it out. Weighted answers carry one positive
+ * share per choice; the split is share / sum of shares.
+ */
+export function answersFrom(poll, rawAnswers) {
+  const questions = pollQuestions(poll);
+  let list = rawAnswers;
+  if (typeof list === 'string') {
+    try {
+      list = JSON.parse(list);
+    } catch {
+      fail(400, 'answers must be JSON', 'INVALID_CHOICES');
+    }
+  }
+  if (!Array.isArray(list)) fail(400, 'answers required: one per question', 'INVALID_CHOICES');
+  if (list.length !== questions.length) fail(400, 'answer every question (choose Abstain to skip one)', 'INVALID_CHOICES');
+  return questions.map((q, qi) => {
+    const raw = list.find((a) => a && (a.questionId === q.id || Number(a.question) === qi)) || list[qi];
+    if (!raw || typeof raw !== 'object') fail(400, `answer for ${q.id} is missing`, 'INVALID_CHOICES');
+    const picks = Array.isArray(raw.choices) ? raw.choices : raw.choiceIndexes;
+    if (!Array.isArray(picks) || !picks.length) fail(400, `answer for ${q.id} needs a choice`, 'INVALID_CHOICES');
+    const indexes = picks.map((c) => optionIndex(q.options, c));
+    if (new Set(indexes).size !== indexes.length) fail(400, 'choices must not repeat', 'INVALID_CHOICES');
+    const abstainAt = q.options.findIndex((o) => o.id === ABSTAIN_ID);
+    if (indexes.includes(abstainAt) && indexes.length > 1) {
+      fail(400, `Abstain on ${q.id} must be the only choice`, 'INVALID_CHOICES');
+    }
+    let shares = [];
+    if (q.pollType === 'plurality' && indexes.length !== 1) fail(400, `${q.id} accepts one choice`, 'INVALID_CHOICES');
+    if (q.pollType === 'approval' && indexes.length > Number(q.maxSelections)) {
+      fail(400, `${q.id} accepts at most ${q.maxSelections} choices`, 'INVALID_CHOICES');
+    }
+    if (q.pollType === 'weighted') {
+      const rawShares = Array.isArray(raw.shares) && raw.shares.length ? raw.shares : indexes.map(() => 1);
+      if (rawShares.length !== indexes.length) fail(400, `${q.id} needs one share per choice`, 'INVALID_CHOICES');
+      shares = rawShares.map((n) => {
+        const v = Number(n);
+        if (!Number.isInteger(v) || v < 1 || v > MAX_SHARE) fail(400, `shares must be 1..${MAX_SHARE}`, 'INVALID_CHOICES');
+        return v;
+      });
+    } else if (Array.isArray(raw.shares) && raw.shares.length) {
+      fail(400, `${q.id} is not a weighted question`, 'INVALID_CHOICES');
+    }
+    return {
+      question: qi,
+      questionId: q.id,
+      choiceIndexes: indexes,
+      choices: indexes.map((i) => q.options[i].id),
+      shares,
+    };
+  });
+}
+
+/** Parse the ballot's selection for either format. */
+function selectionFrom(poll, input) {
+  if (pollBallotFormat(poll) === 2) {
+    const answers = answersFrom(poll, input.answers);
+    return { answers, choiceIndexes: answers[0].choiceIndexes, choices: answers[0].choices };
+  }
+  const indexes = choiceIndexesFrom(poll, input.choices);
+  return { answers: null, choiceIndexes: indexes, choices: indexes.map((i) => poll.options[i].id) };
+}
+
+export function typedDataFor(deps, id, address, choices, issuedAt, answers) {
   const poll = deps.store.getPoll(id);
   if (!poll) fail(404, 'poll not found', 'NOT_FOUND');
   if (!poll.pollDomain || !poll.ballotSpecHash) fail(409, 'poll is not scheduled', 'POLL_NOT_OPEN');
   if (poll.weightSource === WEIGHT_VOTES && !poll.snapshotRoot) fail(409, 'the snapshot is not taken yet', 'POLL_NOT_OPEN');
   if (!isAddress(String(address || ''))) fail(400, 'address required', 'INVALID_CHOICES');
   const voter = getAddress(address);
-  const indexes = choiceIndexesFrom(poll, choices);
+  const selection = selectionFrom(poll, { choices, answers });
+  const indexes = selection.choiceIndexes;
   const at = issuedAt == null ? deps.config.nowFn() : intField(issuedAt, 'issuedAt');
-  const typed = tokenPollTypedData({
-    tokenChainId: poll.tokenChainId,
-    pollDomain: poll.pollDomain,
-    token: poll.token,
-    voter,
-    choiceIndexes: indexes,
-    ballotSpecHash: poll.ballotSpecHash,
-    issuedAt: at,
-    weightSource: poll.weightSource,
-    snapshotRoot: poll.snapshotRoot,
-  });
+  const typed = ballotTypedData(poll, { voter, choiceIndexes: indexes, answers: selection.answers, issuedAt: at });
   return {
     nfp: true,
     binding: false,
@@ -1053,6 +1451,7 @@ export function typedDataFor(deps, id, address, choices, issuedAt) {
       },
     },
     choiceIndexes: indexes,
+    ...(selection.answers ? { answers: selection.answers } : {}),
     issuedAt: at,
     // The EIP-712 hash the Node checks. A Safe (ERC-1271) signs over this
     // digest; a hardware wallet in blind-signing mode shows the two parts.
@@ -1070,25 +1469,22 @@ export async function castBallot(deps, rawBody) {
   if (pollPhase(poll, now) !== 'OPEN') fail(409, 'poll is not open', 'POLL_NOT_OPEN');
   if (!isAddress(String(body.voter || ''))) fail(400, 'voter address required', 'BAD_SIGNATURE');
   const voter = getAddress(body.voter);
-  if (deps.store.getPollBallot(poll.id, voter)) fail(409, 'address already voted', 'ALREADY_VOTED');
+  const previous = deps.store.getPollBallot(poll.id, voter);
+  if (previous && poll.allowRevote !== true) fail(409, 'address already voted', 'ALREADY_VOTED');
   const issuedAt = intField(body.issuedAt, 'issuedAt');
   if (issuedAt < poll.startTime || issuedAt >= poll.cutoffTime) fail(409, 'ballot is outside the window', 'POLL_NOT_OPEN');
   if (now < poll.startTime || now >= poll.cutoffTime) fail(409, 'poll is not open', 'POLL_NOT_OPEN');
-  const indexes = choiceIndexesFrom(poll, body.choices);
+  // A replacement must be signed later than the ballot it replaces, so an old
+  // signature can never be replayed to undo a newer choice.
+  if (previous && issuedAt <= Number(previous.issuedAt)) {
+    fail(409, 'a replacement ballot must be signed after the ballot it replaces', 'STALE_BALLOT');
+  }
+  const selection = selectionFrom(poll, body);
+  const indexes = selection.choiceIndexes;
   const sig = String(body.sig || body.signature || '');
   if (!sig.startsWith('0x')) fail(400, 'signature required', 'BAD_SIGNATURE');
   const votesMode = poll.weightSource === WEIGHT_VOTES;
-  const typed = tokenPollTypedData({
-    tokenChainId: poll.tokenChainId,
-    pollDomain: poll.pollDomain,
-    token: poll.token,
-    voter,
-    choiceIndexes: indexes,
-    ballotSpecHash: poll.ballotSpecHash,
-    issuedAt,
-    weightSource: poll.weightSource,
-    snapshotRoot: poll.snapshotRoot,
-  });
+  const typed = ballotTypedData(poll, { voter, choiceIndexes: indexes, answers: selection.answers, issuedAt });
   const source = sourceFor(deps, poll);
   let sigKind = null;
   try {
@@ -1131,11 +1527,14 @@ export async function castBallot(deps, rawBody) {
   }
   const digest = hashTypedData(typed);
   const acceptedAt = now;
+  const revision = previous ? Number(previous.revision || 0) + 1 : 0;
   const ballot = {
     pollId: poll.id,
     voter,
-    choices: indexes.map((i) => poll.options[i].id),
+    choices: selection.choices,
     choiceIndexes: indexes,
+    ...(selection.answers ? { answers: selection.answers } : {}),
+    ...(revision ? { revision, replaced: [...(previous.replaced || []), previousSummary(previous)] } : {}),
     sig,
     sigKind,
     ballotDigest: digest,
@@ -1157,7 +1556,8 @@ export async function castBallot(deps, rawBody) {
     l2TxHash: null,
   };
   if (Object.prototype.hasOwnProperty.call(ballot, 'userId')) delete ballot.userId;
-  await deps.store.insertPollBallot(ballot);
+  if (previous) await deps.store.replacePollBallot(previous, ballot);
+  else await deps.store.insertPollBallot(ballot);
   const l2 = votesMode
     ? null
     : await postL2(deps, 'poll_vote', {
@@ -1165,8 +1565,9 @@ export async function castBallot(deps, rawBody) {
     voter,
     voteBlock: ballot.voteBlock,
     provisionalWeight: ballot.provisionalWeight,
-    choicesHash: choicesHashOf(indexes),
+    choicesHash: choicesHashOf(indexes, selection.answers),
     ballotDigest: digest,
+    ...(revision ? { revision, replaces: previous.ballotDigest } : {}),
   });
   ballot.l2TxHash = l2?.tx?.hash || l2?.hash || null;
   await deps.store.savePollBallot(ballot);
@@ -1176,6 +1577,17 @@ export async function castBallot(deps, rawBody) {
     binding: false,
     signal: SIGNAL_LABEL,
     receipt: buildPollReceipt(ballot),
+  };
+}
+
+/** What stays public about a replaced ballot: when, its digest and signature. Never its choices. */
+function previousSummary(ballot) {
+  return {
+    ballotDigest: ballot.ballotDigest,
+    issuedAt: ballot.issuedAt,
+    acceptedAt: ballot.acceptedAt,
+    sig: ballot.sig,
+    sigKind: ballot.sigKind,
   };
 }
 
@@ -1202,6 +1614,8 @@ function publicBallot(ballot) {
     voter: ballot.voter,
     choices: ballot.choices,
     choiceIndexes: ballot.choiceIndexes,
+    ...(Array.isArray(ballot.answers) ? { answers: ballot.answers } : {}),
+    ...(Number(ballot.revision) > 0 ? { revision: Number(ballot.revision), replaced: ballot.replaced || [] } : {}),
     sig: ballot.sig,
     sigKind: ballot.sigKind,
     ballotDigest: ballot.ballotDigest,
@@ -1367,18 +1781,8 @@ async function tallySnapshot(deps, actor, poll, ballots, source, now, opts) {
   });
   const counted = ballots
     .filter((b) => b.status === 'counted')
-    .map((b) => ({ choices: b.choices, weight: BigInt(b.finalWeight) }));
-  const math = evaluateWeightedPoll({
-    pollType: poll.pollType,
-    optionIds: poll.options.map((o) => o.id),
-    ballots: counted,
-    quorum: poll.quorum,
-    passThresholdBps: poll.passThresholdBps,
-    totalSupply: supply,
-    weighting: pollWeighting(poll),
-    decisionRule: pollDecisionRule(poll),
-    decimals: Number(poll.decimals || 0),
-  });
+    .map((b) => ({ choices: b.choices, answers: b.answers, weight: BigInt(b.finalWeight) }));
+  const math = evaluatePoll(poll, counted, supply);
   if (exclusions.length) math.flags = [...math.flags, 'BALLOTS_EXCLUDED'];
   progress(opts, 'commit', ballots.length, ballots.length);
   return finishTally(deps, actor, poll, ballots, math, 0n, now, { ...opts, exclusions });
@@ -1513,18 +1917,8 @@ export async function tallyPoll(deps, actor, id, opts = {}) {
   });
   const counted = ballots
     .filter((b) => b.status === 'counted')
-    .map((b) => ({ choices: b.choices, weight: BigInt(b.finalWeight) }));
-  const math = evaluateWeightedPoll({
-    pollType: poll.pollType,
-    optionIds: poll.options.map((o) => o.id),
-    ballots: counted,
-    quorum: poll.quorum,
-    passThresholdBps: poll.passThresholdBps,
-    totalSupply: supply,
-    weighting: pollWeighting(poll),
-    decisionRule: pollDecisionRule(poll),
-    decimals: Number(poll.decimals || 0),
-  });
+    .map((b) => ({ choices: b.choices, answers: b.answers, weight: BigInt(b.finalWeight) }));
+  const math = evaluatePoll(poll, counted, supply);
   if (drift) math.flags = [...math.flags, 'TOKEN_DRIFT'];
   progress(run, 'commit', ballots.length, ballots.length);
   const stored = await finishTally(deps, actor, poll, ballots, math, withdrawnWeight, now, run);
@@ -1643,6 +2037,8 @@ export function pollOutcomePdf(deps, id) {
     `Token: ${poll.tokenSymbol || ''} ${poll.token} chain ${poll.tokenChainId}`,
     `Count: ${poll.weighting === 'quadratic' ? 'quadratic (integer square root of gross)' : 'gross'}`,
     `Decision: ${poll.decisionRule || pollDecisionRule(poll)}`,
+    poll.allowRevote ? 'Revoting: allowed until close (the last signed ballot counts)' : '',
+    poll.proposer ? `Proposed by token holder: ${poll.proposer}` : '',
     `Outcome: ${result.outcome}`,
     `Winner: ${result.winner || 'none'}`,
     result.leader ? `Leading option: ${result.leader}` : '',
@@ -1658,8 +2054,18 @@ export function pollOutcomePdf(deps, id) {
       `Excluded by operator decision: ${row.voter} expected ${row.expectedWeight} replayed ${row.replayedWeight}. Reason: ${row.reason}`,
     );
   }
-  for (const [optionId, weight] of Object.entries(result.counts || {})) {
-    lines.push(`Count ${optionId}: ${weight}`);
+  if (Array.isArray(result.questions)) {
+    for (const q of result.questions) {
+      const def = pollQuestions(poll).find((row) => row.id === q.questionId);
+      lines.push(`Question ${q.questionId} (${q.pollType}): ${def?.prompt || ''}`);
+      lines.push(`  Outcome: ${q.outcome}. Winner: ${q.winner || 'none'}${q.leader ? `. Leading: ${q.leader}` : ''}`);
+      for (const [optionId, weight] of Object.entries(q.counts || {})) lines.push(`  Count ${optionId}: ${weight}`);
+      if (q.roundingDust) lines.push(`  Rounding remainder (base units): ${q.roundingDust}`);
+    }
+  } else {
+    for (const [optionId, weight] of Object.entries(result.counts || {})) {
+      lines.push(`Count ${optionId}: ${weight}`);
+    }
   }
   if (result.grossCounts) {
     for (const [optionId, weight] of Object.entries(result.grossCounts)) {
