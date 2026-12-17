@@ -106,7 +106,7 @@ export class Operator {
     if (reason) throw fail(409, reason);
     const n = BigInt(nullifier);
     if (n <= 0n || n >= bc.P) throw fail(400, 'bad nullifier');
-    const ok = bc.verifyBallot({ ctx: this.ctx, electionId, jointKey: e.jointKey, optionCount: e.optionCount, ciphertexts, proof });
+    const ok = bc.verifyBallot({ ctx: this.ctx, electionId, jointKey: e.jointKey, questionSizes: bc.questionSizesOf(e.optionCount, e.questionStarts), ciphertexts, proof });
     if (!ok) throw fail(400, 'ballot proof does not verify');
     const eligible = this.checkEligibility
       ? await this.checkEligibility({ electionId, nullifier: n, ciphertexts, eligibility }, this.state.publicView(electionId))
@@ -188,7 +188,7 @@ export class Operator {
         ctx: this.ctx,
         electionId: e.id,
         jointKey: e.jointKey,
-        optionCount: e.optionCount,
+        questionSizes: bc.questionSizesOf(e.optionCount, e.questionStarts),
         ciphertexts: body.ciphertexts,
         proof: body.proof,
       });

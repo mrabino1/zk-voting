@@ -25,15 +25,41 @@ abstract contract V2Base is Test {
         }
     }
 
+    /// @dev One question of `options` options.
+    function _one(uint8 options) internal pure returns (uint8[] memory s) {
+        s = new uint8[](1);
+        s[0] = options;
+    }
+
+    function _two(uint8 a, uint8 b) internal pure returns (uint8[] memory s) {
+        s = new uint8[](2);
+        (s[0], s[1]) = (a, b);
+    }
+
+    /// @dev A one-question election's CREATE record.
     function _createRecord(uint32 id, bytes32 config, uint32 start, uint32 cutoff, uint8 options, uint64[10] memory k)
         internal
         pure
-        returns (bytes memory r)
+        returns (bytes memory)
     {
-        r = abi.encodePacked(uint8(1), id, config, uint64(start), uint64(cutoff), options);
+        return _createRecord(id, config, start, cutoff, options, 1, k);
+    }
+
+    /// @dev type(1) id(4) config(32) start(4) cutoff(4) options(1) questionStarts(1) key(80), zero-padded.
+    function _createRecord(
+        uint32 id,
+        bytes32 config,
+        uint32 start,
+        uint32 cutoff,
+        uint8 options,
+        uint8 starts,
+        uint64[10] memory k
+    ) internal pure returns (bytes memory r) {
+        r = abi.encodePacked(uint8(1), id, config, start, cutoff, options, starts);
         for (uint256 i; i < 10; ++i) {
             r = abi.encodePacked(r, k[i]);
         }
+        r = abi.encodePacked(r, new bytes(7));
     }
 
     function _registerRecord(uint32 id, bytes32 c) internal pure returns (bytes memory) {
@@ -127,7 +153,7 @@ contract ZkVotingRollupV2Test is V2Base {
 
     function _create() internal returns (uint32 id) {
         vm.prank(clerk);
-        id = rollup.createElection(CONFIG, 2000, 3000, 3, _key());
+        id = rollup.createElection(CONFIG, 2000, 3000, _one(3), _key());
     }
 
     function test_mockVerifierRefusedOnMainnet() public {
@@ -151,23 +177,47 @@ contract ZkVotingRollupV2Test is V2Base {
         assertEq(e.clerk, clerk);
     }
 
+    function test_createCarriesTheQuestionLayout() public {
+        bytes memory expected = _createRecord(1, CONFIG, 2000, 3000, 5, 0x09, _key());
+        assertEq(expected.length, 134);
+        vm.expectEmit(true, false, false, true);
+        emit IZkVotingRollupV2.ElectionCreated(1, CONFIG, 2000, 3000, _two(3, 2));
+        vm.expectEmit(true, false, false, true);
+        emit IZkVotingRollupV2.PriorityRequestQueued(0, 1, expected, uint64(1000 + 3 days));
+        vm.prank(clerk);
+        uint32 id = rollup.createElection(CONFIG, 2000, 3000, _two(3, 2), _key());
+        IZkVotingRollupV2.Election memory e = rollup.election(id);
+        assertEq(e.optionCount, 5);
+        assertEq(e.questionStarts, 0x09);
+        uint8[] memory sizes = rollup.questionSizes(id);
+        assertEq(sizes.length, 2);
+        assertEq(sizes[0], 3);
+        assertEq(sizes[1], 2);
+    }
+
     function test_createRejectsBadConfig() public {
         uint64[10] memory k = _key();
         vm.startPrank(clerk);
         vm.expectRevert(IZkVotingRollupV2.BadElectionConfig.selector);
-        rollup.createElection(CONFIG, 2000, 3000, 1, k);
+        rollup.createElection(CONFIG, 2000, 3000, _one(1), k);
         vm.expectRevert(IZkVotingRollupV2.BadElectionConfig.selector);
-        rollup.createElection(CONFIG, 2000, 3000, 9, k);
+        rollup.createElection(CONFIG, 2000, 3000, _one(9), k);
         vm.expectRevert(IZkVotingRollupV2.BadElectionConfig.selector);
-        rollup.createElection(CONFIG, 1000, 3000, 3, k);
+        rollup.createElection(CONFIG, 2000, 3000, new uint8[](0), k);
         vm.expectRevert(IZkVotingRollupV2.BadElectionConfig.selector);
-        rollup.createElection(CONFIG, 2000, 2000, 3, k);
+        rollup.createElection(CONFIG, 2000, 3000, _two(4, 1), k);
+        vm.expectRevert(IZkVotingRollupV2.BadElectionConfig.selector);
+        rollup.createElection(CONFIG, 2000, 3000, _two(5, 4), k);
+        vm.expectRevert(IZkVotingRollupV2.BadElectionConfig.selector);
+        rollup.createElection(CONFIG, 1000, 3000, _one(3), k);
+        vm.expectRevert(IZkVotingRollupV2.BadElectionConfig.selector);
+        rollup.createElection(CONFIG, 2000, 2000, _one(3), k);
         k[7] = uint64(P);
         vm.expectRevert(IZkVotingRollupV2.BadElectionConfig.selector);
-        rollup.createElection(CONFIG, 2000, 3000, 3, k);
+        rollup.createElection(CONFIG, 2000, 3000, _one(3), k);
         vm.stopPrank();
         vm.expectRevert(IZkVotingRollupV2.NotClerk.selector);
-        rollup.createElection(CONFIG, 2000, 3000, 3, _key());
+        rollup.createElection(CONFIG, 2000, 3000, _one(3), _key());
     }
 
     function test_registrationRules() public {
@@ -357,7 +407,7 @@ contract ZkVotingRollupV2Test is V2Base {
         assertTrue(rollup.desertMode());
         vm.prank(clerk);
         vm.expectRevert(IZkVotingRollupV2.DesertMode.selector);
-        rollup.createElection(CONFIG, 1e6, 2e6, 3, _key());
+        rollup.createElection(CONFIG, 1e6, 2e6, _one(3), _key());
     }
 
     function test_governance() public {

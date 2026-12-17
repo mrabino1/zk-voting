@@ -9,6 +9,7 @@ import { after, before, describe, test } from 'node:test';
 import * as bc from '../public/ballot-crypto.js';
 import { createRollupClient } from '../src/rollup/client.mjs';
 import { RollupService } from '../src/rollup/service.mjs';
+import { encryptRollupBallot, rollupChoices } from '../public/rollup-vote.js';
 
 class MemStore {
   constructor() {
@@ -86,13 +87,17 @@ function fakeClient() {
 }
 
 describe('rollup service rules (fake L1/L2)', () => {
-  test('only a one-question civic VOTE with 2–8 options can use the rollup', async () => {
+  test('only a civic VOTE with 1–4 choose-one questions and at most 8 options can use the rollup', async () => {
     const store = new MemStore();
     const svc = new RollupService({ store, client: fakeClient(), config: {} });
     store.add(vote({ id: 'poll', electionType: 'poll' }));
     await assert.rejects(svc.prepare('poll'), /only civic votes/);
-    store.add(vote({ id: 'two', questions: [vote().questions[0], vote().questions[0]] }));
-    await assert.rejects(svc.prepare('two'), /one question/);
+    store.add(vote({ id: 'two', questions: [vote().questions[0], { ...vote().questions[0], id: 'q2' }] }));
+    assert.equal((await svc.prepare('two')).minBallots >= 1, true, 'two questions of 3 fit');
+    store.add(vote({ id: 'three', questions: [1, 2, 3].map((i) => ({ ...vote().questions[0], id: `q${i}` })) }));
+    await assert.rejects(svc.prepare('three'), (err) => err.extra?.code === 'BAD_BALLOT_SHAPE' && /at most 8 options/.test(err.message));
+    store.add(vote({ id: 'one-option', questions: [{ id: 'q', options: [{ id: 'a' }] }] }));
+    await assert.rejects(svc.prepare('one-option'), /at least 2 options/);
     store.add(vote());
     const r = await svc.prepare('e1', { minBallots: 3 });
     assert.equal(r.minBallots, 3);
@@ -110,7 +115,7 @@ describe('rollup service rules (fake L1/L2)', () => {
 
     await svc.publish('e1', { metadataURI: 'https://vote.example/e1' });
     const [, config] = client.calls.find((c) => c[0] === 'createElection');
-    assert.equal(config.optionCount, 3);
+    assert.deepEqual(config.questionSizes, [3]);
     assert.equal(config.threshold, 2, 'default threshold is a majority');
     assert.deepEqual(config.guardians, keys);
     assert.equal(config.registrar, client.account);
@@ -280,7 +285,9 @@ describe('civic vote through node, L2 operator and L1', { skip }, () => {
 
   test('draft → guardians → L1 → roll → ballots → close → shares → certified totals', { timeout: 600_000 }, async () => {
     const now = await anvil.now();
-    store.add(vote({ startTime: now + 2 * 3600, cutoffTime: now + 3 * 3600 }));
+    // Two questions: where (3 options) and whether to build a pool (Yes / No / Abstain).
+    const pool = { id: 'pool', prompt: 'Build a pool?', options: [{ id: 'y', label: 'Yes' }, { id: 'n', label: 'No' }, { id: 'x', label: 'Abstain' }] };
+    store.add(vote({ startTime: now + 2 * 3600, cutoffTime: now + 3 * 3600, questions: [vote().questions[0], pool] }));
     await svc.prepare('e1', { threshold: 2, minBallots: 3 });
     const guardians = [1, 2, 3].map((index) => ({ index, ...bc.identityKeypair() }));
     for (const g of guardians) await svc.enrollGuardian('e1', { label: `G${g.index}`, identityKey: g.key.map(String) });
@@ -323,10 +330,17 @@ describe('civic vote through node, L2 operator and L1', { skip }, () => {
     await anvil.warp(3601);
     await op.sync();
     const context = await svc.ballotContext('e1');
-    const jointKey = context.jointKey.map(BigInt);
-    for (const [i, choice] of [2, 0, 2, 2].entries()) {
-      const ballot = bc.encryptBallot({ ctx, electionId, jointKey, optionCount: 3, choice });
-      await svc.castBallot('e1', bc.toJSONSafe({ nullifier: bc.nullifierOf(voters[i].secret, electionId), ...ballot }));
+    assert.deepEqual(context.questionSizes, [3, 3], 'the layout L1 stored');
+    assert.equal(context.optionCount, 6);
+    const answers = [
+      [{ questionId: 'q', optionId: 'c' }, { questionId: 'pool', optionId: 'y' }],
+      [{ questionId: 'q', optionId: 'a' }, { questionId: 'pool', optionId: 'x' }],
+      [{ questionId: 'q', optionId: 'c' }, { questionId: 'pool', optionId: 'n' }],
+      [{ questionId: 'q', optionId: 'c' }, { questionId: 'pool', optionId: 'y' }],
+    ];
+    for (const [i, a] of answers.entries()) {
+      const body = encryptRollupBallot({ context, choices: rollupChoices(a, context), nullifier: bc.nullifierOf(voters[i].secret, electionId) });
+      await svc.castBallot('e1', body);
     }
     await op.tick();
     const receipt = await svc.receipt('e1', bc.nullifierOf(voters[0].secret, electionId));
@@ -347,6 +361,7 @@ describe('civic vote through node, L2 operator and L1', { skip }, () => {
     await svc.tick();
     view = await svc.view('e1');
     assert.equal(view.l1.status, 'finalized');
-    assert.deepEqual(view.result.counts, ['1', '0', '3']);
+    assert.deepEqual(view.result.counts, ['1', '0', '3', '2', '1', '1']);
+    assert.deepEqual(view.l1.questionSizes, [3, 3]);
   });
 });

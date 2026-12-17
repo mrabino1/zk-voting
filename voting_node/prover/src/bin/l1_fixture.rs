@@ -12,7 +12,8 @@
 //!
 //! - `proof<n>.bin`, `commitment<n>.txt` (decimal), `trace<n>.json`: batch n's last-layer proof,
 //!   the commitment it proves, and the verifier's intermediate values. Batch 1 creates an
-//!   election and registers two voters; batch 2 carries one ballot.
+//!   election with two questions (3 and 2 options) and registers two voters; batch 2
+//!   carries one ballot.
 //! - `forced1.bin`, `forced1.json`, `forced_trace1.json`: a forced ballot's last-layer proof,
 //!   the claim fields and ciphertexts `forceBallot` takes, and its trace.
 //! - Batch 3 applies that forced ballot from the L1 queue; batch 4 closes the election after
@@ -71,7 +72,7 @@ fn main() -> Result<()> {
     call(
         &mut s,
         json!({ "op": "create", "election_id": 1, "config": format!("0x{}", "09".repeat(32)),
-                "joint_key": key, "option_count": 3, "start": 50, "cutoff": 500 }),
+                "joint_key": key, "question_sizes": [3, 2], "start": 50, "cutoff": 500 }),
     )?;
     let genesis = call(&mut s, json!({ "op": "status" }))?["state_root"].clone();
     let mut registered = Vec::new();
@@ -114,20 +115,21 @@ fn main() -> Result<()> {
     };
     let b1 = batch(&mut s, 1, 100)?;
 
-    let vote = |s: &mut Service, who: usize, choice: u64| {
+    // Two questions: options 0..2, then 3..4. One choice per question.
+    let vote = |s: &mut Service, who: usize, choices: [u64; 2]| {
         let (t, sec) = voters[who];
         call(
             s,
             json!({ "op": "voter_prove", "election_id": 1, "trapdoor": t, "secret": sec,
-                        "choice": choice, "seed": 7 + who as u64 }),
+                        "choices": choices, "seed": 7 + who as u64 }),
         )
     };
-    let mut ballot = vote(&mut s, 0, 2)?;
+    let mut ballot = vote(&mut s, 0, [2, 0])?;
     ballot["op"] = json!("ballot");
     call(&mut s, ballot)?;
     let b2 = batch(&mut s, 2, 250)?;
 
-    let mut forced = vote(&mut s, 1, 1)?;
+    let mut forced = vote(&mut s, 1, [1, 1])?;
     forced["op"] = json!("force_prove");
     let r = call(&mut s, forced)?;
     let proof = hex_decode(r["proof"].as_str().unwrap())?;
@@ -169,7 +171,7 @@ fn main() -> Result<()> {
         "rollup": format!("0x{}", "ab".repeat(20)),
         "genesis_root": genesis,
         "election": { "id": 1, "config": format!("0x{}", "09".repeat(32)), "start": 50, "cutoff": 500,
-                      "options": 3, "joint_key": key },
+                      "question_sizes": [3, 2], "joint_key": key },
         "registered": registered,
         "forced": { "eligible_root": r["eligible_root"], "nullifier": r["nullifier"],
                     "commitment": r["commitment"], "ciphertexts": ciphertexts },

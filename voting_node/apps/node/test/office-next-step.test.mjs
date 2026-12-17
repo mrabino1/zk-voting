@@ -157,15 +157,28 @@ describe('checkNewElection', () => {
     assert.equal(checkNewElection({ civic: false, startTime: NOW + 10, cutoffTime: NOW, questions: q(2) }, NOW).length, 1);
   });
 
-  test('a civic vote needs a future start and one question with 2–8 options', () => {
+  test('a civic vote needs a future start and 1–4 choose-one questions with at most 8 options', () => {
+    const at = { civic: true, startTime: NOW + 5 * H, cutoffTime: NOW + 9 * H };
     assert.equal(checkNewElection({ civic: true, startTime: NOW - 1, cutoffTime: NOW + H, questions: q(2) }, NOW).length, 1);
-    assert.equal(checkNewElection({ civic: true, startTime: NOW + 5 * H, cutoffTime: NOW + 9 * H, questions: q(9) }, NOW).length, 1);
-    assert.equal(
-      checkNewElection({ civic: true, startTime: NOW + 5 * H, cutoffTime: NOW + 9 * H, questions: [...q(2), ...q(2)] }, NOW).length,
-      1,
-    );
-    const yesNo = checkNewElection({ civic: true, startTime: NOW + 5 * H, cutoffTime: NOW + 9 * H, questions: [{ type: 'YES_NO' }] }, NOW);
+    assert.equal(checkNewElection({ ...at, questions: q(9) }, NOW).length, 1);
+    assert.equal(checkNewElection({ ...at, questions: q(1) }, NOW).length, 1);
+    assert.equal(checkNewElection({ ...at, questions: [] }, NOW).length, 1);
+    assert.deepEqual([...checkNewElection({ ...at, questions: [...q(2), ...q(2)] }, NOW)], []);
+    assert.deepEqual([...checkNewElection({ ...at, questions: [...q(3), ...q(3), ...q(2)] }, NOW)], []);
+    assert.equal(checkNewElection({ ...at, questions: [...q(3), ...q(3), ...q(3)] }, NOW).length, 1, 'over 8 options');
+    assert.equal(checkNewElection({ ...at, questions: [...q(2), ...q(2), ...q(2), ...q(2), ...q(2)] }, NOW).length, 2, 'five questions, ten options');
+    assert.equal(checkNewElection({ ...at, questions: [{ type: 'RANKED', options: q(3)[0].options }] }, NOW).length, 1);
+    assert.equal(checkNewElection({ ...at, questions: [{ type: 'MULTI_CHOICE', maxSelections: 2, options: q(3)[0].options }] }, NOW).length, 1);
+    assert.deepEqual([...checkNewElection({ ...at, questions: [{ type: 'MULTI_CHOICE', maxSelections: 1, options: q(3)[0].options }] }, NOW)], []);
+    const yesNo = checkNewElection({ ...at, questions: [{ type: 'YES_NO' }] }, NOW);
     assert.deepEqual([...yesNo], []);
+  });
+
+  test('several questions without an Abstain option warn that every question must be answered', () => {
+    const at = { civic: true, startTime: NOW + 5 * H, cutoffTime: NOW + 9 * H };
+    assert.equal(checkNewElection({ ...at, questions: [...q(2), ...q(2)] }, NOW).warnings.length, 1);
+    const abstain = [{ type: 'SINGLE_CHOICE', options: [{ id: 'a' }, { id: 'abstain', label: 'Abstain' }] }];
+    assert.equal(checkNewElection({ ...at, questions: [...abstain, ...abstain] }, NOW).warnings.length, 0);
   });
 
   test('a civic vote starting too soon for the key ceremony warns but does not block', () => {

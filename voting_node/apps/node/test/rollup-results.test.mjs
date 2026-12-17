@@ -43,6 +43,28 @@ test('finalized: certified totals with shares and the winner; ties are named', (
   assert.equal(tie.headline, 'Tie: North, South');
 });
 
+test('finalized with several questions: each question is split by the L1 layout, with its own winner', () => {
+  const two = {
+    questions: [
+      { id: 'park', prompt: 'Which park?', options: [{ id: 'a', label: 'North' }, { id: 'b', label: 'South' }, { id: 'x', label: 'Abstain' }] },
+      { id: 'pool', prompt: 'Build a pool?', options: [{ id: 'y', label: 'Yes' }, { id: 'n', label: 'No' }] },
+    ],
+  };
+  const v = view('finalized', { result: { counts: ['3', '7', '2', '5', '7'] } });
+  v.l1.questionSizes = [3, 2];
+  const m = rollupResultsModel(v, two);
+  assert.equal(m.questions.length, 2);
+  assert.equal(m.rows, null, 'no single table for several questions');
+  assert.equal(m.prompt, '');
+  assert.equal(m.headline, 'Results of 2 questions');
+  assert.deepEqual(m.questions[0].rows.map((r) => [r.label, r.count]), [['North', 3], ['South', 7], ['Abstain', 2]]);
+  assert.equal(m.questions[0].headline, 'South wins');
+  assert.deepEqual(m.questions[1].rows.map((r) => [r.label, r.count]), [['Yes', 5], ['No', 7]]);
+  assert.equal(m.questions[1].headline, 'No wins');
+  assert.equal(m.questions[1].prompt, 'Build a pool?');
+  assert.equal(Math.round(m.questions[1].rows[0].share * 1000), 417, 'shares are within the question');
+});
+
 test('withheld below the floor, halted, and not yet published', () => {
   const w = rollupResultsModel(view('withheld'), election);
   assert.equal(w.rows, null);

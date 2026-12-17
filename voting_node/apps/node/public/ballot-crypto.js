@@ -6,8 +6,12 @@
  *
  * - Baby Jubjub (twisted Edwards over the BN254 scalar field), identity (0, 1).
  * - A ballot is one exponential-ElGamal ciphertext per option under the election's joint key,
- *   with a disjunctive Chaum-Pedersen proof that each encrypts 0 or 1 and a proof that they
- *   sum to exactly 1. Neither proof needs the voter's secrets to check.
+ *   with a disjunctive Chaum-Pedersen proof that each encrypts 0 or 1 and, for every question,
+ *   a proof that its options sum to exactly 1 (one choice per question; a question a voter may
+ *   skip carries an explicit "Abstain" option). Neither proof needs the voter's secrets.
+ * - Ballot layout (as smart-contracts/src/libraries/BallotLayout.sol): `questionSizes`, the
+ *   options per question in order, or `(optionCount, questionStarts)` with bit i of
+ *   `questionStarts` set when option i opens a question. At most 8 options and 4 questions.
  * - Guardians: Feldman DKG with identity-key signatures, Chaum-Pedersen decryption shares,
  *   Lagrange combination. Challenges use the same ABI encodings as Guardians.sol.
  * - Only sums are ever decrypted. There is no function here that opens one ballot.
@@ -188,7 +192,8 @@ export const DOMAINS = Object.freeze({
   share: domain("zk-voting.guardian.share.v1"),
   decrypt: domain("zk-voting.guardian.decrypt.v1"),
   bit: domain("zk-voting.ballot.bit.v1"),
-  sum: domain("zk-voting.ballot.sum.v1"),
+  // v2: one sum proof per question, bound to the question and the ballot layout.
+  sum: domain("zk-voting.ballot.sum.v2"),
 });
 
 /** Where challenges are bound: the chain and the rollup contract. */
@@ -219,6 +224,57 @@ export const accumulatorHash = (acc) => fold(flatten(acc));
 /** `Poseidon(nullifierSecret, electionId)`: one per voter per election. */
 export const nullifierOf = (nullifierSecret, electionId) => poseidon2(mod(toBig(nullifierSecret)), toBig(electionId));
 
+// ----------------------------------------------------------------- ballot layout
+
+export const MAX_OPTIONS = 8;
+export const MAX_QUESTIONS = 4;
+
+/**
+ * Validate a ballot layout and return its forms: `{ questionSizes, optionCount, questionStarts }`.
+ * Accepts `questionSizes` (options per question) or, for a one-question ballot, `optionCount`.
+ * Throws on an empty list, a question with fewer than two options, more than MAX_QUESTIONS
+ * questions or more than MAX_OPTIONS options.
+ */
+export function ballotLayout({ questionSizes, optionCount } = {}) {
+  const sizes = questionSizes != null ? Array.from(questionSizes, Number) : [Number(optionCount)];
+  if (!sizes.length || sizes.length > MAX_QUESTIONS) throw new Error(`a ballot has 1 to ${MAX_QUESTIONS} questions`);
+  let total = 0;
+  let starts = 0;
+  for (const size of sizes) {
+    if (!Number.isInteger(size) || size < 2) throw new Error("a question needs at least two options");
+    starts |= 1 << total;
+    total += size;
+    if (total > MAX_OPTIONS) throw new Error(`a ballot has at most ${MAX_OPTIONS} options`);
+  }
+  if (optionCount != null && questionSizes != null && Number(optionCount) !== total) {
+    throw new Error("optionCount does not match questionSizes");
+  }
+  return { questionSizes: sizes, optionCount: total, questionStarts: starts };
+}
+
+/** Options per question from `(optionCount, questionStarts)`, as BallotLayout.sizes. */
+export function questionSizesOf(optionCount, questionStarts) {
+  const out = [];
+  for (let i = 0; i < Number(optionCount); i += 1) {
+    if (i === 0 || (Number(questionStarts) >> i) & 1) out.push(0);
+    out[out.length - 1] += 1;
+  }
+  return out;
+}
+
+/** `[first, end)` option ranges of each question. */
+export function questionRanges(questionSizes) {
+  let at = 0;
+  return questionSizes.map((size) => {
+    const range = [at, at + size];
+    at += size;
+    return range;
+  });
+}
+
+/** Split a flat per-option vector (totals, accumulator) into one array per question. */
+export const byQuestion = (flat, questionSizes) => questionRanges(questionSizes).map(([a, b]) => flat.slice(a, b));
+
 // ---------------------------------------------------------------------- ballots
 
 export const emptyAccumulator = (options) => Array.from({ length: options }, () => [IDENTITY, IDENTITY]);
@@ -240,38 +296,51 @@ function bitChallenge(ctx, electionId, option, pk, c1, c2, a0, b0, a1, b1) {
   ]);
 }
 
-function sumChallenge(ctx, electionId, pk, c1, c2m, a, b) {
-  return challenge([DOMAINS.sum, ctx.chainId, ctx.rollup, electionId, ...pk, ...c1, ...c2m, ...a, ...b]);
+// Question `question`'s options sum to exactly 1. The challenge binds the whole layout and the
+// question, so a proof for one question or layout says nothing about another.
+function sumChallenge(ctx, electionId, layout, question, pk, c1, c2m, a, b) {
+  return challenge([
+    DOMAINS.sum, ctx.chainId, ctx.rollup, electionId, layout.optionCount, layout.questionStarts, question,
+    ...pk, ...c1, ...c2m, ...a, ...b,
+  ]);
 }
 
 /**
- * Encrypt a one-hot vote for `choice` under `jointKey`, with its validity proof.
- * Returns `{ ciphertexts: [[c1, c2], …], proof }`. The randomness is discarded.
+ * Encrypt a ballot under `jointKey`: one choice per question, with its validity proof.
+ * `questionSizes` is the layout and `choices[q]` the option chosen in question q, counted from
+ * the question's first option. (A one-question ballot may pass `optionCount` and `choice`.)
+ * Returns `{ ciphertexts: [[c1, c2], …], proof: { bits, sums } }`, one ciphertext per option in
+ * ballot order and one sum proof per question. The randomness is discarded.
  */
-export function encryptBallot({ ctx, electionId, jointKey, optionCount, choice }) {
-  const n = Number(optionCount);
-  const c = Number(choice);
-  if (!Number.isInteger(c) || c < 0 || c >= n) throw new Error("choice out of range");
+export function encryptBallot({ ctx, electionId, jointKey, questionSizes, optionCount, choices, choice }) {
+  const layout = ballotLayout({ questionSizes, optionCount });
+  const picks = choices != null ? Array.from(choices, Number) : [Number(choice)];
+  if (picks.length !== layout.questionSizes.length) throw new Error("one choice per question");
   const id = toBig(electionId);
   const ciphertexts = [];
   const bits = [];
-  let rSum = 0n;
-  for (let o = 0; o < n; o += 1) {
-    const m = o === c ? 1n : 0n;
-    const r = randomScalar();
-    rSum = mod(rSum + r, ORDER);
-    const c1 = mulBase(r);
-    const c2 = add(mulBase(m), mul(jointKey, r));
-    ciphertexts.push([c1, c2]);
-    bits.push(proveBit(ctx, id, o, jointKey, c1, c2, m, r));
-  }
-  const total = sumOf(ciphertexts);
-  const w = randomScalar();
-  const a = mulBase(w);
-  const b = mul(jointKey, w);
-  const e = sumChallenge(ctx, id, jointKey, total[0], sub(total[1], G), a, b);
-  const sum = { a, b, z: mod(w + e * rSum, ORDER) };
-  return { ciphertexts, proof: { bits, sum } };
+  const sums = [];
+  questionRanges(layout.questionSizes).forEach(([first, end], q) => {
+    const c = picks[q];
+    if (!Number.isInteger(c) || c < 0 || first + c >= end) throw new Error("choice out of range");
+    let rSum = 0n;
+    for (let o = first; o < end; o += 1) {
+      const m = o === first + c ? 1n : 0n;
+      const r = randomScalar();
+      rSum = mod(rSum + r, ORDER);
+      const c1 = mulBase(r);
+      const c2 = add(mulBase(m), mul(jointKey, r));
+      ciphertexts.push([c1, c2]);
+      bits.push(proveBit(ctx, id, o, jointKey, c1, c2, m, r));
+    }
+    const total = sumOf(ciphertexts.slice(first, end));
+    const w = randomScalar();
+    const a = mulBase(w);
+    const b = mul(jointKey, w);
+    const e = sumChallenge(ctx, id, layout, q, jointKey, total[0], sub(total[1], G), a, b);
+    sums.push({ a, b, z: mod(w + e * rSum, ORDER) });
+  });
+  return { ciphertexts, proof: { bits, sums } };
 }
 
 function sumOf(cts) {
@@ -298,11 +367,16 @@ function proveBit(ctx, electionId, option, pk, c1, c2, m, r) {
     : { a0, b0, a1, b1, e0: eFake, z0: zFake, e1: eReal, z1: zReal };
 }
 
-/** True when every option encrypts 0 or 1 and they add up to exactly 1. */
-export function verifyBallot({ ctx, electionId, jointKey, optionCount, ciphertexts, proof }) {
+/**
+ * True when every option encrypts 0 or 1 and, in every question of the layout, they add up to
+ * exactly 1. Pass the election's layout: `questionSizes` (or `optionCount` for one question).
+ */
+export function verifyBallot({ ctx, electionId, jointKey, questionSizes, optionCount, ciphertexts, proof }) {
   try {
-    const n = Number(optionCount);
+    const layout = ballotLayout({ questionSizes, optionCount });
+    const n = layout.optionCount;
     if (!Array.isArray(ciphertexts) || ciphertexts.length !== n || proof?.bits?.length !== n) return false;
+    if (!Array.isArray(proof.sums) || proof.sums.length !== layout.questionSizes.length) return false;
     const id = toBig(electionId);
     for (let o = 0; o < n; o += 1) {
       const [c1, c2] = ciphertexts[o];
@@ -316,11 +390,13 @@ export function verifyBallot({ ctx, electionId, jointKey, optionCount, ciphertex
         if (!eq(mul(jointKey, zj), add(bj, mul(target, ej)))) return false;
       }
     }
-    const [s1, s2] = sumOf(ciphertexts);
-    const s2m = sub(s2, G);
-    const { a, b, z } = proof.sum;
-    const e = sumChallenge(ctx, id, jointKey, s1, s2m, a, b);
-    return eq(mulBase(z), add(a, mul(s1, e))) && eq(mul(jointKey, z), add(b, mul(s2m, e)));
+    return questionRanges(layout.questionSizes).every(([first, end], q) => {
+      const [s1, s2] = sumOf(ciphertexts.slice(first, end));
+      const s2m = sub(s2, G);
+      const { a, b, z } = proof.sums[q];
+      const e = sumChallenge(ctx, id, layout, q, jointKey, s1, s2m, a, b);
+      return eq(mulBase(z), add(a, mul(s1, e))) && eq(mul(jointKey, z), add(b, mul(s2m, e)));
+    });
   } catch {
     return false;
   }

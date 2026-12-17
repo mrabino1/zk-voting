@@ -112,7 +112,7 @@ Empty optional fields are omitted so older elections without metadata keep worki
 
 Ranked-choice (`RANKED` / election `ballotMethod: ranked_choice`) is instant-runoff
 on this Node. `POST /api/elections/:id/tally` with an empty body computes IRV from
-accepted ranking envelopes and stores a winner plus round transcript. Polls only; a civic vote is one question with one choice.
+accepted ranking envelopes and stores a winner plus round transcript. Polls only; a civic vote has 1–4 questions with one choice each.
 
 ---
 

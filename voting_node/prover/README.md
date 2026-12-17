@@ -35,14 +35,18 @@ Lighter's approach, Plonky2 recursion over the Goldilocks field, **all Goldilock
 ### Voter proof
 
 Public: domain (chain and rollup), election id, eligible root, nullifier (eight 32-bit limbs),
-ballot commitment, election key = Poseidon(joint key, option count).
+ballot commitment, election key = Poseidon(joint key, option count, question starts), where
+the question-starts byte is the ballot layout (`BallotLayout.sol`: bit `i` set when option `i`
+opens a question).
 
 It proves, without revealing who or what:
 
 1. `Poseidon(trapdoor, secret)` is in the election's roll (depth 20).
 2. The nullifier is the canonical 32-bit split of `Poseidon(secret, election id, domain)`.
-3. For each option `i < count` (2 to 8): `c1 = r_i G`, `c2 = m_i G + r_i PK`, with `m` one-hot,
-   and the joint key on the curve.
+3. For each option `i < count` (2 to 8): `c1 = r_i G`, `c2 = m_i G + r_i PK`, with `m` 0 or 1,
+   exactly one 1 **per question** (a running count reset at each question start, which must be
+   1 at each question's last option), a well-formed layout (bit 0 set, every question at least
+   two options, no start past the count), and the joint key on the curve.
 4. The commitment is `Poseidon(count, c1 and c2 of each option, zeros past the count)`.
 
 ### Chunk circuit
@@ -65,7 +69,8 @@ the old ciphertexts against the commitment stored under the nullifier, then sets
 Applies L1 queue ops in order, same public inputs as a ballot chunk:
 
 - **CREATE_ELECTION**: the slot in the state tree is empty; the new leaf has the config, window
-  (`start < cutoff`, 32-bit), key (on the curve, 2 to 8 options), an empty roll, members and
+  (`start < cutoff`, 32-bit), key (on the curve, 2 to 8 options in a well-formed layout of
+  1 to 4 questions, bound into the election key), an empty roll, members and
   nullifier tree, the accumulator at `(G, PK)`, no ballots, status open.
 - **REGISTER**: each election also keeps a members tree keyed by commitment. A new commitment is
   appended to the roll at `rollSize` and marked registered; a known or disqualified one changes
@@ -101,7 +106,7 @@ is its 8 limbs as 4 bytes each; a point is its 10 elements (80 bytes).
 | Record | Bytes | Layout |
 | --- | --- | --- |
 | BALLOT / accepted FORCED_BALLOT | 70 | `type(0x04 or 0x05) id(4) nullifier(32) commitment(32) forced(1)` |
-| CREATE_ELECTION | 134 | `0x01 id(4) configHash(32) start(8) cutoff(8) options(1) jointKey(80)` |
+| CREATE_ELECTION | 134 | `0x01 id(4) configHash(32) start(4) cutoff(4) options(1) questionStarts(1) jointKey(80)` and 7 zero bytes |
 | REGISTER (one per commitment) | 134 | `0x02 id(4) commitment(32)` then zeros |
 | DISQUALIFY | 134 | `0x03 id(4) commitment(32) reason(2)` then zeros |
 | CLOSE | 134 | `0x06 id(4) ballotCount(4) accumulatorDigest(32)` then zeros |
@@ -125,7 +130,7 @@ the guardians, and the tally proof (step 6) checks them against that digest.
 
 | Step | Rows | Time |
 | --- | --- | --- |
-| Voter proof, any option count up to 8 (zero-knowledge) | 2^16 | 7.3 s |
+| Voter proof, any layout up to 8 options in 1 to 4 questions (zero-knowledge) | 2^16 | 7.3 s |
 | Chunk of 8 ballots (voter proofs, tally, SHA-256 records) | 2^17 | 13.6 s (1.7 s per ballot) |
 | Priority circuit, 4 ops | 2^16 | about 6 s |
 | Aggregation of two proofs | 2^14 | 1.5 s |

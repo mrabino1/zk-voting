@@ -6,7 +6,7 @@
 //!
 //!   {"id": 1, "op": "status"}
 //!   {"id": 2, "op": "create", "election_id": 7, "config": "0x…32 bytes", "joint_key": [10 u64],
-//!                             "option_count": 3, "start": 50, "cutoff": 500}
+//!                             "question_sizes": [3, 2], "start": 50, "cutoff": 500}
 //!   {"id": 3, "op": "register", "election_id": 7, "commitment": "0x…32 bytes"}
 //!   {"id": 4, "op": "disqualify", "election_id": 7, "commitment": "0x…", "reason": 3}
 //!   {"id": 5, "op": "close", "election_id": 7}
@@ -471,7 +471,7 @@ impl Service {
         let member = self.state.members[&id].get(&member_bits(commitment));
         ensure!(member.elements[0] == F::ONE, "not on the roll");
         let index = member.elements[1].to_canonical_u64() as u32;
-        let (joint_key, option_count) = self.state.keys[&id];
+        let (joint_key, option_count, question_starts) = self.state.keys[&id];
         let seed = field_u64(v, "seed")?;
         let randomness = (0..option_count)
             .map(|i| BigUint::from(seed).pow(7) * 1_000_003u32 + BigUint::from(i as u64 + 17) % crate::ecgfp5::order())
@@ -484,8 +484,8 @@ impl Service {
                 election_id: id,
                 eligible_root: leaf.eligible_root,
                 joint_key,
-                option_count,
-                choice: field_u64(v, "choice")? as usize,
+                question_sizes: crate::voter::question_sizes(option_count, question_starts),
+                choices: u64s(&v["choices"])?.into_iter().map(|c| c as usize).collect(),
                 randomness,
             },
         )?;
@@ -507,7 +507,7 @@ pub fn apply_priority(state: &mut State, v: &Value) -> Result<PriorityWitness> {
             id,
             hex32(&v["config"])?,
             point_from(&v["joint_key"])?,
-            field_u64(v, "option_count")? as usize,
+            &u64s(&v["question_sizes"])?.into_iter().map(|q| q as usize).collect::<Vec<_>>(),
             field_u64(v, "start")?,
             field_u64(v, "cutoff")?,
         ),

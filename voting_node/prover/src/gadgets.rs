@@ -217,9 +217,37 @@ pub fn option_prefix(b: &mut Builder, count: Target) -> Vec<BoolTarget> {
     options
 }
 
-/// Poseidon(joint key, option count), as `voter::election_key`.
-pub fn election_key_of(b: &mut Builder, joint_key: PointTarget, count: Target) -> HashOutTarget {
+/// Poseidon(joint key, option count, question starts), as `voter::election_key`.
+pub fn election_key_of(b: &mut Builder, joint_key: PointTarget, count: Target, question_starts: Target) -> HashOutTarget {
     let mut words = joint_key.limbs().to_vec();
     words.push(count);
+    words.push(question_starts);
     hash_targets(b, words)
+}
+
+/// The ballot layout over the active options `options` (a prefix, from `option_prefix`):
+/// witnessed bits, bit i set when option i opens a question, constrained to a valid layout
+/// (option 0 opens a question, only active options open one, every question has at least
+/// two options). Returns the layout as one value (`question starts`, as `BallotLayout`) and
+/// its bits.
+pub fn question_starts(b: &mut Builder, options: &[BoolTarget]) -> (Target, Vec<BoolTarget>) {
+    let bits: Vec<BoolTarget> = (0..MAX_OPTIONS).map(|_| b.add_virtual_bool_target_safe()).collect();
+    let one = b.one();
+    b.connect(bits[0].target, one);
+    for i in 0..MAX_OPTIONS {
+        let inactive = b.not(options[i]);
+        let stray = b.mul(bits[i].target, inactive.target);
+        b.assert_zero(stray);
+        if i + 1 < MAX_OPTIONS {
+            // A question that opens at i continues at i + 1: active there, and not a new start.
+            let gone = b.sub(one, options[i + 1].target);
+            let boundary = b.add(gone, bits[i + 1].target);
+            let short = b.mul(bits[i].target, boundary);
+            b.assert_zero(short);
+        } else {
+            b.assert_zero(bits[i].target);
+        }
+    }
+    let value = b.le_sum(bits.iter());
+    (value, bits)
 }

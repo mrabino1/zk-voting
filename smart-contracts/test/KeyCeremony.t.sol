@@ -32,10 +32,28 @@ contract KeyCeremonyTest is RollupTest {
 
     function test_ElectionConfigIsValidated() public {
         IZkVotingRollup.ElectionConfig memory c = defaultConfig();
-        c.optionCount = 1;
+        c.questionSizes = sizes1(1);
         _expectBadConfig(c);
         c = defaultConfig();
-        c.optionCount = 9;
+        c.questionSizes = sizes1(9);
+        _expectBadConfig(c);
+        c = defaultConfig();
+        c.questionSizes = new uint8[](0);
+        _expectBadConfig(c);
+        c = defaultConfig();
+        // A question of one option, after a valid one.
+        c.questionSizes = sizes2(3, 1);
+        _expectBadConfig(c);
+        c = defaultConfig();
+        // Two valid questions, nine options in all.
+        c.questionSizes = sizes2(5, 4);
+        _expectBadConfig(c);
+        c = defaultConfig();
+        // Five questions of two: ten options, and one question too many.
+        c.questionSizes = new uint8[](5);
+        for (uint256 q; q < 5; ++q) {
+            c.questionSizes[q] = 2;
+        }
         _expectBadConfig(c);
         c = defaultConfig();
         c.minBallots = 0;
@@ -90,7 +108,9 @@ contract KeyCeremonyTest is RollupTest {
         assertEq(requestType[0], Ops.CREATE_ELECTION);
         assertEq(
             requestBytes[0],
-            abi.encodePacked(Ops.CREATE_ELECTION, id, e.configHash, e.startTime, e.cutoffTime, e.optionCount, jx, jy)
+            abi.encodePacked(
+                Ops.CREATE_ELECTION, id, e.configHash, e.startTime, e.cutoffTime, e.optionCount, uint8(1), jx, jy
+            )
         );
     }
 

@@ -53,6 +53,7 @@ struct SlotTargets {
     claim_root: HashOutTarget,
     joint_key: PointTarget,
     option_count: Target,
+    question_starts: Target,
     options: Vec<BoolTarget>,
     ciphertexts: CiphertextTargets,
     old_ciphertexts: CiphertextTargets,
@@ -141,11 +142,14 @@ impl ChunkCircuit {
             assert_hash_eq_if(&mut b, active, computed, leaf.nullifier_root);
             let is_new = is_zero_hash(&mut b, old_value);
 
-            // The election's key and option count, as the voter proof's election key binds them.
+            // The election's key, option count and question layout, as the voter proof's
+            // election key binds them. (The layout only enters the key here: the voter proof
+            // checked the ballot against it, and the accumulator is per option.)
             let joint_key = ec::add_virtual_point(&mut b);
             let option_count = b.add_virtual_target();
+            let question_starts = b.add_virtual_target();
             let options = option_prefix(&mut b, option_count);
-            let key = election_key_of(&mut b, joint_key, option_count);
+            let key = election_key_of(&mut b, joint_key, option_count, question_starts);
             assert_hash_eq_if(&mut b, active, key, leaf.election_key);
 
             // The ciphertexts are the ones the voter committed to; on a revote, the old ones are
@@ -229,6 +233,7 @@ impl ChunkCircuit {
                 claim_root,
                 joint_key,
                 option_count,
+                question_starts,
                 options,
                 ciphertexts,
                 old_ciphertexts,
@@ -297,8 +302,8 @@ fn dummy_voter_proof(voter: &VoterCircuit) -> Proof {
         eligible_root: tree.root(),
         // Small multiples of G would hit the exceptional cases of affine addition.
         joint_key: generator().mul(&num::BigUint::from(0xD0_11A2_u64)),
-        option_count: 2,
-        choice: 0,
+        question_sizes: vec![2],
+        choices: vec![0],
         randomness: vec![num::BigUint::from(0x5EED_0001_u64), num::BigUint::from(0x5EED_0002_u64)],
     };
     voter.prove(&who, &what).expect("dummy voter proof").proof
@@ -319,6 +324,7 @@ fn empty_witness(dummy: &Proof) -> BallotWitness {
         voter_proof: dummy.clone(),
         joint_key: filler(900),
         option_count: 2,
+        question_starts: 1,
         ciphertexts: (0..MAX_OPTIONS as u64).map(|i| (filler(300 + 2 * i), filler(301 + 2 * i))).collect(),
         old_ciphertexts: (0..MAX_OPTIONS as u64).map(|i| (filler(400 + 2 * i), filler(401 + 2 * i))).collect(),
         accumulator: (0..MAX_OPTIONS as u64).map(|i| (filler(500 + 2 * i), filler(501 + 2 * i))).collect(),
@@ -345,6 +351,7 @@ fn set_slot(pw: &mut PartialWitness<F>, t: &SlotTargets, active: bool, w: &Ballo
     pw.set_hash_target(t.claim_root, w.claim_root)?;
     ec::set_point(pw, &t.joint_key, w.joint_key)?;
     pw.set_target(t.option_count, F::from_canonical_usize(w.option_count))?;
+    pw.set_target(t.question_starts, F::from_canonical_u8(w.question_starts))?;
     for (i, on) in t.options.iter().enumerate() {
         pw.set_bool_target(*on, i < w.option_count)?;
     }
