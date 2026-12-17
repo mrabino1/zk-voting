@@ -304,6 +304,17 @@ Machine-readable copies:
 - `GET /api/polls/:id/artifacts` (key read). Token poll auditor pack.
 - `GET /api/polls/:id/ballots.json` (key read). Disclosed token-poll ballots.
 - `GET /api/polls/:id/outcome.pdf` (key read). Token poll outcome PDF.
+### Delegates
+
+- `GET /api/delegates` (key read). Delegate directory for the host token (with polls on). Each signed profile with its getPastVotes voting power at the latest finalized Ethereum block, delegator count from the replayed DelegateChanged logs when ready, and how many signed delegations wait for it. Withdrawn and hidden profiles are left out.
+- `POST /api/delegates/typed-data` (key read). The exact EIP-712 DelegateProfile (or, with withdraw: true, DelegateProfileWithdrawal) to sign, with the normalized fields and the digest. Sends nothing. Body: delegate, name, statement (Markdown), links (http(s), up to 5), issuedAt (optional), withdraw (optional).
+- `POST /api/delegates` (key voter). Publish or replace a delegate profile signed by the delegate address (ordinary signature or ERC-1271). A newer issuedAt replaces the profile and adds one to its revision. The address must hold the token or have voting power. No account on this site is required. Body: delegate, name, statement, links, issuedAt, signature.
+- `GET /api/delegates/:address` (key read). One address: its profile (or null), voting power at the latest finalized block, delegator count, and its queue of signed delegations. A hidden profile shows the public reason only.
+- `POST /api/delegates/:address/withdraw` (key voter). Withdraw a delegate profile with a signed DelegateProfileWithdrawal from the same address. Body: issuedAt, signature.
+- `POST /api/delegates/:address/moderation` (API key refused). Hide a delegate profile with a public reason, or show it again. The site owner account only, in a signed-in browser. An API key is refused. Logged in the site audit log. Body: hidden (default true), reason.
+- `GET /api/delegates/delegation-typed-data` (key read). The token's own EIP-712 Delegation(delegatee, nonce, expiry) for delegateBySig: domain from ERC-5267 eip712Domain() or name(), version 1, chain id and the token; nonce is nonces(holder). Query: holder, delegatee, expiry (optional, default a week).
+- `POST /api/delegates/delegations` (key voter). Queue a signed delegateBySig message. The Node checks that it recovers to the holder, that the nonce is current, that it has not expired and that the holder holds the token. The Node never sends it: anyone may submit it on chain from their own wallet and pay the gas. Body: holder, delegatee, nonce, expiry, signature (65-byte, not ERC-1271).
+- `GET /api/delegates/delegations` (key read). Signed delegations, re-checked against the token on read: pending, done (the holder now delegates to the delegatee), stale (the nonce was used), expired, or superseded. Query: delegatee, holder, status (default pending, or all).
 ### Landing page
 
 - `GET /api/landing` (key read). The published landing page for this caller: sections (already filtered by audience), sanitized header and footer HTML, and the custom CSS address. With ?preview=1 an account that holds edit_layout gets the draft instead; anyone else still gets the published page.

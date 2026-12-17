@@ -1122,6 +1122,57 @@ export const BOT_OPERATIONS = [
     summary: 'Token poll outcome PDF.',
   }),
 
+  R('/api/delegates', {
+    tag: 'Delegates',
+    summary:
+      'Delegate directory for the host token (with polls on). Each signed profile with its getPastVotes voting power at the latest finalized Ethereum block, delegator count from the replayed DelegateChanged logs when ready, and how many signed delegations wait for it. Withdrawn and hidden profiles are left out.',
+  }),
+  lookup('/api/delegates/typed-data', {
+    tag: 'Delegates',
+    summary:
+      'The exact EIP-712 DelegateProfile (or, with withdraw: true, DelegateProfileWithdrawal) to sign, with the normalized fields and the digest. Sends nothing.',
+    body: 'delegate, name, statement (Markdown), links (http(s), up to 5), issuedAt (optional), withdraw (optional)',
+  }),
+  V('POST', '/api/delegates', {
+    tag: 'Delegates',
+    summary:
+      'Publish or replace a delegate profile signed by the delegate address (ordinary signature or ERC-1271). A newer issuedAt replaces the profile and adds one to its revision. The address must hold the token or have voting power. No account on this site is required.',
+    body: 'delegate, name, statement, links, issuedAt, signature',
+  }),
+  R('/api/delegates/:address', {
+    tag: 'Delegates',
+    summary:
+      'One address: its profile (or null), voting power at the latest finalized block, delegator count, and its queue of signed delegations. A hidden profile shows the public reason only.',
+  }),
+  V('POST', '/api/delegates/:address/withdraw', {
+    tag: 'Delegates',
+    summary: 'Withdraw a delegate profile with a signed DelegateProfileWithdrawal from the same address.',
+    body: 'issuedAt, signature',
+  }),
+  op('POST', '/api/delegates/:address/moderation', 'officer', {
+    tag: 'Delegates',
+    auth: true,
+    apiKey: false,
+    summary: `Hide a delegate profile with a public reason, or show it again. ${OWN} Logged in the site audit log.`,
+    body: 'hidden (default true), reason',
+  }),
+  R('/api/delegates/delegation-typed-data', {
+    tag: 'Delegates',
+    summary:
+      "The token's own EIP-712 Delegation(delegatee, nonce, expiry) for delegateBySig: domain from ERC-5267 eip712Domain() or name(), version 1, chain id and the token; nonce is nonces(holder). Query: holder, delegatee, expiry (optional, default a week).",
+  }),
+  V('POST', '/api/delegates/delegations', {
+    tag: 'Delegates',
+    summary:
+      'Queue a signed delegateBySig message. The Node checks that it recovers to the holder, that the nonce is current, that it has not expired and that the holder holds the token. The Node never sends it: anyone may submit it on chain from their own wallet and pay the gas.',
+    body: 'holder, delegatee, nonce, expiry, signature (65-byte, not ERC-1271)',
+  }),
+  R('/api/delegates/delegations', {
+    tag: 'Delegates',
+    summary:
+      'Signed delegations, re-checked against the token on read: pending, done (the holder now delegates to the delegatee), stale (the nonce was used), expired, or superseded. Query: delegatee, holder, status (default pending, or all).',
+  }),
+
   R('/api/landing', {
     tag: 'Landing page',
     summary:

@@ -29,6 +29,7 @@ import { tokenPollTypedData } from '../src/pollTypedData.mjs';
 
 const ABI = parseAbi([
   'function delegate(address)',
+  'function delegateBySig(address,uint256,uint256,uint8,bytes32,bytes32)',
   'function approve(address,uint256)',
   'function allowance(address,address)',
   'function balanceOf(address)',

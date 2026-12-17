@@ -48,6 +48,7 @@ import { loadSiteTheme } from "./site-theme.js";
 import { civicContestCard, contestGrid } from "./contests.js";
 import { renderPollDetail, renderPollResults, renderPollVote, renderPollsIndex } from "./polls.js";
 import { renderPollPropose } from "./poll-propose.js";
+import { renderDelegateDetail, renderDelegatesIndex } from "./delegates.js";
 import { renderTerms } from "./terms.js";
 import { renderFeedback } from "./feedback.js";
 import { renderReceiptPortal } from "./receipt.js";
@@ -1319,6 +1320,15 @@ async function renderRoute(route) {
         questionId: route.params.questionId,
         optionId: route.params.optionId,
       });
+    } else if (route.name === "delegates" || route.name === "delegate") {
+      if (!pollsEnabled) {
+        setTitle("Not found");
+        renderNotFound(main, route, meHint);
+      } else if (route.name === "delegates") {
+        await renderDelegatesIndex(main, context);
+      } else {
+        await renderDelegateDetail(main, context);
+      }
     } else if (
       route.name === "polls" ||
       route.name === "poll" ||

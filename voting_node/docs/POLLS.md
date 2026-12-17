@@ -19,18 +19,50 @@ The snapshot leaf is Poseidon(`address`, `weight`), sorted by address, depth 16,
 
 `VOTING_TOKEN_START_BLOCK` is required for a real RPC so `DelegateChanged` and `DelegateVotesChanged` are not scanned from genesis. The replayed logs must match `getPastVotes` or the snapshot fails. The in-memory test chain does not use that setting.
 
-Delegation is `delegate(address)` on the token. The holder pays the gas in their own wallet. The Node does not send it. Signing a ballot stays an EIP-712 signature and includes `snapshotRoot` only in this mode.
+Delegation is `delegate(address)` on the token, sent by the holder, or `delegateBySig` with the holder's signature, sent by anyone (see [Delegates](#delegates)). Whoever sends it pays the gas. The Node never sends either. Signing a ballot stays an EIP-712 signature and includes `snapshotRoot` only in this mode.
 
 ## Announcement window (`erc20_votes`)
 
 An undelegated balance is zero at the snapshot, so holders need warning. The site owner can set `snapshotTime` (Unix seconds, UTC) instead of a block. Voting must start after it (`startTime > snapshotTime`); leave at least 30 minutes, because Ethereum finality takes about 15.
 
-1. **Schedule.** The poll becomes `ANNOUNCED`. The public page says "delegate before {snapshotTime}" and shows **Delegate to myself**. `pollParamsHash` commits `snapshotTime` with `snapshotBlock`, `snapshotBlockHash` and `snapshotRoot` all `null`. That hash is kept as `announcedParamsHash`.
+1. **Schedule.** The poll becomes `ANNOUNCED`. The public page says "delegate before {snapshotTime}" and shows **Delegate to myself**, **Choose a delegate** (the [delegate directory](#delegates)) and **Delegate to myself without gas** (a signed `delegateBySig` that anyone can submit). `pollParamsHash` commits `snapshotTime` with `snapshotBlock`, `snapshotBlockHash` and `snapshotRoot` all `null`. That hash is kept as `announcedParamsHash`.
 2. **Resolve.** Once a finalized block has a timestamp after `snapshotTime`, the Node fixes the snapshot at the last block with `timestamp <= snapshotTime` and builds the Poseidon root. It does this in the background when someone opens the poll list or a poll page, at most every 30 seconds per poll, and only on the active writer. The site owner can also press **Take snapshot now** (`POST /api/polls/:id/resolve-snapshot`).
 3. **Recommit.** `pollParamsHash` is recomputed with the resolved block, hash and root, and still includes `snapshotTime`. `announcedParamsHash` stays published, so anyone can check that only the snapshot fields changed. After this the snapshot time cannot be edited.
 4. **Vote.** The poll is `SCHEDULED`, then `OPEN` at `startTime`. If the start arrives before the block is final, the poll stays `ANNOUNCED` and no ballot is accepted until it resolves.
 
 Polls without `snapshotTime` do not have the field in their canonical params, so their `pollParamsHash` is unchanged.
+
+## Delegates
+
+With polls on, `/delegates` lists delegates for the host token and `/delegates/<address>` shows one. The nav shows **Delegates** next to **Polls**. Nothing here sends a transaction from the Node.
+
+**Profiles.** Any address can publish a profile by signing EIP-712 typed data. Ask `POST /api/delegates/typed-data` for the exact message, sign it, then `POST /api/delegates`.
+
+| | |
+| --- | --- |
+| Domain | `{ name: "ZK-Voting Delegate Profile", version: "1", chainId: <token chain> }` |
+| `DelegateProfile` | `delegate` (address), `token` (address), `name` (string, up to 80 characters), `statementHash` (bytes32, keccak256 of the UTF-8 statement), `links` (string[], up to 5 http(s) addresses), `issuedAt` (uint256, Unix seconds) |
+| `DelegateProfileWithdrawal` | `delegate`, `token`, `issuedAt` |
+
+- The statement is Markdown, up to 8,000 characters, and is shown with the Node's safe Markdown subset (DOM nodes only; raw HTML stays text).
+- The Node checks an ordinary signature first, then ERC-1271 `isValidSignature(digest, signature)` on the address, so a Safe can publish a profile (use **Sign on another device, a Safe or a hardware wallet** on the page).
+- `issuedAt` must be within the last day and not more than five minutes ahead. A newer `issuedAt` replaces the profile and adds one to `revision`; the same or an older one is refused (`409 STALE_PROFILE`), so an old signature cannot come back.
+- The address must hold the token now or have voting power at the latest finalized block (`NO_BALANCE` otherwise), so a fresh key cannot fill the directory.
+- **Withdraw.** The delegate signs `DelegateProfileWithdrawal` (`POST /api/delegates/<address>/withdraw`). The name, statement and links are deleted; the address, the revision count and the signed withdrawal stay. A later profile must be signed after the withdrawal.
+- **Moderation.** The site owner can hide a profile with a public reason (`POST /api/delegates/<address>/moderation`, signed-in browser only). The page then shows the address and the reason, not the text. A new revision does not undo a hide. Hide and show are appended to the site audit log (area `delegates`).
+
+**Voting power.** The directory reads `getPastVotes(address, latest finalized block)`. The delegator count comes from replaying `DelegateChanged` logs from `VOTING_TOKEN_START_BLOCK` (the same replay the `erc20_votes` snapshot uses), cached for five minutes; while it is computing, the list answers without counts.
+
+**Gasless delegation (`delegateBySig`).** The holder signs the token's own `Delegation(address delegatee, uint256 nonce, uint256 expiry)` in their wallet. That costs nothing.
+
+1. `GET /api/delegates/delegation-typed-data?holder=&delegatee=&expiry=` returns the typed data. The domain is the token's ERC-5267 `eip712Domain()` when it has one, else `name()`, version `"1"`, the chain id and the token address (the OpenZeppelin default). The nonce is `nonces(holder)`. The default expiry is a week; it must be at least ten minutes and at most a year ahead.
+2. `POST /api/delegates/delegations` stores it after checking that the signature recovers to the holder (65 bytes, low `s`), that the nonce is the holder's current one, that it has not expired, that the delegatee is not the zero address or the current delegate, and that the holder holds the token. `delegateBySig` uses `ecrecover`, so a contract wallet cannot use this path; it sends `delegate()` itself.
+3. Each delegate page shows **N signed delegations waiting**, and `/delegates` shows all of them. **Submit with my wallet** sends one `delegateBySig(delegatee, nonce, expiry, v, r, s)` per signature to the host token from the visitor's own wallet, which pays the gas. The browser builds that calldata from the signed fields; it can only delegate to the address the holder chose.
+4. Entries are re-checked on read, at most every 15 seconds each: `done` when `delegates(holder)` is the delegatee, `stale` when the holder's nonce moved on for something else, `expired` after the expiry. A newer signature from the same holder for the same nonce marks the older one `superseded`. A standby Node shows the fresh status without writing it.
+
+The holder can also press **Delegate (pay gas myself)**, which sends `delegate(delegatee)` from their wallet, as **Delegate to myself** does on a poll page.
+
+A delegation counts for an `erc20_votes` poll only when it is on chain before that poll's snapshot block.
 
 ## Running a poll from `/admin`
 

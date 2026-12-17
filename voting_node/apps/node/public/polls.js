@@ -24,6 +24,7 @@ import {
   ensurePollChain,
   otherDevicePanel,
   phonePanel,
+  pollDelegationTools,
   richReceiptView,
   sendDelegate,
   signWithWallet,
@@ -901,6 +902,7 @@ function votePanel(h, ctx, poll) {
           })
         )
       : null,
+    pollDelegationTools(h, ctx, poll, session),
     status,
     poll.state === "OPEN" ? wrapper.el : null,
     poll.state === "OPEN" ? weightLine : null,
