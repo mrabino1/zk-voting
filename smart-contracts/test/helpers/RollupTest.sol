@@ -78,7 +78,7 @@ abstract contract RollupTest is Test {
         c.jurisdictionId = JURISDICTION;
         c.startTime = uint64(block.timestamp + 2 days);
         c.cutoffTime = uint64(block.timestamp + 3 days);
-        c.optionCount = 3;
+        c.questionSizes = sizes1(3);
         c.minBallots = 3;
         c.registrar = registrar;
         c.officer = officer;
@@ -86,6 +86,17 @@ abstract contract RollupTest is Test {
         c.threshold = 2;
         c.ballotSpecHash = keccak256("Which park gets the new playground?");
         c.metadataURI = "ipfs://ballot";
+    }
+
+    function sizes1(uint8 a) internal pure returns (uint8[] memory s) {
+        s = new uint8[](1);
+        s[0] = a;
+    }
+
+    function sizes2(uint8 a, uint8 b) internal pure returns (uint8[] memory s) {
+        s = new uint8[](2);
+        s[0] = a;
+        s[1] = b;
     }
 
     function createElection() internal returns (uint32) {
@@ -99,7 +110,11 @@ abstract contract RollupTest is Test {
 
     /// @dev Create, run the full key ceremony, finalize the key. Returns the election id.
     function scheduledElection() internal returns (uint32 id) {
-        id = createElection();
+        return scheduledElection(defaultConfig());
+    }
+
+    function scheduledElection(IZkVotingRollup.ElectionConfig memory c) internal returns (uint32 id) {
+        id = createElection(c);
         commitAllGuardians(id);
         vm.warp(block.timestamp + Guardians.COMPLAINT_WINDOW);
         rollup.finalizeKey(id);
@@ -247,8 +262,30 @@ abstract contract RollupTest is Test {
 
     // -------------------------------------------------------------------- voters
 
-    /// @dev Encrypt a one-hot vote for `choice` under the joint key and add it to the L2 sum.
+    /// @dev Encrypt a one-hot vote for option `choice` (of a one-question election) under the
+    ///      joint key and add it to the L2 sum.
     function castOnL2(uint32 id, uint256 choice, uint256 seed) internal returns (bytes memory op) {
+        uint256[] memory choices = new uint256[](1);
+        choices[0] = choice;
+        return castOnL2(id, choices, seed);
+    }
+
+    /// @dev One vote per question: `choices[q]` is the option chosen in question `q`, counted
+    ///      from the question's first option. Each question's options get a one-hot vector.
+    function castOnL2(uint32 id, uint256[] memory choices, uint256 seed) internal returns (bytes memory op) {
+        uint8[] memory layout = rollup.questionSizes(id);
+        uint256[] memory chosen = new uint256[](choices.length);
+        uint256 first;
+        for (uint256 q; q < choices.length; ++q) {
+            chosen[q] = first + choices[q];
+            first += layout[q];
+        }
+        return castVector(id, chosen, seed);
+    }
+
+    /// @dev A ballot that encrypts 1 for each option in `ones` (global option indexes) and 0 for
+    ///      the rest. The L1 contract never sees a ballot proof, so tests can cast any vector.
+    function castVector(uint32 id, uint256[] memory ones, uint256 seed) internal returns (bytes memory op) {
         IZkVotingRollup.ElectionInfo memory e = info(id);
         if (l2Acc[id].length == 0) {
             for (uint256 o; o < e.optionCount; ++o) {
@@ -260,7 +297,7 @@ abstract contract RollupTest is Test {
             uint256 r = uint256(keccak256(abi.encode("ballot", seed, o))) % ORDER;
             (uint256 c1x, uint256 c1y) = BabyJub.mulBase(r);
             (uint256 kx, uint256 ky) = BabyJub.mul(e.jointKeyX, e.jointKeyY, r);
-            (uint256 mx, uint256 my) = BabyJub.mulBase(o == choice ? 1 : 0);
+            (uint256 mx, uint256 my) = BabyJub.mulBase(_contains(ones, o) ? 1 : 0);
             (uint256 c2x, uint256 c2y) = BabyJub.add(mx, my, kx, ky);
             uint256[4] storage a = l2Acc[id][o];
             (a[0], a[1]) = BabyJub.add(a[0], a[1], c1x, c1y);
@@ -379,10 +416,25 @@ abstract contract RollupTest is Test {
 
     /// @dev Full happy path up to an L1-closed election with `votes[i]` as voter i's choice.
     function runElection(uint256[] memory votes) internal returns (uint32 id) {
-        vm.recordLogs();
-        id = scheduledElection();
-        uint256[] memory roll = new uint256[](votes.length);
+        uint256[][] memory ballots = new uint256[][](votes.length);
         for (uint256 i; i < votes.length; ++i) {
+            ballots[i] = new uint256[](1);
+            ballots[i][0] = votes[i];
+        }
+        return runElection(defaultConfig(), ballots);
+    }
+
+    /// @dev As above for any layout: `ballots[i]` lists the options (global indexes) voter i's
+    ///      vector encrypts a 1 for, one per question for a valid ballot.
+    function runElection(IZkVotingRollup.ElectionConfig memory c, uint256[][] memory ballots)
+        internal
+        returns (uint32 id)
+    {
+        uint256 voters = ballots.length;
+        vm.recordLogs();
+        id = scheduledElection(c);
+        uint256[] memory roll = new uint256[](voters);
+        for (uint256 i; i < voters; ++i) {
             roll[i] = i + 1;
         }
         vm.prank(registrar);
@@ -391,11 +443,11 @@ abstract contract RollupTest is Test {
         processQueue("");
 
         vm.warp(info(id).startTime);
-        bytes memory ballots;
-        for (uint256 i; i < votes.length; ++i) {
-            ballots = bytes.concat(ballots, castOnL2(id, votes[i], i));
+        bytes memory ops;
+        for (uint256 i; i < voters; ++i) {
+            ops = bytes.concat(ops, castVector(id, ballots[i], i));
         }
-        commit(ballots);
+        commit(ops);
         settle();
 
         vm.warp(info(id).cutoffTime);
@@ -436,6 +488,13 @@ abstract contract RollupTest is Test {
         returns (uint8 opType, uint256 size, uint256 requestSize)
     {
         return Ops.sizeAt(pubdata, offset);
+    }
+
+    function _contains(uint256[] memory list, uint256 x) private pure returns (bool) {
+        for (uint256 i; i < list.length; ++i) {
+            if (list[i] == x) return true;
+        }
+        return false;
     }
 
     function _slice(bytes memory b, uint256 from, uint256 len) internal pure returns (bytes memory out) {

@@ -19,8 +19,16 @@ const ctx = bc.contextOf({ chainId: 31337, rollup: '0xF62849F9A0B5Bf2913b396098F
 const electionId = 1n;
 const n = 3;
 const k = 2;
-const optionCount = 3;
-const choices = [2, 0, 2, 1, 2];
+// Two questions (3 options, then 2): each ballot chooses once per question.
+const questionSizes = [3, 2];
+const { optionCount, questionStarts } = bc.ballotLayout({ questionSizes });
+const choices = [
+  [2, 0],
+  [0, 1],
+  [2, 1],
+  [1, 0],
+  [2, 1],
+];
 
 const guardians = Array.from({ length: n }, (_, i) => {
   const index = i + 1;
@@ -44,8 +52,8 @@ const secretShare = (j) =>
 
 let accumulator = bc.emptyAccumulator(optionCount);
 const ballots = choices.map((choice, i) => {
-  const ballot = bc.encryptBallot({ ctx, electionId, jointKey, optionCount, choice });
-  if (!bc.verifyBallot({ ctx, electionId, jointKey, optionCount, ...ballot })) throw new Error('ballot proof');
+  const ballot = bc.encryptBallot({ ctx, electionId, jointKey, questionSizes, choices: choice });
+  if (!bc.verifyBallot({ ctx, electionId, jointKey, questionSizes, ...ballot })) throw new Error('ballot proof');
   accumulator = bc.addCiphertexts(accumulator, ballot.ciphertexts);
   return { nullifier: bc.nullifierOf(1000n + BigInt(i), electionId), commitment: bc.ballotCommitment(ballot.ciphertexts) };
 });
@@ -56,7 +64,9 @@ const shares = Object.fromEntries(
 );
 const sharesByIndex = Object.fromEntries(subset.map((j) => [j, shares[j].map((s) => [s.dX, s.dY])]));
 const totals = bc.openTotals({ accumulator, sharesByIndex, subset, ballotCount: choices.length });
-const expected = [0, 1, 2].map((o) => BigInt(choices.filter((c) => c === o).length));
+const expected = [0, 1, 2, 3, 4].map((o) =>
+  BigInt(choices.filter((c) => c[0] === o || c[1] + questionSizes[0] === o).length),
+);
 if (totals.join() !== expected.join()) throw new Error(`totals ${totals} != ${expected}`);
 if (!bc.eq(bc.publicShare(dealerCommitments, 1), bc.mulBase(secretShare(1)))) throw new Error('public share');
 
@@ -65,7 +75,9 @@ const fixture = bc.toJSONSafe({
   rollup: ctx.rollup,
   electionId,
   threshold: k,
+  questionSizes,
   optionCount,
+  questionStarts,
   guardians: guardians.map((g) => ({ index: g.index, identity: g.id.key, ...g.commit })),
   jointKey,
   ballots,

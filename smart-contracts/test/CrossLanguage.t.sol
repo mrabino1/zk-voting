@@ -37,8 +37,17 @@ contract CrossLanguageTest is RollupTest {
             uint256[] memory id = vm.parseJsonUintArray(json, _key(i, "identity"));
             guardianKeys.push([id[0], id[1]]);
         }
+        // The fixture's question layout (several questions, each choose-one).
+        IZkVotingRollup.ElectionConfig memory c = defaultConfig();
+        uint256[] memory sizes = vm.parseJsonUintArray(json, ".questionSizes");
+        c.questionSizes = new uint8[](sizes.length);
+        for (uint256 q; q < sizes.length; ++q) {
+            c.questionSizes[q] = uint8(sizes[q]);
+        }
         vm.recordLogs();
-        uint32 electionId = createElection();
+        uint32 electionId = createElection(c);
+        assertEq(info(electionId).optionCount, _u(".optionCount"));
+        assertEq(info(electionId).questionStarts, _u(".questionStarts"));
         assertEq(electionId, _u(".electionId"));
 
         // JS commitments, proofs of knowledge and identity signatures, relayed by anyone.

@@ -28,14 +28,14 @@ test('an election runs through the prover service and the state log replays', { 
       { trapdoor: [1, 2, 3, 4], secret: [5, 6, 7, 8] },
       { trapdoor: [11, 12, 13, 14], secret: [15, 16, 17, 18] },
     ];
-    await prover.create({ election_id: 7, config: `0x${'09'.repeat(32)}`, joint_key, option_count: 3, start: 50, cutoff: 500 });
+    await prover.create({ election_id: 7, config: `0x${'09'.repeat(32)}`, joint_key, question_sizes: [3], start: 50, cutoff: 500 });
     for (const v of voters) {
       const { commitment } = await prover.request('identity', v);
       await prover.register(7, commitment);
     }
     // Validation happens on arrival: a second CREATE for the same id is refused.
     await assert.rejects(
-      prover.create({ election_id: 7, config: `0x${'09'.repeat(32)}`, joint_key, option_count: 3, start: 50, cutoff: 500 }),
+      prover.create({ election_id: 7, config: `0x${'09'.repeat(32)}`, joint_key, question_sizes: [3], start: 50, cutoff: 500 }),
       /exists/,
     );
 
@@ -46,18 +46,18 @@ test('an election runs through the prover service and the state log replays', { 
     assert.equal(readFileSync(path.join(dir, 'batch-1', 'proof.bin')).toString('hex'), b1.proof.slice(2));
 
     for (const [i, v] of voters.entries()) {
-      const ballot = await prover.request('voter_prove', { election_id: 7, ...v, choice: i + 1, seed: 1000 + i });
+      const ballot = await prover.request('voter_prove', { election_id: 7, ...v, choices: [i + 1], seed: 1000 + i });
       const { id, ok, ...b } = ballot;
       await prover.ballot(b);
     }
     // A tampered ballot is refused on arrival.
-    const bad = await prover.request('voter_prove', { election_id: 7, ...voters[0], choice: 0, seed: 7 });
+    const bad = await prover.request('voter_prove', { election_id: 7, ...voters[0], choices: [0], seed: 7 });
     const { id: _i, ok: _o, ...tampered } = bad;
     tampered.ciphertexts = [...tampered.ciphertexts].reverse();
     await assert.rejects(prover.ballot(tampered), /commitment/);
 
     // A forced ballot's proof for L1: the claim fields `forceBallot` takes, and the proof.
-    const late = await prover.request('voter_prove', { election_id: 7, ...voters[1], choice: 0, seed: 9 });
+    const late = await prover.request('voter_prove', { election_id: 7, ...voters[1], choices: [0], seed: 9 });
     const { id: _j, ok: _k, ...lateBallot } = late;
     const forced = await prover.request('force_prove', lateBallot);
     assert.equal(forced.election_id, 7);

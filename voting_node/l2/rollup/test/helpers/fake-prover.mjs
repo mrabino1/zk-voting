@@ -35,7 +35,14 @@ export function createFakeProver({ chainId, rollup, failOn = null }) {
     const id = hex(f.election_id, 4);
     switch (op) {
       case 'create':
-        return `0x01${id}${strip(f.config)}${hex(f.start, 8)}${hex(f.cutoff, 8)}${hex(f.option_count, 1)}${f.joint_key.map((l) => hex(l, 8)).join('')}`;
+      {
+        // type id config start(4) cutoff(4) options(1) questionStarts(1) jointKey(80) pad(7)
+        const sizes = f.question_sizes;
+        const options = sizes.reduce((n, q) => n + q, 0);
+        let starts = 0;
+        sizes.reduce((at, q) => ((starts |= 1 << at), at + q), 0);
+        return `0x01${id}${strip(f.config)}${hex(f.start, 4)}${hex(f.cutoff, 4)}${hex(options, 1)}${hex(starts, 1)}${f.joint_key.map((l) => hex(l, 8)).join('')}${zeros(7)}`;
+      }
       case 'register':
         return `0x02${id}${strip(f.commitment)}${zeros(97)}`;
       case 'disqualify':

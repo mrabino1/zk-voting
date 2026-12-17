@@ -43,8 +43,8 @@ fn main() -> anyhow::Result<()> {
             election_id: 1,
             eligible_root: tree.root(),
             joint_key: key,
-            option_count: 4,
-            choice: k % 4,
+            question_sizes: vec![4],
+            choices: vec![k % 4],
             randomness: (0..4).map(|i| BigUint::from(77u32 + 3 * k as u32 + i)).collect(),
         };
         let t = Instant::now();
@@ -59,7 +59,7 @@ fn main() -> anyhow::Result<()> {
     println!("chunk circuit: 2^{} rows, built in {:.2?}", chunk.data.common.degree_bits(), t.elapsed());
 
     let mut state = State::new();
-    state.create_election(1, [1u8; 32], key, 4, &roll, 0, 10_000);
+    state.create_election(1, [1u8; 32], key, &[4], &roll, 0, 10_000);
     let ts = 5_000;
     let mut proofs = Vec::new();
     let mut ops = OPS_START;

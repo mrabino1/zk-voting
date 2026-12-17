@@ -16,8 +16,9 @@ library Ops {
     uint8 internal constant FORCED_BALLOT = 0x05;
     uint8 internal constant CLOSE = 0x06;
 
-    /// @dev type·1 id·4 configHash·32 start·8 cutoff·8 options·1 jointX·32 jointY·32
-    uint256 internal constant CREATE_ELECTION_BYTES = 118;
+    /// @dev type·1 id·4 configHash·32 start·8 cutoff·8 options·1 questionStarts·1 jointX·32 jointY·32
+    ///      (`questionStarts`: bit i set when option i opens a question; see `BallotLayout`).
+    uint256 internal constant CREATE_ELECTION_BYTES = 119;
     /// @dev type·1 id·4 count·1, then count commitments of 32 bytes.
     uint256 internal constant REGISTER_HEADER_BYTES = 6;
     uint256 internal constant MAX_REGISTER_PER_OP = 32;
@@ -86,11 +87,12 @@ library Ops {
         uint64 startTime,
         uint64 cutoffTime,
         uint8 optionCount,
+        uint8 questionStarts,
         uint256 jointX,
         uint256 jointY
     ) internal pure returns (bytes memory) {
         return abi.encodePacked(
-            CREATE_ELECTION, electionId, configHash, startTime, cutoffTime, optionCount, jointX, jointY
+            CREATE_ELECTION, electionId, configHash, startTime, cutoffTime, optionCount, questionStarts, jointX, jointY
         );
     }
 

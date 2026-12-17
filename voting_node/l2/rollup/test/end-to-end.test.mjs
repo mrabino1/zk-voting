@@ -43,7 +43,8 @@ test('an election runs end to end and only its sum is decrypted', { skip, timeou
       jurisdictionId: deployment.jurisdictionId,
       startTime: BigInt(now + 2 * 3600),
       cutoffTime: BigInt(now + 3 * 3600),
-      optionCount: 3,
+      // Two questions: options 0..2, then options 3..4.
+      questionSizes: [3, 2],
       minBallots: 3,
       registrar: l1.account,
       officer: l1.account,
@@ -74,27 +75,41 @@ test('an election runs end to end and only its sum is decrypted', { skip, timeou
   assert.equal(op.state.rollPath(electionId, commitments[6]), null, 'disqualified voter has no membership path');
   assert.ok(op.state.rollPath(electionId, commitments[0]));
 
-  // Voting: five ballots, then voter 0 changes their mind.
+  // Voting: five ballots (one choice per question), then voter 0 changes their mind.
   await anvil.warp(3601);
   await op.sync();
-  const choices = [0, 2, 2, 1, 2];
-  const cast = async (i, choice) => {
-    const ballot = bc.encryptBallot({ ctx, electionId, jointKey, optionCount: 3, choice });
+  assert.deepEqual(op.state.publicView(electionId).questionSizes, [3, 2]);
+  const questionSizes = [3, 2];
+  const choices = [[0, 0], [2, 1], [2, 0], [1, 0], [2, 1]];
+  const cast = async (i, picks) => {
+    const ballot = bc.encryptBallot({ ctx, electionId, jointKey, questionSizes, choices: picks });
     return op.submitBallot({ electionId, nullifier: bc.nullifierOf(voters[i].secret, electionId), ...ballot });
   };
-  for (const [i, choice] of choices.entries()) await cast(i, choice);
+  for (const [i, picks] of choices.entries()) await cast(i, picks);
   const b2 = await op.tick();
   assert.equal(b2.ops.ballots, 5);
-  const receipt = await cast(0, 1);
+  const receipt = await cast(0, [1, 1]);
   await op.tick();
   assert.equal(op.receipt(electionId, receipt.nullifier).status, 'settled');
   assert.equal(op.state.publicView(electionId).ballotCount, null, 'no live turnout before close');
 
-  // A malformed ballot (two options set) is refused before it reaches a batch.
-  const two = bc.encryptBallot({ ctx, electionId, jointKey, optionCount: 3, choice: 0 });
-  two.ciphertexts[1] = bc.encryptBallot({ ctx, electionId, jointKey, optionCount: 3, choice: 1 }).ciphertexts[1];
+  // Malformed ballots are refused before they reach a batch: two options set in the first
+  // question, and none in the second.
+  const encrypt = (picks) => bc.encryptBallot({ ctx, electionId, jointKey, questionSizes, choices: picks });
+  const two = encrypt([0, 0]);
+  two.ciphertexts[1] = encrypt([1, 0]).ciphertexts[1];
+  const skipped = encrypt([0, 0]);
+  skipped.ciphertexts[3] = encrypt([0, 1]).ciphertexts[3];
+  for (const bad of [two, skipped]) {
+    await assert.rejects(
+      op.submitBallot({ electionId, nullifier: bc.nullifierOf(voters[5].secret, electionId), ...bad }),
+      /ballot proof does not verify/,
+    );
+  }
+  // A proof made for a one-question layout of the same five options does not verify either.
+  const flat = bc.encryptBallot({ ctx, electionId, jointKey, optionCount: 5, choice: 4 });
   await assert.rejects(
-    op.submitBallot({ electionId, nullifier: bc.nullifierOf(voters[5].secret, electionId), ...two }),
+    op.submitBallot({ electionId, nullifier: bc.nullifierOf(voters[5].secret, electionId), ...flat }),
     /ballot proof does not verify/,
   );
 
@@ -130,7 +145,8 @@ test('an election runs end to end and only its sum is decrypted', { skip, timeou
     sharesByIndex[j] = shares.map((s) => [s.dX, s.dY]);
   }
   const totals = bc.openTotals({ accumulator: acc, sharesByIndex, subset, ballotCount: 5 });
-  assert.deepEqual(totals, [0n, 2n, 3n], 'voter 0 moved from option 0 to option 1');
+  assert.deepEqual(totals, [0n, 2n, 3n, 2n, 3n], 'voter 0 moved to option 1 and option 4');
+  assert.deepEqual(bc.byQuestion(totals, questionSizes), [[0n, 2n, 3n], [2n, 3n]]);
   await l1.send('finalizeResult', [electionId, totals, subset]);
   const [counts] = await l1.read('result', [electionId]);
   assert.deepEqual(counts, totals);
@@ -140,10 +156,14 @@ test('an election runs end to end and only its sum is decrypted', { skip, timeou
   assert.equal(audit.ok, true, JSON.stringify(audit.errors));
   assert.equal(audit.summary.ballotsInPubdata, 5);
   assert.equal(audit.summary.replacedBallots, 1);
-  assert.deepEqual(audit.summary.counts, ['0', '2', '3']);
+  assert.deepEqual(audit.summary.counts, ['0', '2', '3', '2', '3']);
+  assert.deepEqual(audit.summary.questionSizes, [3, 2]);
   assert.ok(audit.checks.find((c) => c.name === 'result.shares').ok);
   // A lie about the counts, or a missing ballot, is caught.
   const data = await readRollupElection({ rpc: anvil.rpcUrl, rollup: l1.address, electionId });
-  assert.equal(checkRollupElection({ ...data, counts: [1n, 1n, 3n] }).ok, false);
+  assert.equal(checkRollupElection({ ...data, counts: [1n, 1n, 3n, 2n, 3n] }).ok, false);
+  const unbalanced = checkRollupElection({ ...data, counts: [0n, 2n, 3n, 2n, 2n] });
+  assert.equal(unbalanced.ok, false);
+  assert.ok(unbalanced.errors.some((e) => e.startsWith('result.sum')), 'each question must add up to the ballot count');
   assert.equal(checkRollupElection({ ...data, info: { ...data.info, ballotCount: 6 } }).ok, false);
 });

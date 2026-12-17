@@ -20,6 +20,7 @@ import {
   nullifierLimbs,
   onchainOpsHash,
   priorityRequest,
+  questionSizes,
   requestsConsumed,
 } from '../v2/records.mjs';
 import { submitSettings, createSubmitter } from '../v2/submit.mjs';
@@ -40,10 +41,16 @@ test('a CREATE record from L1 becomes the prover request that made it', () => {
     config: fixture.election.config,
     start: fixture.election.start,
     cutoff: fixture.election.cutoff,
-    option_count: fixture.election.options,
+    question_sizes: fixture.election.question_sizes,
     joint_key: fixture.election.joint_key,
   });
   assert.throws(() => priorityRequest(2, fixture.batch1.priority_records[0]), /does not match/);
+});
+
+test('the compact layout gives the options per question', () => {
+  assert.deepEqual(questionSizes(3, 0b1), [3]);
+  assert.deepEqual(questionSizes(5, 0b01001), [3, 2]);
+  assert.deepEqual(questionSizes(8, 0x55), [2, 2, 2, 2]);
 });
 
 test('REGISTER, DISQUALIFY and CLOSE records decode', () => {
@@ -143,7 +150,7 @@ test('the v2 operator settles an election on ZkVotingRollupV2 through the prover
 
     const now = await anvil.now();
     const jointKey = Array.from({ length: 10 }, (_, i) => BigInt(i + 1));
-    await clerk.send('createElection', [digest(9), now + 3600, now + 7200, 3, jointKey]);
+    await clerk.send('createElection', [digest(9), now + 3600, now + 7200, [3], jointKey]);
     await clerk.send('registerVoters', [1, [digest(101), digest(102)]]);
 
     // Batch 1: CREATE and two REGISTERs, settled.
@@ -206,7 +213,7 @@ test('a request the prover refuses stops the feed and is reported', { skip, time
     const logs = [];
     const op = await new OperatorV2({ l1, prover, chainId: 31337, dataDir, log: (m) => logs.push(m) }).init();
     const now = await anvil.now();
-    await clerk.send('createElection', [digest(9), now + 3600, now + 7200, 2, Array(10).fill(1n)]);
+    await clerk.send('createElection', [digest(9), now + 3600, now + 7200, [2], Array(10).fill(1n)]);
     await clerk.send('registerVoters', [1, [digest(5)]]);
     const b = await op.tick();
     assert.equal(b.priorityRecords, 1, 'only CREATE');

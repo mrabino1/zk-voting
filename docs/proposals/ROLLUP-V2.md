@@ -56,7 +56,7 @@ Ballot records are 70 bytes; priority records 134 bytes (zero-padded body).
 
 | Type | Record | Source |
 | --- | --- | --- |
-| `0x01` CREATE_ELECTION | `id(4) configHash(32) start(8) cutoff(8) options(1)` | priority (`createElection`) |
+| `0x01` CREATE_ELECTION | `id(4) configHash(32) start(4) cutoff(4) options(1) questionStarts(1)` | priority (`createElection`) |
 | `0x02` REGISTER | `id(4) commitment(32)` (one record per commitment) | priority |
 | `0x03` DISQUALIFY | `id(4) commitment(32) reason(2)` | priority |
 | `0x04` BALLOT | `id(4) nullifier(32) commitment(32) 0x00` | L2 |
@@ -70,7 +70,15 @@ Ballot records are 70 bytes; priority records 134 bytes (zero-padded body).
 
 CREATE no longer carries a key: the election leaf starts in status KEYGEN and KEY sets its
 election key and opens it. (The prover's current CREATE record still carries the key; step 6.3
-splits it.) The full ecGFp5 data of GUARDIAN_COMMIT and DECRYPT_SHARE travels in the L1
+splits it. As built it is `type(1) id(4) config(32) start(4) cutoff(4) options(1)
+questionStarts(1) jointKey(80)` and 7 zero bytes, 134 in all; the times are `uint32` on L1.)
+
+`options` and `questionStarts` are the election's **ballot layout**, as in v1
+(`smart-contracts/src/libraries/BallotLayout.sol`, ROLLUP.md "Ballot layout"): 1 to 4
+choose-one questions of at least two options each, at most 8 options in all, stored as the
+option count and a bitmask with bit `i` set when option `i` opens a question (bit 0 always).
+`createElection(configHash, start, cutoff, questionSizes, jointKey)` takes the options per
+question, checks them and emits them in `ElectionCreated`. The full ecGFp5 data of GUARDIAN_COMMIT and DECRYPT_SHARE travels in the L1
 request's calldata; the record carries its Poseidon digest, which the circuit recomputes.
 
 ## 4. Guardian ceremony (k-of-n Feldman, as v1, checked in the batch)
@@ -89,7 +97,10 @@ request's calldata; the record carries its Poseidon digest, which the circuit re
    executes, or when the window expires).
 4. **Key.** After the complaint window, `finalizeKey(id)` queues KEY with the qualified set
    (a bitmask L1 knows). The circuit computes `PK = Σ_{i qualified} C_{i,0}`, writes the
-   election key `Poseidon(PK, options)` into the leaf and opens it. The KEY record carries `PK`,
+   election key `Poseidon(PK, options, questionStarts)` into the leaf and opens it. (As built
+   today L1 computes the same key at CREATE from the 10 limbs of the joint key, the option
+   count and the layout bitmask: 12 Goldilocks inputs. The voter proof exposes it, so a ballot
+   proved for one layout is refused by an election with another.) The KEY record carries `PK`,
    so L1 and browsers learn it from the batch.
 5. **Decryption.** After CLOSE executes, guardian `j` calls `postDecryptionShares(id, D_j, π_j)`
    with `D_{j,o} = s_j · A1_o` and Chaum-Pedersen proofs; L1 queues DECRYPT_SHARE. The circuit
@@ -97,8 +108,12 @@ request's calldata; the record carries its Poseidon digest, which the circuit re
    proofs against the leaf's accumulator, and folds the shares into the leaf.
 6. **Tally.** `finalizeResult(id, subset)` (anyone, once `k` shares are in) queues TALLY. The
    circuit uses witnessed `E_j = λ_j D_j` and checks `den_j · E_j = num_j · D_j` with the small
-   integers `λ_j = num_j / den_j`, then `A2_o − Σ E_{j,o} = m_o · G` for 32-bit counts `m_o`
-   summing to the ballot count. When the batch executes, L1 stores the counts and the result
+   integers `λ_j = num_j / den_j`, then `A2_o − Σ E_{j,o} = m_o · G` for 32-bit counts `m_o`,
+   and, **for each question of the layout**, that its options' counts `m_o` sum to the ballot
+   count (the voter proof makes every ballot choose exactly once per question, so this holds
+   for honest totals and fails for any mis-assignment between questions). The question
+   boundaries come from the leaf's `questionStarts` bits: a running sum that is checked against
+   the ballot count and reset at each start bit, and checked once more after the last option. When the batch executes, L1 stores the counts and the result
    hash. Below `minBallots` L1 never queues TALLY (status `Withheld`), as in v1.
 
 ## 5. Forced ballots

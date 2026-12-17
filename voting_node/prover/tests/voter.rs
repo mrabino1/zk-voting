@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 use std::time::Instant;
 
 use num::bigint::BigUint;
-use plonky2::field::types::Field;
+use plonky2::field::types::{Field, PrimeField64};
 use zk_voting_prover::ecgfp5::{generator, order, Point};
 use zk_voting_prover::state::{hash, Digest, F};
 use zk_voting_prover::voter::*;
@@ -31,6 +31,12 @@ struct Fixture {
 }
 
 fn fixture(option_count: usize, choice: usize) -> Fixture {
+    layout_fixture(&[option_count], &[choice])
+}
+
+/// A ballot for `question_sizes`, one choice per question.
+fn layout_fixture(question_sizes: &[usize], choices: &[usize]) -> Fixture {
+    let option_count: usize = question_sizes.iter().sum();
     let me = (felts(1), felts(2));
     let mut roll: Vec<Digest> = (10..15).map(|k| identity_commitment(felts(k), felts(k + 50))).collect();
     roll[3] = identity_commitment(me.0, me.1);
@@ -44,8 +50,8 @@ fn fixture(option_count: usize, choice: usize) -> Fixture {
             election_id: 7,
             eligible_root: tree.root(),
             joint_key,
-            option_count,
-            choice,
+            question_sizes: question_sizes.to_vec(),
+            choices: choices.to_vec(),
             randomness,
         },
     }
@@ -79,7 +85,7 @@ fn a_valid_ballot_proves_and_matches_the_native_values() {
     let n = nullifier_limbs(nullifier_digest(f.who.secret, 7, f.what.domain));
     assert_eq!(claim.nullifier, n);
     assert_eq!(claim.commitment, ballot_commitment(&ballot.ciphertexts));
-    assert_eq!(claim.election_key, election_key(f.what.joint_key, 3));
+    assert_eq!(claim.election_key, election_key(f.what.joint_key, 3, 1));
 
     // The ciphertexts decrypt to the one-hot vote with the joint secret.
     let s = BigUint::from(0xC0FFEEu32);
@@ -129,4 +135,78 @@ fn refuses_a_joint_key_off_the_curve() {
     let (x, y) = f.what.joint_key.xy();
     f.what.joint_key = Point::Affine { x, y: y + zk_voting_prover::ecgfp5::Fq5::ONE };
     assert!(!proves(&f, &one_hot(0)));
+}
+
+// ------------------------------------------------------------ several questions
+
+fn hot(ones: &[usize]) -> Vec<bool> {
+    (0..MAX_OPTIONS).map(|k| ones.contains(&k)).collect()
+}
+
+#[test]
+fn layout_matches_ballot_layout_sol() {
+    assert_eq!(layout(&[3]).unwrap(), (3, 0x01));
+    assert_eq!(layout(&[3, 2, 3]).unwrap(), (8, 0x29));
+    assert_eq!(question_sizes(8, 0x29), vec![3, 2, 3]);
+    assert_eq!(question_sizes(8, 0x55), vec![2, 2, 2, 2]);
+    assert!(layout(&[]).is_err());
+    assert!(layout(&[1]).is_err());
+    assert!(layout(&[3, 1]).is_err());
+    assert!(layout(&[5, 4]).is_err());
+    assert!(layout(&[2, 2, 2, 2, 2]).is_err());
+}
+
+/// The election key binds the layout. The same value is pinned in
+/// smart-contracts/test/v2/ForcedAndDesert.t.sol (`ELECTION_KEY_3_2`): Poseidon of the limbs
+/// 1..10, the option count 5 and the question starts 0x09.
+#[test]
+fn election_key_binds_the_layout() {
+    let limbs: Vec<F> = (1..=10u64).map(F::from_canonical_u64).collect();
+    let mut v = limbs.clone();
+    v.extend([F::from_canonical_u64(5), F::from_canonical_u64(0x09)]);
+    let key = hash(&v);
+    let hex: String = key.elements.iter().map(|e| format!("{:016x}", e.to_canonical_u64())).collect();
+    println!("ELECTION_KEY_3_2 = 0x{hex}");
+    assert_eq!(hex, ELECTION_KEY_3_2);
+    let pk = generator().mul(&BigUint::from(0xC0FFEEu32));
+    assert_ne!(election_key(pk, 5, 0x09), election_key(pk, 5, 0x05));
+    assert_ne!(election_key(pk, 5, 0x09), election_key(pk, 5, 0x01));
+}
+
+const ELECTION_KEY_3_2: &str = "fdc4d599998f6e1fd3a09e10c73aac57913431724382b52b4182953258c5936e";
+
+#[test]
+fn one_choice_per_question_proves_and_decrypts() {
+    // Questions of 3, 2 and 3 options: options 0..2, 3..4, 5..7.
+    let f = layout_fixture(&[3, 2, 3], &[2, 0, 1]);
+    let c = circuit();
+    let ballot = c.prove(&f.who, &f.what).unwrap();
+    c.data.verify(ballot.proof.clone()).unwrap();
+    let claim = VoterClaim::of(&ballot.proof.public_inputs);
+    assert_eq!(claim.election_key, election_key(f.what.joint_key, 8, 0x29));
+    let s = BigUint::from(0xC0FFEEu32);
+    let plain: Vec<bool> = ballot.ciphertexts.iter().map(|(c1, c2)| c2.sub(c1.mul(&s)) == generator()).collect();
+    assert_eq!(plain, hot(&[2, 3, 6]));
+}
+
+#[test]
+fn refuses_a_ballot_that_does_not_choose_once_per_question() {
+    let f = layout_fixture(&[3, 2], &[0, 0]);
+    assert!(proves(&f, &hot(&[1, 4])));
+    // As many votes as questions, but two in the first and none in the second.
+    assert!(!proves(&f, &hot(&[0, 1])));
+    // None in the first.
+    assert!(!proves(&f, &hot(&[3])));
+    // Two in the second.
+    assert!(!proves(&f, &hot(&[0, 3, 4])));
+    // One vote for the whole ballot.
+    assert!(!proves(&f, &hot(&[4])));
+}
+
+#[test]
+fn refuses_a_layout_with_a_one_option_question() {
+    // Questions of 2 and 1: the circuit refuses the layout itself.
+    let mut f = layout_fixture(&[3], &[0]);
+    f.what.question_sizes = vec![2, 1];
+    assert!(!proves(&f, &hot(&[0, 2])));
 }

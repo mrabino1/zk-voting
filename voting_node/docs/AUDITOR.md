@@ -26,7 +26,7 @@ It re-derives what the contract checked (`tools/auditor/rollup.mjs`):
 | `ballots.pubdata`, `ballots.count` | Decodes every executed batch's pubdata from its `commitBatch` calldata, counts the election's ballots once per nullifier (accepted forced ballots included, replacements counted once), and compares with the ballot count L1 stored at close. |
 | `key.joint` | The joint key equals the sum of the constant terms of the guardians' Feldman commitments (dealers in good standing). |
 | `floor` | **Withheld** exactly when the ballot count is below `minBallots`. |
-| `result.sum`, `result.hash` | The certified counts add up to the ballot count, and `keccak256(abi.encode(chainid, rollup, electionId, counts))` matches. |
+| `result.sum`, `result.hash` | For each question of the ballot layout L1 stored (`optionCount`, `questionStarts`), the certified counts of its options add up to the ballot count (`summary.questionSizes` lists the layout); and `keccak256(abi.encode(chainid, rollup, electionId, counts))` matches. |
 | `result.shares` | Every k-subset of the guardians who posted decryption shares (up to 64 subsets) opens the final encrypted sum to the certified counts. |
 
 The Node's public outcomes monitor (`/outcomes/:id`, `GET /api/outcomes/:id` → `verification.l1`) runs

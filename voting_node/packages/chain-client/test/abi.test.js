@@ -58,7 +58,8 @@ test("decodeElectionInfo names the status and keeps big values exact", () => {
     startTime: 10n,
     cutoffTime: 20n,
     createdAt: 5n,
-    optionCount: 3,
+    optionCount: 5,
+    questionStarts: 0b01001,
     threshold: 2,
     guardianCount: 3,
     minBallots: 5,
@@ -75,4 +76,10 @@ test("decodeElectionInfo names the status and keeps big values exact", () => {
   assert.equal(ELECTION_STATUS[4], "closed");
   assert.equal(info.startTime, 10);
   assert.deepEqual(info.jointKey, [(2n ** 200n).toString(), "7"]);
+  assert.deepEqual(info.questionSizes, [3, 2]);
+  // The tuple form (an array in field order) decodes the same.
+  const tuple = decodeElectionInfo(["0x01", "0x02", "0x03", 10n, 20n, 5n, 5, 0b01001, 2, 3, 5, 0, 4, false, "0xc", "0xr", "0xo", 9n, 7n]);
+  assert.equal(tuple.status, "closed");
+  assert.deepEqual(tuple.jointKey, ["9", "7"]);
+  assert.deepEqual(tuple.questionSizes, [3, 2]);
 });

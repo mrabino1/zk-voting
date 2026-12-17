@@ -9,9 +9,9 @@
 //   2. Key: the joint key equals the sum of the constant terms of the guardians' Feldman
 //      commitments (dealers in good standing).
 //   3. Withheld: exactly when the ballot count is below the anonymity floor.
-//   4. Result: the certified counts add up to the ballot count, their hash matches, and every
-//      k-subset of the guardians who posted decryption shares opens the final accumulator to
-//      those same counts.
+//   4. Result: the certified counts of every question (the layout L1 stored at creation) add
+//      up to the ballot count, their hash matches, and every k-subset of the guardians who
+//      posted decryption shares opens the final accumulator to those same counts.
 //
 // Nothing here can learn a choice: it sees only the final sum and the shares of it.
 
@@ -109,6 +109,7 @@ export function checkRollupElection(data) {
   };
   const { info } = data;
   const closed = ['closed', 'finalized', 'withheld'].includes(info.status);
+  const questionSizes = bc.questionSizesOf(info.optionCount, info.questionStarts ?? 1);
 
   // 1. Ballots in pubdata.
   const ballots = countBallots(data.pubdatas, data.electionId);
@@ -142,13 +143,15 @@ export function checkRollupElection(data) {
     }
   }
 
-  // 4. Result.
+  // 4. Result. Every ballot chose exactly one option per question, so each question's counts
+  // add up to the ballot count.
   if (info.status === 'finalized') {
     const counts = data.counts.map(big);
-    const total = counts.reduce((a, b) => a + b, 0n);
     if (counts.length !== Number(info.optionCount)) fail('result.options', `${counts.length} counts for ${info.optionCount} options`);
-    if (total === big(info.ballotCount)) ok('result.sum', `counts add up to ${total}`);
-    else fail('result.sum', `counts add up to ${total}, ballot count is ${info.ballotCount}`);
+    const totals = bc.byQuestion(counts, questionSizes).map((q) => q.reduce((a, b) => a + b, 0n));
+    const off = totals.map((t, q) => [t, q]).filter(([t]) => t !== big(info.ballotCount));
+    if (!off.length) ok('result.sum', `each of ${totals.length} question(s) adds up to ${info.ballotCount}`);
+    else fail('result.sum', off.map(([t, q]) => `question ${q + 1} adds up to ${t}`).join('; ') + `, ballot count is ${info.ballotCount}`);
     const hash = resultHashOf({ chainId: data.chainId, rollup: data.rollup, electionId: data.electionId, counts });
     if (hash.toLowerCase() === String(data.resultHash).toLowerCase()) ok('result.hash', hash);
     else fail('result.hash', `L1 stored ${data.resultHash}, recomputed ${hash}`);
@@ -188,6 +191,7 @@ export function checkRollupElection(data) {
       threshold: info.threshold,
       guardianCount: info.guardianCount,
       minBallots: info.minBallots,
+      questionSizes,
       counts: info.status === 'finalized' ? data.counts.map(String) : null,
     },
   };

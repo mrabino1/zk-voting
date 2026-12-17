@@ -50,7 +50,7 @@ async function createElection({ k = 2, voters = 6 } = {}) {
       jurisdictionId: deployment.jurisdictionId,
       startTime: BigInt(now + 2 * 3600),
       cutoffTime: BigInt(now + 30 * 24 * 3600),
-      optionCount: 3,
+      questionSizes: [3],
       minBallots: 1,
       registrar: l1.account,
       officer: l1.account,

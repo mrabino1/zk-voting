@@ -14,6 +14,19 @@ const bytesAt = (hex, from, to) => strip(hex).slice(2 * from, 2 * to);
 const u = (hex, from, to) => BigInt(`0x${bytesAt(hex, from, to) || '0'}`);
 
 /**
+ * Options per question from the compact layout (smart-contracts/src/libraries/BallotLayout.sol):
+ * bit i of `questionStarts` is set when option i opens a question.
+ */
+export function questionSizes(optionCount, questionStarts) {
+  const sizes = [];
+  for (let i = 0; i < optionCount; i += 1) {
+    if (i === 0 || (questionStarts >> i) & 1) sizes.push(0);
+    sizes[sizes.length - 1] += 1;
+  }
+  return sizes;
+}
+
+/**
  * A `PriorityRequestQueued` record (CREATE, REGISTER, DISQUALIFY, CLOSE) as the prover
  * service request that queues the same op. FORCED needs `ForcedBallotQueued` (forcedRequest).
  * @param {number} opType
@@ -25,15 +38,16 @@ export function priorityRequest(opType, record) {
   const electionId = Number(u(record, 1, 5));
   switch (type) {
     case OP.CREATE: {
+      // type(1) id(4) config(32) start(4) cutoff(4) options(1) questionStarts(1) jointKey(80) pad(7)
       const jointKey = [];
-      for (let i = 0; i < 10; i += 1) jointKey.push(u(record, 54 + 8 * i, 62 + 8 * i).toString());
+      for (let i = 0; i < 10; i += 1) jointKey.push(u(record, 47 + 8 * i, 55 + 8 * i).toString());
       return {
         op: 'create',
         election_id: electionId,
         config: `0x${bytesAt(record, 5, 37)}`,
-        start: Number(u(record, 37, 45)),
-        cutoff: Number(u(record, 45, 53)),
-        option_count: Number(u(record, 53, 54)),
+        start: Number(u(record, 37, 41)),
+        cutoff: Number(u(record, 41, 45)),
+        question_sizes: questionSizes(Number(u(record, 45, 46)), Number(u(record, 46, 47))),
         joint_key: jointKey,
       };
     }

@@ -4,6 +4,7 @@ pragma solidity 0.8.24;
 // NOT FOR PROFIT — civic public good, not a commercial product.
 
 import {IBatchVerifier} from "../interfaces/IBatchVerifier.sol";
+import {BallotLayout} from "../libraries/BallotLayout.sol";
 import {ForcedBallotClaim} from "../libraries/ForcedBallotClaim.sol";
 import {GoldilocksPoseidon as Poseidon} from "../libraries/GoldilocksPoseidon.sol";
 import {IZkVotingRollupV2} from "./IZkVotingRollupV2.sol";
@@ -38,7 +39,10 @@ contract ZkVotingRollupV2 is IZkVotingRollupV2 {
     uint256 public constant PRIORITY_EXPIRATION = 3 days;
     /// @notice A batch timestamp may trail the L1 block by at most this much.
     uint256 public constant MAX_TIMESTAMP_LAG = 15 minutes;
-    uint8 public constant MAX_OPTIONS = 8;
+    /// @notice Options over all questions, and questions per election (`BallotLayout`). The
+    ///         voter and chunk circuits are built for `MAX_OPTIONS` slots.
+    uint8 public constant MAX_OPTIONS = BallotLayout.MAX_OPTIONS;
+    uint8 public constant MAX_QUESTIONS = BallotLayout.MAX_QUESTIONS;
 
     /// @notice The empty L2 state: the root of an all-empty depth-32 election tree
     ///         (`SparseTree::new(32).root()` in voting_node/prover).
@@ -164,8 +168,12 @@ contract ZkVotingRollupV2 is IZkVotingRollupV2 {
 
     // ================================================================ elections
 
-    /// @notice Create an election with its joint ElGamal key on ecGFp5 (ten Goldilocks limbs:
-    ///         x then y, each five coefficients). Queues CREATE.
+    /// @notice Create an election with its question layout and its joint ElGamal key on ecGFp5
+    ///         (ten Goldilocks limbs: x then y, each five coefficients). Queues CREATE.
+    /// @param sizes_ Options per question, in ballot order (each at least 2; at most
+    ///        `MAX_OPTIONS` options and `MAX_QUESTIONS` questions). Every ballot chooses exactly
+    ///        one option per question: the voter proof binds the layout through the election
+    ///        key `Poseidon(jointKey, optionCount, questionStarts)` (`BallotLayout`).
     /// @dev The circuit refuses a key that is not on the curve, and a CREATE it cannot prove
     ///      stalls the queue, so clerks are trusted to pass a real key. ROLLUP-V2 §4 moves the
     ///      key to a KEY op proved from the guardians' commitments.
@@ -173,25 +181,26 @@ contract ZkVotingRollupV2 is IZkVotingRollupV2 {
         bytes32 configHash,
         uint32 startTime,
         uint32 cutoffTime,
-        uint8 optionCount,
+        uint8[] calldata sizes_,
         uint64[10] calldata jointKey
     ) external notDesert returns (uint32 electionId) {
         if (!isClerk[msg.sender]) revert NotClerk();
-        if (optionCount < 2 || optionCount > MAX_OPTIONS || startTime <= block.timestamp || cutoffTime <= startTime) {
-            revert BadElectionConfig();
-        }
+        (bool layoutOk, uint8 optionCount, uint8 questionStarts) = BallotLayout.encode(sizes_);
+        if (!layoutOk || startTime <= block.timestamp || cutoffTime <= startTime) revert BadElectionConfig();
         bytes memory key;
-        uint256[] memory keyInputs = new uint256[](11);
+        uint256[] memory keyInputs = new uint256[](12);
         for (uint256 i; i < 10; ++i) {
             if (jointKey[i] >= GOLDILOCKS) revert BadElectionConfig();
             key = abi.encodePacked(key, jointKey[i]);
             keyInputs[i] = jointKey[i];
         }
         keyInputs[10] = optionCount;
+        keyInputs[11] = questionStarts;
         electionId = ++electionCount;
         _elections[electionId] = Election({
             status: Status.Open,
             optionCount: optionCount,
+            questionStarts: questionStarts,
             startTime: startTime,
             cutoffTime: cutoffTime,
             ballotCount: 0,
@@ -200,12 +209,13 @@ contract ZkVotingRollupV2 is IZkVotingRollupV2 {
             accumulatorDigest: bytes32(0),
             electionKey: Poseidon.toBytes32(Poseidon.hashNoPad(keyInputs))
         });
-        emit ElectionCreated(electionId, configHash, startTime, cutoffTime, optionCount);
-        // type(1) id(4) config(32) start(8) cutoff(8) options(1) jointKey(80): 134 bytes.
+        emit ElectionCreated(electionId, configHash, startTime, cutoffTime, sizes_);
+        // type(1) id(4) config(32) start(4) cutoff(4) options(1) questionStarts(1) jointKey(80),
+        // zero-padded to 134 bytes.
         _enqueue(
             OP_CREATE,
             abi.encodePacked(
-                OP_CREATE, electionId, configHash, uint64(startTime), uint64(cutoffTime), optionCount, key
+                OP_CREATE, electionId, configHash, startTime, cutoffTime, optionCount, questionStarts, key, new bytes(7)
             ),
             false
         );
@@ -426,6 +436,12 @@ contract ZkVotingRollupV2 is IZkVotingRollupV2 {
 
     function election(uint32 electionId) external view returns (Election memory) {
         return _election(electionId);
+    }
+
+    /// @notice Options per question, in ballot order.
+    function questionSizes(uint32 electionId) external view returns (uint8[] memory) {
+        Election storage e = _election(electionId);
+        return BallotLayout.sizes(e.optionCount, e.questionStarts);
     }
 
     /// @notice Requests waiting for an executed batch.

@@ -15,6 +15,8 @@ contract ForcedAndDesertTest is V2Base {
     bytes32 internal constant CONFIG = bytes32(uint256(9));
     bytes32 internal constant ROLL = 0x0000000000000011000000000000001200000000000000130000000000000014;
     bytes32 internal constant NULLIFIER = bytes32(uint256(0xbeef));
+    /// Poseidon(1..10, 5, 0x09): `voter::election_key` of a key with limbs 1..10 and questions of 3 and 2.
+    bytes32 internal constant ELECTION_KEY_3_2 = 0xfdc4d599998f6e1fd3a09e10c73aac57913431724382b52b4182953258c5936e;
     uint32 internal id;
 
     function setUp() public {
@@ -26,7 +28,7 @@ contract ForcedAndDesertTest is V2Base {
         rollup.setClerk(clerk, true);
         vm.stopPrank();
         vm.prank(clerk);
-        id = rollup.createElection(CONFIG, 2000, 3000, 3, _key());
+        id = rollup.createElection(CONFIG, 2000, 3000, _one(3), _key());
     }
 
     function _cts(uint256 n) internal pure returns (uint64[] memory c) {
@@ -51,14 +53,25 @@ contract ForcedAndDesertTest is V2Base {
         prefix = abi.encodePacked(uint8(5), id, nullifier, Poseidon.node(_commitmentOf(c), ROLL));
     }
 
-    function test_electionKeyIsPoseidonOfKeyAndOptions() public view {
-        uint256[] memory inputs = new uint256[](11);
+    function test_electionKeyIsPoseidonOfKeyAndLayout() public {
+        uint256[] memory inputs = new uint256[](12);
         uint64[10] memory k = _key();
         for (uint256 i; i < 10; ++i) {
             inputs[i] = k[i];
         }
         inputs[10] = 3;
+        inputs[11] = 1;
         assertEq(rollup.election(id).electionKey, Poseidon.toBytes32(Poseidon.hashNoPad(inputs)));
+
+        // Two questions (3 then 2 options): five options, questions open at options 0 and 3.
+        vm.prank(clerk);
+        uint32 id2 = rollup.createElection(CONFIG, 2000, 3000, _two(3, 2), k);
+        inputs[10] = 5;
+        inputs[11] = 0x09;
+        bytes32 key2 = rollup.election(id2).electionKey;
+        assertEq(key2, Poseidon.toBytes32(Poseidon.hashNoPad(inputs)));
+        // The same as voting_node/prover `voter::election_key` (tests/voter.rs pins this value).
+        assertEq(key2, ELECTION_KEY_3_2);
     }
 
     function test_forceBallotOnlyInTheWindow() public {
@@ -134,7 +147,7 @@ contract ForcedAndDesertTest is V2Base {
         // But a later priority record cannot skip it unless the ballot lane carries it.
         vm.stopPrank();
         vm.prank(clerk);
-        rollup.createElection(CONFIG, 4000, 5000, 3, _key());
+        rollup.createElection(CONFIG, 4000, 5000, _one(3), _key());
         next.priorityRecords = abi.encodePacked(
             _createRecord(id, CONFIG, 2000, 3000, 3, _key()), _createRecord(2, CONFIG, 4000, 5000, 3, _key())
         );
@@ -224,7 +237,7 @@ contract ForcedAndDesertTest is V2Base {
         bs[0] = s;
         rollup.executeBatches(bs, new bytes[](1));
         vm.prank(clerk);
-        uint32 id2 = rollup.createElection(CONFIG, 4000, 5000, 3, _key());
+        uint32 id2 = rollup.createElection(CONFIG, 4000, 5000, _one(3), _key());
 
         vm.expectRevert(IZkVotingRollupV2.NotDesertMode.selector);
         rollup.desertExit(id, true, leaf, path1);
