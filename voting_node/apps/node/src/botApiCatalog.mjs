@@ -500,6 +500,40 @@ export const BOT_OPERATIONS = [
       'Submit a ballot. A signed-in voter must send pinToken from POST /api/me/pin/verify. The body is a proof plus ciphertext. Choice is not a public field. A second ballot for the same nullifier is rejected unless re-vote is enabled. When it is on, the replacement is counted only in the final tally, and a published poll block stays as first published. A read-only key is refused.',
     body: 'proof, public inputs, ciphertext, pinToken, identityCommitment when an external party is active',
   }),
+  R('/api/elections/:id/proxies', {
+    tag: 'Elections',
+    summary:
+      'Proxy voting settings (off by default; not a secret ballot from the proxy), counts, the appointment list when the election makes it public (always for its clerk and registrars), and your own appointments when signed in.',
+  }),
+  V('POST', '/api/elections/:id/proxies', {
+    tag: 'Elections',
+    auth: true,
+    summary:
+      'A member on the roll appoints another member on the same roll as their proxy. The proxy must accept. No chains; a proxy holds at most maxPerProxy. Refused once the member took their own vote pass or after the appointment deadline.',
+    body: 'proxy (handle or email)',
+  }),
+  V('POST', '/api/elections/:id/proxies/:appointmentId/accept', {
+    tag: 'Elections',
+    auth: true,
+    summary: 'The named proxy accepts. The proxy then takes the member\'s vote pass with POST /vote-pass and onBehalfOf.',
+  }),
+  V('POST', '/api/elections/:id/proxies/:appointmentId/decline', {
+    tag: 'Elections',
+    auth: true,
+    summary: 'The named proxy declines.',
+  }),
+  V('POST', '/api/elections/:id/proxies/:appointmentId/revoke', {
+    tag: 'Elections',
+    auth: true,
+    summary: 'The member who appointed the proxy revokes it, any time before the proxy takes the vote pass.',
+  }),
+  O('POST', '/api/elections/:id/proxies/:appointmentId/office-revoke', {
+    tag: 'Elections',
+    auth: true,
+    gate: 'clerk or registrar',
+    summary: 'An election officer revokes a proxy appointment. The reason is kept on the record; its hash goes on the explorer.',
+    body: 'reason',
+  }),
   O('POST', '/api/elections/:id/disqualify', {
     tag: 'Elections',
     auth: true,

@@ -34,6 +34,7 @@ import {
 import { ballotPath, voteBlockers, voteSteps } from "./vote-flow.js";
 import { canRecast, cancelledNotice, rejectedReceiptText, rollErrorText } from "./civic-roll.js";
 import { t } from "./i18n.js";
+import { proxyBallotBanner, proxyErrorText, proxyNullifierScope } from "./proxy-voting.js";
 
 /** Why a ballot cannot be cast yet, in plain words, with the scheduled time. */
 function notOpenMessage(election, formatTime, now = Date.now() / 1000) {
@@ -152,7 +153,10 @@ export async function renderVote(main, ctx) {
     electionId,
     localElectionIdOf,
     SAMPLE_QUESTIONS: sampleQs,
+    route,
   } = ctx;
+  // A proxy voting on a member's behalf (proxy-voting.js): the ballot takes the member's pass.
+  const onBehalfOf = route?.query?.get?.("onBehalfOf") || "";
 
   const [{ election, source }, me, publicRecord, nodeConfig] = await Promise.all([
     loadElection(electionId),
@@ -186,8 +190,19 @@ export async function renderVote(main, ctx) {
   for (const q of questions) {
     if (isRankedQuestion(q)) rankingState.set(q.id, []);
   }
+  // A proxy ballot keeps its own receipt, apart from the proxy's own ballot.
+  const receiptKey = onBehalfOf ? `${election.id}#proxy:${onBehalfOf}` : String(election.id);
+  let proxyMember = "";
+  if (onBehalfOf && source === "api") {
+    try {
+      const view = await api(`/api/elections/${encodeURIComponent(election.id)}/proxies`);
+      proxyMember = (view?.me?.asProxy || []).find((a) => a.id === onBehalfOf)?.grantor || "";
+    } catch {
+      proxyMember = "";
+    }
+  }
   const store = readVoterStore();
-  const prior = store.votes[String(election.id)];
+  const prior = store.votes[receiptKey];
   const st = electionStateInfo(election.state);
   const state = {
     busy: false,
@@ -564,7 +579,7 @@ export async function renderVote(main, ctx) {
 
   /** Clear the in-flight ballot state once a receipt exists. */
   function acceptReceipt(receipt, announcement) {
-    recordVoteReceipt(election.id, receipt);
+    recordVoteReceipt(receiptKey, receipt);
     state.receipt = receipt;
     state.step = "receipt";
     state.info = "";
@@ -651,6 +666,9 @@ export async function renderVote(main, ctx) {
     const closed = election.state >= 3;
     const notOpen = election.state !== 2;
     const children = [header(), flowGuide()];
+    if (onBehalfOf) {
+      children.push(h("div", { class: "notice notice-warn", role: "note", "data-proxy-ballot": "" }, h("p", { text: proxyBallotBanner(proxyMember) })));
+    }
     if (state.error) children.push(h("div", { class: "notice notice-error", role: "alert" }, h("p", { text: state.error })));
     if (state.info) children.push(h("div", { class: "notice notice-ok", role: "status" }, h("p", { text: state.info })));
 
@@ -919,6 +937,8 @@ export async function renderVote(main, ctx) {
       const auth = await wallet.authorizeBallot({
         electionId: election.id,
         localElectionId: localId,
+        // A proxy ballot needs its own nullifier, apart from the proxy's own ballot.
+        ...(onBehalfOf ? { nullifierScope: await proxyNullifierScope(localId, onBehalfOf) } : {}),
         tallyPubKey,
         choiceIndex,
         nOptions,
@@ -940,6 +960,7 @@ export async function renderVote(main, ctx) {
         } else {
           const pass = await obtainVotePass(api, election.id, {
             pinToken: state.pinToken || undefined,
+            onBehalfOf: onBehalfOf || undefined,
           });
           state.votePass = { electionId: String(election.id), ...pass };
         }
@@ -1008,7 +1029,7 @@ export async function renderVote(main, ctx) {
       if (receipt.proofText) rememberProof(receipt.proofText);
       acceptReceipt(receipt, "Ballot submitted. Receipt does not include your choices.");
     } catch (err) {
-      state.error = err.message || "The relay rejected this ballot.";
+      state.error = onBehalfOf ? proxyErrorText(err) : err.message || "The relay rejected this ballot.";
       announce(state.error);
     } finally {
       state.busy = false;

@@ -1,6 +1,6 @@
 # Vote delegation
 
-> **Status: implemented for token polls (`erc20_votes`) on Ethereum mainnet only. Civic anonymous delegation is not implemented and stays out of scope.**
+> **Status: implemented for token polls (`erc20_votes`) on Ethereum mainnet. The non-anonymous "proxy voting" option below is implemented for Node-counted member elections (opt-in per election, refused on civic votes settled on the rollup). Civic anonymous delegation is not implemented and stays out of scope.**
 > `delegate(address)` lives on the ERC-20. This Node never sends it. Weight is `getPastVotes` at one finalized block, committed with a Poseidon root. The choice stays public. See [`POLLS.md`](../POLLS.md).
 > A delegate directory (signed profiles) and gasless delegation (`delegateBySig`, signed by the holder, submitted by anyone who pays the gas) are implemented: [`POLLS.md#delegates`](../POLLS.md#delegates).
 
@@ -45,5 +45,11 @@ Tally- and Agora-style tools pair delegation with a delegate directory and a gas
 ## Options if it is pursued
 
 - **Token polls only** (recommended): moderate work, low risk, as described above.
-- **A non-anonymous "proxy voting" mode** for jurisdictions that want it: clearly labeled as not secret, so voters know a proxy vote is public and traceable.
+- **A non-anonymous "proxy voting" mode** for jurisdictions that want it: clearly labeled as not secret, so voters know a proxy vote is public and traceable. **Implemented** for Node-counted member elections (`src/proxyVoting.mjs`, `/api/elections/:id/proxies`):
+  - Off by default; the clerk turns it on per election before the roll is frozen, and `{ maxPerProxy, deadline, disclosure }` is bound into `ballotSpecHash`.
+  - One right, not weight: the proxy takes the member's single blind vote pass (`POST /vote-pass` with `onBehalfOf`). The ballot is a normal cookie-less ballot; the proxy's browser makes its nullifier under a per-appointment scope so it differs from the proxy's own ballot.
+  - Firm rules for the edge cases above: the pass locks once taken (by the member or the proxy, whoever is first); a direct vote overrides the proxy if the member takes their pass first; a disqualified member or proxy cannot take the pass; no chains; at most `maxPerProxy` per proxy.
+  - Public by default (who appointed whom, and whether it was used); `disclosure: "officers"` keeps names to the clerk and registrars. Every step is a block-explorer event.
+  - Not available on a civic vote settled on the rollup: there the nullifier is `Poseidon(nullifierSecret, l1ElectionId)` from the voter's own passkey, and the operator accepts one ballot per nullifier. A proxy would need either the member's secret or a protocol change (for example a proxy nullifier scope the batch circuit accepts), which is out of scope here.
+  - On the Node-counted path the vote circuit, once a real Groth16 proof is required, binds the nullifier to the prover's own leaf and the election id; a proxy ballot's scoped nullifier would then need the same kind of circuit change. Today that path accepts the mock proof only on the local dev chain.
 - **An anonymous civic version only after a full design and threat model**, written and reviewed before any code, covering the circuits, the nullifier rules, the edge cases above and coercion resistance.

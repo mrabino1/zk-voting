@@ -7,6 +7,7 @@ import { disclosureSettings, publicDisclosureView, sealDisclosureView, withDiscl
 import { electionDisclosurePolicy } from './store.mjs';
 import { publicIdFields } from './electionIds.mjs';
 import { publicCancellation, rollCloseTime } from './civicRoll.mjs';
+import { publicProxySettings } from './proxyVoting.mjs';
 import {
   electionTypeName,
   electionTypeOf,
@@ -121,6 +122,8 @@ export function publicElection(election, now = Math.floor(Date.now() / 1000), di
       : null,
     lateUpdateAllowed: election.lateUpdateAllowed,
     sealedRankedChoice: election.sealedRankedChoice === true,
+    // Proxy voting settings and the "not secret from the proxy" notice; null when off.
+    proxyVoting: publicProxySettings(election),
     localElectionId: election.localElectionId != null ? String(election.localElectionId) : null,
     chainMode: electionChainMode(election),
     rollupElectionId: election.rollup?.electionId != null ? String(election.rollup.electionId) : null,

@@ -166,6 +166,12 @@ Machine-readable copies:
 - `POST /api/elections/:id/registration-requests/:requestId/deny` (key officer, signed in). Clerk or registrar declines a registration request. Body: reason.
 - `POST /api/elections/:id/freeze` (key officer, signed in). Clerk freezes the eligible and disqualification roots.
 - `POST /api/elections/:id/vote` (key voter). Submit a ballot. A signed-in voter must send pinToken from POST /api/me/pin/verify. The body is a proof plus ciphertext. Choice is not a public field. A second ballot for the same nullifier is rejected unless re-vote is enabled. When it is on, the replacement is counted only in the final tally, and a published poll block stays as first published. A read-only key is refused. Body: proof, public inputs, ciphertext, pinToken, identityCommitment when an external party is active.
+- `GET /api/elections/:id/proxies` (key read). Proxy voting settings (off by default; not a secret ballot from the proxy), counts, the appointment list when the election makes it public (always for its clerk and registrars), and your own appointments when signed in.
+- `POST /api/elections/:id/proxies` (key voter, signed in). A member on the roll appoints another member on the same roll as their proxy. The proxy must accept. No chains; a proxy holds at most maxPerProxy. Refused once the member took their own vote pass or after the appointment deadline. Body: proxy (handle or email).
+- `POST /api/elections/:id/proxies/:appointmentId/accept` (key voter, signed in). The named proxy accepts. The proxy then takes the member's vote pass with POST /vote-pass and onBehalfOf.
+- `POST /api/elections/:id/proxies/:appointmentId/decline` (key voter, signed in). The named proxy declines.
+- `POST /api/elections/:id/proxies/:appointmentId/revoke` (key voter, signed in). The member who appointed the proxy revokes it, any time before the proxy takes the vote pass.
+- `POST /api/elections/:id/proxies/:appointmentId/office-revoke` (clerk or registrar, signed in). An election officer revokes a proxy appointment. The reason is kept on the record; its hash goes on the explorer. Body: reason.
 - `POST /api/elections/:id/disqualify` (key officer, signed in). Disqualification officer applies a coded reason and an evidence hash. Body: identityCommitment, reasonCode, evidenceHash.
 - `POST /api/elections/:id/disqualify/revoke` (key officer, signed in). Disqualification officer records a revocation event.
 - `POST /api/elections/:id/revoke` (key officer, signed in). Same revocation event as /disqualify/revoke.

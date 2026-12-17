@@ -7,6 +7,7 @@ import { requireAuth, requireElectionRole } from '../auth.mjs';
 import { asyncHandler, HttpError } from '../http.mjs';
 import { isPlatformOperator, isElectionGuardian } from '../roles.mjs';
 import { sendGuardianInvite } from '../rollup/guardianInvites.mjs';
+import { proxyRollupError, proxyVotingEnabled } from '../proxyVoting.mjs';
 
 /**
  * Guardian of this election for the slot `slotOf(req)` names (the per-election
@@ -135,7 +136,11 @@ export function rollupRouter({ store, rollup, mailer, config }) {
   router.post(
     '/publish',
     ...staff('clerk'),
-    asyncHandler(async (req, res) => ok(res, await rollup.publish(req.params.id, req.body || {}), 201)),
+    asyncHandler(async (req, res) => {
+      // Proxy ballots need a nullifier the voter's own passkey makes; the rollup cannot take them.
+      if (proxyVotingEnabled(store.getElection(req.params.id))) throw proxyRollupError();
+      ok(res, await rollup.publish(req.params.id, req.body || {}), 201);
+    }),
   );
 
   // Guardian ceremony relay. The bodies carry the guardians' own signatures or proofs.
