@@ -28,7 +28,7 @@ import {
   fetchRollupReceipt,
   isRollupVote,
   loadBallotContext,
-  rollupChoiceIndex,
+  rollupChoices,
 } from "./rollup-vote.js";
 
 import { ballotPath, voteBlockers, voteSteps } from "./vote-flow.js";
@@ -825,9 +825,9 @@ export async function renderVote(main, ctx) {
     announce("Confirm your passkey. Your choice is encrypted in this browser.");
     try {
       const context = await loadBallotContext(api, election.id);
-      const choice = rollupChoiceIndex(answers, context);
+      const choices = rollupChoices(answers, context);
       const { nullifier } = await wallet.rollupNullifier(context.electionId);
-      const ballot = encryptRollupBallot({ context, choice, nullifier });
+      const ballot = encryptRollupBallot({ context, choices, nullifier });
       const recast = await newRecastSecret();
       if (!state.votePass || state.votePass.electionId !== String(election.id)) {
         const pass = await obtainVotePass(api, election.id, { pinToken: state.pinToken || undefined });

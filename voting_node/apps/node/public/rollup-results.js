@@ -5,23 +5,43 @@
  * ZkVotingRollup on L1). There is no node tally: after the cutoff the guardians each post a
  * decryption share of the final encrypted sum, and L1 checks the totals in finalizeResult.
  * A vote below its anonymity floor (minBallots) is Withheld: no totals are ever published.
+ * L1 certifies one flat list of counts in option order; a vote with several questions is
+ * split by the layout L1 stored (options per question), and each question's counts add up to
+ * the ballot count (every ballot chooses one option per question).
  */
 
 import { contestPhaseStrip } from "./contests.js";
 
-/** Plain view model from the /rollup payload and the election's question. Pure; tested. */
+/** Rows, winners and headline of one question's slice of the certified counts. */
+function questionModel(question, counts) {
+  const options = Array.isArray(question?.options) ? question.options : [];
+  const total = counts.reduce((a, b) => a + b, 0);
+  const rows = counts.map((count, i) => ({
+    id: options[i]?.id ?? String(i),
+    label: options[i]?.label ?? options[i]?.text ?? `Option ${i + 1}`,
+    count,
+    share: total > 0 ? count / total : null,
+  }));
+  const top = Math.max(0, ...counts);
+  const winners = top > 0 ? rows.filter((r) => r.count === top).map((r) => r.label) : [];
+  const headline = winners.length > 1 ? `Tie: ${winners.join(", ")}` : winners[0] ? `${winners[0]} wins` : "No votes";
+  return { id: question?.id ?? null, prompt: question?.prompt || question?.text || "", rows, winners, headline };
+}
+
+/** Plain view model from the /rollup payload and the election's questions. Pure; tested. */
 export function rollupResultsModel(view, election) {
   const l1 = view?.l1 || null;
   const status = l1?.status || (view?.published ? "unknown" : "draft");
-  const question = (election?.questions || [])[0] || {};
-  const options = Array.isArray(question.options) ? question.options : [];
+  const allQuestions = Array.isArray(election?.questions) ? election.questions : [];
+  const question = allQuestions[0] || {};
   const threshold = Number(l1?.threshold ?? view?.threshold ?? 0) || null;
   const guardians = Array.isArray(view?.guardians) ? view.guardians : [];
   const sharesPosted = guardians.filter((g) => g.sharesPosted).length;
   const closedOrLater = ["closed", "finalized", "withheld"].includes(status);
   const model = {
     status,
-    prompt: question.prompt || question.text || "",
+    // One question: its prompt heads the page. Several: each table carries its own.
+    prompt: allQuestions.length > 1 ? "" : question.prompt || question.text || "",
     l1ElectionId: l1?.electionId ?? null,
     rollup: l1?.rollup ?? null,
     chainId: l1?.chainId ?? null,
@@ -31,6 +51,9 @@ export function rollupResultsModel(view, election) {
     minBallots: Number(l1?.minBallots ?? view?.minBallots ?? 0) || null,
     // Turnout only once voting is over; never a live count.
     ballotCount: closedOrLater ? Number(l1?.ballotCount ?? 0) : null,
+    /** Per question, once certified: `{ id, prompt, rows, winners, headline }`. */
+    questions: null,
+    /** The single question's rows and winners (null / empty for several questions). */
     rows: null,
     winners: [],
     resultHash: view?.result?.resultHash ?? null,
@@ -61,16 +84,21 @@ export function rollupResultsModel(view, election) {
       break;
     case "finalized": {
       const counts = (view?.result?.counts || []).map(Number);
-      const total = counts.reduce((a, b) => a + b, 0);
-      model.rows = counts.map((count, i) => ({
-        id: options[i]?.id ?? String(i),
-        label: options[i]?.label ?? options[i]?.text ?? `Option ${i + 1}`,
-        count,
-        share: total > 0 ? count / total : null,
-      }));
-      const top = Math.max(0, ...counts);
-      model.winners = top > 0 ? model.rows.filter((r) => r.count === top).map((r) => r.label) : [];
-      model.headline = model.winners.length > 1 ? `Tie: ${model.winners.join(", ")}` : model.winners[0] ? `${model.winners[0]} wins` : "No votes";
+      // The layout L1 stored; without it (an older payload), one question of every option.
+      const sizes = Array.isArray(l1?.questionSizes) && l1.questionSizes.length ? l1.questionSizes.map(Number) : [counts.length];
+      let at = 0;
+      model.questions = sizes.map((size, q) => {
+        const slice = counts.slice(at, at + size);
+        at += size;
+        return questionModel(allQuestions[q], slice);
+      });
+      if (model.questions.length === 1) {
+        model.rows = model.questions[0].rows;
+        model.winners = model.questions[0].winners;
+        model.headline = model.questions[0].headline;
+      } else {
+        model.headline = `Results of ${model.questions.length} questions`;
+      }
       model.detail = "Certified on L1: the guardians' shares open only the final sum, and the contract checked these totals against it.";
       break;
     }
@@ -128,26 +156,27 @@ export async function renderRollupResults(main, ctx, election) {
       { class: `panel results-rollup results-${m.status}`, "aria-labelledby": "rollup-result-h" },
       h("h2", { id: "rollup-result-h", text: m.headline }),
       h("p", { text: m.detail }),
-      m.rows
-        ? h(
-            "table",
-            { class: "results-table" },
-            h("thead", {}, h("tr", {}, h("th", { scope: "col", text: "Option" }), h("th", { scope: "col", text: "Votes" }), h("th", { scope: "col", text: "Share" }))),
-            h(
-              "tbody",
-              {},
-              ...m.rows.map((r) =>
-                h(
-                  "tr",
-                  { class: m.winners.includes(r.label) ? "is-winner" : "" },
-                  h("th", { scope: "row", text: r.label }),
-                  h("td", { text: String(r.count) }),
-                  h("td", { text: percent(r.share) })
-                )
+      ...(m.questions || []).map((q, i) =>
+        h(
+          "table",
+          { class: "results-table" },
+          m.questions.length > 1 ? h("caption", { text: `${i + 1}. ${q.prompt || `Question ${i + 1}`}: ${q.headline}` }) : null,
+          h("thead", {}, h("tr", {}, h("th", { scope: "col", text: "Option" }), h("th", { scope: "col", text: "Votes" }), h("th", { scope: "col", text: "Share" }))),
+          h(
+            "tbody",
+            {},
+            ...q.rows.map((r) =>
+              h(
+                "tr",
+                { class: q.winners.includes(r.label) ? "is-winner" : "" },
+                h("th", { scope: "row", text: r.label }),
+                h("td", { text: String(r.count) }),
+                h("td", { text: percent(r.share) })
               )
             )
           )
-        : null
+        )
+      )
     ),
     h(
       "section",

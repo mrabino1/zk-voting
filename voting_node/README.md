@@ -112,7 +112,7 @@ The creator of each contest picks one:
 | Where it is counted | **ZkVotingRollup** on Ethereum L1, through an L2 operator | On your Node |
 | What is ever decrypted | **Only the final per-option sum**, by k-of-n guardians, checked by L1 | The Node opens ballots for the tally (guardian threshold on `opens_ballots` polls) |
 | Interim results | None. No partial sum exists in decryptable form. | Hourly disclosure blocks; per-choice counts after a turnout gate |
-| Ballot methods | One question, choose one | Plurality, multi-choice, ranked choice (IRV), several questions |
+| Ballot methods | 1–4 questions, choose exactly one per question (at most 8 options in all; an Abstain option lets voters skip a question) | Plurality, multi-choice, ranked choice (IRV), several questions |
 | Anonymity floor | Below `minBallots` the result is **Withheld** | `RESULTS_MIN_VOTES` gate on per-choice counts |
 | Token weighting | No | ERC-20 token polls (`POLLS_ENABLED`) |
 | Privacy | Strongest this stack offers | Weaker, and the app labels it so |
@@ -132,7 +132,7 @@ Polls: [`docs/POLLS.md`](./docs/POLLS.md).
 | `ZkVotingRollup` (L1) | In-tree, tested (`forge test`): jurisdictions, elections, Feldman DKG with Baby Jubjub guardian keys, priority queue, commit/verify/execute/revert, desert mode, threshold decryption of the final sum. **Not deployed on a public chain.** |
 | L2 operator (`l2/rollup`) | In-tree: state tree, pubdata, batches, HTTP API. Settles against `MockBatchVerifier` on the local chain only. |
 | **Batch validity circuit** | **Not built.** Specified in ROLLUP.md; needs recursion over the voters' ballot proofs. Until it exists the operator refuses a real verifier, so **no public-chain civic vote is possible yet**. |
-| Ballot proofs | Real: each option ciphertext is 0 or 1 and they sum to one (checked by the operator). |
+| Ballot proofs | Real: each option ciphertext is 0 or 1 and each question's options sum to one (checked by the operator). |
 | Eligibility | **Not proven in zero knowledge yet.** The Node gates civic ballots with one blind vote pass per voter on the roll, and keeps a poll book of who took a pass (never which ballot). |
 | Node (`apps/node`) | Express API + vanilla JS pages, Postgres (or JSON files without Compose). Voter, back office, site admin, explorer, results, outcomes monitor, bot API. |
 | Polls | Node-side: plurality, IRV, sealed ranked choice, hourly disclosure, `opens_ballots` guardian tally (**NON-PRODUCTION** P-256 Feldman), ERC-20 token polls. |
@@ -149,6 +149,10 @@ Also know:
 - The operator sees ciphertexts and arrival times. A threshold of colluding guardians together
   with the operator could decrypt individual ballots; that is the honest-threshold assumption.
 - Civic revoting is off: nothing yet proves the sender owns a nullifier.
+- A civic vote counts one choice per question. Choose-up-to-k (approval, "pick two") and ranked
+  questions are polls only; a civic question voters may skip needs an explicit Abstain option.
+  The layout is capped at 4 questions and 8 options in all (see
+  [ROLLUP.md, Ballot layout](../smart-contracts/docs/ROLLUP.md#ballot-layout)).
 
 ---
 
@@ -218,13 +222,15 @@ Host menu: `./system_actions.sh` (status, logs, health, deploy).
    through the priority queue. The roll is fixed on L1 at `startTime`.
 4. **Voting.** A voter on the roll takes one blind vote pass (signed in, PIN). The browser gets
    the nullifier `Poseidon(nullifierSecret, l1ElectionId)` from the passkey wallet, encrypts the
-   ballot to the joint key with its 0/1 and sum-to-one proofs, and sends it **without cookies**.
+   ballot to the joint key with its 0/1 proofs and one sum-to-one proof per question, and sends
+   it **without cookies**.
    The Node relays it to the operator and keeps only a receipt. A voter whose ballot is refused
    can force it in through L1.
 5. **Close.** After the cutoff anyone (normally the Node's tick) closes the election; L1 stores
    the final encrypted accumulator.
 6. **Decrypt the sum.** Guardians open their part on their guardian page (or run `guardian:rollup decrypt`). `finalizeResult` checks the totals
-   against their Chaum-Pedersen shares and that they add up to the ballot count. Below
+   against their Chaum-Pedersen shares and that each question's totals add up to the ballot
+   count. Below
    `minBallots` the result is **Withheld**.
 7. **Results.** `/elections/:id/results` reads the certified totals from L1.
 
@@ -300,8 +306,12 @@ database the night before the vote.
 ## Ballots and aspects
 
 Question types in the Node: `YES_NO`, `SINGLE_CHOICE`, `MULTI_CHOICE`, `RANKED` (IRV),
-`MEASURE`, `ARTICLE`. A **civic vote** has one question with one choice (each option is one
-ciphertext). A **poll** can carry several questions on one envelope, plurality or ranked choice;
+`MEASURE`, `ARTICLE`. A **civic vote** has 1 to 4 questions, one choice each (`YES_NO`,
+`SINGLE_CHOICE`, `MEASURE`, `ARTICLE`, or `MULTI_CHOICE` with one selection); each option is one
+ciphertext, at most 8 over the whole ballot. L1 stores the layout (options per question) with the
+election, and results show one table per question. A voter must answer every question: to skip
+one, they choose its Abstain option, so the clerk adds one wherever skipping should be allowed.
+A **poll** can carry several questions on one envelope, plurality or ranked choice;
 sealed ranked choice and its trade-offs are described in [`docs/POLLS.md`](./docs/POLLS.md).
 The ballot definition is hashed, so the UI cannot later show a different question.
 
