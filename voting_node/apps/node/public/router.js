@@ -7,7 +7,7 @@
  * `/register`, `/profile`, `/verify`, `/vote/:id`, `/v/:shortCode`, `/e/:shortCode`,
  * `/setup`, `/elections`, `/elections/:id/results`, `/elections/:id/info`, `/terms`, `/feedback`, `/receipt`,
  * `/outcomes`, `/outcomes/verify`, `/outcomes/:id`, `/monitor`,
- * `/polls`, `/polls/:id`, `/polls/:id/vote`, `/polls/:id/results`
+ * `/polls`, `/polls/:id`, `/polls/:id/vote`, `/polls/:id/results`, `/delegates`, `/delegates/:address`
  */
 
 import { isStandaloneHtmlPath } from "./audience.js";
@@ -133,6 +133,9 @@ export function parseRoute(loc = window.location) {
       query,
     };
   }
+  if (path === "/delegates") return { name: "delegates", path, params: {}, query };
+  const delegate = path.match(/^\/delegates\/(0x[0-9a-fA-F]{40})$/);
+  if (delegate) return { name: "delegate", path, params: { address: delegate[1] }, query };
   if (path === "/polls") return { name: "polls", path, params: {}, query };
   const pollVote = path.match(/^\/polls\/([^/]+)\/vote$/);
   if (pollVote) {

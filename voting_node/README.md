@@ -247,6 +247,9 @@ choice (IRV), interim disclosure, and token weighting.
   [`docs/TALLY_GUARDIANS.md`](./docs/TALLY_GUARDIANS.md)).
 - Token polls weight by an ERC-20 on Ethereum mainnet; they are public, signal-only polls
   ([`docs/POLLS.md`](./docs/POLLS.md)).
+- With token polls on, `/delegates` is a delegate directory with signed profiles and gasless
+  delegation (`delegateBySig`): the holder signs, anyone submits and pays the gas, and the
+  Node never sends a transaction ([`docs/POLLS.md#delegates`](./docs/POLLS.md#delegates)).
 - `ALLOW_REVOTE` lets a poll voter replace their ballot until the deadline.
 
 ---

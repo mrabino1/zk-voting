@@ -42,7 +42,8 @@
 //
 // Targeted month (even UTC month index: January=0, March, …): soft-delete
 // sessions whose userId is an abusive login, and poll ballots whose voter
-// address equals an Ethereum address already stored on that login. Polls
+// address equals an Ethereum address already stored on that login (and delegate
+// profiles and signed delegations from that address). Polls
 // record the address on the ballot (public_weighted). Election shells and
 // their question/option lists are not touched.
 //
@@ -72,6 +73,8 @@ const FULL_ROW_COLLECTIONS = Object.freeze([
   'receipts',
   'pollBallots',
   'pollResults',
+  'delegateProfiles',
+  'delegations',
   'notifications',
   'termsAcceptances',
   'outcomeSubscriptions',
@@ -173,6 +176,15 @@ function targetedSoftDelete(data, atIso) {
   for (const ballot of data.pollBallots || []) {
     const voter = String(ballot?.voter || '').trim().toLowerCase();
     if (voter && addresses.has(voter) && markDeleted(ballot, atIso)) marked += 1;
+  }
+  // Delegate profiles and signed delegations from the same addresses.
+  for (const row of data.delegateProfiles || []) {
+    const who = String(row?.address || '').trim().toLowerCase();
+    if (who && addresses.has(who) && markDeleted(row, atIso)) marked += 1;
+  }
+  for (const row of data.delegations || []) {
+    const who = String(row?.holder || '').trim().toLowerCase();
+    if (who && addresses.has(who) && markDeleted(row, atIso)) marked += 1;
   }
   return { marked, abusiveLogins: ids.size };
 }

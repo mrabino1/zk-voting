@@ -2,6 +2,7 @@
 
 > **Status: implemented for token polls (`erc20_votes`) on Ethereum mainnet only. Civic anonymous delegation is not implemented and stays out of scope.**
 > `delegate(address)` lives on the ERC-20. This Node never sends it. Weight is `getPastVotes` at one finalized block, committed with a Poseidon root. The choice stays public. See [`POLLS.md`](../POLLS.md).
+> A delegate directory (signed profiles) and gasless delegation (`delegateBySig`, signed by the holder, submitted by anyone who pays the gas) are implemented: [`POLLS.md#delegates`](../POLLS.md#delegates).
 
 ## The idea
 
@@ -20,6 +21,14 @@ MakerDAO-style delegation: a voter calls `delegate(delegate)` to lend their voti
 - The poll creator chooses the weight source. The default remains `balance_hold`.
 
 Civic elections do not gain a delegate function from this work.
+
+### Directory and gasless delegation
+
+Tally- and Agora-style tools pair delegation with a delegate directory and a gasless path. This Node does both without sending a transaction:
+
+- **Profiles** are EIP-712 messages signed by the delegate address (EOA or ERC-1271). Newer `issuedAt` replaces, the delegate can withdraw, the site owner can hide with a public reason (site audit log). The statement is Markdown shown through the safe subset.
+- **Gasless delegation** uses ERC20Votes `delegateBySig`. The holder signs the token's own `Delegation(delegatee, nonce, expiry)`; the Node verifies it (recovers to the holder, current `nonces(holder)`, not expired) and keeps it in a public queue. Anyone, usually the delegate, submits it from their own wallet and pays the gas. Status (`done`, `stale`, `expired`) is read lazily from `delegates(holder)` and `nonces(holder)`.
+- The rule that the Node never writes to Ethereum is unchanged. A relayer that pays gas on the holder's behalf would be a separate, funded service and is out of scope.
 
 ## Risks for anonymous civic elections
 
