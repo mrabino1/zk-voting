@@ -109,7 +109,7 @@ export async function unblindVotePass(key, electionId, pending, blindSignatureHe
  * Full flow. `api` is the SPA fetch helper. The issuance request carries the
  * session (and PIN token / identity commitment); the returned pass does not.
  */
-export async function obtainVotePass(api, electionId, { pinToken, identityCommitment } = {}) {
+export async function obtainVotePass(api, electionId, { pinToken, identityCommitment, onBehalfOf } = {}) {
   const key = await api(`/api/elections/${encodeURIComponent(electionId)}/vote-pass`);
   const pending = await blindVotePass(key, electionId);
   const res = await api(`/api/elections/${encodeURIComponent(electionId)}/vote-pass`, {
@@ -118,6 +118,8 @@ export async function obtainVotePass(api, electionId, { pinToken, identityCommit
       blinded: pending.blinded,
       ...(pinToken ? { pinToken } : {}),
       ...(identityCommitment != null && identityCommitment !== "" ? { identityCommitment: String(identityCommitment) } : {}),
+      // Proxy voting: take the represented member's pass (the appointment id).
+      ...(onBehalfOf ? { onBehalfOf: String(onBehalfOf) } : {}),
     },
   });
   return unblindVotePass(key, electionId, pending, res.blindSignature);

@@ -213,6 +213,32 @@
             </label>
             <span class="field-hint">The setting is bound into the ballot spec hash and cannot be changed after creation.</span>
           </fieldset>
+          <fieldset class="field" id="e-proxy">
+            <legend class="field-label" data-i18n="proxy.office.toggleLegend">Proxy voting (opt-in)</legend>
+            <label class="choice">
+              <input type="checkbox" id="e-proxy-on" name="proxyVoting" />
+              <span data-i18n="proxy.office.toggle">Allow members on the roll to appoint a proxy. Off by default.</span>
+            </label>
+            <p class="field-hint" data-i18n="proxy.office.toggleHint">Only for elections counted on this node (not a civic vote on the rollup). A proxy ballot is not secret from the proxy. The settings are bound into the ballot spec hash and lock once anyone is appointed.</p>
+            <div class="grid-2">
+              <div class="field">
+                <label class="field-label" for="e-proxy-max" data-i18n="proxy.office.maxLabel">Most proxies one member may hold</label>
+                <input type="number" id="e-proxy-max" name="proxyMaxPerProxy" min="1" max="10" value="1" />
+              </div>
+              <div class="field">
+                <label class="field-label" for="e-proxy-deadline" data-i18n="proxy.office.deadlineLabel">Appointments close at</label>
+                <input type="datetime-local" id="e-proxy-deadline" name="proxyDeadline" />
+                <span class="field-hint" data-i18n="proxy.office.deadlineHint">Empty: at the start of voting.</span>
+              </div>
+            </div>
+            <div class="field">
+              <label class="field-label" for="e-proxy-disclosure" data-i18n="proxy.office.disclosureLabel">Who sees the appointments</label>
+              <select id="e-proxy-disclosure" name="proxyDisclosure">
+                <option value="public" selected data-i18n="proxy.office.disclosurePublic">Public (default)</option>
+                <option value="officers" data-i18n="proxy.office.disclosureOfficers">Election officers only</option>
+              </select>
+            </div>
+          </fieldset>
           <div class="grid-2">
             <div class="field">
               <label class="field-label" for="e-load">Load existing ballot</label>
@@ -382,6 +408,8 @@
 
         <!-- Eligibility list, copy roll, bulk review (civic-roll-office.js fills this, localized). -->
         <div id="civic-roll-tools" data-civic-roll></div>
+        <!-- Proxy appointments for the election chosen above (civic-roll-office.js fills this, localized). -->
+        <div id="proxy-office" data-civic-roll></div>
       </section>
 
       <section class="panel" id="person" aria-labelledby="person-heading">

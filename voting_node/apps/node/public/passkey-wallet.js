@@ -1326,6 +1326,7 @@ export async function signUserOp(hash) {
 export async function authorizeBallot({
   electionId,
   localElectionId,
+  nullifierScope,
   ballotBytes,
   tallyPubKey,
   choiceIndex,
@@ -1340,7 +1341,9 @@ export async function authorizeBallot({
     if (!identity?.nullifierSecret) {
       throw new Error("IDENTITY_PRF_REQUIRED. Refusing to vote without an identity-domain PRF output.");
     }
-    const idForNullifier = localElectionId ?? electionId;
+    // A proxy ballot (proxy-voting.js) passes its own scope so its nullifier differs from
+    // the proxy's own ballot in the same election.
+    const idForNullifier = nullifierScope ?? localElectionId ?? electionId;
     let nullifier = null;
     if (idForNullifier != null && !String(idForNullifier).includes("-")) {
       nullifier = electionNullifierHex(nullifierSecret, idForNullifier);
