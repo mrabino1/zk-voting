@@ -989,7 +989,7 @@ export default {
     deadlineBy: "bago ang {when}",
     deadlinePassed: "lampas na sa takdang oras ({when})",
     keyTitle: "Ang iyong susi ng tagapangalaga",
-    keyReady: "Naka-unlock ang iyong susi sa browser na ito (pampublikong susi {fingerprint}).",
+    keyReady: "Naka-unlock ang iyong susi sa browser na ito. Ang pampublikong bahagi nito:",
     statusTitle: "Kalagayan ngayon",
     step_create_key: "Una, gawin ang iyong susi ng tagapangalaga. Pumili ng passphrase na matatandaan mo: pinoprotektahan nito ang backup file ng iyong susi.",
     step_register_key: "Handa na ang iyong susi. Irehistro ito para sa iyong puwesto para mailathala ng tagapamahala ng halalan ang botohan.",
@@ -1036,6 +1036,9 @@ export default {
     forgetConfirm: "Alisin ang susi sa browser na ito? Kakailanganin mo ang iyong backup file at passphrase para magpatuloy.",
     forgotten: "Inalis sa browser na ito.",
     wrongPassphrase: "Maling passphrase, o sira ang backup file.",
+    step_key_replaced: "Tumigil. Iba ang susi ng tagapangalaga {index} sa Ethereum kaysa sa ipinapakita ng site na ito. Kung sino ang may hawak ng susing iyon ay siyang pumapalit sa tagapangalagang iyon at maaaring tumulong na magbukas ng mga balota. Huwag magpatuloy. Sabihan ang ibang mga tagapangalaga.",
+    checkTitle: "Suriin ang iyong susi nang wala ang site na ito",
+    checkBody: "Ipinapakita lang ng pahinang ito ang sinasabi ng site. Para ikaw mismo ang magtanong sa Ethereum, patakbuhin ang command na ito gamit ang sarili mong koneksyon sa Ethereum (RPC) at isang rollup address na nakuha mo sa iba. Pagkatapos ay ihambing ang mga susi sa ibang mga tagapangalaga.",
     office: {
       step1: "Itakda ang k at ang pinakamababang anonymity, itakda ang mga takdang oras ng tagapangalaga, saka imbitahan sa email ang bawat tagapangalaga. Bubuksan ng bawat isa ang imbitasyon at gagawin ang kanilang susi sa sariling browser.",
       step2: "Ilathala sa L1 kapag may susi na ang bawat tagapangalaga. Pagkatapos, makikilahok ang mga tagapangalaga sa seremonya ng susi sa kanilang pahina ng tagapangalaga.",

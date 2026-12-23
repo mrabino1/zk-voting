@@ -989,7 +989,7 @@ export default {
     deadlineBy: "até {when}",
     deadlinePassed: "prazo encerrado ({when})",
     keyTitle: "Sua chave de guardião",
-    keyReady: "Sua chave está desbloqueada neste navegador (chave pública {fingerprint}).",
+    keyReady: "Sua chave está desbloqueada neste navegador. A parte pública dela:",
     statusTitle: "Situação atual",
     step_create_key: "Primeiro, crie sua chave de guardião. Escolha uma frase-senha de que você vai se lembrar: ela protege o arquivo de backup da sua chave.",
     step_register_key: "Sua chave está pronta. Registre-a para o seu lugar para que a administração eleitoral possa publicar a votação.",
@@ -1036,6 +1036,9 @@ export default {
     forgetConfirm: "Remover a chave deste navegador? Você vai precisar do arquivo de backup e da frase-senha para continuar.",
     forgotten: "Removida deste navegador.",
     wrongPassphrase: "Frase-senha errada, ou o arquivo de backup está danificado.",
+    step_key_replaced: "Pare. A Ethereum tem para o guardião {index} uma chave diferente da que este site mostra. Quem tiver essa chave ocupa o lugar desse guardião e pode ajudar a abrir votos. Não continue. Avise os outros guardiões.",
+    checkTitle: "Verifique sua chave sem este site",
+    checkBody: "Esta página só mostra o que o site diz. Para perguntar você mesmo à Ethereum, execute este comando com a sua própria conexão Ethereum (RPC) e um endereço do rollup obtido de outra fonte. Depois compare as chaves com os outros guardiões.",
     office: {
       step1: "Defina k e o piso de anonimato, defina os prazos dos guardiões e depois convide cada guardião por e-mail. Cada um abre o convite e cria a própria chave no próprio navegador.",
       step2: "Publique na L1 quando todos os guardiões tiverem chave. Depois os guardiões participam da cerimônia da chave na página de guardião.",

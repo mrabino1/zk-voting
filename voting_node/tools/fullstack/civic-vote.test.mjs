@@ -278,7 +278,11 @@ describe('full stack: one civic vote through real processes', { skip }, () => {
     const electionId = published.l1.electionId;
     const cli = (g) => ['--node', nodeUrl, '--election', id, '--index', String(g.index), '--api-key', key];
 
-    for (const g of guardians) await guardianCli('commit', g.me, cli(g));
+    // Each guardian asks Ethereum itself whether their key is there; a wrong seat is refused.
+    const onL1 = (index) => ['--rpc', rpcUrl, '--rollup', deployment.rollup, '--l1-election', String(electionId), '--index', String(index)];
+    for (const g of guardians) assert.match(await guardianCli('check', g.me, onL1(g.index)), new RegExp(`your key is on Ethereum for seat ${g.index}`));
+    await assert.rejects(guardianCli('check', guardians[0].me, onL1(2)), /is not yours/);
+    for (const g of guardians) await guardianCli('commit', g.me, [...cli(g), '--rpc', rpcUrl, '--rollup', deployment.rollup]);
     for (const g of guardians) await guardianCli('receive', g.me, cli(g));
 
     // --- Four voters register on the node and set a vote PIN.
@@ -382,6 +386,7 @@ describe('full stack: one civic vote through real processes', { skip }, () => {
     assert.equal(Number(audit.summary.ballotsInPubdata), 4, 'every ballot is in executed batch pubdata');
     assert.deepEqual(audit.summary.counts, ['1', '0', '3', '2', '1', '1']);
     assert.deepEqual(audit.summary.questionSizes, [3, 3]);
+    assert.equal(audit.summary.guardians.length, 3, 'the audit lists the keys that open the count');
     assert.ok(audit.checks.length > 0);
 
     const outcome = ok(await api('GET', `/api/outcomes/${id}`));

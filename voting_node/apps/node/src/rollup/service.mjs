@@ -684,7 +684,8 @@ export class RollupService {
       ...base,
       l1: { chainId: this.client.chainId, rollup: this.client.address, electionId: r.electionId, ...info },
       committee,
-      guardians: guardians.map(({ key, ...g }) => g),
+      // The key Ethereum holds next to the one on our roster: guardians compare the two.
+      guardians: guardians.map(({ key, ...g }) => ({ ...g, ...(key ? { l1Key: key.map(String) } : {}) })),
       // The final sum, once L1 holds it. Never a running sum.
       accumulator: closedOrLater ? await this.client.accumulator(r.electionId) : null,
       result,

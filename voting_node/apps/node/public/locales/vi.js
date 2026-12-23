@@ -989,7 +989,7 @@ export default {
     deadlineBy: "trước {when}",
     deadlinePassed: "đã quá hạn ({when})",
     keyTitle: "Khóa người giám hộ của bạn",
-    keyReady: "Khóa của bạn đã được mở trong trình duyệt này (khóa công khai {fingerprint}).",
+    keyReady: "Khóa của bạn đã được mở trong trình duyệt này. Phần công khai của khóa:",
     statusTitle: "Tình hình hiện tại",
     step_create_key: "Trước tiên, hãy tạo khóa người giám hộ. Chọn một cụm mật khẩu bạn sẽ nhớ: nó bảo vệ tệp sao lưu khóa của bạn.",
     step_register_key: "Khóa của bạn đã sẵn sàng. Hãy đăng ký nó cho vị trí của bạn để ban quản lý bầu cử có thể công bố cuộc bỏ phiếu.",
@@ -1036,6 +1036,9 @@ export default {
     forgetConfirm: "Xóa khóa khỏi trình duyệt này? Bạn sẽ cần tệp sao lưu và cụm mật khẩu để tiếp tục.",
     forgotten: "Đã xóa khỏi trình duyệt này.",
     wrongPassphrase: "Sai cụm mật khẩu, hoặc tệp sao lưu bị hỏng.",
+    step_key_replaced: "Dừng lại. Ethereum có khóa của người giám hộ {index} khác với khóa mà trang này hiển thị. Ai giữ khóa đó sẽ chiếm phần của người giám hộ ấy và có thể giúp mở lá phiếu. Đừng tiếp tục. Hãy báo cho những người giám hộ khác.",
+    checkTitle: "Kiểm tra khóa của bạn mà không cần trang này",
+    checkBody: "Trang này chỉ hiển thị những gì trang web nói. Để tự hỏi Ethereum, hãy chạy lệnh này với kết nối Ethereum (RPC) của riêng bạn và địa chỉ rollup lấy từ nguồn khác. Sau đó so sánh các khóa với những người giám hộ khác.",
     office: {
       step1: "Đặt k và ngưỡng ẩn danh, đặt hạn chót cho người giám hộ, rồi mời từng người giám hộ qua email. Mỗi người mở lời mời và tạo khóa trong trình duyệt của chính mình.",
       step2: "Công bố lên L1 khi mọi người giám hộ đã có khóa. Sau đó người giám hộ tham gia nghi thức khóa trên trang người giám hộ.",

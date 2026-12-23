@@ -281,7 +281,21 @@ function keyPanel(slot) {
   if (state.me) {
     const key = core.publicKeyOf(state.me);
     kids.push(
-      el("p", { class: "field-hint" }, t("guardian.keyReady", { fingerprint: `${key[0].slice(0, 6)}…${key[0].slice(-4)}` })),
+      el("p", { class: "field-hint" }, t("guardian.keyReady")),
+      el("p", {}, el("code", { class: "guardian-fingerprint" }, core.keyFingerprint(key))),
+      state.view?.published && state.view.l1
+        ? el(
+            "details",
+            {},
+            el("summary", {}, t("guardian.checkTitle")),
+            el("p", {}, t("guardian.checkBody")),
+            el(
+              "pre",
+              { class: "guardian-check" },
+              `npm run guardian:rollup -- check --me me.json --rpc <Ethereum RPC> --rollup ${state.view.l1.rollup} --l1-election ${state.view.l1.electionId} --index ${slot.index}`,
+            ),
+          )
+        : null,
       state.dirtyBackup ? el("p", { class: "notice notice-warn" }, t("guardian.backupNote")) : null,
       el(
         "div",
@@ -366,7 +380,11 @@ function statusPanel(slot) {
     );
     return el("section", { class: "panel" }, kids);
   }
-  const { step } = core.nextStep(view, state.me, slot.index);
+  const { step, replaced } = core.nextStep(view, state.me, slot.index);
+  if (step === "key_replaced") {
+    kids.push(el("p", { class: "notice notice-error", role: "alert" }, t("guardian.step_key_replaced", { index: replaced.join(", ") })));
+    return el("section", { class: "panel" }, kids);
+  }
   kids.push(el("p", { class: WAITING.has(step) ? "field-hint" : "" }, statusText(step, view)));
   const button = { commit: "guardian.btnCommit", receive: "guardian.btnReceive", decrypt: "guardian.btnDecrypt" }[step];
   if (button) {

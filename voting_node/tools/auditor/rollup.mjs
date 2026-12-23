@@ -190,6 +190,8 @@ export function checkRollupElection(data) {
       replacedBallots: ballots.replaced,
       threshold: info.threshold,
       guardianCount: info.guardianCount,
+      // Ask each guardian for the key on their page: these are the ones that open the count.
+      ...(data.guardians ? { guardians: data.guardians } : {}),
       minBallots: info.minBallots,
       questionSizes,
       counts: info.status === 'finalized' ? data.counts.map(String) : null,
@@ -233,8 +235,10 @@ export async function readRollupElection({ rpc, rollup, electionId, fromBlock = 
 
   const dealerCommitments = [];
   const sharesByIndex = {};
+  const guardians = [];
   for (let i = 1; i <= Number(info.guardianCount); i += 1) {
-    const [, , committed, excluded, sharesPosted] = await read('guardian', [Number(electionId), i]);
+    const [keyX, , committed, excluded, sharesPosted] = await read('guardian', [Number(electionId), i]);
+    guardians.push({ index: i, key: `0x${big(keyX).toString(16).padStart(64, '0')}`, committed, excluded, sharesPosted });
     if (committed && !excluded) {
       const [cx, cy] = await read('guardianCommitments', [Number(electionId), i]);
       dealerCommitments.push(cx.map((x, t) => [x, cy[t]]));
@@ -249,7 +253,7 @@ export async function readRollupElection({ rpc, rollup, electionId, fromBlock = 
   let counts = [];
   let resultHash = null;
   if (info.status === 'finalized') [counts, resultHash] = await read('result', [Number(electionId)]);
-  return { chainId, rollup: address, electionId: Number(electionId), info, pubdatas, accumulator, sharesByIndex, counts, resultHash, dealerCommitments };
+  return { chainId, rollup: address, electionId: Number(electionId), info, pubdatas, accumulator, sharesByIndex, counts, resultHash, dealerCommitments, guardians };
 }
 
 /** Read and check. Returns `{ schema, ok, errors, checks, summary, electionId, rollup, chainId }`. */

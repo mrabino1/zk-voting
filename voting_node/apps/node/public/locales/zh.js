@@ -990,7 +990,7 @@ export default {
     deadlineBy: "截止 {when}",
     deadlinePassed: "已过截止时间（{when}）",
     keyTitle: "您的守护者密钥",
-    keyReady: "您的密钥已在本浏览器中解锁（公钥 {fingerprint}）。",
+    keyReady: "您的密钥已在本浏览器中解锁。其公开部分：",
     statusTitle: "当前进度",
     step_create_key: "首先，生成您的守护者密钥。请选择一个您记得住的口令：它用于保护您密钥的备份文件。",
     step_register_key: "您的密钥已就绪。请为您的席位登记它，以便选举管理员发布投票。",
@@ -1037,6 +1037,9 @@ export default {
     forgetConfirm: "要从本浏览器移除密钥吗？之后需要您的备份文件和口令才能继续。",
     forgotten: "已从本浏览器移除。",
     wrongPassphrase: "口令错误，或备份文件已损坏。",
+    step_key_replaced: "请停止。以太坊上守护者 {index} 的密钥与本网站显示的不同。持有那把密钥的人会取代该守护者，并可能协助打开选票。请勿继续，并通知其他守护者。",
+    checkTitle: "不依赖本网站检查您的密钥",
+    checkBody: "本页面只显示网站所说的内容。如需自行向以太坊查询，请使用您自己的以太坊连接（RPC）和从其他途径获得的 rollup 地址运行此命令，然后与其他守护者核对密钥。",
     office: {
       step1: "设置 k 和匿名下限，设置守护者截止时间，然后通过电子邮件邀请每位守护者。每人打开邀请，在自己的浏览器中生成密钥。",
       step2: "每位守护者都有密钥后，发布到 L1。之后守护者在守护者页面上参加密钥仪式。",

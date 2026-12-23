@@ -989,7 +989,7 @@ export default {
     deadlineBy: "avant le {when}",
     deadlinePassed: "échéance dépassée ({when})",
     keyTitle: "Votre clé de gardien",
-    keyReady: "Votre clé est déverrouillée dans ce navigateur (clé publique {fingerprint}).",
+    keyReady: "Votre clé est déverrouillée dans ce navigateur. Sa partie publique :",
     statusTitle: "Où en sont les choses",
     step_create_key: "D’abord, créez votre clé de gardien. Choisissez une phrase secrète dont vous vous souviendrez : elle protège le fichier de sauvegarde de votre clé.",
     step_register_key: "Votre clé est prête. Enregistrez-la pour votre siège afin que l’administration électorale puisse publier le vote.",
@@ -1036,6 +1036,9 @@ export default {
     forgetConfirm: "Retirer la clé de ce navigateur ? Il vous faudra votre fichier de sauvegarde et votre phrase secrète pour continuer.",
     forgotten: "Retirée de ce navigateur.",
     wrongPassphrase: "Phrase secrète incorrecte, ou fichier de sauvegarde endommagé.",
+    step_key_replaced: "Arrêtez. Ethereum a pour le gardien {index} une autre clé que celle affichée par ce site. Celui qui la détient prend la place de ce gardien et pourrait aider à ouvrir des bulletins. Ne continuez pas. Prévenez les autres gardiens.",
+    checkTitle: "Vérifier votre clé sans ce site",
+    checkBody: "Cette page ne montre que ce que dit le site. Pour interroger Ethereum vous-même, lancez cette commande avec votre propre connexion Ethereum (RPC) et une adresse du rollup obtenue ailleurs. Comparez ensuite les clés avec les autres gardiens.",
     office: {
       step1: "Fixez k et le seuil d’anonymat, fixez les échéances des gardiens, puis invitez chaque gardien par e-mail. Chacun ouvre l’invitation et crée sa clé dans son propre navigateur.",
       step2: "Publiez sur L1 quand chaque gardien a une clé. Les gardiens participent ensuite à la cérémonie de clé depuis leur page de gardien.",

@@ -53,6 +53,26 @@ things stand from the Node's public view: "waiting for other guardians: 2 of 3",
 - **Take part in the key ceremony**, **Check my shares**, **Open my part of the count** do what
   `guardian:rollup commit`, `receive` and `decrypt` do.
 
+**Is the key on Ethereum really yours?** The guardians in the L1 contract are the ones who can open
+the count, not the ones on the site's roster. A site that published other keys could open every
+ballot, and its own pages would not say so. So:
+
+- Once the vote is published, the page and the CLI use the keys L1 holds (`l1Key` in the Node's
+  public view), and stop with an alarm when one differs from the roster. That catches a mistake,
+  or an administrator who changed only one side.
+- To rely on nobody, ask Ethereum yourself, from the command line, with an RPC you choose and a
+  rollup address you did not get from the site:
+
+  ```bash
+  npm run guardian:rollup -- check --me me.json --rpc https://… --rollup 0x… --l1-election 7 --index 1
+  ```
+
+  It prints the key of every seat, says whether yours is there, and exits with an error when it is
+  not. `commit`, `receive` and `decrypt` do the same check first when you add `--rpc` and
+  `--rollup`, and compare it with what the site shows.
+- Compare the printed keys with the other guardians (a call is enough). `verify-rollup` in
+  [`AUDITOR.md`](./AUDITOR.md) lists the same keys, so observers can compare them too.
+
 The browser page and the CLI run the same module, `public/guardian-core.js`. The CLI's
 `backup` and `restore` commands (passphrase from `GUARDIAN_PASSPHRASE`) read and write the same
 backup format, so a guardian can move between them. The curve work takes well under a second, so

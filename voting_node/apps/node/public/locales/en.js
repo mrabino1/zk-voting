@@ -992,7 +992,7 @@ export default {
     deadlineBy: "by {when}",
     deadlinePassed: "deadline passed ({when})",
     keyTitle: "Your guardian key",
-    keyReady: "Your key is unlocked in this browser (public key {fingerprint}).",
+    keyReady: "Your key is unlocked in this browser. Its public half:",
     statusTitle: "Where things stand",
     step_create_key: "First, make your guardian key. Choose a passphrase you will remember: it protects the backup file of your key.",
     step_register_key: "Your key is ready. Register it for your seat so the election admin can publish the vote.",
@@ -1039,6 +1039,9 @@ export default {
     forgetConfirm: "Remove the key from this browser? You will need your backup file and passphrase to continue.",
     forgotten: "Removed from this browser.",
     wrongPassphrase: "Wrong passphrase, or the backup file is damaged.",
+    step_key_replaced: "Stop. Ethereum has another key for guardian {index} than this site shows. Whoever holds that key takes that guardian's part and could help open ballots. Do not continue. Tell the other guardians.",
+    checkTitle: "Check your key without this site",
+    checkBody: "This page only shows what the site says. To ask Ethereum yourself, run this command with your own Ethereum connection (RPC) and a rollup address you got from somewhere else. Then compare the keys with the other guardians.",
     office: {
       step1: "Set k and the anonymity floor, set the guardian deadlines, then invite each guardian by email. Each one opens the invite and makes their key in their own browser.",
       step2: "Publish to L1 once every guardian has a key. Guardians then take part in the key ceremony on their guardian page.",
