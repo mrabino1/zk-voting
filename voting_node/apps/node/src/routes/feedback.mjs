@@ -22,7 +22,6 @@ import {
 import { renderFeedbackEmail } from '../feedbackMail.mjs';
 import { noteDemoAbuse } from '../demoPurge.mjs';
 import { asyncHandler } from '../http.mjs';
-import { getTermsDocument } from '../terms.mjs';
 
 function requestMeta(req) {
   const agent = String(req.get('user-agent') || '')
@@ -43,7 +42,7 @@ export function feedbackRouter(deps) {
   router.get(
     '/',
     asyncHandler(async (_req, res) => {
-      const doc = getTermsDocument();
+      const doc = deps.terms.document();
       const inbox = resolvePlatformOperatorEmail(deps.store);
       res.json({
         nfp: true,
@@ -129,7 +128,7 @@ export function feedbackRouter(deps) {
         return;
       }
 
-      const acceptance = currentTermsAcceptance(now);
+      const acceptance = currentTermsAcceptance(now, deps.terms.document());
       const meta = requestMeta(req);
       const rendered = renderFeedbackEmail({
         ...parsed.value,

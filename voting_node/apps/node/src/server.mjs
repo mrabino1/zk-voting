@@ -35,6 +35,7 @@ import { installChainIdAccessor } from './setup.mjs';
 import { registerDemoPurgeSchedule } from './demoPurge.mjs';
 import { createPinService } from './pin.mjs';
 import { createTermsService } from './terms.mjs';
+import { createTermsVersions } from './termsVersions.mjs';
 import { createSettings } from './settings.mjs';
 import { useOwnTexts } from './ownTexts.mjs';
 import { createSiteTexts, withSiteTexts } from './siteTexts.mjs';
@@ -78,6 +79,7 @@ import { layoutPublicRouter, siteAdminRouter } from './routes/siteAdmin.mjs';
 import { siteSettingsRouter } from './routes/siteSettings.mjs';
 import { siteTextsRouter } from './routes/siteTexts.mjs';
 import { filesRouter, publicFiles } from './routes/files.mjs';
+import { siteTermsRouter } from './routes/siteTerms.mjs';
 import { createFiles } from './files.mjs';
 import { backupRouter } from './routes/backup.mjs';
 import { escapeHtml, getBranding, renderBrandedHtml, setBrandingProvider } from './branding.mjs';
@@ -527,7 +529,10 @@ export async function createApp(overrides = {}) {
   });
   const passkeys = createPasskeyService(config, store, passkeyHooks);
   const mailer = configOverrides.mailer || createMailer(config);
-  const terms = configOverrides.terms || createTermsService({ store, mailer, config });
+  const files = createFiles({ store, config });
+  const termsVersions = createTermsVersions({ store, config, files });
+  await termsVersions.load();
+  const terms = configOverrides.terms || createTermsService({ store, mailer, config, getDocument: termsVersions.document, agreed: termsVersions.agreed });
   const mfa = createMfaService({ config, store, mailer, terms });
   const pin = createPinService({ store, config });
   const votePass = createVotePassService(config, { store });
@@ -543,6 +548,8 @@ export async function createApp(overrides = {}) {
     config,
     settings,
     siteTexts,
+    files,
+    termsVersions,
     store,
     explorer,
     rollup,
@@ -578,8 +585,6 @@ export async function createApp(overrides = {}) {
     store,
     ...(typeof config.ceremonyNowMs === 'function' ? { now: config.ceremonyNowMs } : {}),
   });
-  const files = createFiles({ store, config });
-  deps.files = files;
   const layoutService = await createLayoutService({ store, config, files });
   const plugins = await createPluginManager({ store, config, layout: layoutService });
   deps.layoutService = layoutService;
@@ -693,6 +698,7 @@ export async function createApp(overrides = {}) {
   app.use('/api/site-admin/settings', siteSettingsRouter(deps));
   app.use('/api/site-admin/texts', siteTextsRouter(deps));
   app.use('/api/site-admin/files', filesRouter(deps));
+  app.use('/api/site-admin/terms', siteTermsRouter(deps));
   app.get('/files/:name', publicFiles(deps));
   app.use('/api/site-admin', siteAdminRouter(deps));
   app.use('/api', layoutPublicRouter(deps));
@@ -759,7 +765,7 @@ export async function createApp(overrides = {}) {
   });
 
   app.use(errorHandler);
-  return { app, store, settings, siteTexts, files, layoutService, explorer, rollup, config, mailer, mfa, terms, pin, votePass, writer, plugins, ceremonies: deps.ceremonies, events, notifier, lifecycle, alerts, pollTally: deps.pollTally };
+  return { app, store, settings, siteTexts, files, layoutService, termsVersions, explorer, rollup, config, mailer, mfa, terms, pin, votePass, writer, plugins, ceremonies: deps.ceremonies, events, notifier, lifecycle, alerts, pollTally: deps.pollTally };
 }
 
 export async function startServer(overrides = {}) {
@@ -823,6 +829,7 @@ export async function startServer(overrides = {}) {
         if (typeof created.store.reloadFromDisk === 'function') await created.store.reloadFromDisk();
         created.settings.attach(created.store);
         await created.layoutService?.loadFonts();
+        await created.termsVersions?.load();
         if (typeof created.explorer.refresh === 'function') await created.explorer.refresh();
         if (typeof created.store.claimWriter === 'function') await created.store.claimWriter();
         if (typeof created.explorer.claimWriter === 'function') await created.explorer.claimWriter();

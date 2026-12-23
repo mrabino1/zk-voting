@@ -41,6 +41,11 @@ export function siteOverview(deps) {
       ? line('admins', true, `${admins} people can administer this site.`, '/site-admin/roles')
       : line('admins', false, 'Only you can administer this site. If your passkey is lost, nobody can: make a second super admin, or register a second passkey under Profile.', '/site-admin/roles'),
   ];
+  const terms = deps.termsVersions;
+  if (terms) {
+    const gaps = terms.own() ? 0 : terms.admin().blanks.length;
+    todo.push(terms.own() ? line('terms', true, `Your own Terms of Use count: version ${terms.document().version}.`, '/site-admin/terms') : line('terms', false, `The Terms of Use are still the template that comes with the software${gaps ? `, with ${gaps} gaps` : ''}. Everybody who registers agrees to them.`, '/site-admin/terms'));
+  }
   if (voting.next) todo.push(line('voting', false, `Your L2 on ${voting.networks.find((n) => n.id === voting.next.network)?.name || 'a public network'} is not started yet.`, '/site-admin/network'));
   else if (voting.mode === 'shared') todo.push(line('voting', true, `Civic votes are counted on ${network?.name || 'a public network'}${voting.practice ? ', for practice: the contract there takes this server\u2019s word for the count' : ''}.`, '/site-admin/network'));
   else if (voting.mode === 'local-test') todo.push(line('voting', null, 'Civic votes run on this server\u2019s practice chain. That is for trying them out, not for a vote that matters.', '/site-admin/network'));

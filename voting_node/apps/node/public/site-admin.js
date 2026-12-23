@@ -10,6 +10,7 @@ import { renderCustomizeView, renderLandingView } from '/site-admin-landing.js';
 import { fileField, renderFilesView, uploadFont, uploadIcon, uploadPicture } from '/site-files.js';
 import { todoList } from '/site-overview.js';
 import { renderSettingsView } from '/site-settings.js';
+import { renderTermsView } from '/site-terms.js';
 import { renderMailsView, renderTextsView } from '/site-texts.js';
 import { present } from '/nodes.js';
 
@@ -103,7 +104,7 @@ function renderSettings() {
 
 function renderWords(title, render) {
   titleEl.textContent = title;
-  return render({ h, view, call, say, confirmDialog });
+  return render({ h, view, call, say, confirmDialog, signInAgain, token: () => me?.csrfToken || '' });
 }
 
 const isOwner = () => me?.user?.role === 'platform_super_admin';
@@ -948,6 +949,7 @@ const VIEWS = {
   email: { cap: 'manage_settings', owner: true, render: () => renderStep('Mail service', siteSetupSteps.mail) },
   texts: { cap: 'edit_texts', render: () => renderWords('Texts', renderTextsView) },
   mails: { cap: 'edit_texts', render: () => renderWords('Emails', renderMailsView) },
+  terms: { cap: 'edit_terms', render: () => renderWords('Terms of Use', renderTermsView) },
   files: { cap: 'edit_layout', render: () => renderWords('Pictures and files', renderFilesView) },
   roles: { cap: 'access_site_admin', render: renderRoles },
   layout: { cap: 'edit_layout', render: renderLayout },

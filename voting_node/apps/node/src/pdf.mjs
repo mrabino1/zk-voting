@@ -37,6 +37,9 @@ const PLAIN = new Map(Object.entries({ 'ł': 'l', 'Ł': 'L', 'đ': 'd', 'Đ': 'D
 
 const isAscii = (ch) => /^[\x09\x0a\x0d\x20-\x7e]$/.test(ch);
 
+/** Can the font print all of it as it is, with every accent? */
+export const fontHas = (text) => [...String(text || '').normalize('NFC')].every((ch) => isAscii(ch) || TYPOGRAPHY.has(ch) || WIN_ANSI.has(ch));
+
 /** One character as the font can print it, or null when it has nothing close. */
 function printableChar(ch) {
   if (isAscii(ch)) return ch;

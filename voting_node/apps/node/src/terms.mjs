@@ -240,7 +240,7 @@ function publicRecord(row) {
 /**
  * @param {{ store: import('./store.mjs').Store, mailer: ReturnType<typeof import('./mailer.mjs').createMailer>, config?: object }} deps
  */
-export function createTermsService({ store, mailer, config = {}, getDocument = null }) {
+export function createTermsService({ store, mailer, config = {}, getDocument = null, agreed = null }) {
   const inflight = new Map();
 
   function document() {
@@ -290,7 +290,7 @@ export function createTermsService({ store, mailer, config = {}, getDocument = n
         attachments: [
           {
             filename: doc.filename,
-            contentType: 'application/pdf',
+            contentType: doc.type || 'application/pdf',
             content: doc.pdf,
           },
         ],
@@ -376,7 +376,7 @@ export function createTermsService({ store, mailer, config = {}, getDocument = n
             attachments: [
               {
                 filename: doc.filename,
-                contentType: 'application/pdf',
+                contentType: doc.type || 'application/pdf',
                 content: doc.pdf,
               },
             ],
@@ -457,6 +457,11 @@ export function createTermsService({ store, mailer, config = {}, getDocument = n
   return {
     document,
     publicView: () => publicTermsView(document()),
+    /** Has this person agreed to what counts now? */
+    agreed: (userId) => {
+      const mine = store.latestTermsAcceptance(userId);
+      return agreed ? agreed(mine) : Boolean(mine && mine.pdfSha256 === document().pdfSha256);
+    },
     accept,
     view,
     maybeAcceptNewPerson,

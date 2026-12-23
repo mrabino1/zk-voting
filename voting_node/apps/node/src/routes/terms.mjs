@@ -8,7 +8,7 @@ import { userEmail } from '../identity.mjs';
 import { isAcceptedTermsFlag, requireAcceptedTerms } from '../terms.mjs';
 
 export function termsApiRouter(deps) {
-  const { store, terms } = deps;
+  const { store, terms, termsVersions } = deps;
   const router = Router();
 
   router.get(
@@ -18,10 +18,29 @@ export function termsApiRouter(deps) {
       const mine = req.user ? store.latestTermsAcceptance(req.user.id) : null;
       res.json({
         ...doc,
-        accepted: Boolean(mine && mine.pdfSha256 === doc.pdfSha256),
+        accepted: Boolean(req.user && terms.agreed(req.user.id)),
         acceptance: mine ? terms.publicRecord(mine) : null,
         emailMfaVendor: 'ses',
       });
+    }),
+  );
+
+  // Every version that has ever counted: what somebody agreed to can always be read again.
+  router.get('/terms/versions', (_req, res) => {
+    res.json({ versions: termsVersions.versions().map(({ version, title, date, changes, askAgain, publishedAt, fileSha256, textSha256 }) => ({ version, title, date, changes, askAgain, publishedAt, pdfSha256: fileSha256, plainTextSha256: textSha256 })), nfp: true });
+  });
+  router.get(
+    '/terms/versions/:version',
+    asyncHandler(async (req, res) => {
+      const [, number, ext] = /^(\d{1,6})(\.file)?$/.exec(req.params.version) || [];
+      const doc = number ? await termsVersions.version(number) : null;
+      if (!doc) throw new HttpError(404, 'there is no such version', { code: 'TERMS_UNKNOWN' });
+      if (!ext) {
+        res.json({ version: doc.version, title: doc.title, lastUpdated: doc.lastUpdated, blocks: doc.blocks, changes: doc.changes, pdfSha256: doc.pdfSha256, plainTextSha256: doc.plainTextSha256, nfp: true });
+        return;
+      }
+      res.set({ 'Content-Type': doc.type, 'Content-Disposition': `inline; filename="${doc.filename}"`, 'X-Pdf-SHA256': doc.pdfSha256 });
+      res.send(doc.pdf);
     }),
   );
 
@@ -29,7 +48,7 @@ export function termsApiRouter(deps) {
     '/terms.pdf',
     asyncHandler(async (_req, res) => {
       const doc = terms.document();
-      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Type', doc.type || 'application/pdf');
       res.setHeader('Content-Disposition', `inline; filename="${doc.filename}"`);
       res.setHeader('X-Pdf-SHA256', doc.pdfSha256);
       res.setHeader('X-Markdown-SHA256', doc.markdownSha256);
@@ -65,6 +84,11 @@ export function termsApiRouter(deps) {
         throw new HttpError(401, 'sign in to accept the Terms');
       }
       requireAcceptedTerms(req.body || {});
+      // The page says which text it showed. By now another one may count.
+      const shown = String(req.body?.plainTextSha256 || '');
+      if (shown && shown !== terms.document().plainTextSha256) {
+        throw new HttpError(409, 'The Terms have changed since you opened this page. Load it again and read the new text.', { code: 'TERMS_CHANGED' });
+      }
       const { record, document } = await terms.accept({
         user: req.user,
         email: userEmail(req.user),
@@ -95,7 +119,7 @@ export function termsPdfRouter(deps) {
     ['/terms.pdf', '/legal/zk-voting-terms.pdf', '/legal/zk-voting-terms.pdf'],
     asyncHandler(async (_req, res) => {
       const doc = terms.document();
-      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Type', doc.type || 'application/pdf');
       res.setHeader('Content-Disposition', `inline; filename="${doc.filename}"`);
       res.setHeader('X-Pdf-SHA256', doc.pdfSha256);
       res.setHeader('X-Markdown-SHA256', doc.markdownSha256);

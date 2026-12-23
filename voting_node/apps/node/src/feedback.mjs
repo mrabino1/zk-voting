@@ -254,8 +254,7 @@ export function parseFeedbackSubmission(body, config, nowMs) {
   };
 }
 
-export function currentTermsAcceptance(nowMs) {
-  const doc = getTermsDocument();
+export function currentTermsAcceptance(nowMs, doc = getTermsDocument()) {
   return {
     acceptedAt: new Date(nowMs).toISOString(),
     termsVersion: String(doc.version),
