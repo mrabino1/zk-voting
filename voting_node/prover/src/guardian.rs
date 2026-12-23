@@ -166,6 +166,26 @@ pub struct Keys {
     pub shares: Vec<Point>,
 }
 
+/// The ceremony's fingerprint, which L1 keeps (`NewElection.ceremony`): with it anybody can
+/// check later that dealings are the ones every guardian has signed for.
+pub fn ceremony_digest(ceremony: &Ceremony, threshold: usize, dealings: &[Dealing]) -> [u8; 32] {
+    let mut h = Sha256::new();
+    h.update(b"zk-voting ceremony");
+    h.update(ceremony);
+    h.update([threshold as u8, dealings.len() as u8]);
+    let point = |p: &Point| p.limbs().map(element_bytes).concat();
+    for d in dealings {
+        h.update([d.from as u8, d.commitments.len() as u8, d.values.len() as u8]);
+        d.commitments.iter().chain([&d.knows.0]).for_each(|p| h.update(point(p)));
+        h.update(to_40(&d.knows.1));
+        for (ephemeral, sealed) in &d.values {
+            h.update(point(ephemeral));
+            h.update(sealed);
+        }
+    }
+    h.finalize().into()
+}
+
 impl Keys {
     pub fn from_dealings(ceremony: &Ceremony, threshold: usize, dealings: &[Dealing]) -> Result<Self> {
         let n = dealings.len();

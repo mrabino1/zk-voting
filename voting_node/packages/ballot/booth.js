@@ -1,0 +1,170 @@
+/**
+ * NOT FOR PROFIT — civic public good, not a commercial product.
+ *
+ * All that a voter's device does in an election on the v2 rollup. It believes the page it runs
+ * in, and Ethereum. What the operator of the L2 says is checked against Ethereum first:
+ *
+ *   - the questions are the ones that every guardian has signed;
+ *   - the ballot is encrypted to those guardians, not to somebody who wants to read it;
+ *   - the roll is the one that everybody votes with, not one made to recognise this voter.
+ *
+ *   const booth = await openBooth({ place: { chainId, rollup, l2Id }, rpc, operator, election });
+ *   show(booth.manifest.questions);
+ *   const vote = await booth.vote({ secret, choices });   // choices[q]: an option, from 0
+ *   ...
+ *   await booth.counted(vote.nullifier);                  // later: is it on Ethereum?
+ *
+ * With a `relay` (`l2/relay`) the ballot goes there, sealed to the operator. Then nobody sees
+ * both the voter's network address and the ballot, unless relay and operator work together.
+ */
+
+import { createBallotMaker } from './ballot.js';
+import { fromHex, seal, toHex } from './seal.js';
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+/** No cookies, no address of the page: a request says nothing about who sends it. */
+const plain = { credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store' };
+
+async function get(url) {
+  const res = await fetch(url, plain);
+  if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || `${new URL(url).host} answered ${res.status}`);
+  return res;
+}
+
+const word = (n) => BigInt(n).toString(16).padStart(64, '0');
+
+/** `eth_call`; the answer's words of 32 bytes. */
+async function call(url, to, data) {
+  const res = await fetch(url, {
+    ...plain,
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_call', params: [{ to, data }, 'latest'] }),
+  });
+  const { result, error } = await res.json();
+  if (error || !result) throw new Error(error?.message || 'no answer');
+  return result.slice(2).match(/.{64}/g) || [];
+}
+
+/**
+ * What Ethereum has of an election, and the L2's state after batch `number`.
+ * @param {{ rpc: string | string[], place: { rollup: string, l2Id: number }, election: number, number: number }} what
+ *   Several servers have to agree; one that does not answer is left out.
+ */
+export async function onEthereum({ rpc, place: { rollup, l2Id }, election, number }) {
+  const asked = [].concat(rpc).map(async (url) => {
+    // getL2, getBatch and getElection of ZkVotingRollupV2.
+    const [l2, batch, e] = await Promise.all([
+      call(url, rollup, `0x33a3b85b${word(l2Id)}`),
+      call(url, rollup, `0x47991fad${word(l2Id)}${word(number)}`),
+      call(url, rollup, `0x03ff50e3${word(l2Id)}${word(election)}`),
+    ]);
+    const n = (words, i) => Number(BigInt(`0x${words[i]}`));
+    if (n(l2, 7) < number) throw new Error('that batch is not final on Ethereum');
+    return JSON.stringify({
+      state: `0x${batch[1]}`,
+      requests: n(batch, 2),
+      status: ['none', 'open', 'closing', 'counted', 'withheld', 'cancelled', 'unopened'][n(e, 0)],
+      start: n(e, 4),
+      end: n(e, 5),
+      leastBallots: n(e, 6),
+      rollRequests: n(e, 9),
+      configHash: `0x${e[11]}`,
+    });
+  });
+  const answers = await Promise.allSettled(asked);
+  const good = answers.filter((a) => a.status === 'fulfilled').map((a) => a.value);
+  if (!good.length) throw new Error(`Ethereum could not be asked: ${answers[0]?.reason?.message || 'no server is named'}`);
+  if (good.some((a) => a !== good[0])) throw new Error('two Ethereum servers say different things; try again');
+  return JSON.parse(good[0]);
+}
+
+const sha256 = async (bytes) => toHex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
+
+/**
+ * @param {object} what
+ * @param {{ chainId: number, rollup: string, l2Id: number }} what.place from the page itself, never
+ *   from a server that it asks
+ * @param {string | string[]} what.rpc Ethereum servers, best run by different people
+ * @param {string} what.operator address of the L2's operator
+ * @param {string | null} [what.relay] address of a relay that somebody else runs
+ * @param {number} what.election
+ * @param {ReturnType<typeof createBallotMaker>} [what.maker] one can serve several elections
+ */
+export async function openBooth({ place, rpc, operator, relay = null, election, maker = createBallotMaker() }) {
+  const at = (path) => new URL(`v2/elections/${Number(election)}${path}`, `${operator.replace(/\/$/, '')}/`).href;
+  const said = await (await get(at(''))).json();
+  if (!said.evidence) throw new Error('this election is not on Ethereum yet; try again later');
+  const real = await onEthereum({ rpc, place, election, number: said.number });
+  if (real.requests < real.rollRequests) throw new Error('the roll was changed; try again later');
+  if ((await sha256(new TextEncoder().encode(said.manifest))) !== real.configHash) {
+    throw new Error('these are not the questions that the guardians have signed');
+  }
+  const manifest = JSON.parse(said.manifest);
+  const checked = {
+    ...place,
+    election: Number(election),
+    jointKey: said.jointKey,
+    questionSizes: manifest.questions.map((q) => q.options.length),
+    state: real.state,
+    evidence: said.evidence,
+  };
+
+  async function send({ ballot, proof }) {
+    const bytes = new Uint8Array([...fromHex(ballot), ...fromHex(proof)]);
+    const post = (url, body) => fetch(url, { ...plain, method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body });
+    if (!relay) {
+      const res = await post(new URL('v2/ballots', `${operator.replace(/\/$/, '')}/`), bytes);
+      if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || `the operator answered ${res.status}`);
+      return;
+    }
+    // The key is in the manifest, the same for everybody. A key for one voter only would tell
+    // the operator whose box it opens.
+    const res = await post(relay, await seal(manifest.sealKey, bytes));
+    const { id, error } = await res.json();
+    if (!res.ok) throw new Error(error || `the relay answered ${res.status}`);
+    for (;;) {
+      const now = await (await get(new URL(id, `${relay.replace(/\/$/, '')}/`))).json();
+      if (now.state === 'accepted') return;
+      if (now.state === 'refused') throw new Error(now.error);
+      await sleep(3000);
+    }
+  }
+
+  let roll = null;
+  let made = null;
+  return {
+    /** The questions and all else that voters are shown, as the guardians have signed it. */
+    manifest,
+    start: real.start,
+    end: real.end,
+    /** Resolves when the device is ready to make the ballot at once. */
+    ready: maker.ready,
+    /**
+     * Makes the ballot and sends it. If only sending fails, calling it again sends the same
+     * ballot; it counts once however often it arrives.
+     * @param {{ secret: string, choices: number[] }} what
+     * @returns {Promise<{ election: number, nullifier: string }>} the nullifier is the voter's
+     *   receipt. Nobody else can tell whose it is, so it should stay with the voter.
+     */
+    async vote({ secret, choices }) {
+      roll ??= new Uint8Array(await (await get(at('/roll'))).arrayBuffer());
+      const key = JSON.stringify([secret, choices]);
+      if (made?.key !== key) made = { key, ballot: await maker.make({ ...checked, secret, choices }, roll) };
+      await send(made.ballot);
+      return { election: made.ballot.election, nullifier: made.ballot.nullifier };
+    },
+    /** The ballot itself, for whoever wants to send it to Ethereum without the operator. */
+    ballot: () => made?.ballot ?? null,
+    /**
+     * Whether Ethereum has a ballot. The device gets all nullifiers and looks for its own: to
+     * ask for one would tell the operator who is asking.
+     */
+    async counted(nullifier) {
+      const all = toHex(new Uint8Array(await (await get(at('/ballots'))).arrayBuffer())).slice(2);
+      const mine = nullifier.replace(/^0x/, '').toLowerCase();
+      for (let i = 0; i < all.length; i += 16) if (all.slice(i, i + 16) === mine) return true;
+      return false;
+    },
+  };
+}

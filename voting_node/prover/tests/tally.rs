@@ -39,9 +39,7 @@ fn only_the_true_result_has_a_proof() {
     }
     let (options, question_starts) = layout(&[3, 2]).unwrap();
     let closed = |l2: &L2State, least_ballots| Closed {
-        id: 3,
-        election: l2.election(3).unwrap().clone(),
-        siblings: l2.siblings(3),
+        at: l2.elections().evidence(3).unwrap(),
         joint_key: e.joint_key,
         options: options as u8,
         question_starts,

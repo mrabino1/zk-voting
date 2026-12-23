@@ -31,9 +31,8 @@
 //   L2_ALLOW_DEGRADED          empty/false: this path is off. 1: stay up and retry
 //   ZK_VOTING_ALLOW_MOCK_PROOFS=1  accept ballots without an eligibility proof (local only)
 //   ROLLUP_VERSION             1 or 2; default: the deployment record's rollupVersion, else 1.
-//                              2 runs the v2 operator (v2/start.mjs) on the Rust prover service,
-//                              with L1_SUBMIT_MODE, L1_PRIVATE_SUBMIT_RPC, ZKV_PROVER_BIN and
-//                              ZKV_PROVER_SHAPE (docs/L2.md, "The v2 rollup")
+//                              2 runs the v2 operator on the Rust prover; v2/start.mjs lists its
+//                              settings (docs/L2.md, "The v2 rollup")
 //   L2_STANDBY_WHEN_UNCONFIGURED=true  opt-in, and only when L2_ALLOW_DEGRADED is off
 
 import { createRequire } from 'node:module';
@@ -153,7 +152,7 @@ if (allowDegraded(process.env)) {
       need('ROLLUP_ADDRESS');
       const { startV2 } = await import('./v2/start.mjs');
       try {
-        return await startV2({ env, chainId, privateKey: need('OPERATOR_PRIVATE_KEY'), deployment, log });
+        return await startV2({ env, chainId, privateKey: env.OPERATOR_PRIVATE_KEY || null, deployment, log });
       } catch (err) {
         throw new Unusable(`v2 rollup at ${env.ROLLUP_ADDRESS} is not usable: ${err.shortMessage || err.message}`);
       }

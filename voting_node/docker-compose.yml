@@ -199,11 +199,14 @@ services:
     build:
       context: .
       dockerfile: l2/Dockerfile
+      args:
+        # "build" adds the prover that a v2 rollup needs (docs/L2.md); it takes some ten minutes.
+        PROVER: ${L2_PROVER:-none}
     image: zk-voting-l2:${ZK_VOTING_IMAGE_TAG:-local}
     container_name: zk-voting-l2
     restart: unless-stopped
-    mem_limit: 2g
-    cpus: 1.0
+    mem_limit: ${L2_MEM_LIMIT:-2g}
+    cpus: ${L2_CPUS:-1.0}
     init: true
     stop_grace_period: 30s
     command: ["node", "rollup/main.mjs"]
@@ -227,6 +230,14 @@ services:
       L2_BATCH_SECONDS: ${L2_BATCH_SECONDS:-10}
       # Empty = 0 on chain 31337, 600 elsewhere. Each batch costs L1 gas.
       L2_BATCH_MAX_WAIT_SECONDS: ${L2_BATCH_MAX_WAIT_SECONDS:-}
+      # A v2 rollup (docs/L2.md, "The v2 rollup"): which L2 of it, and how it proves.
+      ROLLUP_VERSION: ${ROLLUP_VERSION:-}
+      ROLLUP_L2_ID: ${ROLLUP_L2_ID:-}
+      ROLLUP_DEPLOY_BLOCK: ${ROLLUP_DEPLOY_BLOCK:-}
+      L1_CONFIRMATIONS: ${L1_CONFIRMATIONS:-}
+      L2_BATCH_BALLOTS: ${L2_BATCH_BALLOTS:-}
+      L2_BATCH_LEAST_BALLOTS: ${L2_BATCH_LEAST_BALLOTS:-}
+      ZKV_PROVER_WORKERS: ${ZKV_PROVER_WORKERS:-}
       # Chain 31337 only: accept ballots without a zero-knowledge eligibility proof
       # (the node's vote pass still gates them). The operator refuses it elsewhere.
       ZK_VOTING_ALLOW_MOCK_PROOFS: ${ZK_VOTING_ALLOW_MOCK_PROOFS:-}

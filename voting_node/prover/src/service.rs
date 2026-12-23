@@ -6,17 +6,25 @@
 //!
 //!   status                          what is there
 //!   request  index, kind, ...       the next request from L1 (kinds: create, page, forced, close)
-//!   ballot   ballot, proof          a voter's ballot; answered once its proof is checked
-//!   seal     time                   makes a batch of the requests and ballots that wait, or null;
-//!                                   its proof is made in the background
+//!   ballot   ballot, proof, time    a voter's ballot; answered once its proof is checked
+//!   seal     time, atLeast, requestsOnly   makes a batch of the requests and ballots that wait,
+//!                                   or null; its proof is made in the background. Of an election
+//!                                   with fewer than `atLeast` ballots waiting it takes none
+//!                                   before its last second: L1 gets the sums before and after,
+//!                                   and the difference should not be one person's ballot
+//!   batch    number                 a batch, as `seal` gave it
 //!   proof    number                 a batch's proof, when there is one
 //!   prove    number                 tries again to prove a batch that failed
 //!   settled  number                 L1 has accepted batches up to here: forget their ballots
 //!   unseal   number                 L1 will not take this batch: undo it and those after it
 //!   import   time, requests, records   a batch that somebody else committed, from L1's data
 //!   election election               its state; `roll election page` a page of its roll
+//!   evidence election, number       the election after that batch, with its path to the state
 //!   find     election, nullifier    where a ballot is
-//!   open     election, leastBallots, keys, shares   totals of a closed election, and their proof
+//!   nullifiers election, number     all that have voted up to that batch
+//!   keys     ceremony, threshold, dealings   the election's keys, and the ceremony's fingerprint
+//!   share    election, number, keys, share   checks one guardian's part
+//!   open     election, number, leastBallots, keys, shares   the totals, and their proof
 //!   force    ballot, proof          the proof with which a voter can go to L1 directly
 //!
 //! Besides answers it sends events: {"event": "proved" | "failed", "number": n}.
@@ -26,7 +34,7 @@
 //! then, so nobody can later take the encrypted ballots from here. No time is written next to a
 //! ballot, and a batch has its ballots in the order of their nullifiers.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
@@ -37,7 +45,8 @@ use anyhow::{anyhow, bail, ensure, Context, Result};
 use serde_json::{json, Value};
 
 use crate::config::{Digest, VoterProof};
-use crate::forced::ballot_bytes;
+use crate::forced::{ballot_bytes, forced_claim};
+use crate::guardian::{ceremony_digest, Keys};
 use crate::pipeline::{Done, Job, Pool, PUBLISH, SLOTS};
 use crate::state::*;
 use crate::tally::Closed;
@@ -58,6 +67,7 @@ pub struct Options {
 
 /// What a ballot of an election must fit, with every request applied that L1 has.
 struct View {
+    start: u32,
     end: u32,
     key: Digest,
     pages: Tree,
@@ -84,6 +94,8 @@ struct Batch {
     stage: Stage,
     /// Tells the proof of this batch from that of an undone batch with the same number.
     serial: u64,
+    /// The elections after it. Kept from the last settled batch on.
+    elections: Option<Arc<Elections>>,
 }
 
 struct Inner {
@@ -190,9 +202,10 @@ impl Inner {
     /// Checks a request against what is known, and keeps it for a batch.
     fn learn(&mut self, r: Request) -> Result<()> {
         let id = r.election();
-        if let Request::Create { end, joint_key, options, question_starts, .. } = &r {
+        if let Request::Create { start, end, joint_key, options, question_starts, .. } = &r {
             ensure!(!self.views.contains_key(&id), "election {id} exists");
             let view = View {
+                start: *start,
                 end: *end,
                 key: election_key(*joint_key, *options as usize, *question_starts),
                 pages: Tree::new(ROLL_DEPTH - PAGE_DEPTH, PAGE_DEPTH),
@@ -328,8 +341,22 @@ impl Service {
         }
         inner.serial += 1;
         let serial = inner.serial;
-        inner.batches.push(Batch { time, first_request: inner.next_request, requests, records, claim, stage, serial });
+        let elections = Some(Arc::new(inner.state.elections()));
+        // What came before a settled batch is over.
+        if stage == Stage::Settled {
+            if let Some(b) = inner.batches.last_mut() {
+                b.elections = None;
+            }
+        }
+        inner.batches.push(Batch { time, first_request: inner.next_request, requests, records, claim, stage, serial, elections });
         inner.next_request += requests;
+    }
+
+    /// An election after batch `number`.
+    fn evidence(inner: &Inner, id: u32, number: u64) -> Result<Evidence> {
+        let b = (number as usize).checked_sub(1).and_then(|i| inner.batches.get(i));
+        let elections = b.and_then(|b| b.elections.as_ref()).ok_or_else(|| anyhow!("batch {number} is not kept here"))?;
+        elections.evidence(id).ok_or_else(|| anyhow!("the election is not in a batch yet"))
     }
 
     fn take_requests(inner: &Inner, n: usize) -> Result<Vec<Request>> {
@@ -398,12 +425,14 @@ impl Service {
         made.ok_or_else(|| anyhow!("an empty batch"))
     }
 
-    fn seal(&self, time: u32) -> Result<Value> {
+    fn seal(&self, time: u32, at_least: usize, requests_only: bool) -> Result<Value> {
         let mut inner = self.lock();
         let in_time = |inner: &Inner, id: u32| inner.views.get(&id).is_some_and(|v| time < v.end);
         // All requests, but the end of an election waits for the ballots that came in before it.
         let waits = |r: &Request| match r {
-            Request::Close { election } => in_time(&inner, *election) && inner.waiting.keys().any(|k| k.0 == *election),
+            Request::Close { election } => {
+                !requests_only && in_time(&inner, *election) && inner.waiting.keys().any(|k| k.0 == *election)
+            }
             _ => false,
         };
         let queue = &inner.requests[inner.next_request..];
@@ -411,8 +440,11 @@ impl Service {
         let mut dropped = vec![];
         let made = self.apply(&mut inner, time, requests, |inner| {
             let mut chosen = vec![];
-            for (at, roll) in &inner.waiting {
+            let mut company: HashMap<u32, usize> = HashMap::new();
+            inner.waiting.keys().for_each(|k| *company.entry(k.0).or_default() += 1);
+            for (at, roll) in inner.waiting.iter().filter(|_| !requests_only) {
                 let view = &inner.views[&at.0];
+                let alone = company[&at.0] < at_least && time + 1 < view.end;
                 let election = inner.state.election(at.0);
                 let reason = if view.closed && !in_time(inner, at.0) {
                     "the election is over"
@@ -423,7 +455,7 @@ impl Service {
                 } else {
                     // The election, or a page of its roll, may still wait behind another request.
                     let ready = election.is_some_and(|e| e.roll == *roll && e.start <= time && time < e.end);
-                    if ready && chosen.len() < self.0.options.batch_ballots {
+                    if ready && !alone && chosen.len() < self.0.options.batch_ballots {
                         chosen.push(*at);
                     }
                     continue;
@@ -522,9 +554,11 @@ impl Service {
         ensure!(is_nullifier(claim.nullifier), "not a nullifier");
         ensure!(commitment(&ballot) == claim.commitment, "the proof is about another ballot");
         let at = (claim.election_id, claim.nullifier);
+        let time = v.get("time").map(|_| small(v, "time")).transpose()?;
         let check = |inner: &Inner| -> Result<()> {
             let view = inner.views.get(&at.0).ok_or_else(|| anyhow!("unknown election"))?;
-            ensure!(!view.closed, "the election is over");
+            ensure!(!view.closed && time.map_or(true, |t| t < view.end), "the election is over");
+            ensure!(time.map_or(true, |t| t >= view.start), "the election has not started");
             ensure!(claim.roll == view.pages.root(), "made for another roll");
             ensure!(claim.key == view.key, "made for another key or layout");
             ensure!(!inner.waiting.contains_key(&at), "this nullifier has voted");
@@ -554,12 +588,32 @@ impl Service {
         json!({ "found": "counted", "batch": batch.map(|i| i + 1), "forced": batch.is_none() })
     }
 
+    /// Whoever has voted in the batches up to `number`: 8 bytes each, sorted. Everybody gets the
+    /// same, so asking for it says nothing about the one who asks.
+    fn nullifiers(&self, id: u32, number: u64) -> Result<Vec<u8>> {
+        let inner = self.lock();
+        let batches = inner.batches.get(..number as usize).ok_or_else(|| anyhow!("no such batch"))?;
+        let listed = batches.iter().flat_map(|b| ballots_in(&b.records)).filter(|b| b.0 == id).map(|b| b.1);
+        let mut all: BTreeSet<u64> = listed.collect();
+        // Those that came through L1 are in no record. The ones that did not count had voted.
+        let taken: usize = batches.iter().map(|b| b.requests).sum();
+        let used = inner.state.used(id);
+        all.extend(inner.requests[..taken].iter().filter_map(|r| match r {
+            Request::Forced { election, nullifier, .. } if *election == id => {
+                Some(*nullifier).filter(|n| used.is_some_and(|u| u.contains(*n)))
+            }
+            _ => None,
+        }));
+        Ok(all.into_iter().flat_map(u64::to_be_bytes).collect())
+    }
+
     fn election(&self, id: u32) -> Result<Value> {
         let inner = self.lock();
         let v = inner.views.get(&id).ok_or_else(|| anyhow!("unknown election"))?;
         let e = inner.state.election(id);
         Ok(json!({
             "election": id,
+            "start": v.start,
             "end": v.end,
             "jointKey": point_hex(v.joint_key),
             "options": v.layout.0,
@@ -576,39 +630,46 @@ impl Service {
         }))
     }
 
+    /// A closed election after a batch, as the tally proof needs it.
+    fn closed(&self, v: &Value, least_ballots: u32) -> Result<Closed> {
+        let (id, number) = (small(v, "election")?, number(v, "number")?);
+        let inner = self.lock();
+        let view = inner.views.get(&id).ok_or_else(|| anyhow!("unknown election"))?;
+        let at = Self::evidence(&inner, id, number)?;
+        ensure!(at.election.status == Status::Closed, "the election is not closed in batch {number}");
+        let (options, question_starts) = view.layout;
+        Ok(Closed { at, joint_key: view.joint_key, options, question_starts, least_ballots })
+    }
+
+    fn keys_of(v: &Value, what: &Closed) -> Result<Keys> {
+        let keys = parse_keys(v.get("keys").ok_or_else(|| anyhow!("keys are missing"))?)?;
+        ensure!(keys.joint_key == what.joint_key, "these are another election's keys");
+        Ok(keys)
+    }
+
     fn open_result(&self, v: &Value) -> Result<Value> {
-        let id = small(v, "election")?;
-        let least_ballots = small(v, "leastBallots")?;
-        let (what, batch) = {
-            let inner = self.lock();
-            let view = inner.views.get(&id).ok_or_else(|| anyhow!("unknown election"))?;
-            let election = inner.state.election(id).ok_or_else(|| anyhow!("the election is not in a batch yet"))?.clone();
-            ensure!(election.status == Status::Closed, "the election is not closed in a batch yet");
-            let siblings = inner.state.siblings(id);
-            let (options, question_starts) = view.layout;
-            let what = Closed { id, election, siblings, joint_key: view.joint_key, options, question_starts, least_ballots };
-            (what, inner.batches.len())
-        };
-        let e = &what.election;
-        let (shares, totals) = if e.ballots < least_ballots {
+        let what = self.closed(v, small(v, "leastBallots")?)?;
+        let e = &what.at.election;
+        let (shares, totals) = if e.ballots < what.least_ballots {
             (vec![], [0; 8])
         } else {
-            let keys = parse_keys(v.get("keys").ok_or_else(|| anyhow!("keys are missing"))?)?;
-            ensure!(keys.joint_key == what.joint_key, "these are another election's keys");
+            let keys = Self::keys_of(v, &what)?;
             let list = v.get("shares").and_then(Value::as_array).ok_or_else(|| anyhow!("shares are missing"))?;
             let shares: Vec<_> = list.iter().map(parse_share).collect::<Result<_>>()?;
             let totals = crate::guardian::open(&keys, &e.sums, e.ballots, &shares)?;
             (shares, totals)
         };
         let claim = what.claim(totals);
-        let job = Job::Result { what, shares, totals };
-        let Done::L1(c, proof) = self.pool()?.run(0, job)? else { bail!("not a proof for L1") };
-        ensure!(c == claim.claim(), "the proof is about another result");
-        Ok(json!({ "batch": batch, "ballots": claim.ballots, "totals": claim.totals, "claim": hex(&c), "proof": hex(&proof) }))
-    }
-
-    fn pool(&self) -> Result<&Pool> {
-        self.0.pool.as_ref().ok_or_else(|| anyhow!("this service proves nothing"))
+        let proof = match &self.0.pool {
+            Some(pool) => {
+                let Done::L1(c, proof) = pool.run(0, Job::Result { what, shares, totals })? else { bail!("not a proof for L1") };
+                ensure!(c == claim.claim(), "the proof is about another result");
+                proof
+            }
+            // For a verifier that believes everything.
+            None => vec![],
+        };
+        Ok(json!({ "ballots": claim.ballots, "totals": claim.totals, "claim": hex(&claim.claim()), "proof": hex(&proof) }))
     }
 
     fn status(&self) -> Value {
@@ -645,7 +706,10 @@ impl Service {
                 Ok(json!({ "requests": inner.requests.len() }))
             }
             "ballot" => self.ballot(v),
-            "seal" => self.seal(small(v, "time")?),
+            "seal" => {
+                let at_least = v.get("atLeast").map_or(Ok(1), |_| number_of(v, "atLeast"))?;
+                self.seal(small(v, "time")?, at_least, v.get("requestsOnly").and_then(Value::as_bool).unwrap_or(false))
+            }
             "import" => {
                 let mut inner = self.lock();
                 let (time, requests, records) = (small(v, "time")?, number_of(v, "requests")?, records_of(v)?);
@@ -659,6 +723,12 @@ impl Service {
                 write_private(&self.proof_file(number + 1), b"")?;
                 Ok(json!({ "batch": batch_json(inner.batches.last().unwrap()) }))
             }
+            "batch" => {
+                let inner = self.lock();
+                let b = (number(v, "number")? as usize).checked_sub(1).and_then(|i| inner.batches.get(i));
+                Ok(batch_json(b.ok_or_else(|| anyhow!("no such batch"))?))
+            }
+            "nullifiers" => Ok(json!({ "nullifiers": hex(&self.nullifiers(small(v, "election")?, number(v, "number")?)?) })),
             "proof" | "prove" => {
                 let number = number(v, "number")?;
                 let mut inner = self.lock();
@@ -701,6 +771,9 @@ impl Service {
                     }
                     let _ = fs::remove_file(self.proof_file(i as u64 + 1));
                     inner.batches[i].stage = Stage::Settled;
+                    if i + 1 < number as usize {
+                        inner.batches[i].elections = None;
+                    }
                 }
                 Ok(json!({}))
             }
@@ -723,6 +796,27 @@ impl Service {
                 Ok(json!({ "entries": hex(&entries.iter().flat_map(|d| digest_bytes(*d)).collect::<Vec<_>>()) }))
             }
             "find" => Ok(self.find((small(v, "election")?, u64::from_be_bytes(bytes(v, "nullifier")?)))),
+            "evidence" => {
+                let e = Self::evidence(&self.lock(), small(v, "election")?, number(v, "number")?)?;
+                Ok(json!({ "state": digest_hex(e.state()), "evidence": evidence_json(&e) }))
+            }
+            "keys" => {
+                let ceremony = bytes::<32>(v, "ceremony")?;
+                let list = v.get("dealings").and_then(Value::as_array).ok_or_else(|| anyhow!("dealings are missing"))?;
+                let dealings: Vec<_> = list.iter().map(parse_dealing).collect::<Result<_>>()?;
+                let threshold = number_of(v, "threshold")?;
+                let keys = Keys::from_dealings(&ceremony, threshold, &dealings)?;
+                Ok(json!({ "keys": keys_json(&keys), "digest": hex(&ceremony_digest(&ceremony, threshold, &dealings)) }))
+            }
+            "share" => {
+                let what = self.closed(v, 0)?;
+                let keys = Self::keys_of(v, &what)?;
+                let share = parse_share(v.get("share").ok_or_else(|| anyhow!("share is missing"))?)?;
+                let theirs = keys.shares.get(share.guardian.wrapping_sub(1));
+                ensure!(theirs == Some(&share.key), "guardian {} has another key", share.guardian);
+                share.check(&what.at.election.sums)?;
+                Ok(json!({ "guardian": share.guardian }))
+            }
             "open" => self.open_result(v),
             "force" => {
                 let ballot = parse_ballot(&bytes::<640>(v, "ballot")?)?;
@@ -730,8 +824,14 @@ impl Service {
                 self.0.voter.data.verify(proof.clone()).context("the proof is wrong")?;
                 let o = &self.0.options;
                 let c = VoterClaim::of(&proof.public_inputs);
-                let job = Job::Forced { chain_id: o.chain_id, rollup: o.rollup, l2_id: o.l2_id, ballot, proof };
-                let Done::L1(claim, l1) = self.pool()?.run(0, job)? else { bail!("not a proof for L1") };
+                let (claim, l1) = match &self.0.pool {
+                    Some(pool) => {
+                        let job = Job::Forced { chain_id: o.chain_id, rollup: o.rollup, l2_id: o.l2_id, ballot, proof };
+                        let Done::L1(claim, l1) = pool.run(0, job)? else { bail!("not a proof for L1") };
+                        (claim, l1)
+                    }
+                    None => (forced_claim(o.chain_id, o.rollup, o.l2_id, &c, &ballot), vec![]),
+                };
                 Ok(json!({
                     "election": c.election_id,
                     "nullifier": nullifier_hex(c.nullifier),

@@ -97,10 +97,21 @@ fn nothing_is_lost_and_nobody_votes_twice() {
     drop(s);
     let s = open(&data);
     assert_eq!(ask(&s, json!({ "op": "status" })).unwrap()["waiting"], 1);
-    ask(&s, ballot(&made[1])).unwrap();
+    let early = |time: u32| [ballot(&made[1]), json!({ "time": time })].into_iter().fold(json!({}), |mut all, part| {
+        all.as_object_mut().unwrap().extend(part.as_object().unwrap().clone());
+        all
+    });
+    assert!(ask(&s, early(999)).unwrap_err().to_string().contains("not started"));
+    assert!(ask(&s, early(2000)).unwrap_err().to_string().contains("is over"));
+    ask(&s, early(1000)).unwrap();
     let find = |s: &Service, i: usize| ask(s, json!({ "op": "find", "election": 3, "nullifier": nullifier_hex(made[i].0.nullifier) })).unwrap();
     assert_eq!(find(&s, 1)["found"], "waiting");
-    let b = ask(&s, json!({ "op": "seal", "time": 1500 })).unwrap()["batch"].clone();
+    // Two ballots wait for a third, unless it is the last second (1999).
+    let alone = |time: u32| ask(&s, json!({ "op": "seal", "time": time, "atLeast": 3 })).unwrap()["batch"].clone();
+    assert_eq!(alone(1998), Value::Null);
+    assert_eq!(alone(1999)["ballots"], 2);
+    ask(&s, json!({ "op": "unseal", "number": 2 })).unwrap();
+    let b = ask(&s, json!({ "op": "seal", "time": 1500, "atLeast": 2 })).unwrap()["batch"].clone();
     assert_eq!(b["ballots"], 2);
     assert_eq!(find(&s, 1), json!({ "found": "counted", "batch": 2, "forced": false }));
     assert_eq!(find(&s, 2)["found"], Value::Null);
@@ -112,6 +123,10 @@ fn nothing_is_lost_and_nobody_votes_twice() {
     assert_eq!(find(&s, 1)["found"], "waiting");
     let again = ask(&s, json!({ "op": "seal", "time": 1500 })).unwrap()["batch"].clone();
     assert_eq!(again, b);
+
+    // When L1 takes nothing but requests any more, ballots stay behind.
+    let none = ask(&s, json!({ "op": "seal", "time": 1500, "requestsOnly": true })).unwrap();
+    assert_eq!(none["batch"], Value::Null);
 
     // The end comes while a ballot waits and a voter goes past the operator.
     ask(&s, ballot(&made[2])).unwrap();
@@ -127,6 +142,26 @@ fn nothing_is_lost_and_nobody_votes_twice() {
     let election = ask(&s, json!({ "op": "election", "election": 3 })).unwrap();
     assert_eq!((election["ballots"].as_u64(), election["closed"].as_bool()), (Some(4), Some(true)));
     assert_eq!(find(&s, 3), json!({ "found": "counted", "batch": null, "forced": true }));
+
+    // Who has voted, the same for whoever asks.
+    let voted = |s: &Service, number: u64| ask(s, json!({ "op": "nullifiers", "election": 3, "number": number })).unwrap()["nullifiers"].clone();
+    let mut all: Vec<u64> = made.iter().map(|m| m.0.nullifier).collect();
+    all.sort();
+    assert_eq!(voted(&s, 4), hex(&all.iter().flat_map(|n| n.to_be_bytes()).collect::<Vec<_>>()));
+    assert_eq!(voted(&s, 1), "0x");
+    assert_eq!(ask(&s, json!({ "op": "batch", "number": 4 })).unwrap(), end["batch"]);
+
+    // Anybody with the state from L1 can check what the election is.
+    let evidence = |s: &Service, number: u64| ask(s, json!({ "op": "evidence", "election": 3, "number": number }));
+    let shown = evidence(&s, 4).unwrap();
+    assert_eq!(shown["state"], end["batch"]["state"][1]);
+    let read = parse_evidence(&shown["evidence"]).unwrap();
+    assert_eq!((digest_hex(read.state()), read.election.ballots), (shown["state"].as_str().unwrap().to_string(), 4));
+    assert_eq!(evidence(&s, 1).unwrap()["evidence"]["ballots"], 0);
+    let mut other_roll = shown["evidence"].clone();
+    other_roll["roll"] = shown["evidence"]["key"].clone();
+    assert_ne!(parse_evidence(&other_roll).unwrap().state(), read.state());
+    assert!(evidence(&s, 5).is_err());
 
     // Somebody who has only what L1 has comes to the same state.
     let t = open(&other);
@@ -149,6 +184,8 @@ fn nothing_is_lost_and_nobody_votes_twice() {
     drop(s);
     let s = open(&data);
     assert_eq!(status(&s), before);
+    assert_eq!(evidence(&s, 4).unwrap(), shown);
+    assert!(evidence(&s, 3).is_err(), "only from the last settled batch on");
     assert_eq!(find(&s, 0)["found"], "counted");
     let _ = (std::fs::remove_dir_all(&data), std::fs::remove_dir_all(&other));
 }

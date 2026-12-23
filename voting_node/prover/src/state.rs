@@ -423,6 +423,37 @@ struct Open {
     used: Nullifiers,
 }
 
+/// An election with its path to the state: whoever has the 32 bytes of the state from L1 can
+/// check everything about the election with it. A voter's device does so before it votes, a
+/// guardian's before it opens anything.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Evidence {
+    pub id: u32,
+    pub election: Election,
+    pub siblings: Vec<Digest>,
+}
+
+impl Evidence {
+    /// The state that this election is in.
+    pub fn state(&self) -> Digest {
+        root_over(self.election.leaf(), self.id as u64, &self.siblings)
+    }
+}
+
+/// The elections at one moment, without their nullifiers.
+#[derive(Clone)]
+pub struct Elections {
+    all: BTreeMap<u32, Election>,
+    tree: Tree,
+}
+
+impl Elections {
+    pub fn evidence(&self, id: u32) -> Option<Evidence> {
+        let election = self.all.get(&id)?.clone();
+        Some(Evidence { id, election, siblings: self.tree.siblings(id as u64) })
+    }
+}
+
 /// Everything an operator keeps for one L2.
 #[derive(Clone)]
 pub struct L2State {
@@ -448,8 +479,9 @@ impl L2State {
         self.elections.get(&id).map(|o| &o.election)
     }
 
-    pub fn siblings(&self, id: u32) -> Vec<Digest> {
-        self.tree.siblings(id as u64)
+    /// The elections as they are now.
+    pub fn elections(&self) -> Elections {
+        Elections { all: self.elections.iter().map(|(id, o)| (*id, o.election.clone())).collect(), tree: self.tree.clone() }
     }
 
     pub fn used(&self, id: u32) -> Option<&Nullifiers> {

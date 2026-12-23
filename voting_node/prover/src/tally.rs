@@ -35,7 +35,7 @@ use crate::ecgfp5::{scalar_bits, Point, SCALAR_BITS};
 use crate::fast::prove::prove;
 use crate::gadgets::*;
 use crate::guardian::{interpolation, purpose, DecryptionShare, MAX_THRESHOLD};
-use crate::state::{claim_hash, digest_bytes, root_over, Election, Status, ELECTION_DEPTH};
+use crate::state::{claim_hash, digest_bytes, Evidence, Status, ELECTION_DEPTH};
 use crate::steps::{hash_sums, outer_config, set_digests, set_sums, virtual_sums, ElectionTargets, SumTargets};
 use crate::voter::{election_key, CIPHERTEXTS, MAX_OPTIONS};
 
@@ -69,9 +69,7 @@ impl ResultClaim {
 /// Everything the proof needs besides the shares.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Closed {
-    pub id: u32,
-    pub election: Election,
-    pub siblings: Vec<Digest>,
+    pub at: Evidence,
     pub joint_key: Point,
     pub options: u8,
     pub question_starts: u8,
@@ -81,10 +79,10 @@ pub struct Closed {
 impl Closed {
     pub fn claim(&self, totals: Totals) -> ResultClaim {
         ResultClaim {
-            state: root_over(self.election.leaf(), self.id as u64, &self.siblings),
-            election: self.id,
+            state: self.at.state(),
+            election: self.at.id,
             least_ballots: self.least_ballots,
-            ballots: self.election.ballots,
+            ballots: self.at.election.ballots,
             totals,
         }
     }
@@ -277,16 +275,16 @@ impl TallyCircuit {
     /// `shares`: k of them, or none for an election with too few ballots. `totals`: what the
     /// sums contain (`guardian::open`).
     pub fn prove(&self, what: &Closed, shares: &[DecryptionShare], totals: Totals) -> Result<(ResultClaim, Proof)> {
-        let e = &what.election;
-        ensure!(e.status == Status::Closed, "election {} is not closed", what.id);
+        let e = &what.at.election;
+        ensure!(e.status == Status::Closed, "election {} is not closed", what.at.id);
         ensure!(e.key == election_key(what.joint_key, what.options as usize, what.question_starts), "another key");
         ensure!(shares.len() <= MAX_THRESHOLD, "at most {MAX_THRESHOLD} shares");
         let enough = e.ballots >= what.least_ballots;
         ensure!(enough || shares.is_empty(), "too few ballots: no share may be used");
         let mut pw = PartialWitness::new();
         self.was.set(&mut pw, e)?;
-        pw.set_target(self.election, F::from_canonical_u32(what.id))?;
-        set_digests(&mut pw, &self.siblings, &what.siblings)?;
+        pw.set_target(self.election, F::from_canonical_u32(what.at.id))?;
+        set_digests(&mut pw, &self.siblings, &what.at.siblings)?;
         set_sums(&mut pw, &self.sums, &e.sums)?;
         curve::set_point(&mut pw, &self.joint_key, what.joint_key)?;
         pw.set_target(self.options, F::from_canonical_u8(what.options))?;

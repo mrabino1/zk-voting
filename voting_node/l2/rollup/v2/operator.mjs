@@ -1,507 +1,534 @@
 // NOT FOR PROFIT — civic public good, not a commercial product.
-// The v2 L2 operator (docs/proposals/ROLLUP-V2.md, step 4): follows ZkVotingRollupV2's queue,
-// hands every request and ballot to the Rust prover service (voting_node/prover, `zkv_prover`,
-// started by ../prover.mjs), which holds the Goldilocks state and proves each batch down to
-// the Keccak last layer `FriBatchVerifier` checks, and settles the batch on L1:
-// commitBatch (records) → verifyBatch (proof) → executeBatches (CLOSE records).
+// The operator of one L2 on ZkVotingRollupV2 (docs/proposals/ROLLUP-V2.md): takes ballots, makes
+// batches, and settles them on L1. The L2's state, the waiting ballots and the proofs are with
+// the prover service (voting_node/prover, started by ../prover.mjs); L1 has the truth.
 //
-// What it assumes and does not do (separate protocol track, ROLLUP-V2 §4 and step 5):
-//   - Ballots arrive already made on ecGFp5 with their Plonky2 voter proof (what the
-//     browser will compute; today only the prover's `voter_prove` test helper makes them).
-//   - The joint key comes with CREATE from the clerk; there is no guardian ceremony, no KEY
-//     op and no TALLY yet, so a closed v2 election has a final ballot count and accumulator
-//     digest on L1 but no published result.
-//   - No v2 desert-exit helper: in desert mode the operator stops; `desertExit` needs a
-//     Merkle path the prover service does not export yet.
+// `tick` compares the two and does what comes next: requests from L1 to the prover, sealed
+// batches to L1, proofs to L1, then a new batch, then results. It can be stopped anywhere, and
+// another operator, or anybody when a request is overdue, can go on: each of them finds out in
+// the same way what is left to do.
 
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { genesisBatch } from './l1.mjs';
-import {
-  closeRecords,
-  concat,
-  forcedRequest,
-  l2BallotKeys,
-  nullifierHex,
-  onchainOpsHash,
-  priorityRequest,
-  requestsConsumed,
-  OP,
-} from './records.mjs';
+import { newSealKeys, open } from '../../../packages/ballot/seal.js';
 
-/** Seconds before an election's cutoff by which its waiting ballots are always sealed. */
-const CUTOFF_MARGIN_SECONDS = 120;
-/** ZkVotingRollupV2.MAX_TIMESTAMP_LAG: a batch timestamp may trail the L1 block by this much. */
-export const MAX_TIMESTAMP_LAG_SECONDS = 15 * 60;
-/** Of that, kept for proving a batch and landing its commit. */
-const PROVING_ALLOWANCE_SECONDS = 7 * 60;
-/** The empty L2 state (`ZkVotingRollupV2.EMPTY_STATE_ROOT`, `SparseTree::new(32).root()`). */
-export const EMPTY_STATE_ROOT = '0xe479b9bb36c3fc43b1e4dac93c0cde8e29332a714327ba72d65af5933a094e83';
+/** `MAX_BATCH_AGE`: a batch with ballots must be on L1 this long after its time. */
+const MAX_BATCH_AGE = 15 * 60;
+/** Of that, kept for the transaction to get into a block. */
+const COMMIT_ALLOWANCE = 3 * 60;
+/** Voters' devices check the election in a final batch, so it must be in one by the start. */
+const READY_BEFORE_START = 30 * 60;
+const BALLOT_BYTES = 640;
 
-const fail = (status, message) => Object.assign(new Error(message), { status });
-const keyOf = (electionId, nullifier) => `${Number(electionId)}:${BigInt(nullifier)}`;
+const fail = (status, message, more = {}) => Object.assign(new Error(message), { status, ...more });
+const hex = (b) => `0x${Buffer.from(b).toString('hex')}`;
+const bytes = (h) => Buffer.from(String(h).slice(2), 'hex');
 
 export class OperatorV2 {
   /**
    * @param {object} opts
    * @param {ReturnType<import('./l1.mjs').createL1V2>} opts.l1
-   * @param {object} opts.prover the prover service client (../prover.mjs `startProver`)
-   * @param {number} opts.chainId
-   * @param {string} [opts.dataDir]
-   * @param {number|null} [opts.fromBlock] first L1 block to read (the deployment block)
-   * @param {number} [opts.batchMaxWaitSeconds] how long ballots may wait for a fuller batch
-   * @param {() => number} [opts.now] wall clock in ms
+   * @param {{ request: Function, alive?: () => boolean }} opts.prover ../prover.mjs `startProver`
+   * @param {string} opts.dataDir
+   * @param {number} [opts.fromBlock] the block in which the rollup was deployed
+   * @param {number} [opts.confirmations] how deep a request must be on L1 before it counts here
+   * @param {number} [opts.maxWaitSeconds] how long requests and ballots may wait for a fuller batch
+   * @param {number} [opts.batchBallots] a batch is full with so many
+   * @param {number} [opts.atLeast] so many ballots of an election go together, except its last
+   * @param {number} [opts.maxOpen] batches that may wait for their proofs at the same time
+   * @param {boolean} [opts.proofs] false: the verifiers on L1 are mocks
+   * @param {() => number} [opts.now] ms
    */
-  constructor({ l1, prover, chainId, dataDir, fromBlock = null, batchMaxWaitSeconds = 0, now = Date.now, log = () => {} }) {
-    this.version = 2;
-    this.l1 = l1;
-    this.prover = prover;
-    this.chainId = Number(chainId);
-    this.dataDir = dataDir;
-    this.fromBlock = fromBlock == null ? 0n : BigInt(fromBlock);
-    this.batchMaxWaitSeconds = Math.max(0, Number(batchMaxWaitSeconds) || 0);
-    this.now = now;
-    this.log = log;
-
-    this.last = genesisBatch(EMPTY_STATE_ROOT);
-    /** L1 requests by id: { id, opType, record, forced? }. */
-    this.requests = new Map();
-    /** First L1 request not yet in a sealed batch. */
-    this.nextRequest = 0;
-    /** First L1 request not yet handed to the prover (this process only). */
-    this.fed = 0;
-    /** A request the prover refused: the queue is stuck at it. */
-    this.stuck = null;
-    /** Why no batch may be sent any more (the prover's state is not L1's). */
-    this.broken = null;
-    /** The batch whose proof failed last time: { batchNumber, reason }. */
-    this.unproved = null;
-    /** L2 ballots accepted by the prover, not yet in a sealed batch (raw, re-fed on restart). */
-    this.mempool = new Map();
-    /** When each of them came in. Memory only: a stored or public time next to a nullifier
-     *  could be matched with who was online then. */
-    this.arrivals = new Map();
-    this.receipts = new Map();
+  constructor({
+    l1,
+    prover,
+    dataDir,
+    fromBlock = 0,
+    confirmations = 0,
+    maxWaitSeconds = 0,
+    batchBallots = 5_100,
+    atLeast = 1,
+    maxOpen = 4,
+    proofs = true,
+    now = Date.now,
+    log = () => {},
+  }) {
+    Object.assign(this, { version: 2, l1, prover, dataDir, confirmations, maxWaitSeconds, batchBallots, atLeast, maxOpen, proofs, now, log });
+    /** L1 blocks up to here are read. */
+    this.synced = Number(fromBlock) - 1;
+    /** What L1 has of each election besides the L2's state; with it the guardians' parts. */
     this.elections = new Map();
-    this.batches = [];
-    /** Sealed batch not yet committed on L1. */
-    this.sealed = null;
-    /** Committed batches still waiting for verify/execute, oldest first. */
-    this.unsettled = [];
-    this.syncedBlock = this.fromBlock - 1n;
-    this.l1Time = 0;
+    /** Transactions of each batch, for the explorer. */
+    this.batches = new Map();
+    this.requests = 0;
+    this.l2 = null;
     this.l1TimeAt = 0;
-    this.desert = false;
+    this.settledTo = 0;
+    /** When the first ballot came that is in no batch. In memory only. */
+    this.firstBallotAt = null;
+    this.troubles = new Map();
+    this.sealKeys = null;
     this.busy = false;
-    this.state = {
-      publicView: (id) => this.publicView(id),
-      // The voter's roll path comes from the prover state (step 5: an export op).
-      rollPath: () => null,
-      desertProof: () => {
-        throw fail(501, 'v2 desert exits need a Merkle path export from the prover service (not built yet)');
-      },
-    };
   }
 
-  // ---------------------------------------------------------------- lifecycle
+  // ---------------------------------------------------------------- start
 
   async init() {
-    if (this.dataDir && existsSync(this._file())) this._load(JSON.parse(readFileSync(this._file(), 'utf8')));
-    const empty = await this.l1.read('EMPTY_STATE_ROOT');
-    if (String(empty).toLowerCase() !== EMPTY_STATE_ROOT) throw new Error('L1 EMPTY_STATE_ROOT is not the prover’s empty state');
-    // The prover replays its state log; it must be where this operator left it.
-    const status = await this.prover.status();
-    const expectBatches = Number(this.sealed ? this.sealed.batchNumber : this.last.batchNumber);
-    const expectRoot = this.sealed ? this.sealed.newRoot : this.last.stateRoot;
-    if (Number(status.batches) !== expectBatches || String(status.state_root).toLowerCase() !== String(expectRoot).toLowerCase()) {
-      throw new Error(
-        `prover state (batch ${status.batches}, root ${status.state_root}) does not match the operator's (batch ${expectBatches}, root ${expectRoot}); ` +
-          'restore the prover state log that belongs to this data directory',
-      );
+    mkdirSync(this.dataDir, { recursive: true });
+    const saved = this._read('operator.json');
+    if (saved) {
+      if (saved.rollup !== this.l1.address || saved.l2Id !== this.l1.l2Id) throw new Error(`${this.dataDir} belongs to another L2`);
+      this.synced = saved.synced;
+      this.elections = new Map(saved.elections.map((e) => [e.election, e]));
+      this.batches = new Map(saved.batches.map((b) => [b.number, b]));
     }
-    this.fed = this.nextRequest;
-    await this.sync();
-    // Ballots accepted before a restart are only in our mempool; the prover's queue is empty.
-    for (const [key, raw] of [...this.mempool]) {
-      try {
-        await this.prover.ballot(raw);
-      } catch (err) {
-        if (!err.prover) throw err;
-        this._forget(key);
-        this.receipts.set(key, { status: 'rejected', reason: String(err.message || 'refused') });
-      }
+    this.sealKeys = this._read('seal-key.json');
+    if (!this.sealKeys) {
+      this.sealKeys = await newSealKeys();
+      this._write('seal-key.json', this.sealKeys);
     }
+    await this.follow();
+    if ((await this.prover.request('status')).waiting) this.firstBallotAt = this.now();
     return this;
   }
 
-  /** Pull new L1 events and the L1 clock, then hand new requests to the prover in order. */
-  async sync() {
-    const head = await this.l1.latestBlock();
-    this.l1Time = Number(head.timestamp);
-    this.l1TimeAt = this.now();
-    if (head.number > this.syncedBlock) {
-      const { requests, forced, elections } = await this.l1.eventsBetween(this.syncedBlock + 1n, head.number);
-      for (const r of requests) this.requests.set(r.id, { ...r, forced: forced.get(r.id) || null });
-      for (const e of elections) this._election(e);
-      this.syncedBlock = head.number;
-    }
-    this.desert = Boolean(await this.l1.read('desertMode'));
-    await this._feed();
-    this._save();
+  _read(name) {
+    const file = path.join(this.dataDir, name);
+    return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null;
   }
 
-  async _feed() {
-    if (this.stuck) return;
-    for (;;) {
-      const r = this.requests.get(this.fed);
-      if (!r) return;
-      let req;
-      try {
-        req = r.opType === OP.FORCED ? forcedRequest(r.forced || {}) : priorityRequest(r.opType, r.record);
-        if (r.opType === OP.FORCED && !r.forced) throw new Error('forced ballot payload missing');
-        const { op, ...fields } = req;
-        await this.prover.request(op, fields);
-      } catch (err) {
-        if (err.proverGone) throw err;
-        // A request the state cannot take holds the L1 queue; after PRIORITY_EXPIRATION
-        // anyone can open desert mode. Say so loudly; do not skip it.
-        this.stuck = { id: this.fed, opType: r.opType, reason: String(err.message || err) };
-        this.log(`L1 request ${this.fed} (op ${r.opType}) refused by the prover: ${this.stuck.reason}`);
-        return;
-      }
-      this.fed += 1;
-    }
+  _write(name, value) {
+    const file = path.join(this.dataDir, name);
+    writeFileSync(`${file}.tmp`, JSON.stringify(value), { mode: 0o600 });
+    renameSync(`${file}.tmp`, file);
   }
 
-  _election(e) {
-    const cur = this.elections.get(e.id) || { id: e.id };
-    if (e.event === 'created') Object.assign(cur, { ...e, status: 'open' });
-    else if (e.event === 'closing') cur.status = 'closing';
-    else if (e.event === 'closed') Object.assign(cur, { status: 'closed', ballotCount: e.ballotCount, accumulatorDigest: e.accumulatorDigest });
-    delete cur.event;
-    this.elections.set(e.id, cur);
+  _save() {
+    const { address, l2Id } = this.l1;
+    this._write('operator.json', {
+      rollup: address,
+      l2Id,
+      synced: this.synced,
+      elections: [...this.elections.values()],
+      batches: [...this.batches.values()].slice(-1000),
+    });
   }
 
-  publicView(id) {
-    const e = this.elections.get(Number(id));
-    return e ? { ...e, rollupVersion: 2 } : null;
+  /** L1's clock, as far as its last block tells. */
+  time() {
+    return this.l2.time + Math.floor((this.now() - this.l1TimeAt) / 1000);
   }
 
-  // ------------------------------------------------------------------ ballots
-
-  /**
-   * Check and queue one v2 ballot: `{ electionId, nullifier: [8 limbs], ciphertexts:
-   * [[c1, c2], …] (ten limbs a point), proof: 0x Plonky2 voter proof }`. The prover checks
-   * the voter proof (this deployment, this election, matching ciphertexts) on arrival.
-   */
-  async submitBallot(body = {}) {
-    if (this.desert) throw fail(503, 'the rollup is in desert mode');
-    const electionId = Number(body.electionId ?? body.election_id);
-    if (!Number.isInteger(electionId) || electionId <= 0) throw fail(400, 'bad election id');
-    const e = this.elections.get(electionId);
-    if (!e) throw fail(404, 'unknown election');
-    if (e.status !== 'open') throw fail(409, 'the election is not open');
-    const t = this.estimatedL1Time();
-    if (t < e.startTime) throw fail(409, 'the election has not started');
-    if (t >= e.cutoffTime) throw fail(409, 'the election is closed');
-    let n;
-    try {
-      n = BigInt(nullifierHex(body.nullifier));
-    } catch {
-      throw fail(400, 'bad nullifier');
-    }
-    if (!Array.isArray(body.ciphertexts) || typeof body.proof !== 'string') throw fail(400, 'a v2 ballot has ciphertexts and a proof');
-    if (!/^(0x)?[0-9a-f]*$/i.test(body.proof)) throw fail(400, 'the proof is hex');
-    const raw = { election_id: electionId, nullifier: body.nullifier.map(Number), ciphertexts: body.ciphertexts, proof: body.proof };
-    let res;
-    try {
-      res = await this.prover.ballot(raw);
-    } catch (err) {
-      if (err.prover) throw fail(400, `ballot refused: ${err.message}`);
-      if (err.proverGone) throw fail(503, 'the prover is restarting; send the ballot again in a few minutes');
-      throw err;
-    }
-    // One ballot waits per nullifier, here and in the prover: the last one.
-    const key = keyOf(electionId, n);
-    this.mempool.set(key, { ...raw, commitment: res.commitment });
-    if (!this.arrivals.has(key)) this.arrivals.set(key, this.now());
-    this.receipts.set(key, { status: 'pending', commitment: res.commitment });
-    this._save();
-    return { electionId, nullifier: n.toString(), commitment: res.commitment, status: 'pending' };
-  }
-
-  receipt(electionId, nullifier) {
-    return this.receipts.get(keyOf(electionId, nullifier)) ?? null;
-  }
-
-  estimatedL1Time() {
-    return this.l1Time + Math.floor((this.now() - this.l1TimeAt) / 1000);
-  }
-
-  // ------------------------------------------------------------------ batches
+  // -------------------------------------------------------------- the loop
 
   async tick() {
-    if (this.busy) return null;
+    if (this.busy) return;
     this.busy = true;
     try {
-      await this.sync();
-      if (this.desert) return null;
-      if (this.broken) throw new Error(this.broken);
-      await this._finishUnsettled();
-      if (this.sealed) return await this._commitSealed();
-      const requests = this.fed - this.nextRequest;
-      if (!requests && !this.mempool.size) return null;
-      if (!requests && !this.ballotsDue()) return null;
-      return await this._seal();
+      await this.follow();
+      if ((await this.l1.ledger('batches')).broken) {
+        this._trouble('verifier', new Error("this L2's verifiers are proven broken; its admin has to adopt a new version"));
+        return;
+      }
+      await this._step('settling', () => this.settle());
+      await this._step('committing', () => this.commit());
+      await this._step('sealing', () => this.seal());
+      // A batch without ballots of others in the way can go to L1 at once.
+      await this._step('committing', () => this.commit());
+      for (const e of this.elections.values()) await this._step(`election ${e.election}`, () => this.finish(e));
     } finally {
       this.busy = false;
     }
   }
 
-  /** As v1: on a public chain ballots wait up to `batchMaxWaitSeconds`, never past a cutoff. */
-  ballotsDue(nowMs = this.now()) {
-    if (!this.batchMaxWaitSeconds) return true;
-    const l1Now = this.estimatedL1Time();
-    for (const [key, raw] of this.mempool) {
-      // Unknown after a restart: then it has waited long enough.
-      const receivedAt = this.arrivals.get(key) ?? 0;
-      if (nowMs - receivedAt >= this.batchMaxWaitSeconds * 1000) return true;
-      const e = this.elections.get(raw.election_id);
-      if (e && e.cutoffTime - l1Now <= this.batchMaxWaitSeconds + CUTOFF_MARGIN_SECONDS) return true;
-    }
-    return false;
-  }
-
-  /**
-   * The batch timestamp: the latest L1 block's, or (on an idle local chain whose last block is
-   * old) a minute before the wall clock, so it is still inside MAX_TIMESTAMP_LAG when the
-   * commit lands. Proving must finish within that window.
-   *
-   * A ballot accepted before its election's cutoff counts only in a batch whose time is
-   * before the cutoff too. L1 takes such a batch for a while after the cutoff, so the batch
-   * is dated back when that is what it takes to keep an accepted ballot.
-   */
-  batchTimestamp() {
-    const wall = Math.floor(this.now() / 1000);
-    let at = this.l1Time >= wall - 10 * 60 ? this.l1Time : wall - 60;
-    const earliest = Math.max(Number(this.last.timestamp || 0), at - (MAX_TIMESTAMP_LAG_SECONDS - PROVING_ALLOWANCE_SECONDS));
-    for (const raw of this.mempool.values()) {
-      const cutoff = Number(this.elections.get(raw.election_id)?.cutoffTime);
-      if (cutoff <= at && cutoff - 1 >= earliest) at = cutoff - 1;
-    }
-    return at;
-  }
-
-  async _seal() {
-    const number = BigInt(this.last.batchNumber) + 1n;
-    const timestamp = this.batchTimestamp();
-    const outDir = this.dataDir ? path.join(this.dataDir, 'batches', String(number)) : undefined;
-    if (outDir) mkdirSync(outDir, { recursive: true });
-    const started = this.now();
-    let r;
+  /** One part of a tick. What fails is told and tried again; it does not stop the others. */
+  async _step(name, f) {
     try {
-      r = await this.prover.seal(Number(number), timestamp, outDir);
+      await f();
+      this.troubles.delete(name);
     } catch (err) {
-      // The service is back where it was before this batch, so the next tick tries it again.
-      this.unproved = { batchNumber: Number(number), reason: String(err.message || err) };
+      if (err.proverGone) throw err;
+      this._trouble(name, err);
+    }
+  }
+
+  _trouble(name, err) {
+    const text = err.shortMessage || err.message;
+    if (this.troubles.get(name) !== text) this.log(`${name}: ${text}`);
+    this.troubles.set(name, text);
+  }
+
+  /** Reads L1: its clock, new requests, and batches that others have made. */
+  async follow() {
+    this.l2 = await this.l1.now();
+    this.l1TimeAt = this.now();
+    const to = this.l2.block - this.confirmations;
+    if (to > this.synced) {
+      const commits = [];
+      for (const e of await this.l1.events(this.synced + 1, to)) {
+        if (e.name === 'BatchCommitted') commits.push(e);
+        else if (e.name === 'BatchesReverted') while (commits.length && commits.at(-1).number > e.last) commits.pop();
+        else await this._event(e);
+      }
+      for (const c of commits) await this._committed(c);
+      this.synced = to;
+      this._save();
+    }
+    const settled = Math.min(await this.l1.settled(), (await this.prover.request('status')).batches);
+    if (settled > this.settledTo) {
+      await this.prover.request('settled', { number: settled });
+      this.settledTo = settled;
+    }
+  }
+
+  async _event(e) {
+    const id = e.electionId;
+    const request = async (kind, fields = {}) => {
+      await this.prover.request('request', { index: Number(e.index), kind, election: id, ...fields });
+      this.requests = Math.max(this.requests, Number(e.index) + 1);
+    };
+    const election = this.elections.get(id);
+    switch (e.name) {
+      case 'ElectionCreated': {
+        const x = e.election;
+        const questionStarts = x.questionSizes.slice(0, -1).reduce(([bits, at], n) => [bits | (1 << (at + n)), at + n], [1, 0])[0];
+        const jointKey = `0x${x.jointKey.map((v) => v.toString(16).padStart(16, '0')).join('')}`;
+        await request('create', { start: x.start, end: x.end, jointKey, options: x.questionSizes.reduce((a, n) => a + n, 0), questionStarts });
+        this.elections.set(id, {
+          election: id,
+          status: 'open',
+          created: Number(e.index),
+          lastRequest: Number(e.index),
+          configHash: x.configHash,
+          start: x.start,
+          end: x.end,
+          leastBallots: x.leastBallots,
+          questionSizes: [...x.questionSizes],
+          jointKey,
+          threshold: x.threshold,
+          guardians: [...x.guardians],
+          ceremony: x.ceremony,
+          manifest: election?.manifest ?? null,
+          keys: election?.keys ?? null,
+          shares: election?.shares ?? [],
+          result: null,
+        });
+        break;
+      }
+      case 'RollPage':
+        await request('page', { page: e.page, entries: e.entries });
+        election.lastRequest = Number(e.index);
+        break;
+      case 'ForcedBallot':
+        await request('forced', { nullifier: e.nullifier, roll: e.roll, key: e.key, ballot: e.ballot });
+        break;
+      case 'ElectionClosing':
+        await request('close');
+        election.status = 'closing';
+        break;
+      case 'ElectionCancelled':
+        election.status = 'cancelled';
+        break;
+      case 'ElectionResult': {
+        const l1 = await this.l1.election(id);
+        election.status = l1.status;
+        election.result = { ballots: e.ballots, totals: e.totals.slice(0, election.questionSizes.reduce((a, n) => a + n, 0)), tx: e.tx };
+        break;
+      }
+      default:
+    }
+  }
+
+  /** A batch on L1 that may not be ours. */
+  async _committed(c) {
+    const number = Number(c.number);
+    const batch = { number, time: c.time, requests: Number(c.requests), commit: c.tx };
+    this.batches.set(number, { ...this.batches.get(number), ...batch });
+    const { batches } = await this.prover.request('status');
+    // One that was taken back in the meantime comes again, or never.
+    if (number > this.l2.committed || (await this.l1.batch(number)).claim !== c.claim) return;
+    if (number <= batches) {
+      if (BigInt((await this.prover.request('batch', { number })).commitment) === c.claim) return;
+      this.log(`batch ${number} on L1 is another operator's; ours is undone`);
+      await this.prover.request('unseal', { number });
+    } else if (number !== batches + 1) {
+      throw new Error(`batch ${batches + 1} is missing here`);
+    }
+    await this.prover.request('import', { time: c.time, requests: Number(c.requests), records: [...c.records] });
+    this.log(`batch ${number} taken over from L1`);
+  }
+
+  /** Brings the proofs of batches that L1 has, and makes them final. */
+  async settle() {
+    let last = this.l2.finalized;
+    for (let n = last + 1; n <= this.l2.committed; n += 1) {
+      const { claim } = await this.l1.batch(n);
+      if (!(await this.l1.proven('batches', claim))) {
+        if (!this.l1.account || !(await this._bring(n, claim))) break;
+      }
+      last = n;
+    }
+    if (last === this.l2.finalized || !this.l1.account) return;
+    const receipt = await this.l1.send('finalizeBatches', [this.l1.l2Id, BigInt(last)]);
+    for (let n = this.l2.finalized + 1; n <= last; n += 1) this.batches.get(n) && (this.batches.get(n).final = receipt.transactionHash);
+    this.log(`batches up to ${last} are final`);
+    this.l2 = await this.l1.now();
+    this._save();
+  }
+
+  /** The proof of batch n to L1, if it is there. */
+  async _bring(n, claim) {
+    if (!this.proofs) return (await this.l1.bring('batches', claim, null)).length > 0;
+    const p = await this.prover.request('proof', { number: n });
+    if (p.stage === 'failed') {
+      this.log(`batch ${n} was not proved (${p.reason}); trying again`);
+      await this.prover.request('prove', { number: n });
+    }
+    // A batch taken over from L1 has an empty one: whoever made it has to prove it.
+    if (p.stage !== 'proved' || p.proof === '0x') return false;
+    const txs = await this.l1.bring('batches', claim, p.proof);
+    const b = this.batches.get(n);
+    if (b && txs.length) b.proof = txs;
+    return true;
+  }
+
+  /** Sends sealed batches that L1 does not have. */
+  async commit() {
+    const { batches } = await this.prover.request('status');
+    if (!this.l1.account) return;
+    for (let n = this.l2.committed + 1; n <= batches; n += 1) {
+      const b = await this.prover.request('batch', { number: n });
+      const late = b.records.length > 0 && (this.l2.overdue || b.time + MAX_BATCH_AGE < this.time() + 12);
+      if (late) {
+        // L1 would refuse it. Its ballots wait again.
+        await this.prover.request('unseal', { number: n });
+        this.firstBallotAt = this.now();
+        throw new Error(`batch ${n} is too late for L1; it is made again`);
+      }
+      // While a request is overdue, and always for those who are no operators: the proof first.
+      if ((this.l2.overdue || !this.l2.operator) && !(await this._bring(n, BigInt(b.commitment)))) return;
+      try {
+        const receipt = await this.l1.send('commitBatch', [this.l1.l2Id, b.state[1], b.time, BigInt(b.requests), b.records]);
+        this.batches.set(n, { number: n, time: b.time, requests: b.requests, ballots: b.ballots, commit: receipt.transactionHash });
+        this.log(`batch ${n} is on L1: ${b.requests} requests, ${b.ballots} ballots`);
+      } catch (err) {
+        // Perhaps another one is there by now. If not, this one is made again from the start.
+        const now = await this.l1.now();
+        if (now.committed < n && /reverted/i.test(err.message)) await this.prover.request('unseal', { number: n });
+        throw err;
+      }
+      this.l2 = await this.l1.now();
+      this._save();
+    }
+  }
+
+  /** Makes a batch when it is time for one. */
+  async seal() {
+    const may = this.l1.account && (this.l2.operator || this.l2.overdue);
+    const s = await this.prover.request('status');
+    // First everything that others have on L1.
+    if (!may || s.batches < this.l2.committed || s.batches - this.l2.finalized >= this.maxOpen) return;
+    const requestsOnly = this.l2.overdue || !this.l2.operator;
+    const at = await this._timeForBatch(s, requestsOnly);
+    if (at == null) return;
+    const { batch, dropped } = await this.prover.request('seal', { time: at, atLeast: this.atLeast, requestsOnly });
+    if (dropped.length) this.log(`${dropped.length} ballots were dropped: ${[...new Set(dropped.map((d) => d.reason))].join(', ')}`);
+    // What still waits goes on waiting; what is new since then starts to.
+    if (batch) this.firstBallotAt = (await this.prover.request('status')).waiting ? this.now() : null;
+    if (batch) this.log(`batch ${batch.number} sealed: ${batch.requests} requests, ${batch.ballots} ballots`);
+  }
+
+  /** The time of a batch that should be made now, or null. */
+  async _timeForBatch(s, requestsOnly) {
+    const waiting = requestsOnly ? 0 : s.waiting;
+    const requests = s.requests - s.nextRequest;
+    if (!requests && !waiting) return null;
+    const wall = Math.floor(this.now() / 1000);
+    // The last block's time, or on an idle test chain nearly the wall clock's.
+    let at = Math.max(s.time, this.l2.time >= wall - 600 ? this.l2.time : wall - 60);
+    const now = this.time();
+    let due = requestsOnly || !this.maxWaitSeconds || waiting >= this.batchBallots;
+    if (this.firstBallotAt != null && this.now() - this.firstBallotAt >= this.maxWaitSeconds * 1000) due = true;
+    if (requests && now - (await this._requestTime(s.nextRequest)) >= this.maxWaitSeconds) due = true;
+    for (const e of this.elections.values()) {
+      if (!['open', 'closing'].includes(e.status)) continue;
+      if (e.lastRequest >= s.nextRequest && now >= e.start - READY_BEFORE_START) due = true;
+      // An election has ended and ballots of it wait. L1 still takes them for a few minutes, in
+      // a batch from before the end.
+      if (waiting && now >= e.end && now < e.end + MAX_BATCH_AGE && (await this._waiting(e.election))) {
+        due = true;
+        if (e.end - 1 >= Math.max(s.time, now - MAX_BATCH_AGE + COMMIT_ALLOWANCE)) at = Math.min(at, e.end - 1);
+      }
+    }
+    return due ? at : null;
+  }
+
+  async _requestTime(index) {
+    return Number((await this.l1.read('getRequest', [this.l1.l2Id, BigInt(index)])).time);
+  }
+
+  async _waiting(election) {
+    return (await this.prover.request('election', { election })).waiting;
+  }
+
+  /** What an election needs after its end: its end on L1, then its result. */
+  async finish(e) {
+    if (!this.l1.account || !['open', 'closing'].includes(e.status) || this.time() < e.end) return;
+    if (e.status === 'open') {
+      if (this.l2.time < e.end) return;
+      await this.l1.send('closeElection', [this.l1.l2Id, e.election]);
+      return;
+    }
+    const now = await this._evidence(e.election);
+    if (now?.evidence.status !== 2) return;
+    const enough = now.evidence.ballots >= e.leastBallots;
+    if (enough && (!e.keys || e.shares.length < e.threshold)) return;
+    const result = await this.prover.request('open', {
+      election: e.election,
+      number: now.number,
+      leastBallots: e.leastBallots,
+      ...(enough ? { keys: e.keys, shares: e.shares.slice(0, e.threshold) } : {}),
+    });
+    await this.l1.bring('results', BigInt(result.claim), this.proofs ? result.proof : null);
+    await this.l1.send('postResult', [this.l1.l2Id, e.election, BigInt(now.number), result.ballots, result.totals]);
+    this.log(`election ${e.election}: the result is on L1`);
+  }
+
+  // --------------------------------------------------------------- ballots
+
+  /** Takes a ballot: 640 bytes, then its proof. Throws with why not. */
+  async submitBallot(raw) {
+    const b = Buffer.from(raw);
+    if (b.length <= BALLOT_BYTES) throw fail(400, 'not a ballot');
+    if (!this.l2) throw fail(503, 'starting; try again soon', { later: true });
+    try {
+      const fields = { ballot: hex(b.subarray(0, BALLOT_BYTES)), proof: hex(b.subarray(BALLOT_BYTES)), time: this.time() };
+      const taken = await this.prover.request('ballot', fields);
+      this.firstBallotAt ??= this.now();
+      return taken;
+    } catch (err) {
+      if (err.proverGone) throw fail(503, 'the prover is restarting; try again in a minute', { later: true });
+      if (err.prover) throw fail(400, err.message);
       throw err;
     }
-    this.unproved = null;
-    for (const d of r.dropped || []) {
-      const key = keyOf(d.election_id, nullifierHex(d.nullifier));
-      // The voter may have sent another ballot since: that one still waits.
-      if (d.commitment && this.mempool.get(key)?.commitment !== d.commitment) continue;
-      this._forget(key);
-      this.receipts.set(key, { status: 'rejected', reason: String(d.reason || 'dropped') });
-    }
-    if (r.batch_number == null) {
-      // Nothing was left to prove.
-      this._save();
+  }
+
+  /** Boxes from a relay. The same ballot again is as good as the first time. */
+  async submitBoxes(boxes) {
+    return Promise.all(
+      boxes.map(async (box) => {
+        try {
+          await this.submitBallot(await open(this.sealKeys.privateKey, new Uint8Array(Buffer.from(box, 'base64'))));
+          return { ok: true };
+        } catch (err) {
+          return err.later || (err.status ?? 400) >= 500 ? { later: true } : { error: err.message };
+        }
+      }),
+    );
+  }
+
+  // -------------------------------------------------------------- elections
+
+  _election(id) {
+    const e = this.elections.get(Number(id));
+    if (!e) throw fail(404, 'unknown election');
+    return e;
+  }
+
+  /** The election in the last batch that is final on L1, with its path to the state there. */
+  async _evidence(election) {
+    const number = this.l2.finalized;
+    if (!number || number > (await this.prover.request('status')).batches) return null;
+    try {
+      return { number, ...(await this.prover.request('evidence', { election, number })) };
+    } catch (err) {
+      if (err.proverGone) throw err;
       return null;
     }
-    if (String(r.prev_root).toLowerCase() !== String(this.last.stateRoot).toLowerCase()) {
-      // L1 would take the commit and could never verify it, and every later batch would wait
-      // behind it. Send nothing.
-      this.broken = `the prover sealed batch ${number} from root ${r.prev_root}, but L1 is at ${this.last.stateRoot}; restore the prover state log that belongs to this data directory`;
-      throw new Error(this.broken);
-    }
-    const consumed = requestsConsumed(r);
-    this.sealed = {
-      batchNumber: Number(number),
-      timestamp,
-      prevRoot: r.prev_root,
-      newRoot: r.new_root,
-      commitment: r.commitment,
-      priorityRecords: r.priority_records,
-      ballotRecords: r.ballot_records,
-      consumed,
-      firstRequest: this.nextRequest,
-      // The service also writes the proof to out_dir/proof.bin; keep ~320 KB of hex out of
-      // the state file when it did.
-      proofFile: outDir && existsSync(path.join(outDir, 'proof.bin')) ? path.join(outDir, 'proof.bin') : null,
-      proof: outDir && existsSync(path.join(outDir, 'proof.bin')) ? null : r.proof,
-      seconds: r.seconds ?? (this.now() - started) / 1000,
-    };
-    this.nextRequest += consumed;
-    for (const { electionId, nullifier, commitment } of l2BallotKeys(r.ballot_records)) {
-      const key = keyOf(electionId, nullifier);
-      // The voter may have sent another ballot since: its receipt stays pending.
-      const waiting = this.mempool.get(key);
-      if (waiting && waiting.commitment !== commitment) continue;
-      this._forget(key);
-      this.receipts.set(key, { status: 'sealed', commitment, batchNumber: Number(number) });
-    }
-    this._save();
-    this.log(`batch ${number} sealed in ${Number(this.sealed.seconds).toFixed(1)} s: ${r.priority_records.length} priority, ${r.ballot_records.length} ballot records`);
-    return this._commitSealed();
   }
 
-  _forget(key) {
-    this.mempool.delete(key);
-    this.arrivals.delete(key);
-  }
-
-  _proofOf(sealed) {
-    if (sealed.proof) return sealed.proof;
-    return `0x${readFileSync(sealed.proofFile).toString('hex')}`;
-  }
-
-  _storedOf(s) {
+  /** What anybody may know of an election. Not how many ballots wait. */
+  async view(id) {
+    const { created, lastRequest, shares, ...e } = this._election(id);
+    const now = await this._evidence(e.election);
     return {
-      batchNumber: BigInt(s.batchNumber),
-      timestamp: BigInt(s.timestamp),
-      priorityOperations: BigInt(s.consumed),
-      stateRoot: s.newRoot,
-      onchainOpsHash: onchainOpsHash(s.priorityRecords),
-      commitment: s.commitment,
+      ...e,
+      ...(now ? { number: now.number, evidence: now.evidence } : { number: null, evidence: null }),
+      opened: shares.map((s) => s.guardian),
     };
   }
 
-  async _commitSealed() {
-    const s = this.sealed;
-    const stored = this._storedOf(s);
-    const record = {
-      batchNumber: s.batchNumber,
-      timestamp: s.timestamp,
-      stateRoot: s.newRoot,
-      commitment: s.commitment,
-      priorityRecords: s.priorityRecords.length,
-      ballotRecords: s.ballotRecords.length,
-      provingSeconds: s.seconds,
-      txs: {},
-    };
-    const committed = BigInt(await this.l1.read('totalBatchesCommitted'));
-    if (committed < stored.batchNumber) {
-      if (Number(s.timestamp) + MAX_TIMESTAMP_LAG_SECONDS < this.estimatedL1Time()) {
-        // L1 would refuse the timestamp (BadTimestamp). The prover has already applied this
-        // batch and cannot roll back yet: an operator must restore its state log (follow-up).
-        throw new Error(`sealed batch ${s.batchNumber} is older than L1's ${MAX_TIMESTAMP_LAG_SECONDS} s timestamp window; it cannot be committed`);
-      }
-      const res = await this.l1.commitBatch(this.last, {
-        newStateRoot: s.newRoot,
-        timestamp: s.timestamp,
-        priorityRecords: concat(s.priorityRecords),
-        ballotRecords: concat(s.ballotRecords),
-      });
-      record.txs.commit = res.receipt.transactionHash;
-      if (String(res.commitment).toLowerCase() !== String(s.commitment).toLowerCase()) {
-        throw new Error(`L1 batch commitment ${res.commitment} differs from the proven one ${s.commitment}`);
-      }
-    }
-    this.last = stored;
-    this.batches.push(record);
-    for (const [, r] of this.receipts) if (r.status === 'sealed' && r.batchNumber === s.batchNumber) r.status = 'committed';
-    this.unsettled.push({ stored, proofFile: s.proofFile, proof: s.proof, closeRecords: closeRecords(s.priorityRecords) });
-    this.sealed = null;
+  async roll(id) {
+    const e = this._election(id);
+    const { pages } = await this.prover.request('election', { election: e.election });
+    const parts = [];
+    for (let page = 0; page < pages; page += 1) parts.push(bytes((await this.prover.request('roll', { election: e.election, page })).entries));
+    return Buffer.concat(parts);
+  }
+
+  /** Nullifiers of all ballots in final batches, 8 bytes each. */
+  async voted(id) {
+    const e = this._election(id);
+    if (!this.l2.finalized) return Buffer.alloc(0);
+    return bytes((await this.prover.request('nullifiers', { election: e.election, number: this.l2.finalized })).nullifiers);
+  }
+
+  /** The questions, as the guardians have signed them. L1 has their hash. */
+  setManifest(id, text) {
+    const e = this._election(id);
+    if (hex(createHash('sha256').update(text).digest()) !== e.configHash) throw fail(400, 'L1 has other questions for this election');
+    e.manifest = text;
     this._save();
-    await this._finishUnsettled();
-    return record;
   }
 
-  /** Verify and execute committed batches in order. Safe to retry. */
-  async _finishUnsettled() {
-    while (this.unsettled.length) {
-      const u = this.unsettled[0];
-      const number = BigInt(u.stored.batchNumber);
-      const record = this.batches.find((b) => BigInt(b.batchNumber) === number) || { txs: {} };
-      if (BigInt(await this.l1.read('totalBatchesVerified')) < number) {
-        record.txs.verify = (await this.l1.verifyBatch(u.stored, this._proofOf(u))).transactionHash;
-      }
-      if (BigInt(await this.l1.read('totalBatchesExecuted')) < number) {
-        record.txs.execute = (await this.l1.executeBatches([u.stored], [u.closeRecords])).transactionHash;
-      }
-      record.executed = true;
-      for (const [, r] of this.receipts) if (r.batchNumber === Number(number) && r.status === 'committed') r.status = 'settled';
-      this.unsettled.shift();
-      this._save();
-      this.log(`batch ${number} settled`);
+  /** The guardians' ceremony, whose fingerprint L1 has: `{ceremony, threshold, dealings}`. */
+  async setCeremony(id, { ceremony, dealings }) {
+    const e = this._election(id);
+    const { keys, digest } = await this._ask('keys', { ceremony, threshold: e.threshold, dealings });
+    if (digest !== e.ceremony || keys.jointKey !== e.jointKey) throw fail(400, 'L1 has another ceremony for this election');
+    e.keys = keys;
+    this._save();
+  }
+
+  /** A guardian's part of the result. */
+  async addShare(id, share) {
+    const e = this._election(id);
+    if (!e.keys) throw fail(409, 'the ceremony of this election is not known here yet');
+    const now = await this._evidence(e.election);
+    if (now?.evidence.status !== 2) throw fail(409, 'the election is not closed on L1 yet');
+    if (e.shares.some((s) => s.guardian === share?.guardian)) return;
+    await this._ask('share', { election: e.election, number: now.number, keys: e.keys, share });
+    e.shares.push(share);
+    this._save();
+  }
+
+  async _ask(op, fields) {
+    try {
+      return await this.prover.request(op, fields);
+    } catch (err) {
+      throw err.prover ? fail(400, err.message) : err;
     }
   }
 
-  // ------------------------------------------------------------- persistence
-
-  _file() {
-    return path.join(this.dataDir, 'rollup-operator-v2.json');
-  }
-
-  _save() {
-    if (!this.dataDir) return;
-    mkdirSync(this.dataDir, { recursive: true });
-    const big = (_k, v) => (typeof v === 'bigint' ? v.toString() : v);
-    const body = {
-      version: 2,
-      rollup: this.l1.address,
-      last: this.last,
-      nextRequest: this.nextRequest,
-      requests: [...this.requests.values()],
-      elections: [...this.elections.values()],
-      mempool: [...this.mempool],
-      receipts: [...this.receipts],
-      batches: this.batches,
-      sealed: this.sealed,
-      unsettled: this.unsettled,
-      syncedBlock: this.syncedBlock,
-    };
-    const tmp = `${this._file()}.tmp`;
-    writeFileSync(tmp, JSON.stringify(body, big), { mode: 0o600 });
-    renameSync(tmp, this._file());
-  }
-
-  _load(raw) {
-    if (raw.rollup !== this.l1.address) throw new Error(`state belongs to rollup ${raw.rollup}`);
-    const stored = (b) => ({ ...b, batchNumber: BigInt(b.batchNumber), timestamp: BigInt(b.timestamp), priorityOperations: BigInt(b.priorityOperations) });
-    this.last = stored(raw.last);
-    this.nextRequest = raw.nextRequest;
-    this.requests = new Map(raw.requests.map((r) => [Number(r.id), r]));
-    this.elections = new Map(raw.elections.map((e) => [Number(e.id), e]));
-    this.mempool = new Map(raw.mempool);
-    // Older files kept the time each ballot came in. Leave it behind.
-    this.receipts = new Map(raw.receipts.map(([key, { receivedAt, ...receipt }]) => [key, receipt]));
-    this.batches = raw.batches;
-    this.sealed = raw.sealed;
-    this.unsettled = raw.unsettled.map((u) => ({ ...u, stored: stored(u.stored) }));
-    this.syncedBlock = BigInt(raw.syncedBlock);
-  }
-
-  // ------------------------------------------------------------------- views
+  // ----------------------------------------------------------------- views
 
   status() {
     return {
       rollupVersion: 2,
+      chainId: this.l1.chainId,
       rollup: this.l1.address,
-      chainId: this.chainId,
-      submitMode: this.l1.submitMode,
-      desertMode: this.desert,
-      lastBatch: Number(this.last.batchNumber),
-      stateRoot: this.last.stateRoot,
-      queued: Math.max(0, this.requests.size - this.nextRequest),
-      stuck: this.stuck,
-      ...(this.broken ? { broken: this.broken } : {}),
-      ...(this.unproved ? { unproved: this.unproved } : {}),
+      l2Id: this.l1.l2Id,
+      operator: this.l1.account,
+      sealKey: this.sealKeys?.publicKey ?? null,
+      committed: this.l2?.committed ?? null,
+      finalized: this.l2?.finalized ?? null,
+      overdue: this.l2?.overdue ?? null,
+      l1Time: this.l2?.time ?? null,
       prover: this.prover.alive?.() === false ? 'stopped' : 'running',
-      pendingBallots: this.mempool.size,
-      l1Time: this.l1Time,
+      trustedSettlement: !this.proofs,
+      troubles: Object.fromEntries(this.troubles),
     };
   }
 }

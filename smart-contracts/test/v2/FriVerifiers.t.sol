@@ -25,7 +25,11 @@ contract FriVerifiersTest is Fixture {
     function test_everyProofIsTaken() public {
         for (uint256 i; i < 4; ++i) {
             string memory n = vm.toString(i);
-            _bring(batches, _claim(string.concat(".batches[", n, "].commitment")), string.concat("batch", vm.toString(i + 1)));
+            _bring(
+                batches,
+                _claim(string.concat(".batches[", n, "].commitment")),
+                string.concat("batch", vm.toString(i + 1))
+            );
         }
         _bring(forced, _claim(".forced.claim"), "forced");
         _bring(results, _claim(".result.claim"), "result");
@@ -104,6 +108,14 @@ contract FriVerifiersTest is Fixture {
         vm.expectRevert(FriVerifier.NotAProof.selector);
         results.check(claim, head, 0, queries);
         assertFalse(batches.proven(0));
+    }
+
+    /// Ethereum takes contracts up to 24,576 bytes. The keys' digits move the size by some bytes.
+    function test_theyCanBeDeployed() public view {
+        FriVerifier[3] memory all = [batches, forced, results];
+        for (uint256 i; i < 3; ++i) {
+            assertLt(address(all[i]).code.length, 24_000);
+        }
     }
 
     function test_sizesAreExact() public {

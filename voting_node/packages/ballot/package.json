@@ -1,0 +1,17 @@
+{
+  "name": "@zk-voting/ballot",
+  "private": true,
+  "version": "0.1.0",
+  "description": "NOT FOR PROFIT — ballots for the v2 rollup, made and proved on the voter's own device; the guardians' part.",
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "exports": {
+    ".": "./ballot.js",
+    "./node": "./node.js",
+    "./seal": "./seal.js"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test test/*.test.mjs"
+  }
+}

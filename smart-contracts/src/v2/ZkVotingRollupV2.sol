@@ -251,7 +251,9 @@ contract ZkVotingRollupV2 is IZkVotingRollupV2 {
         L2 storage l2 = _working(l2Id);
         if (!isClerk[l2Id][msg.sender]) revert NotClerk();
         (bool ok, uint8 optionCount, uint8 questionStarts) = BallotLayout.encode(e.questionSizes);
-        if (!ok || e.start <= block.timestamp || e.end <= e.start || e.leastBallots < MIN_BALLOTS) revert BadElection();
+        if (!ok || e.start <= block.timestamp || e.end <= e.start || e.leastBallots < MIN_BALLOTS) {
+            revert BadElection();
+        }
         if (!EcGFp5.isElement(e.jointKey)) revert BadKey();
         _checkGuardians(electionDigest(l2Id, e), e, signatures);
 
@@ -274,6 +276,7 @@ contract ZkVotingRollupV2 is IZkVotingRollupV2 {
         }
         uint32 layout = (uint32(optionCount) << 8) | questionStarts;
         uint64 index = _enqueue(l2Id, l2, abi.encodePacked(CREATE, electionId, e.start, e.end, layout, key));
+        n.rollRequests = index + 1;
         emit ElectionCreated(l2Id, electionId, index, e);
     }
 
@@ -301,6 +304,7 @@ contract ZkVotingRollupV2 is IZkVotingRollupV2 {
             ++page;
         }
         if (page > e.pages) e.pages = page;
+        e.rollRequests = l2.requests;
     }
 
     /// @notice Calls an election off before it starts.
@@ -563,9 +567,7 @@ contract ZkVotingRollupV2 is IZkVotingRollupV2 {
             if (later > deadline) deadline = later;
         }
         _requests[l2Id][index] = Request({
-            chain: sha256(abi.encodePacked(chain, record)),
-            time: uint64(block.timestamp),
-            deadline: deadline
+            chain: sha256(abi.encodePacked(chain, record)), time: uint64(block.timestamp), deadline: deadline
         });
         l2.requests = index + 1;
     }

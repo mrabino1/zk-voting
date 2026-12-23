@@ -177,9 +177,12 @@ services:
     build:
       context: .
       dockerfile: l2/Dockerfile
+      args:
+        # "build" adds the prover that a v2 rollup needs (docs/L2.md); it takes some ten minutes.
+        PROVER: ${L2_PROVER:-none}
     restart: unless-stopped
-    mem_limit: 2g
-    cpus: 1.0
+    mem_limit: ${L2_MEM_LIMIT:-2g}
+    cpus: ${L2_CPUS:-1.0}
     init: true
     stop_grace_period: 30s
     command: ["node", "rollup/main.mjs"]
@@ -195,13 +198,16 @@ services:
       L1_CHAIN_ID: ${L1_CHAIN_ID:-}
       ROLLUP_ADDRESS: ${ROLLUP_ADDRESS:-}
       OPERATOR_PRIVATE_KEY: ${OPERATOR_PRIVATE_KEY:-}
-      # v2 rollup only (docs/L2.md, "The v2 rollup"): how verifyBatch's ~160 KB transaction
-      # reaches L1. Required off the built-in test chain.
-      ROLLUP_VERSION: ${ROLLUP_VERSION:-}
-      L1_SUBMIT_MODE: ${L1_SUBMIT_MODE:-}
-      L1_PRIVATE_SUBMIT_RPC: ${L1_PRIVATE_SUBMIT_RPC:-}
       L2_BATCH_SECONDS: ${L2_BATCH_SECONDS:-10}
       L2_BATCH_MAX_WAIT_SECONDS: ${L2_BATCH_MAX_WAIT_SECONDS:-}
+      # A v2 rollup (docs/L2.md, "The v2 rollup"): which L2 of it, and how it proves.
+      ROLLUP_VERSION: ${ROLLUP_VERSION:-}
+      ROLLUP_L2_ID: ${ROLLUP_L2_ID:-}
+      ROLLUP_DEPLOY_BLOCK: ${ROLLUP_DEPLOY_BLOCK:-}
+      L1_CONFIRMATIONS: ${L1_CONFIRMATIONS:-}
+      L2_BATCH_BALLOTS: ${L2_BATCH_BALLOTS:-}
+      L2_BATCH_LEAST_BALLOTS: ${L2_BATCH_LEAST_BALLOTS:-}
+      ZKV_PROVER_WORKERS: ${ZKV_PROVER_WORKERS:-}
     volumes:
       - l2-data:/data
       - install:/install

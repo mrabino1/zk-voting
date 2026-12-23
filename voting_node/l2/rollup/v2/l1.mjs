@@ -1,44 +1,43 @@
 // NOT FOR PROFIT — civic public good, not a commercial product.
-// viem client for ZkVotingRollupV2, as the v2 operator uses it. Writes go through a submitter
-// (./submit.mjs), so `verifyBatch`'s ~160 KB transaction can bypass the public mempool.
+// ZkVotingRollupV2 on L1, for one L2 of it: what happened there, and sending what the operator
+// has. Everything fits public transactions; a proof goes in two parts.
 
 import { createRequire } from 'node:module';
 
-import { createPublicClient, createWalletClient, defineChain, getAddress, http, parseEventLogs } from 'viem';
+import { createPublicClient, createWalletClient, createNonceManager, defineChain, getAddress, http, numberToHex, pad, parseAbi, parseEventLogs } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
+import { jsonRpc } from 'viem/nonce';
 
 import { l1ViemHttp } from '../../l1RpcAuth.js';
-import { createSubmitter } from './submit.mjs';
 
 const require = createRequire(import.meta.url);
 const { ROLLUP_V2_ABI } = require('../../../packages/chain-client/index.js');
 
 export { ROLLUP_V2_ABI };
 
-const ZERO32 = `0x${'00'.repeat(32)}`;
+/** `FriVerifier` and `MockProofLedger`. */
+const LEDGER_ABI = parseAbi([
+  'function isMock() view returns (bool)',
+  'function proven(uint256 claim) view returns (bool)',
+  'function check(uint256 claim, bytes head, uint256 first, bytes queries) returns (bool)',
+  'function say(uint256 claim)',
+  'error NotAProof()',
+]);
+/** `FriVerifier.HEAD_SIZE`, `QUERY_SIZE` and its number of queries. */
+const HEAD = 7_256;
+const QUERY = 5_392;
+const QUERIES = 28;
 
-/** The genesis `StoredBatch` the constructor stores (batch 0, the empty state). */
-export function genesisBatch(emptyStateRoot) {
-  return {
-    batchNumber: 0n,
-    timestamp: 0n,
-    priorityOperations: 0n,
-    stateRoot: emptyStateRoot,
-    onchainOpsHash: ZERO32,
-    commitment: ZERO32,
-  };
-}
+/** Names of `IZkVotingRollupV2.Status`, in order. */
+export const STATUS = ['none', 'open', 'closing', 'counted', 'withheld', 'cancelled', 'unopened'];
 
-/** A `StoredBatch` as viem wants it. */
-export function storedForAbi(b) {
-  return {
-    batchNumber: BigInt(b.batchNumber),
-    timestamp: BigInt(b.timestamp),
-    priorityOperations: BigInt(b.priorityOperations),
-    stateRoot: b.stateRoot,
-    onchainOpsHash: b.onchainOpsHash,
-    commitment: b.commitment,
-  };
+/** A proof's calls to `check`: [first query, head, queries], each within 128 KB. */
+export function proofParts(proof) {
+  const hex = String(proof).slice(2);
+  if (hex.length !== 2 * (HEAD + QUERIES * QUERY)) throw new Error('not a proof for L1');
+  const cut = (from, to) => `0x${hex.slice(2 * from, 2 * to)}`;
+  const half = QUERIES / 2;
+  return [0, half].map((first) => [first, cut(0, HEAD), cut(HEAD + first * QUERY, HEAD + (first + half) * QUERY)]);
 }
 
 /**
@@ -46,10 +45,10 @@ export function storedForAbi(b) {
  * @param {string} opts.rpcUrl
  * @param {number} opts.chainId
  * @param {string} opts.rollup
- * @param {string} opts.privateKey operator key
- * @param {{ mode: string, privateRpc: string|null }} [opts.submit] see submitSettings
+ * @param {number} opts.l2Id
+ * @param {string} [opts.privateKey] without it: read only
  */
-export function createL1V2({ rpcUrl, chainId, rollup, privateKey, submit = { mode: 'public', privateRpc: null }, env = process.env, fetchImpl }) {
+export function createL1V2({ rpcUrl, chainId, rollup, l2Id, privateKey, env = process.env }) {
   const chain = defineChain({
     id: Number(chainId),
     name: `l1-${chainId}`,
@@ -58,111 +57,122 @@ export function createL1V2({ rpcUrl, chainId, rollup, privateKey, submit = { mod
   });
   const transport = l1ViemHttp(http, rpcUrl, env);
   const publicClient = createPublicClient({ chain, transport });
-  const account = privateKey ? privateKeyToAccount(privateKey) : null;
+  const account = privateKey ? privateKeyToAccount(privateKey, { nonceManager: createNonceManager({ source: jsonRpc() }) }) : null;
   const wallet = account ? createWalletClient({ chain, transport, account }) : null;
   const address = getAddress(rollup);
-  const abi = ROLLUP_V2_ABI;
-  const read = (functionName, args = []) => publicClient.readContract({ address, abi, functionName, args });
-  const submitter = wallet ? createSubmitter({ ...submit, publicClient, wallet, account, fetchImpl }) : null;
+  const id = Number(l2Id);
+  const read = (functionName, args = [], blockTag = 'latest') =>
+    publicClient.readContract({ address, abi: ROLLUP_V2_ABI, functionName, args, blockTag });
 
-  async function send(functionName, args) {
-    if (!submitter) throw new Error('L1 submitter key is not configured');
-    // Simulate first: a revert comes back with its reason and costs no gas.
-    await publicClient.simulateContract({ address, abi, functionName, args, account });
-    const receipt = await submitter.send({ address, abi, functionName, args });
-    if (receipt.status !== 'success') throw new Error(`${functionName} reverted in ${receipt.transactionHash}`);
+  async function sendTo(to, abi, functionName, args) {
+    if (!wallet) throw new Error('OPERATOR_PRIVATE_KEY is not set: this operator only watches');
+    // Simulated first: a refusal comes back with its reason and costs nothing.
+    await publicClient.simulateContract({ address: to, abi, functionName, args, account });
+    const gas = await publicClient.estimateContractGas({ address: to, abi, functionName, args, account });
+    const hash = await wallet.writeContract({ address: to, abi, functionName, args, gas: gas + gas / 5n });
+    const receipt = await publicClient.waitForTransactionReceipt({ hash, timeout: 10 * 60_000 });
+    if (receipt.status !== 'success') throw new Error(`${functionName} reverted in ${hash}`);
     return receipt;
+  }
+  const send = (functionName, args) => sendTo(address, ROLLUP_V2_ABI, functionName, args);
+
+  /** The verifier that this L2 has for `kind`: batches, forcedBallots or results. */
+  async function ledger(kind) {
+    const version = await read('getVersion', [(await read('getL2', [id])).version]);
+    return { address: version[kind], broken: version.broken };
   }
 
   return {
     version: 2,
     address,
+    l2Id: id,
     chainId: Number(chainId),
     account: account?.address ?? null,
-    submitMode: submit.mode,
     publicClient,
     read,
     send,
 
-    latestBlock: () => publicClient.getBlock({ blockTag: 'latest' }),
-
-    /** Is this a v2 rollup? (v1 has no `forcedBallotVerifier`.) */
-    async isV2() {
-      try {
-        await read('forcedBallotVerifier');
-        return true;
-      } catch {
-        return false;
-      }
-    },
-
-    /**
-     * Queue events and elections in `[fromBlock, toBlock]`: `requests` in L1 order,
-     * `forced` (requestId → the forced ballot), `elections` (created, closed).
-     */
-    async eventsBetween(fromBlock, toBlock) {
-      const logs = await publicClient.getLogs({ address, fromBlock, toBlock });
-      const events = parseEventLogs({ abi, logs });
-      const requests = [];
-      const forced = new Map();
-      const elections = [];
-      for (const ev of events) {
-        const a = ev.args;
-        if (ev.eventName === 'PriorityRequestQueued') {
-          requests.push({ id: Number(a.requestId), opType: Number(a.opType), record: a.record, expiration: Number(a.expiration) });
-        } else if (ev.eventName === 'ForcedBallotQueued') {
-          forced.set(Number(a.requestId), {
-            electionId: Number(a.electionId),
-            nullifier: a.nullifier,
-            eligibleRoot: a.eligibleRoot,
-            commitment: a.commitment,
-            ciphertexts: a.ciphertexts.map((x) => x.toString()),
-          });
-        } else if (ev.eventName === 'ElectionCreated') {
-          elections.push({
-            event: 'created',
-            id: Number(a.electionId),
-            configHash: a.configHash,
-            startTime: Number(a.startTime),
-            cutoffTime: Number(a.cutoffTime),
-            questionSizes: a.questionSizes.map(Number),
-            optionCount: a.questionSizes.reduce((n, q) => n + Number(q), 0),
-          });
-        } else if (ev.eventName === 'CloseRequested') {
-          elections.push({ event: 'closing', id: Number(a.electionId) });
-        } else if (ev.eventName === 'ElectionClosed') {
-          elections.push({ event: 'closed', id: Number(a.electionId), ballotCount: Number(a.ballotCount), accumulatorDigest: a.accumulatorDigest });
-        }
-      }
-      requests.sort((x, y) => x.id - y.id);
-      return { requests, forced, elections };
-    },
-
-    /** Commit one batch; returns the commitment L1 computed from the records. */
-    async commitBatch(last, next) {
-      const receipt = await send('commitBatch', [
-        storedForAbi(last),
-        {
-          newStateRoot: next.newStateRoot,
-          timestamp: BigInt(next.timestamp),
-          priorityRecords: next.priorityRecords,
-          ballotRecords: next.ballotRecords,
-        },
+    /** The L2, the time on L1, and what this account may do. */
+    async now() {
+      const [block, l2, overdue, operator] = await Promise.all([
+        publicClient.getBlock({ blockTag: 'latest' }),
+        read('getL2', [id]),
+        read('isOverdue', [id]),
+        account ? read('isOperator', [id, account.address]) : false,
       ]);
-      const ev = parseEventLogs({ abi, logs: receipt.logs, eventName: 'BatchCommitted' })[0];
-      return { receipt, commitment: ev.args.commitment };
+      return { block: Number(block.number), time: Number(block.timestamp), overdue, operator, ...numbers(l2) };
     },
 
-    verifyBatch: (batch, proof) => send('verifyBatch', [storedForAbi(batch), proof]),
-    executeBatches: (batches, closeRecords) => send('executeBatches', [batches.map(storedForAbi), closeRecords]),
+    /** Batches that L1 will not take back: the chain itself has finalized them. */
+    async settled() {
+      if (Number(chainId) === 31337) return Number((await read('getL2', [id])).finalized);
+      return Number((await read('getL2', [id], 'finalized')).finalized);
+    },
 
-    async isMockVerifier() {
-      const verifier = await read('batchVerifier');
-      return publicClient.readContract({
-        address: verifier,
-        abi: [{ type: 'function', name: 'isMock', stateMutability: 'view', inputs: [], outputs: [{ type: 'bool' }] }],
-        functionName: 'isMock',
-      });
+    batch: async (number) => numbers(await read('getBatch', [id, BigInt(number)])),
+    election: async (electionId) => {
+      const e = numbers(await read('getElection', [id, electionId]));
+      return { ...e, status: STATUS[e.status] };
+    },
+
+    /** Everything that happened to this L2 in these blocks, in order. */
+    async events(fromBlock, toBlock) {
+      const out = [];
+      let step = 5_000;
+      for (let from = fromBlock; from <= toBlock; ) {
+        const to = Math.min(toBlock, from + step - 1);
+        let logs;
+        try {
+          logs = await publicClient.request({
+            method: 'eth_getLogs',
+            params: [{ address, topics: [null, pad(numberToHex(id))], fromBlock: numberToHex(from), toBlock: numberToHex(to) }],
+          });
+        } catch (err) {
+          // Some servers allow fewer blocks at once.
+          if (step <= 100) throw err;
+          step = Math.ceil(step / 5);
+          continue;
+        }
+        for (const e of parseEventLogs({ abi: ROLLUP_V2_ABI, logs })) {
+          // Two events are about versions, which are numbered as well.
+          if (e.args.l2Id != null) out.push({ name: e.eventName, tx: e.transactionHash, ...e.args });
+        }
+        from = to + 1;
+      }
+      return out;
+    },
+
+    ledger,
+    isMock: async () => {
+      const kinds = await Promise.all(['batches', 'forcedBallots', 'results'].map(ledger));
+      const mock = await Promise.all(
+        kinds.map((l) => publicClient.readContract({ address: l.address, abi: LEDGER_ABI, functionName: 'isMock' })),
+      );
+      return mock.some(Boolean);
+    },
+    async proven(kind, claim) {
+      const { address: to } = await ledger(kind);
+      return publicClient.readContract({ address: to, abi: LEDGER_ABI, functionName: 'proven', args: [BigInt(claim)] });
+    },
+    /**
+     * Brings a proof, unless L1 has it already. Without one, says so to a mock verifier.
+     * @returns {Promise<string[]>} transactions
+     */
+    async bring(kind, claim, proof) {
+      if (await this.proven(kind, claim)) return [];
+      const { address: to } = await ledger(kind);
+      if (!proof) return [(await sendTo(to, LEDGER_ABI, 'say', [BigInt(claim)])).transactionHash];
+      const parts = proofParts(proof).map(([first, head, queries]) => [BigInt(claim), head, BigInt(first), queries]);
+      // Both at once: they may come in any order.
+      const sent = await Promise.all(parts.map((args) => sendTo(to, LEDGER_ABI, 'check', args)));
+      return sent.map((r) => r.transactionHash);
     },
   };
+}
+
+/** bigint fields that are small numbers, as numbers. */
+function numbers(o) {
+  return Object.fromEntries(
+    Object.entries(o).map(([k, v]) => [k, typeof v === 'bigint' && k !== 'claim' && k !== 'totals' ? Number(v) : v]),
+  );
 }

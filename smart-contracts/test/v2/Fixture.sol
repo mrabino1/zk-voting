@@ -31,7 +31,11 @@ abstract contract Fixture is Test {
         return _slice(proof, 0, v.HEAD_SIZE());
     }
 
-    function _queries(FriVerifier v, bytes memory proof, uint256 first, uint256 count) internal view returns (bytes memory) {
+    function _queries(FriVerifier v, bytes memory proof, uint256 first, uint256 count)
+        internal
+        view
+        returns (bytes memory)
+    {
         return _slice(proof, v.HEAD_SIZE() + first * v.QUERY_SIZE(), count * v.QUERY_SIZE());
     }
 

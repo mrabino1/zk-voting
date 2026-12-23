@@ -160,7 +160,9 @@ contract ZkVotingRollupV2Test is Base {
             if (i == 7) (e.jointKey, why) = (_zeros(), I.BadKey.selector);
             if (i == 8) (e.threshold, why) = (1, I.BadGuardians.selector);
             if (i == 9) (e.threshold, why) = (4, I.BadGuardians.selector);
-            if (i == 10) (e.guardians[0], e.guardians[1], why) = (e.guardians[1], e.guardians[0], I.BadGuardians.selector);
+            if (i == 10) {
+                (e.guardians[0], e.guardians[1], why) = (e.guardians[1], e.guardians[0], I.BadGuardians.selector);
+            }
             if (i == 11) (e.guardians[1], why) = (e.guardians[0], I.BadGuardians.selector);
             bytes[] memory s = _sign(l2Id, e);
             if (i == 10) (s[0], s[1]) = (s[1], s[0]);
@@ -188,6 +190,8 @@ contract ZkVotingRollupV2Test is Base {
         rollup.registerVoters(l2Id, id, 0, entries);
         assertEq(rollup.getL2(l2Id).requests, 3);
         assertEq(rollup.getElection(l2Id, id).pages, 2);
+        // A device knows by this which batches have the roll as it is now.
+        assertEq(rollup.getElection(l2Id, id).rollRequests, rollup.getL2(l2Id).requests);
         bytes32 chain = rollup.getRequest(l2Id, 0).chain;
         bytes memory page = _slice(entries, 0, 8192);
         chain = sha256(abi.encodePacked(chain, uint32(2), id, uint32(0), sha256(page)));
@@ -257,7 +261,9 @@ contract ZkVotingRollupV2Test is Base {
         I.Election memory e = rollup.getElection(l2Id, id);
         assertEq(uint8(e.status), uint8(I.Status.Counted));
         assertEq(e.ballots, 6);
-        assertEq(e.totals, (uint256(1) << 224) | (uint256(2) << 192) | (uint256(3) << 160) | (uint256(4) << 128) | (2 << 96));
+        assertEq(
+            e.totals, (uint256(1) << 224) | (uint256(2) << 192) | (uint256(3) << 160) | (uint256(4) << 128) | (2 << 96)
+        );
         assertEq(rollup.getL2(l2Id).running, 0);
         vm.expectRevert(abi.encodeWithSelector(I.WrongStatus.selector, I.Status.Counted));
         rollup.postResult(l2Id, id, 1, 6, totals);
@@ -304,7 +310,9 @@ contract ZkVotingRollupV2Test is Base {
         bytes32 h = keccak256(abi.encode(bytes8(uint64(9))));
         assertEq(
             rollup.getRequest(l2Id, index).chain,
-            sha256(abi.encodePacked(rollup.getRequest(l2Id, index - 1).chain, uint32(3), id, bytes8(uint64(9)), h, h, h))
+            sha256(
+                abi.encodePacked(rollup.getRequest(l2Id, index - 1).chain, uint32(3), id, bytes8(uint64(9)), h, h, h)
+            )
         );
         // One proof is one request: the queue cannot be filled with copies.
         vm.expectRevert(I.AlreadyUsed.selector);

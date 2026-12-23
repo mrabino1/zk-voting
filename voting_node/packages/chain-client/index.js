@@ -11,7 +11,7 @@
 
 const ROLLUP_ABI = require("./abi/ZkVotingRollup.json");
 const GUARDIANS_ABI = require("./abi/Guardians.json");
-/** ZkVotingRollupV2 (docs/proposals/ROLLUP-V2.md): Goldilocks state, FRI batch proofs. */
+/** ZkVotingRollupV2 (docs/proposals/ROLLUP-V2.md): one contract for many L2s, FRI proofs. */
 const ROLLUP_V2_ABI = require("./abi/ZkVotingRollupV2.json");
 
 /** IZkVotingRollup.Status, in enum order. */
@@ -126,7 +126,7 @@ const ROLLUP_VERSIONS = Object.freeze([1, 2]);
  * (`deployments/local.json`, `deployments/<chainId>.json`). A record without
  * `rollupVersion` is a v1 deployment.
  * @returns {null | { rollup: string, chainId: number, rollupVersion: number, trustedSettlement: boolean,
- *   deployBlock: number|null, jurisdictionId: string|null, operator: string|null, clerk: string|null }}
+ *   deployBlock: number|null, l2Id: number|null, jurisdictionId: string|null, operator: string|null, clerk: string|null }}
  */
 function readDeployment(file) {
   if (!file) return null;
@@ -151,6 +151,8 @@ function readDeployment(file) {
     rollupVersion,
     trustedSettlement: raw.trustedSettlement === true,
     deployBlock: raw.deployBlock != null && Number.isSafeInteger(Number(raw.deployBlock)) ? Number(raw.deployBlock) : null,
+    // v2: which L2 of the contract the record is about.
+    l2Id: Number.isSafeInteger(Number(raw.l2Id)) && Number(raw.l2Id) > 0 ? Number(raw.l2Id) : null,
     jurisdictionId: raw.jurisdictionId || null,
     operator: raw.operator || null,
     clerk: raw.clerk || null,

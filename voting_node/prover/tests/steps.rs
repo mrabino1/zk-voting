@@ -39,7 +39,7 @@ fn an_election_is_created_and_closed() {
     // The same id again, or a leaf other than the requested one, has no proof.
     let mut twice = step.clone();
     twice.before.state = l2.run.state;
-    twice.siblings = l2.siblings(3);
+    twice.siblings = l2.elections().evidence(3).unwrap().siblings;
     assert!(create.prove(&twice).is_err());
     let Kind::Create { request: Request::Create { election, start, end, joint_key, options, .. } } = step.kind.clone() else { unreachable!() };
     let mut other = step.clone();
@@ -123,7 +123,7 @@ fn ballots_are_counted_once_and_published() {
     }
     again.was = l2.election(3).cloned();
     again.before = Run { phase: 4, ..l2.run };
-    again.siblings = l2.siblings(3);
+    again.siblings = l2.elections().evidence(3).unwrap().siblings;
     assert!(ballots.prove(&again, &[p0.clone()], &fill).is_err());
     // Not before the start, not after the end.
     for t in [999, 2_000] {

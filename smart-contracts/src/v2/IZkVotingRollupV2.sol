@@ -56,6 +56,10 @@ interface IZkVotingRollupV2 {
         uint32 ballots;
         /// Pages of 256 entries that the roll has.
         uint32 pages;
+        /// How many requests the queue had when the roll was last written. A batch that has taken
+        /// as many has the roll as it is; after the start it is final. A voter's device votes
+        /// with no other: a roll shown to one person only would say whose the ballot is.
+        uint64 rollRequests;
         address clerk;
         bytes32 configHash;
         /// Eight totals of 32 bits, option 0 highest.

@@ -4,7 +4,7 @@
 //! everything is hex with 0x, as L1 has it. A point is x then u, 80 bytes; a scalar 40 bytes,
 //! high byte first; a digest 32 bytes; an encrypted ballot 640 bytes.
 
-use anyhow::{anyhow, ensure, Context, Result};
+use anyhow::{anyhow, bail, ensure, Context, Result};
 use num::bigint::BigUint;
 use plonky2::field::types::{Field, Field64, PrimeField64};
 use serde_json::{json, Value};
@@ -13,7 +13,7 @@ use crate::config::{Digest, F};
 use crate::ecgfp5::Point;
 use crate::guardian::{Dealing, DecryptionShare, Keys};
 use crate::sha::element_bytes;
-use crate::state::digest_bytes;
+use crate::state::{digest_bytes, Election, Evidence, Status, ELECTION_DEPTH};
 use crate::voter::{Ballot, CIPHERTEXTS};
 
 pub fn hex(b: &[u8]) -> String {
@@ -165,6 +165,50 @@ pub fn keys_json(k: &Keys) -> Value {
 
 pub fn parse_keys(v: &Value) -> Result<Keys> {
     Ok(Keys { threshold: number(v, "threshold")? as usize, joint_key: point(v, "jointKey")?, shares: points(v, "shares")? })
+}
+
+pub fn evidence_json(e: &Evidence) -> Value {
+    let x = &e.election;
+    json!({
+        "election": e.id,
+        "status": x.status as u8,
+        "start": x.start,
+        "end": x.end,
+        "ballots": x.ballots,
+        "key": digest_hex(x.key),
+        "roll": digest_hex(x.roll),
+        "nullifiers": digest_hex(x.nullifiers),
+        "sums": x.sums.iter().map(|s| json!([point_hex(s.0), point_hex(s.1)])).collect::<Vec<_>>(),
+        "siblings": e.siblings.iter().map(|d| digest_hex(*d)).collect::<Vec<_>>(),
+    })
+}
+
+pub fn parse_evidence(v: &Value) -> Result<Evidence> {
+    let status = match number(v, "status")? {
+        n if n == Status::Open as u64 => Status::Open,
+        n if n == Status::Closed as u64 => Status::Closed,
+        n => bail!("no such status: {n}"),
+    };
+    let point = |v: Option<&Value>| parse_point(v.and_then(Value::as_str).unwrap_or(""));
+    let sums: Vec<(Point, Point)> =
+        list(v, "sums")?.iter().map(|s| Ok((point(s.get(0))?, point(s.get(1))?))).collect::<Result<_>>()?;
+    let read = |d: &Value| -> Result<Digest> {
+        let b: [u8; 32] = unhex(d.as_str().unwrap_or(""))?.try_into().map_err(|_| anyhow!("siblings: not 32 bytes"))?;
+        Ok(Digest { elements: elements(&b)?.try_into().unwrap() })
+    };
+    let siblings: Vec<Digest> = list(v, "siblings")?.iter().map(read).collect::<Result<_>>()?;
+    ensure!(siblings.len() == ELECTION_DEPTH, "a path has {ELECTION_DEPTH} steps");
+    let election = Election {
+        status,
+        start: small(v, "start")?,
+        end: small(v, "end")?,
+        ballots: small(v, "ballots")?,
+        key: digest(v, "key")?,
+        roll: digest(v, "roll")?,
+        nullifiers: digest(v, "nullifiers")?,
+        sums: sums.try_into().map_err(|_| anyhow!("{CIPHERTEXTS} sums are needed"))?,
+    };
+    Ok(Evidence { id: small(v, "election")?, election, siblings })
 }
 
 pub fn nullifier_hex(n: u64) -> String {

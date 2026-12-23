@@ -10,7 +10,7 @@
 //   GET  /v1/elections/:id/desert-proof         only once L1 is in desert mode
 //   GET  /v1/receipts/:electionId/:nullifier
 //   POST /v1/ballots                            { electionId, nullifier, ciphertexts, proof, eligibility }
-//                                               v2: { electionId, nullifier: [8 limbs], ciphertexts, proof }
+//   /v2/...                                     a v2 rollup, see v2/api.mjs
 //
 // createStandbyApi() is the opt-in standby mode (L2_STANDBY_WHEN_UNCONFIGURED): the rollup is
 // not usable yet, so /health answers 200 with status "standby" (the process is alive) and
@@ -22,10 +22,9 @@ import { redactL1RpcAuth } from '../l1RpcAuth.js';
 import { timingSafeEqual } from 'node:crypto';
 
 import { fromJSONSafe, toJSONSafe } from '../../apps/node/public/ballot-crypto.js';
+import { handleV2 } from './v2/api.mjs';
 
 const MAX_BODY = 256 * 1024;
-/** A v2 ballot carries its Plonky2 voter proof as hex, larger than a v1 ballot. */
-const MAX_BODY_V2 = 1024 * 1024;
 
 function send(res, status, body) {
   const text = JSON.stringify(toJSONSafe(body));
@@ -37,12 +36,12 @@ function send(res, status, body) {
   res.end(text);
 }
 
-async function readJson(req, limit = MAX_BODY) {
+async function readJson(req) {
   let size = 0;
   const chunks = [];
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > limit) throw Object.assign(new Error('body too large'), { status: 413 });
+    if (size > MAX_BODY) throw Object.assign(new Error('body too large'), { status: 413 });
     chunks.push(chunk);
   }
   try {
@@ -102,12 +101,14 @@ export function createApi(operator, { ballotToken, openBallots = () => false, ga
       if (req.method === 'GET' && url.pathname === '/health') {
         const current = gate ? gate.operator() : operator;
         const status = current?.status() || {};
-        if (status.prover === 'stopped' || status.broken) {
-          return send(res, 503, { ok: false, status: 'degraded', reason: status.broken ? 'prover_state' : 'prover_unavailable' });
-        }
+        if (status.prover === 'stopped') return send(res, 503, { ok: false, status: 'degraded', reason: 'prover_unavailable' });
         if (gate) return send(res, 200, gate.health());
         return send(res, 200, { ok: true, status: 'ok', ...status });
       }
+      // A v2 rollup has its own API (v2/api.mjs).
+      const v2 = (gate ? gate.operator() : operator)?.version === 2;
+      if (parts[0] === 'v2' && (v2 || (gate && !gate.operator()))) return await handleV2(live(), req, res);
+      if (v2) return send(res, 404, { error: 'this L2 is on a v2 rollup: its API is /v2' });
       if (req.method === 'GET' && url.pathname === '/v1/status') {
         return send(res, 200, live().status());
       }
@@ -142,10 +143,6 @@ export function createApi(operator, { ballotToken, openBallots = () => false, ga
         }
         if (ballotToken && !bearerOk(req, ballotToken)) return send(res, 401, { error: 'unauthorized' });
         const current = live();
-        if (current.version === 2) {
-          // v2 (ZkVotingRollupV2): { electionId, nullifier: [8 limbs], ciphertexts, proof }, as is.
-          return send(res, 202, await current.submitBallot(await readJson(req, MAX_BODY_V2)));
-        }
         const body = fromJSONSafe(await readJson(req));
         const receipt = await current.submitBallot({
           electionId: Number(body.electionId),

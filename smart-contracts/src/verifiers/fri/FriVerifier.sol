@@ -435,7 +435,10 @@ abstract contract FriVerifier is IProofLedger {
     ///      openings into one value (`fri_combine_initial`), folds it twice by 16 against the
     ///      commit-phase trees (`compute_evaluation`), and compares with the final polynomial.
     ///      `at`: offsets of the head and the queries in calldata, the first query, their number.
-    function _checkFri(uint256[4] memory at_, uint256[] memory o, uint256[] memory ch, uint256[] memory finalPoly) internal view {
+    function _checkFri(uint256[4] memory at_, uint256[] memory o, uint256[] memory ch, uint256[] memory finalPoly)
+        internal
+        view
+    {
         // prm: alpha, alpha^3, Σ α^i (openings at ζ), Σ α^i (openings at gζ), ζ, gζ, FRI betas (2)
         uint256[8] memory prm;
         prm[0] = ch[CH_FRI_ALPHA];
