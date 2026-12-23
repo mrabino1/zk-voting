@@ -16,7 +16,8 @@ import { HttpError } from '../http.mjs';
 import { redactL1RpcAuth } from '../../../../l2/l1RpcAuth.js';
 import { RollupError } from './client.mjs';
 import { isRecastTag, recastTagMatches } from '../recast.mjs';
-import { audit, newInvite, normalizeGuardianEmail, parseSchedule, remindGuardians, sha256Hex } from './guardianInvites.mjs';
+import { audit, phasesOnL1, remindGuardians } from './guardianInvites.mjs';
+import { actorOf, GuardianRoster } from './roster.mjs';
 import { ROLL_CLOSE_WARNING_SECONDS } from '../civicRoll.mjs';
 
 /** L1 statuses after which closing is already done (or no longer possible). */
@@ -24,11 +25,11 @@ const PAST_VOTING = new Set(['closing', 'closed', 'finalized', 'withheld', 'halt
 /** ZkVotingRollup.MIN_BALLOTS: totals of fewer ballots are never shown. */
 export const MIN_BALLOTS = 5;
 export const DEFAULT_MIN_BALLOTS = 5;
-const MAX_GUARDIANS = 16;
 const L1_JURISDICTION_RE = /^0x[0-9a-fA-F]{64}$/;
-const actorOf = (user) => (user ? { userId: user.id, handle: user.handle || null } : null);
 
-export const isRollupElection = (election) => electionTypeOf(election) === ELECTION_TYPE_VOTE && Boolean(election?.rollup);
+/** A civic vote on the first rollup. Those on ZkVotingRollupV2 are in civicVote.mjs. */
+export const isRollupElection = (election) =>
+  electionTypeOf(election) === ELECTION_TYPE_VOTE && Boolean(election?.rollup) && election.rollup.version !== 2;
 
 function parsePoint(raw, what) {
   try {
@@ -51,16 +52,15 @@ function asHttp(err) {
   throw err;
 }
 
-export class RollupService {
+export class RollupService extends GuardianRoster {
   /**
    * @param {{ store, client, config, nowFn?: () => number, log?: Function }} deps
    *        `client` is createRollupClient(); null disables the rollup.
    */
   constructor({ store, client, config, nowFn = () => Math.floor(Date.now() / 1000), log = () => {} }) {
-    this.store = store;
+    super({ store, nowFn });
     this.client = client;
     this.config = config;
-    this.now = nowFn;
     this.log = log;
     this.inFlight = new Set();
     this.turns = new Map();
@@ -163,15 +163,9 @@ export class RollupService {
   }
 
   async enrollGuardian(electionId, { label, identityKey }, user = null) {
-    const r = await this._openRoster(electionId);
+    const r = await this.openRoster(electionId);
     const key = this._freshKey(r, identityKey);
-    if (r.guardians.length >= MAX_GUARDIANS) throw new HttpError(409, `at most ${MAX_GUARDIANS} guardians`);
-    const guardian = {
-      index: r.guardians.length + 1,
-      label: String(label || `Guardian ${r.guardians.length + 1}`).slice(0, 120),
-      identityKey: key.map(String),
-    };
-    r.guardians.push(guardian);
+    const guardian = Object.assign(this._newSlot(r, label), { identityKey: key.map(String) });
     audit(r, 'guardian_enrolled', actorOf(user), { index: guardian.index, label: guardian.label });
     await this.store.persist();
     return guardian;
@@ -179,7 +173,14 @@ export class RollupService {
 
   // ------------------------------------------------- guardian roster before publish
 
-  async _openRoster(electionId) {
+  hasKey = (slot) => Boolean(slot.identityKey);
+  publicKeyOf = (slot) => ({ identityKey: slot.identityKey ?? null });
+  clearKey(slot) {
+    slot.identityKey = null;
+    delete slot.receivedAt;
+  }
+
+  async openRoster(electionId) {
     const election = this.store.requireElection(electionId);
     if (!election.rollup) await this.prepare(electionId);
     const r = election.rollup;
@@ -195,73 +196,9 @@ export class RollupService {
     return key;
   }
 
-  _slot(r, index) {
-    const slot = r.guardians.find((g) => g.index === Number(index));
-    if (!slot) throw new HttpError(404, 'no guardian with this number', { code: 'NO_GUARDIAN' });
-    return slot;
-  }
-
-  /** Invite a guardian by email. The slot has no key until the guardian makes one in their browser. */
-  async inviteGuardian(electionId, { label, email }, user = null) {
-    const r = await this._openRoster(electionId);
-    const clean = normalizeGuardianEmail(email);
-    if (r.guardians.some((g) => g.email === clean)) {
-      throw new HttpError(409, 'this email is already invited', { code: 'DUPLICATE_GUARDIAN' });
-    }
-    if (r.guardians.length >= MAX_GUARDIANS) throw new HttpError(409, `at most ${MAX_GUARDIANS} guardians`);
-    const { token, invite } = newInvite(this.now());
-    const slot = {
-      index: r.guardians.length + 1,
-      label: String(label || `Guardian ${r.guardians.length + 1}`).slice(0, 120),
-      identityKey: null,
-      email: clean,
-      invite,
-    };
-    r.guardians.push(slot);
-    audit(r, 'guardian_invited', actorOf(user), { index: slot.index, label: slot.label });
-    await this.store.persist();
-    return { slot, token };
-  }
-
-  /** Send a fresh invite link for a slot (the old link stops working). */
-  async reinviteGuardian(electionId, index, user = null) {
-    const r = await this._openRoster(electionId);
-    const slot = this._slot(r, index);
-    if (!slot.email) throw new HttpError(409, 'this guardian was not invited by email', { code: 'NO_EMAIL' });
-    const { token, invite } = newInvite(this.now());
-    slot.invite = invite;
-    audit(r, 'guardian_reinvited', actorOf(user), { index: slot.index });
-    await this.store.persist();
-    return { slot, token };
-  }
-
-  /** The signed-in guardian redeems their single-use invite and takes the slot. */
-  async acceptGuardianInvite(electionId, token, user) {
-    const election = this.store.requireElection(electionId);
-    const r = election.rollup;
-    const raw = String(token || '');
-    const bad = () => new HttpError(403, 'that invite link is not valid, was replaced, or was already used', { code: 'INVITE_INVALID' });
-    if (!r || !/^[A-Za-z0-9_-]{20,100}$/.test(raw)) throw bad();
-    const digest = sha256Hex(raw);
-    const slot = r.guardians.find((g) => g.invite?.tokenSha256 === digest);
-    if (!slot || slot.invite.status !== 'pending') throw bad();
-    if (slot.invite.expiresAt <= this.now()) {
-      throw new HttpError(403, 'that invite link has expired. Ask the election admin for a new one.', { code: 'INVITE_EXPIRED' });
-    }
-    if (r.guardians.some((g) => g !== slot && g.userId === user.id)) {
-      throw new HttpError(409, 'your account already holds another guardian seat in this vote', { code: 'ALREADY_GUARDIAN' });
-    }
-    slot.userId = user.id;
-    slot.handle = user.handle || null;
-    slot.invite = { status: 'accepted', acceptedAt: this.now() };
-    audit(r, 'guardian_invite_accepted', actorOf(user), { index: slot.index });
-    await this.store.persist();
-    return { index: slot.index, label: slot.label };
-  }
-
   /** The guardian registers the public half of the key made in their browser (before publish). */
   async registerGuardianKey(electionId, index, identityKey, user) {
-    const r = await this._openRoster(electionId);
+    const r = await this.openRoster(electionId);
     const slot = this._slot(r, index);
     const key = this._freshKey(r, identityKey, slot.index);
     const replaced = Boolean(slot.identityKey);
@@ -271,72 +208,27 @@ export class RollupService {
     return { index: slot.index, label: slot.label, identityKey: slot.identityKey };
   }
 
-  /** Remove a mis-enrolled guardian before publish. Later guardians move up one number. */
-  async removeGuardian(electionId, index, { reason } = {}, user = null) {
-    const r = await this._openRoster(electionId);
-    const slot = this._slot(r, index);
-    r.guardians = r.guardians.filter((g) => g !== slot);
-    r.guardians.forEach((g, i) => {
-      g.index = i + 1;
-    });
-    if (r.threshold && r.threshold > r.guardians.length) r.threshold = r.guardians.length || null;
-    audit(r, 'guardian_removed', actorOf(user), {
-      index: slot.index,
-      label: slot.label,
-      reason: String(reason || '').slice(0, 300) || null,
-    });
-    await this.store.persist();
-    return { removed: { index: slot.index, label: slot.label }, guardians: r.guardians.length };
-  }
-
   /**
    * Replace who holds a slot before publish: a new identity key, or a new email invite.
    * The previous holder loses the slot and their invite link stops working.
    */
   async replaceGuardian(electionId, index, { label, identityKey, email, reason } = {}, user = null) {
-    const r = await this._openRoster(electionId);
+    const r = await this.openRoster(electionId);
     const slot = this._slot(r, index);
     let token = null;
     if (identityKey != null) {
-      slot.identityKey = this._freshKey(r, identityKey, slot.index).map(String);
+      const key = this._freshKey(r, identityKey, slot.index).map(String);
+      this.clearKey(slot);
+      slot.identityKey = key;
       delete slot.email;
       delete slot.invite;
     } else if (email != null) {
-      const clean = normalizeGuardianEmail(email);
-      if (r.guardians.some((g) => g !== slot && g.email === clean)) {
-        throw new HttpError(409, 'this email is already invited', { code: 'DUPLICATE_GUARDIAN' });
-      }
-      const fresh = newInvite(this.now());
-      token = fresh.token;
-      slot.identityKey = null;
-      slot.email = clean;
-      slot.invite = fresh.invite;
+      token = await this._replaceByEmail(r, slot, email);
     } else {
       throw new HttpError(400, 'give the new identityKey or email', { code: 'BAD_REPLACEMENT' });
     }
-    delete slot.userId;
-    delete slot.handle;
-    delete slot.receivedAt;
-    if (label) slot.label = String(label).slice(0, 120);
-    audit(r, 'guardian_replaced', actorOf(user), {
-      index: slot.index,
-      label: slot.label,
-      by: identityKey != null ? 'key' : 'invite',
-      reason: String(reason || '').slice(0, 300) || null,
-    });
-    await this.store.persist();
+    await this._replaced(r, slot, { label, by: identityKey != null ? 'key' : 'invite', reason }, user);
     return { slot, token };
-  }
-
-  /** Deadlines for each guardian phase; guardians see them and get reminders. */
-  async setGuardianSchedule(electionId, body, user = null) {
-    const election = this.store.requireElection(electionId);
-    const r = election.rollup || (await this.prepare(electionId));
-    r.schedule = parseSchedule(body || {}, r.schedule);
-    r.reminders = {};
-    audit(r, 'guardian_schedule_set', actorOf(user), { schedule: { ...r.schedule } });
-    await this.store.persist();
-    return r.schedule;
   }
 
   /** The guardian's browser reports that it read its shares (for the admin view and reminders). */
@@ -347,39 +239,6 @@ export class RollupService {
     slot.disputesOpened = Math.max(0, Number(disputes) || 0);
     await this.store.persist();
     return { index: slot.index, receivedAt: slot.receivedAt };
-  }
-
-  /** Staff view of the roster: who is invited, accepted, and the audit trail. */
-  guardianRoster(electionId) {
-    const election = this.store.requireElection(electionId);
-    const r = election.rollup || {};
-    return {
-      guardians: (r.guardians || []).map((g) => ({
-        index: g.index,
-        label: g.label,
-        hasKey: Boolean(g.identityKey),
-        email: g.email || null,
-        handle: g.handle || null,
-        invite: g.invite ? { status: g.invite.status, expiresAt: g.invite.expiresAt || null } : null,
-        accepted: Boolean(g.userId),
-        receivedAt: g.receivedAt || null,
-      })),
-      schedule: r.schedule || {},
-      audit: r.audit || [],
-    };
-  }
-
-  /** The slots this signed-in user holds in this vote, with the deadlines. */
-  myGuardianSlots(electionId, user) {
-    const election = this.store.requireElection(electionId);
-    const r = election.rollup || {};
-    return {
-      electionTitle: election.title || '',
-      slots: (r.guardians || [])
-        .filter((g) => user && g.userId === user.id)
-        .map((g) => ({ index: g.index, label: g.label, identityKey: g.identityKey, receivedAt: g.receivedAt || null })),
-      schedule: r.schedule || {},
-    };
   }
 
   /** The L1 jurisdiction this vote publishes under: the local jurisdiction's mapping, or the node default. */
@@ -818,7 +677,7 @@ export class RollupService {
 
   /** Reminder trigger (in-app by default). `notify` lets the notifications service add email. */
   remindGuardians({ notify, before } = {}) {
-    return remindGuardians({ store: this.store, client: this.client, now: this.now(), notify, before });
+    return remindGuardians({ store: this.store, only: (e) => e.rollup.version !== 2, phases: phasesOnL1(this.client), now: this.now(), notify, before });
   }
 
   _published(electionId) {

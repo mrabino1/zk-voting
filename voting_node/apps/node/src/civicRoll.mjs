@@ -23,11 +23,16 @@ export const ROLL_CLOSE_WARNING_SECONDS = 24 * 3600;
 
 export const isPublishedToL1 = (election) => Boolean(election?.rollup?.electionId);
 
-/** When new names stop reaching the roll: startTime for a civic vote on L1; null otherwise. */
+/**
+ * When new names stop reaching the roll. A vote on ZkVotingRollupV2: some time before the start,
+ * so that the whole roll can go to L1 at once and be in a batch by then. A vote on the first
+ * rollup: at the start, once it is on L1. Null otherwise.
+ */
 export function rollCloseTime(election) {
-  if (!isPublishedToL1(election)) return null;
-  const t = Number(election.startTime);
-  return Number.isFinite(t) ? t : null;
+  const t = Number(election?.startTime);
+  if (!Number.isFinite(t)) return null;
+  if (election.rollup?.version === 2) return t - (Number(election.rollup.rollLead) || 0);
+  return isPublishedToL1(election) ? t : null;
 }
 
 /** True once the roll can take no new or replaced names. */
@@ -51,7 +56,7 @@ export function assertRollOpenOnL1(election, now) {
   if (election?.cancelled) throw cancelledError();
   const close = rollCloseTime(election);
   if (close != null && now >= close) {
-    throw new HttpError(409, 'registration closed when voting opened: new names can no longer reach the roll on L1', {
+    throw new HttpError(409, 'registration is closed: new names can no longer reach the roll on L1', {
       code: 'ROLL_CLOSED',
       closedAt: close,
     });
@@ -175,7 +180,11 @@ export function listEntryForUser(election, user) {
   const keyHash = user.personKeyHash ? String(user.personKeyHash).toLowerCase() : null;
   return (
     entries.find(
-      (e) => (e.kind === 'email' && emails.has(e.value)) || (e.kind === 'voterId' && keyHash && e.value === keyHash),
+      (e) =>
+        (e.kind === 'email' && emails.has(e.value)) ||
+        (e.kind === 'voterId' && keyHash && e.value === keyHash) ||
+        // Somebody who was approved for this vote or an earlier one (store.askToRegisterAgain).
+        (e.kind === 'user' && e.value === user.id),
     ) || null
   );
 }
@@ -188,6 +197,7 @@ export function publicEligibilitySummary(election) {
     total: entries.length,
     emails: entries.filter((e) => e.kind === 'email').length,
     voterIds: entries.filter((e) => e.kind === 'voterId').length,
+    people: entries.filter((e) => e.kind === 'user').length,
     invited: entries.filter((e) => e.invitedAt).length,
     imports: (list?.imports || []).map((i) => ({ at: i.at, by: i.by, added: i.added, total: i.total })),
   };

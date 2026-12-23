@@ -44,7 +44,7 @@ export function rollupRouter({ store, rollup, mailer, config }) {
     const election = store.requireElection(req.params.id);
     const delivery = out.token ? await sendGuardianInvite({ mailer, config, election, slot: out.slot, token: out.token }) : null;
     return {
-      guardian: { index: out.slot.index, label: out.slot.label, invited: !out.slot.identityKey },
+      guardian: { index: out.slot.index, label: out.slot.label, invited: Boolean(out.token) },
       ...(delivery ? { emailSent: delivery.sent, invitePath: delivery.path } : {}),
     };
   };
@@ -54,6 +54,11 @@ export function rollupRouter({ store, rollup, mailer, config }) {
 
   // Public: what a browser needs to encrypt a ballot.
   router.get('/ballot-context', asyncHandler(async (req, res) => ok(res, await rollup.ballotContext(req.params.id))));
+
+  // Votes on ZkVotingRollupV2 (src/rollup/civicVote.mjs). Public: what a voter's device needs to
+  // vote by itself, and the papers that the guardians have signed.
+  router.get('/booth', asyncHandler(async (req, res) => ok(res, await rollup.booth(req.params.id))));
+  router.get('/papers', asyncHandler(async (req, res) => ok(res, rollup.papers(req.params.id))));
 
   // Public: a voter checks their own ballot by nullifier. The voter page posts it without
   // cookies, so the request does not say whose ballot it is; GET is for scripts and auditors.
@@ -84,7 +89,7 @@ export function rollupRouter({ store, rollup, mailer, config }) {
     ...staff('tally_operator'),
     asyncHandler(async (req, res) => {
       const body = req.body || {};
-      if (body.email && body.identityKey == null) {
+      if (body.email && body.identityKey == null && body.key == null) {
         return ok(res, await invited(req, await rollup.inviteGuardian(req.params.id, body, req.user)), 201);
       }
       return ok(res, { guardian: await rollup.enrollGuardian(req.params.id, body, req.user) }, 201);
@@ -135,9 +140,18 @@ export function rollupRouter({ store, rollup, mailer, config }) {
     '/guardians/:index/key',
     ...guardianOr((req) => num(req.params.index)),
     asyncHandler(async (req, res) =>
-      ok(res, { guardian: await rollup.registerGuardianKey(req.params.id, req.params.index, req.body?.identityKey, req.user) }),
+      ok(res, { guardian: await rollup.registerGuardianKey(req.params.id, req.params.index, req.body?.key ?? req.body?.identityKey, req.user) }),
     ),
   );
+  // What a guardian's device has made, for votes on ZkVotingRollupV2. It is checked here, and by
+  // every other guardian. Staff may hand in what a guardian made with the desk tool.
+  for (const [step, method] of [['dealing', 'addDealing'], ['signature', 'addSignature'], ['problem', 'reportProblem']]) {
+    router.post(
+      `/guardians/:index/${step}`,
+      ...guardianOr((req) => num(req.params.index)),
+      asyncHandler(async (req, res) => ok(res, await rollup[method](req.params.id, req.params.index, req.body || {}, req.user))),
+    );
+  }
   router.post(
     '/guardians/:index/received',
     ...guardianOr((req) => num(req.params.index)),
@@ -149,9 +163,11 @@ export function rollupRouter({ store, rollup, mailer, config }) {
     asyncHandler(async (req, res) => {
       // Proxy ballots need a nullifier the voter's own passkey makes; the rollup cannot take them.
       if (proxyVotingEnabled(store.getElection(req.params.id))) throw proxyRollupError();
-      ok(res, await rollup.publish(req.params.id, req.body || {}), 201);
+      ok(res, await rollup.publish(req.params.id, req.body || {}, req.user), 201);
     }),
   );
+  // Before the vote is on L1: stops the guardians' signing, so that something can be changed.
+  router.post('/reopen', ...staff('clerk'), asyncHandler(async (req, res) => ok(res, await rollup.reopen(req.params.id, req.body || {}, req.user))));
 
   // Guardian ceremony relay. The bodies carry the guardians' own signatures or proofs.
   // Each call is checked against the slot it acts for: a guardian may only act as themself.

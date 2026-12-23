@@ -13,14 +13,14 @@ import { attachAuth, enforceApiKeyAccess, isUnloggedRequest } from './auth.mjs';
 import { corsOptionsDelegate } from './corsPolicy.mjs';
 import { installConsoleCapture, recordLog, setLogLevel, watchSecrets } from './superAdmin/logs.mjs';
 import { superAdminRouter } from './routes/superAdmin.mjs';
-import { createRollupClient } from './rollup/client.mjs';
-import { RollupService } from './rollup/service.mjs';
+import { createRollups } from './rollup/index.mjs';
 import { createEventBus, EVENTS } from './events.mjs';
 import { createNotifier } from './notify.mjs';
 import { createLifecycle } from './lifecycle.mjs';
 import { createAlerts } from './alerts.mjs';
 import { alertsRouter } from './routes/alerts.mjs';
 import { rollupRouter } from './routes/rollup.mjs';
+import { BALLOT_FILES, ballotFile, l2Router } from './routes/l2.mjs';
 import { civicRollRouter } from './routes/civicRoll.mjs';
 import { getConfig, secondsSetting } from './config.mjs';
 import { announceGeneratedSetupToken } from './setupToken.mjs';
@@ -130,14 +130,18 @@ const OFFICE_PAGE_RE = /^\/(admin|back-office|office|site-admin)(\/|$)/i;
  * framed ballot can be click-jacked) unless FRAME_ANCESTORS names it.
  */
 export function pageCsp(config = {}) {
+  const { version, browserRpcs = [], relay = null } = config.rollup || {};
+  // Voters' devices make their ballots with WebAssembly, and ask Ethereum themselves.
+  const onDevice = Number(version) === 2;
+  const elsewhere = onDevice ? [...new Set([...browserRpcs, ...(relay ? [relay] : [])].map((url) => new URL(url).origin))] : [];
   return [
     "default-src 'self'",
-    "script-src 'self'",
+    onDevice ? "script-src 'self' 'wasm-unsafe-eval'" : "script-src 'self'",
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' https: data: blob:",
     "font-src 'self' data:",
     "media-src 'self' https:",
-    "connect-src 'self'",
+    ["connect-src 'self'", ...elsewhere].join(' '),
     "worker-src 'self' blob:",
     "object-src 'none'",
     "base-uri 'none'",
@@ -421,7 +425,7 @@ export async function createApp(overrides = {}) {
     ...configOverrides
   } = overrides;
   const config = getConfig(configOverrides);
-  config.assetVersion = assetVersion(config.publicDir);
+  config.assetVersion = assetVersion(config.publicDir, BALLOT_FILES.map(ballotFile));
   watchSecrets([config.setupToken]);
   announceGeneratedSetupToken(config);
   const writer = openNodeWriter(config);
@@ -477,14 +481,7 @@ export async function createApp(overrides = {}) {
   const mfa = createMfaService({ config, store, mailer, terms });
   const pin = createPinService({ store, config });
   const votePass = createVotePassService(config, { store });
-  const rollup =
-    rollupOverride ||
-    new RollupService({
-      store,
-      client: createRollupClient(config.rollup),
-      config,
-      log: (msg) => console.warn(msg),
-    });
+  const rollup = rollupOverride || createRollups({ store, config, log: (msg) => console.warn(msg) });
   const tokenRegistry = tokenRegistryOverride || createTokenRegistry(config);
   // Event bus → notifications (in-app + email per person) and operator alerts.
   const events = createEventBus({ log: (msg) => console.warn(msg) });
@@ -559,6 +556,8 @@ export async function createApp(overrides = {}) {
     next();
   });
   if (config.trustProxy) app.set('trust proxy', config.trustProxy);
+  // Before the accounts, the log and everything else that could tell who sends a ballot.
+  app.use(l2Router({ config, fetchImpl: overrides.l2Fetch }));
 
   app.use(cors(corsOptionsDelegate(config)));
   app.use('/api/feedback', (req, res, next) => {
@@ -717,6 +716,8 @@ export async function startServer(overrides = {}) {
   let rollupTimer = null;
   const armRollupTick = () => {
     if (rollupTimer || !created.rollup?.enabled || created.config.writerActive === false) return;
+    // Votes that were being prepared before this site moved to ZkVotingRollupV2.
+    created.rollup.adoptDrafts?.().catch((err) => console.error(`civic votes in preparation: ${err.message}`));
     const seconds = secondsSetting('ROLLUP_TICK_SECONDS', process.env.ROLLUP_TICK_SECONDS, { min: 5, fallback: 15 });
     rollupTimer = setInterval(() => created.rollup.tick(), seconds * 1000);
     if (typeof rollupTimer.unref === 'function') rollupTimer.unref();

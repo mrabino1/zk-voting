@@ -15,7 +15,9 @@ export const EVENTS = Object.freeze({
   ELECTION_CLOSED: 'election.closed',
   ELECTION_RESULTS: 'election.results_published',
   REGISTRATION_PENDING: 'registration.pending_digest',
-  // Civic votes on the rollup (emitted by RollupService.tick).
+  // It is some guardians' turn in a civic vote: { electionId, duty: deal | sign | open, waiting }.
+  GUARDIAN_DUTY: 'guardian.duty',
+  // Civic votes on the rollup (emitted by the services in src/rollup).
   ROLLUP_OBSERVED: 'rollup.observed',
   ROLLUP_THRESHOLD_NOT_MET: 'rollup.threshold_not_met',
   ROLLUP_TICK_OK: 'rollup.tick_ok',

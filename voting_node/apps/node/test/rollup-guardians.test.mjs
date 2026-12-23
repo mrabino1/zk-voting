@@ -16,7 +16,7 @@ import * as bc from '../public/ballot-crypto.js';
 import * as core from '../public/guardian-core.js';
 import { isElectionGuardian } from '../src/roles.mjs';
 import { committeeProblems } from '../src/rollup/committee.mjs';
-import { parseSchedule, remindGuardians } from '../src/rollup/guardianInvites.mjs';
+import { parseSchedule, phasesOnL1, remindGuardians } from '../src/rollup/guardianInvites.mjs';
 import { RollupService } from '../src/rollup/service.mjs';
 import { createApp } from '../src/server.mjs';
 
@@ -196,12 +196,12 @@ describe('guardian roster before publish (service)', () => {
     r.guardians[1].userId = 'u2';
     await svc.setGuardianSchedule('e1', { deadlines: { commit: now + 3600 } });
     r.electionId = 7;
-    const sent = await remindGuardians({ store, client, now });
+    const sent = await remindGuardians({ store, phases: phasesOnL1(client), now });
     assert.deepEqual(sent.map((n) => [n.userId, n.phase]), [['u1', 'commit']], 'guardian 2 already committed');
     assert.equal(store.notifications[0].type, 'guardian_reminder');
-    assert.equal((await remindGuardians({ store, client, now })).length, 0, 'once per phase');
+    assert.equal((await remindGuardians({ store, phases: phasesOnL1(client), now })).length, 0, 'once per phase');
     await svc.setGuardianSchedule('e1', { deadlines: { commit: now + 5 * 86400 } });
-    assert.equal((await remindGuardians({ store, client, now })).length, 0, 'not yet due');
+    assert.equal((await remindGuardians({ store, phases: phasesOnL1(client), now })).length, 0, 'not yet due');
   });
 });
 
@@ -250,7 +250,7 @@ describe('per-election guardian role over HTTP', () => {
     created = await createApp({ dataDir: tmp, allowDevLogin: true, adminHandle: 'admin', quiet: true, port: 0, disclosureIntervalSeconds: 0 });
     const client = fakeClient();
     client.commitGuardian = async (...args) => relayed.push(['commit', ...args]);
-    created.rollup.client = client;
+    created.rollup.first.client = client;
     server = await new Promise((resolve) => {
       const s = created.app.listen(0, '127.0.0.1', () => resolve(s));
     });

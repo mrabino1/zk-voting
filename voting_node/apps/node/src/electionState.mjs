@@ -129,8 +129,11 @@ export function publicElection(election, now = Math.floor(Date.now() / 1000), di
     localElectionId: election.localElectionId != null ? String(election.localElectionId) : null,
     chainMode: electionChainMode(election),
     rollupElectionId: election.rollup?.electionId != null ? String(election.rollup.electionId) : null,
-    // Published to L1: title, options and times are fixed (PATCH answers BALLOT_LOCKED).
-    ballotLocked: Boolean(election.rollup?.electionId) || Boolean(election.rollFrozen),
+    // 2: voters' own devices make their entry for the roll, their ballot and its proof.
+    rollupVersion: election.rollup ? election.rollup.version || 1 : null,
+    // Published to L1, or being signed by its guardians: title, options and times are fixed
+    // (PATCH answers BALLOT_LOCKED).
+    ballotLocked: Boolean(election.rollup?.electionId || election.rollup?.plan) || Boolean(election.rollFrozen),
     rollClosesAt: rollCloseTime(election),
     cancelled: publicCancellation(election),
     archived: Boolean(election.archivedAt),

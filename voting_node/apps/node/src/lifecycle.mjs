@@ -31,6 +31,8 @@ const HOUR = 3600;
 const DAY = 24 * HOUR;
 /** Reminder stages after a duty first comes due: now, +24 h, +72 h. Stage 2 is urgent. */
 export const REMINDER_STAGES = Object.freeze([0, DAY, 3 * DAY]);
+/** Which text (`notify.<key>Title` and `Body`) tells of which duty. */
+const DUTY_TEXT = Object.freeze({ commit: 'guardianCommit', decrypt: 'guardianDecrypt', deal: 'guardianDeal', sign: 'guardianSign', open: 'guardianDecrypt' });
 const LEDGER_TTL_SECONDS = 180 * DAY;
 const STALE_SECONDS = 14 * DAY;
 
@@ -220,10 +222,11 @@ export function createLifecycle({ store, config = {}, events, notifier, nowFn = 
 
   // ------------------------------------------------------------- guardians
 
-  function guardianContacts(election) {
+  function guardianContacts(election, only) {
     const userIds = [];
     const emails = [];
     for (const g of election.rollup?.guardians || []) {
+      if (only && !only.includes(g.index)) continue;
       if (g.userId) userIds.push(g.userId);
       else if (g.contactEmail || g.email) emails.push(g.contactEmail || g.email);
     }
@@ -233,27 +236,30 @@ export function createLifecycle({ store, config = {}, events, notifier, nowFn = 
   /**
    * Escalating reminders for a guardian duty: stage 0 to the guardians, stage 1 adds
    * the election's clerks and staff, stage 2 adds the super admin and is urgent.
+   * `only`: the seats that have not done it yet. `round` is another one when the same duty
+   * comes again, because the office has changed the vote.
    */
-  async function guardianDuty(election, duty, now, extra = {}) {
-    const due = firstSeen(`g:${election.id}:${duty}`, now);
+  async function guardianDuty(election, duty, now, { only = null, round = '', ...extra } = {}) {
+    const name = `g:${election.id}:${duty}${round ? `:${round}` : ''}`;
+    const due = firstSeen(name, now);
     for (let stage = 0; stage < REMINDER_STAGES.length; stage += 1) {
       if (now - due < REMINDER_STAGES[stage]) break;
-      if (!once(`g:${election.id}:${duty}:${stage}`, now)) continue;
-      const { userIds, emails } = guardianContacts(election);
-      const people = [...userIds];
-      if (stage >= 1) people.push(...electionAdmins(store, election).map((u) => u.id));
-      if (stage >= 2) people.push(...superAdmins(store).map((u) => u.id));
-      await send({
-        userIds: people,
-        emails,
-        key: duty === 'commit' ? 'guardianCommit' : 'guardianDecrypt',
+      if (!once(`${name}:${stage}`, now)) continue;
+      const { userIds, emails } = guardianContacts(election, only);
+      const officers = [];
+      if (stage >= 1) officers.push(...electionAdmins(store, election).map((u) => u.id));
+      if (stage >= 2) officers.push(...superAdmins(store).map((u) => u.id));
+      const about = {
+        key: DUTY_TEXT[duty],
         vars: { title: election.title, ...extra },
         category: 'duties',
         electionId: election.id,
-        link: '/back-office#tally',
         urgent: stage >= 2,
         titleKey: stage === 0 ? null : stage === 1 ? 'notify.reminderTitle' : 'notify.urgentTitle',
-      });
+      };
+      await send({ ...about, userIds, emails, link: `/guardian/${encodeURIComponent(election.id)}` });
+      const others = officers.filter((id) => !userIds.includes(id));
+      if (others.length) await send({ ...about, userIds: others, link: '/back-office#tally' });
     }
   }
 
@@ -315,6 +321,13 @@ export function createLifecycle({ store, config = {}, events, notifier, nowFn = 
       if (info?.status === 'finalized' && once(`e:${election.id}:results`, now)) {
         await events.emit(EVENTS.ELECTION_RESULTS, { electionId: election.id });
       }
+      await persistIfDirty();
+    }),
+  );
+  events.on(EVENTS.GUARDIAN_DUTY, ({ electionId, duty, waiting, done, needed }) =>
+    withElection(electionId, async (election) => {
+      const round = duty === 'open' ? '' : String(election.rollup?.ceremony || '').slice(2, 10);
+      await guardianDuty(election, duty, nowFn(), { only: waiting, round, posted: done, done, threshold: needed, needed, count: needed });
       await persistIfDirty();
     }),
   );

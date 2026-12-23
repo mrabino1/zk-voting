@@ -1,0 +1,98 @@
+// NOT FOR PROFIT — civic public good, not a commercial product.
+// Civic votes, on whichever rollup each of them is. New ones go to ZkVotingRollupV2 where this
+// site has an L2 on it (civicVote.mjs). Votes that were put on the first rollup (service.mjs)
+// stay there until they are counted: an update of the site moves nobody's vote.
+
+import { createRollupClient } from './client.mjs';
+import { createRollupClientV2 } from './clientV2.mjs';
+import { CivicVotes, isV2 } from './civicVote.mjs';
+import { RollupService } from './service.mjs';
+
+/** What is asked about one vote goes to the service that has it. */
+const ABOUT_A_VOTE = [
+  'addDealing', 'addSignature', 'acceptGuardianInvite', 'ballotContext', 'booth', 'canRecast', 'castBallot', 'close',
+  'commitGuardian', 'dispute', 'enrollGuardian', 'finalize', 'finalizeKey', 'guardianRoster', 'inbox', 'inviteGuardian',
+  'markSharesReceived', 'myGuardianSlots', 'papers', 'postShareMessage', 'postShares', 'prepare', 'publish', 'receipt',
+  'registerGuardianKey', 'reinviteGuardian', 'removeGuardian', 'reopen', 'replaceGuardian', 'reportProblem',
+  'setGuardianSchedule', 'syncRoll', 'view',
+];
+
+export class Rollups {
+  /** @param {{ store, first: RollupService, second: CivicVotes }} parts */
+  constructor({ store, first, second }) {
+    Object.assign(this, { store, first, second });
+    for (const name of ABOUT_A_VOTE) {
+      this[name] = (electionId, ...args) => {
+        const service = this.of(this.store.requireElection(electionId));
+        if (typeof service[name] !== 'function') {
+          throw Object.assign(new Error('this vote does not have that step'), { status: 409, extra: { code: 'NOT_FOR_THIS_VOTE' } });
+        }
+        return service[name](electionId, ...args);
+      };
+    }
+  }
+
+  of(election) {
+    if (isV2(election)) return this.second;
+    if (election?.rollup?.electionId) return this.first;
+    return this.second.enabled || !this.first.enabled ? this.second : this.first;
+  }
+
+  /** The one that new votes go to. */
+  get current() {
+    return this.second.enabled || !this.first.enabled ? this.second : this.first;
+  }
+
+  get enabled() {
+    return this.first.enabled || this.second.enabled;
+  }
+  get version() {
+    return this.current === this.second ? 2 : 1;
+  }
+  get client() {
+    return this.current.client;
+  }
+  set events(bus) {
+    this.first.events = bus;
+    this.second.events = bus;
+  }
+
+  /** A new vote on ZkVotingRollupV2 has its room for guardians from the first minute. */
+  async start(election) {
+    this.second.recordOf(election);
+    await this.store.persist();
+  }
+  adoptDrafts() {
+    return this.second.adoptDrafts();
+  }
+
+  requireEnabled() {
+    this.current.requireEnabled();
+  }
+  l2Health() {
+    return this.current.l2Health();
+  }
+  rollSummary(election) {
+    return this.of(election).rollSummary(election);
+  }
+  l1JurisdictionFor(election) {
+    return this.first.l1JurisdictionFor(election);
+  }
+  async remindGuardians(options) {
+    return [...(await this.first.remindGuardians(options)), ...(await this.second.remindGuardians(options))];
+  }
+  async tick() {
+    await Promise.all([this.first.tick(), this.second.tick()]);
+  }
+}
+
+/** @param {{ store, config, log?: Function, nowFn?: () => number }} deps */
+export function createRollups({ store, config, log, nowFn }) {
+  const common = { store, config, log, ...(nowFn ? { nowFn } : {}) };
+  return new Rollups({
+    store,
+    // `rollupV1`: an older contract next to the new one, for the votes that are on it.
+    first: new RollupService({ ...common, client: createRollupClient(config.rollupV1 ?? config.rollup) }),
+    second: new CivicVotes({ ...common, client: createRollupClientV2(config.rollup) }),
+  });
+}

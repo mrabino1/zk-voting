@@ -140,42 +140,52 @@ export function openPhase({ published, status, slot, state }) {
   return null;
 }
 
+/** Phases of a vote on the first rollup, from L1. Null when there is nothing to remind of. */
+export const phasesOnL1 = (client) => async (election) => {
+  const r = election.rollup;
+  let status = null;
+  const states = new Map();
+  if (r.electionId && client) {
+    try {
+      const info = await client.election(r.electionId);
+      // Not on the chain that this site uses now (see RollupService._onL1): nothing to remind of.
+      if (!info || (info.configHash && r.configHash && info.configHash !== r.configHash)) return null;
+      status = info.status || null;
+      if (status === 'keygen' || status === 'closed') {
+        for (const slot of r.guardians) {
+          if (slot.userId) states.set(slot.index, await client.guardian(r.electionId, slot.index).catch(() => null));
+        }
+      }
+    } catch {
+      return null;
+    }
+  }
+  return (slot) => {
+    if (states.size && !states.get(slot.index)) return null;
+    return openPhase({ published: Boolean(r.electionId), status, slot, state: states.get(slot.index) });
+  };
+};
+
 /**
  * The reminder trigger. For every civic vote with a guardian schedule, remind each bound
  * guardian whose open phase has a deadline within `before` seconds, once per phase.
- * `notify({ userId, electionId, phase, deadline, title, body })` defaults to an in-app
- * notification (store.addNotification).
+ * `phases(election)` gives a function from a guardian's seat to their open phase, or null.
+ * `only(election)` leaves votes to another service. `notify({ userId, electionId, phase,
+ * deadline, title, body })` defaults to an in-app notification (store.addNotification).
  */
-export async function remindGuardians({ store, client, now, before = REMIND_BEFORE_SECONDS, notify } = {}) {
+export async function remindGuardians({ store, phases, only = () => true, now, before = REMIND_BEFORE_SECONDS, notify } = {}) {
   const send =
     notify ||
-    ((n) => store.addNotification({ userId: n.userId, type: 'guardian_reminder', title: n.title, body: n.body, electionId: n.electionId }));
+    ((n) => store.addNotification({ userId: n.userId, type: 'guardian_reminder', title: n.title, body: n.body, electionId: n.electionId, link: `/guardian/${n.electionId}` }));
   const sent = [];
   for (const election of store.listElections()) {
     const r = election.rollup;
-    if (!r?.schedule || !(r.guardians || []).some((g) => g.userId)) continue;
-    let status = null;
-    if (r.electionId && client) {
-      try {
-        const info = await client.election(r.electionId);
-        // Not on the chain that this site uses now (see RollupService._onL1): nothing to remind of.
-        if (!info || (info.configHash && r.configHash && info.configHash !== r.configHash)) continue;
-        status = info.status || null;
-      } catch {
-        continue;
-      }
-    }
+    if (!r?.schedule || !only(election) || !(r.guardians || []).some((g) => g.userId)) continue;
+    const phaseOf = await phases(election);
+    if (!phaseOf) continue;
     for (const slot of r.guardians) {
       if (!slot.userId) continue;
-      let state = null;
-      if (r.electionId && client && (status === 'keygen' || status === 'closed')) {
-        try {
-          state = await client.guardian(r.electionId, slot.index);
-        } catch {
-          continue;
-        }
-      }
-      const phase = openPhase({ published: Boolean(r.electionId), status, slot, state });
+      const phase = phaseOf(slot);
       const deadline = phase ? r.schedule[phase] : null;
       if (!deadline || deadline < now || deadline - now > before) continue;
       r.reminders = r.reminders || {};

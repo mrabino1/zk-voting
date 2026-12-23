@@ -99,7 +99,7 @@ describe('vote pass gate for a civic vote on the rollup', () => {
     tmp = await mkdtemp(path.join(os.tmpdir(), 'zkv-rollup-pass-'));
     created = await createApp({ dataDir: tmp, allowDevLogin: true, adminHandle: 'admin', quiet: true, port: 0, disclosureIntervalSeconds: 0 });
     // The rollup service with a fake L1/L2 client: these tests are about the node's gate.
-    created.rollup.client = fakeClient;
+    created.rollup.first.client = fakeClient;
     server = await new Promise((resolve) => {
       const s = created.app.listen(0, '127.0.0.1', () => resolve(s));
     });

@@ -16,6 +16,7 @@ import {
   RECOVERY_REASON_CODE,
   recoveryCodeEmail,
   registeredNotice,
+  rollCloseTime,
 } from '../civicRoll.mjs';
 import { presentElection } from '../electionState.mjs';
 import { ELECTION_TYPE_VOTE, electionTypeOf } from '../electionType.mjs';
@@ -27,6 +28,16 @@ const isCivicVote = (election) => electionTypeOf(election) === ELECTION_TYPE_VOT
 const MAX_BULK = 5000;
 
 /**
+ * What the public record says of a registration. On ZkVotingRollupV2 the roll goes to L1 at
+ * once, in an order that says nothing; when each entry was made does not belong in public.
+ */
+export const registerEvent = (election, { identityCommitment, leafIndex }) => ({
+  electionId: String(election.id),
+  ...(election.rollup?.version === 2 ? {} : { identityCommitment }),
+  leafIndex,
+});
+
+/**
  * After a request is approved (one by one, in bulk or by an eligibility list): public
  * explorer events and the voter's notice. A recovery also logs the retired commitment.
  */
@@ -36,18 +47,14 @@ export async function announceApproval({ store, explorer }, result, how = 'offic
   if (result.recovery) {
     await explorer.append('disqualify', {
       electionId: String(election.id),
-      identityCommitment: result.previousCommitment,
+      ...(election.rollup?.version === 2 ? {} : { identityCommitment: result.previousCommitment }),
       reasonCode: RECOVERY_REASON_CODE,
       eligibleRoot: election.eligibleRoot,
       disqualificationRoot: election.disqualificationRoot,
       eligibleCount: election.eligibleCount,
     });
   }
-  await explorer.append('register', {
-    electionId: String(election.id),
-    identityCommitment: result.identityCommitment,
-    leafIndex: result.leafIndex,
-  });
+  await explorer.append('register', registerEvent(election, result));
   const notice = registeredNotice(election, { how: result.recovery ? 'recovery' : how, isCivicVote: isCivicVote(election) });
   await store.addNotification({
     userId: result.request?.userId || result.userId,
@@ -161,7 +168,7 @@ export function civicRollRouter(deps) {
             product: product(),
             electionTitle: election.title,
             registerUrl,
-            closesAt: election.rollup?.electionId ? Number(election.startTime) : null,
+            closesAt: rollCloseTime(election),
           });
           await mailer.send({ to: e.value, ...mail, meta: { purpose: 'roll-invitation', electionId: String(election.id) } });
           e.invitedAt = new Date().toISOString();
@@ -198,11 +205,13 @@ export function civicRollRouter(deps) {
         ok: true,
         nfp: true,
         dryRun,
+        // Approved in advance: these people confirm on the vote's page with their own device.
+        inAdvance: result.inAdvance,
         sourceElectionId: String(result.source.id),
         planned: result.planned,
         byBasis: result.byBasis,
         skipped: result.skipped,
-        added: result.added.length,
+        added: result.inAdvance && !dryRun ? result.planned : result.added.length,
       });
     }),
   );

@@ -20,7 +20,7 @@ import { privateKeyToAccount } from 'viem/accounts';
 import { fromJSONSafe, toJSONSafe } from '../../public/ballot-crypto.js';
 import { l1ViemHttp, redactL1RpcAuth } from '../../../../l2/l1RpcAuth.js';
 
-function l1AuthEnv(cfg) {
+export function l1AuthEnv(cfg) {
   if (cfg && Object.prototype.hasOwnProperty.call(cfg, 'authToken')) {
     return { L1_RPC_AUTH_TOKEN: cfg.authToken ?? '' };
   }
@@ -50,11 +50,28 @@ function safeReason(reason) {
 }
 
 /** Contract revert → `{ status, code }` the API can return. */
-function fromRevert(err, authEnv) {
+export function fromRevert(err, authEnv) {
   const reverted = err instanceof BaseError ? err.walk((e) => e instanceof ContractFunctionRevertedError) : null;
   const name = reverted?.data?.errorName;
   if (name) return new RollupError(`L1 rejected the call: ${name}`, { status: 409, code: name });
   return new RollupError(redactL1RpcAuth(err?.shortMessage || err?.message || 'L1 call failed', authEnv));
+}
+
+/**
+ * L2 process health. HTTP 200 with status "degraded" is reported here; it does not throw. A
+ * refused connection is "unreachable".
+ */
+export async function l2Health(l2Url, fetchImpl = globalThis.fetch) {
+  if (!l2Url) return { status: 'unconfigured', reason: null };
+  try {
+    const res = await fetchImpl(new URL('/health', l2Url), { method: 'GET', signal: AbortSignal.timeout(2_000) });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) return { status: 'unreachable', reason: 'unreachable' };
+    if (['degraded', 'starting', 'standby'].includes(json.status)) return { status: json.status, reason: safeReason(json.reason) || json.status };
+    return { status: 'ok', reason: null };
+  } catch {
+    return { status: 'unreachable', reason: 'unreachable' };
+  }
 }
 
 /**
@@ -63,9 +80,7 @@ function fromRevert(err, authEnv) {
  */
 export function createRollupClient(cfg, { fetchImpl = globalThis.fetch } = {}) {
   if (!cfg?.l1Rpc || !cfg?.address) return null;
-  // ZkVotingRollupV2 takes ecGFp5 elections with Plonky2 voter proofs; the node still makes
-  // v1 (Baby Jubjub) elections and ballots (docs/proposals/ROLLUP-V2.md §11). Civic votes stay off here
-  // while the L2 operator settles the v2 rollup.
+  // ZkVotingRollupV2 has a client of its own (clientV2.mjs).
   if (Number(cfg.version) === 2) return null;
   const authEnv = l1AuthEnv(cfg);
   const chain = defineChain({
@@ -244,28 +259,7 @@ export function createRollupClient(cfg, { fetchImpl = globalThis.fetch } = {}) {
     finalizeResult: (id, counts, subset) => send('finalizeResult', [id, counts.map(BigInt), subset]),
 
     // ----------------------------------------------------------------- L2
-    /**
-     * L2 process health. HTTP 200 with status "degraded" is reported here;
-     * it does not throw. A refused connection is "unreachable".
-     */
-    async l2Health() {
-      if (!cfg.l2Url) return { status: 'unconfigured', reason: null };
-      try {
-        const res = await fetchImpl(new URL('/health', cfg.l2Url), {
-          method: 'GET',
-          signal: AbortSignal.timeout(2_000),
-        });
-        const json = await res.json().catch(() => ({}));
-        if (!res.ok) return { status: 'unreachable', reason: 'unreachable' };
-        if (json.status === 'degraded' || json.status === 'starting' || json.status === 'standby') {
-          const reason = safeReason(json.reason) || json.status;
-          return { status: json.status, reason };
-        }
-        return { status: 'ok', reason: null };
-      } catch {
-        return { status: 'unreachable', reason: 'unreachable' };
-      }
-    },
+    l2Health: () => l2Health(cfg.l2Url, fetchImpl),
     submitBallot: (body) => l2('/v1/ballots', { method: 'POST', body }),
     receipt: (id, nullifier) => l2(`/v1/receipts/${id}/${BigInt(nullifier)}`),
     async l2Election(id) {

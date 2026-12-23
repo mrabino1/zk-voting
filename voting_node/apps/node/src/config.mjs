@@ -375,13 +375,32 @@ export function resolveRequestWebAuthn(config, req = {}) {
 
 const { assertKeyAllowedOnChain, readDeployment, rollupVersionOf } = createRequire(import.meta.url)('@zk-voting/chain-client');
 
+/** Addresses of servers that voters' browsers may ask: https, separated by commas or spaces. */
+function httpsList(value, name) {
+  return String(value || '')
+    .split(/[\s,]+/)
+    .filter(Boolean)
+    .map((text) => {
+      let url = null;
+      try {
+        url = new URL(text);
+      } catch {
+        /* told below */
+      }
+      if (url?.protocol !== 'https:' || url.username || url.password) throw new Error(`${name} has something that is not an https address: ${text}`);
+      return url.href;
+    });
+}
+
 /**
- * The node's rollup connection. Explicit env wins; ROLLUP_DEPLOYMENT_FILE (the record
- * DeployLocal.s.sol writes, shared by Docker Compose) fills the address, chain and
+ * The node's rollup connection. Explicit env wins; ROLLUP_DEPLOYMENT_FILE (the record that
+ * the deploy scripts write, shared by Docker Compose) fills the address, chain and
  * jurisdiction when they are unset. A public Anvil dev key is refused off chain 31337.
  */
 export function resolveRollupConfig(env = process.env) {
   const deployment = readDeployment(String(env.ROLLUP_DEPLOYMENT_FILE || '').trim());
+  const lead = String(env.ROLL_CLOSES_BEFORE_SECONDS || '').trim();
+  if (lead && !/^\d{1,7}$/.test(lead)) throw new Error('ROLL_CLOSES_BEFORE_SECONDS is not a whole number');
   const cfg = {
     l1Rpc: env.L1_RPC || env.L1_RPC_URL || '',
     chainId: Number(env.L1_CHAIN_ID || deployment?.chainId || 31337),
@@ -396,11 +415,30 @@ export function resolveRollupConfig(env = process.env) {
     // refuse a log query from block 0.
     fromBlock: /^\d+$/.test(String(env.ROLLUP_DEPLOY_BLOCK || '').trim()) ? String(env.ROLLUP_DEPLOY_BLOCK).trim() : '0',
     // 1: ZkVotingRollup. 2: ZkVotingRollupV2 (ROLLUP_VERSION, else the deployment record).
-    // The node publishes elections only to v1 for now (rollup/client.mjs).
     version: rollupVersionOf(env, deployment),
+    // The rest is for ZkVotingRollupV2 (docs/L2.md). Which L2 of the contract is this site's:
+    l2Id: Number(env.ROLLUP_L2_ID || deployment?.l2Id || 0),
+    // How long before the start of a vote its roll closes (default 1 hour; 2 minutes on 31337).
+    rollLeadSeconds: lead ? Number(lead) : null,
+    // Ethereum servers that voters' browsers ask, best run by different people.
+    browserRpcs: httpsList(env.L1_BROWSER_RPCS, 'L1_BROWSER_RPCS'),
+    // A relay that somebody else runs: ballots go through it (l2/relay).
+    relay: httpsList(env.L2_RELAY_URL, 'L2_RELAY_URL')[0] ?? null,
   };
   assertKeyAllowedOnChain(cfg.privateKey, cfg.chainId, 'ROLLUP_PRIVATE_KEY');
   return cfg;
+}
+
+/**
+ * The first rollup contract of a site that has moved to ZkVotingRollupV2: the votes that are on
+ * it are counted there. Null when there is none.
+ */
+export function resolveOlderRollupConfig(env = process.env) {
+  const deployment = readDeployment(String(env.ROLLUP_V1_DEPLOYMENT_FILE || '').trim());
+  if (!deployment || deployment.rollupVersion !== 1) return null;
+  const { ROLLUP_DEPLOYMENT_FILE: _file, ROLLUP_ADDRESS: _address, ROLLUP_VERSION: _version, ROLLUP_JURISDICTION_ID: _jurisdiction, ...rest } = env;
+  const cfg = resolveRollupConfig({ ...rest, ROLLUP_DEPLOYMENT_FILE: env.ROLLUP_V1_DEPLOYMENT_FILE });
+  return cfg.l1Rpc ? cfg : null;
 }
 
 /**
@@ -506,6 +544,7 @@ export function getConfig(overrides = {}) {
     // ZkVotingRollup (smart-contracts/docs/ROLLUP.md). Civic votes run there; polls stay here.
     // NODE_ENV=test connects only when a test passes `overrides.rollup`.
     rollup: overrides.rollup ?? (isTest ? null : resolveRollupConfig(process.env)),
+    rollupV1: overrides.rollupV1 ?? (isTest ? null : resolveOlderRollupConfig(process.env)),
     dataDir: process.env.DATA_DIR || path.join(PKG_ROOT, 'data'),
     // Postgres app state. Unset → JSON files in dataDir (dev fallback). The
     // test suite stays on JSON unless TEST_DATABASE_URL points at a scratch DB.

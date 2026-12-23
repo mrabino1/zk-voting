@@ -66,7 +66,7 @@ import { isRollupElection } from '../rollup/service.mjs';
 import { publicUser } from '../roles.mjs';
 import { deliverRolePromotion } from '../promotionMail.mjs';
 import { cancelledError, registeredNotice } from '../civicRoll.mjs';
-import { announceApproval } from './civicRoll.mjs';
+import { announceApproval, registerEvent } from './civicRoll.mjs';
 
 const RECEIPT_TAIL = 'Download the receipt or paste it at /receipt — it cannot prove how you voted.';
 const REVOTE_SENTENCE = 'A later ballot before the deadline updates the final tally only. A published block keeps the first ballot.';
@@ -152,6 +152,10 @@ export function electionsRouter(deps) {
   // On a node connected to the rollup, a civic vote takes ballots only once it is on L1.
   // It is never counted on the node instead. (A node without the rollup keeps the demo path.)
   function assertCivicVoteOnL1(election) {
+    if (election.rollup?.version === 2) {
+      // Such a ballot never comes through here: this site must not get to know who votes when.
+      throw new HttpError(409, "this vote takes ballots from the voter's own device; load the page again", { code: 'VOTE_ON_YOUR_DEVICE' });
+    }
     if (!rollup?.enabled || electionTypeOf(election) !== ELECTION_TYPE_VOTE) return;
     if (!election.rollup?.electionId) {
       throw new HttpError(409, 'this civic vote is not published to L1 yet', { code: 'VOTE_NOT_ON_L1' });
@@ -251,9 +255,13 @@ export function electionsRouter(deps) {
         settlesOnL1: Boolean(rollup?.enabled) && electionType === ELECTION_TYPE_VOTE,
         createdBy: req.user.id,
       });
+      // A vote on ZkVotingRollupV2 needs neither a tally key nor vote passes: the voter's device
+      // proves the right to vote. Its guardians can be invited from now on.
+      const onV2 = electionType === ELECTION_TYPE_VOTE && rollup?.enabled && rollup.version === 2;
+      if (onV2) await rollup.start(election);
       if (siteHeld(election)) await siteTally.open(election);
       // Both public keys go on the public record before anyone can vote.
-      if (!config.allowMockProofs) await votePass.publicKey(election.id);
+      if (!config.allowMockProofs && !onV2) await votePass.publicKey(election.id);
       await explorer.append('election_created', {
         electionId: String(election.id),
         shortCode: election.shortCode,
@@ -684,11 +692,7 @@ export function electionsRouter(deps) {
         pending.reviewedBy = req.user.id;
         await store.persist();
       }
-      await explorer.append('register', {
-        electionId: String(result.election.id),
-        identityCommitment: result.identityCommitment,
-        leafIndex: result.leafIndex,
-      });
+      await explorer.append('register', registerEvent(result.election, result));
       await store.addNotification({
         userId,
         type: 'registered',
@@ -998,7 +1002,7 @@ export function electionsRouter(deps) {
       });
       await explorer.append('disqualify', {
         electionId: String(election.id),
-        identityCommitment: record.identityCommitment,
+        ...(election.rollup?.version === 2 ? {} : { identityCommitment: record.identityCommitment }),
         reasonCode: record.reasonCode,
         evidenceHash: record.evidenceHash,
         eligibleRoot: election.eligibleRoot,

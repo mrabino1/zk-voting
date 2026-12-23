@@ -11,8 +11,9 @@ import path from 'node:path';
  * so a change to any of them has to change the version: a fix in the ballot code that did not
  * would never reach a returning voter.
  */
-export function assetVersion(dir) {
+export function assetVersion(dir, more = []) {
   const hash = crypto.createHash('sha256');
+  for (const file of more) if (fs.existsSync(file)) hash.update(fs.readFileSync(file));
   const names = fs.existsSync(dir) ? fs.readdirSync(dir, { recursive: true }) : [];
   for (const name of names.filter((n) => /\.(m?js|css|html)$/.test(n)).sort()) {
     hash.update(`${name}\0`);

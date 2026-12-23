@@ -236,17 +236,17 @@ describe('civic roll over HTTP', () => {
     assert.equal(summary.unsynced, 1);
     assert.equal(summary.warn, true);
 
-    const saved = created.rollup.client;
+    const saved = created.rollup.first.client;
     const elections = created.store.listElections().filter((x) => x.rollup?.electionId && String(x.id) !== String(id));
     for (const other of elections) other.rollup.electionId = null;
-    created.rollup.client = {
+    created.rollup.first.client = {
       election: async () => ({ status: 'scheduled', startTime: e.startTime, cutoffTime: e.cutoffTime }),
       now: async () => e.startTime + 1,
     };
     try {
       await created.rollup.tick();
     } finally {
-      created.rollup.client = saved;
+      created.rollup.first.client = saved;
       for (const other of elections) other.rollup.electionId = 7;
     }
     assert.equal(created.store.requireElection(id).rollFrozen, true);
@@ -438,8 +438,8 @@ describe('civic roll over HTTP', () => {
     e.startTime = now() - 1;
     let status = 'pending';
     const submitted = [];
-    const saved = created.rollup.client;
-    created.rollup.client = {
+    const saved = created.rollup.first.client;
+    created.rollup.first.client = {
       chainId: 31337,
       address: '0x00000000000000000000000000000000000000aa',
       submitBallot: async (b) => {
@@ -477,7 +477,7 @@ describe('civic roll over HTTP', () => {
       assert.equal(again.status, 201, again.text);
       assert.equal(submitted.length, 2);
     } finally {
-      created.rollup.client = saved;
+      created.rollup.first.client = saved;
     }
   });
 });

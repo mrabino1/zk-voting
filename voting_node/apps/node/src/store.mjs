@@ -3,6 +3,7 @@
 // Identity links (passkey user ↔ commitment) live in a
 // separate collection from ballots and are never copied onto a vote record.
 
+import { isEntry } from '../../../packages/ballot/ballot.js';
 import { LEGACY_DEFAULT_NAMES, brandName } from './branding.mjs';
 import { randomBytes, randomInt, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -1717,6 +1718,9 @@ export class Store {
         code: 'BALLOT_LOCKED',
       });
     }
+    if (election.rollup?.plan) {
+      throw new HttpError(409, 'the guardians are signing this ballot; stop that first to change it', { code: 'BALLOT_LOCKED' });
+    }
     if (title != null) {
       const trimmed = String(title).trim();
       if (!trimmed) throw new HttpError(400, 'title required');
@@ -1806,6 +1810,19 @@ export class Store {
     );
   }
 
+  /**
+   * What stands on the roll for one person. In a vote on ZkVotingRollupV2 that is an entry which
+   * their device made for this vote alone (packages/ballot): nobody can tell from two rolls that
+   * the same person is on both.
+   */
+  _rollKey(election, identityCommitment) {
+    const key = toBytes32(identityCommitment);
+    if (election.rollup?.version === 2 && !isEntry(key)) {
+      throw new HttpError(400, 'this is not an entry for the roll of this vote; load the page again', { code: 'BAD_ENTRY' });
+    }
+    return key;
+  }
+
   async registerCommitment(electionId, identityCommitment, { userId, persist = true } = {}) {
     this.refuseIfStandby();
     const election = this.requireElection(electionId);
@@ -1814,7 +1831,7 @@ export class Store {
     }
     if (election.tally) throw new HttpError(409, 'election already tallied');
     assertRollOpenOnL1(election, this.nowSeconds());
-    const key = toBytes32(identityCommitment);
+    const key = this._rollKey(election, identityCommitment);
     if (this.isRegistered(electionId, key)) {
       throw new HttpError(409, 'already registered', { code: 'DUPLICATE_COMMITMENT' });
     }
@@ -2416,6 +2433,9 @@ export class Store {
       throw new HttpError(409, 'roll frozen; late disqualification not allowed', {
         code: 'ROLL_FROZEN',
       });
+    }
+    if (election.rollup?.version === 2 && election.rollup.electionId && this.nowSeconds() >= Number(election.startTime)) {
+      throw new HttpError(409, 'the roll of this vote is final on L1: nobody can be taken off it any more', { code: 'ROLL_FINAL' });
     }
     if (!isValidReasonCode(reasonCode)) {
       throw new HttpError(400, 'invalid reasonCode');
@@ -3022,7 +3042,7 @@ export class Store {
     if (election.tally) throw new HttpError(409, 'election already tallied');
     assertRollOpenOnL1(election, this.nowSeconds());
     if (!userId) throw new HttpError(400, 'userId required');
-    const key = toBytes32(identityCommitment);
+    const key = this._rollKey(election, identityCommitment);
     if (this.isRegistered(election.id, key)) {
       throw new HttpError(409, 'already registered', { code: 'DUPLICATE_COMMITMENT' });
     }
@@ -3126,7 +3146,7 @@ export class Store {
     assertRollOpenOnL1(election, this.nowSeconds());
     const link = this.findLink(election.id, userId);
     if (!link) throw new HttpError(409, 'you are not on this roll yet; request registration instead', { code: 'NOT_ON_ROLL' });
-    const key = toBytes32(identityCommitment);
+    const key = this._rollKey(election, identityCommitment);
     if (key === link.identityCommitment) {
       throw new HttpError(409, 'this is the identity already on the roll; create a new passkey first', { code: 'SAME_COMMITMENT' });
     }
@@ -3238,6 +3258,9 @@ export class Store {
       if (target.rollFrozen) throw new HttpError(409, 'roll is frozen', { code: 'ROLL_FROZEN' });
       assertRollOpenOnL1(target, this.nowSeconds());
     }
+    // On ZkVotingRollupV2 only a person's own device can make what stands on the roll, anew for
+    // each vote. So those people are approved in advance, and confirm on the vote's page.
+    const inAdvance = target.rollup?.version === 2;
     const skipped = { noConsent: 0, disqualified: 0, already: 0, pendingRequest: 0 };
     const plan = [];
     for (const link of this.data.identityLinks) {
@@ -3264,7 +3287,12 @@ export class Store {
       plan.push({ userId: user.id, identityCommitment: link.identityCommitment, basis });
     }
     const added = [];
-    if (!dryRun) {
+    if (!dryRun && inAdvance) {
+      const known = plan.filter((p) => !listEntryForUser(target, this.getUser(p.userId)));
+      await this.saveEligibilityList(target.id, known.map((p) => ({ kind: 'user', value: p.userId })), { by });
+      for (const row of plan) await this._askToRegister(target, row.userId);
+      await this.persist();
+    } else if (!dryRun) {
       for (const row of plan) {
         const r = await this.registerCommitment(target.id, row.identityCommitment, { userId: row.userId, persist: false });
         added.push({ ...row, leafIndex: r.leafIndex });
@@ -3277,6 +3305,7 @@ export class Store {
       election: target,
       source,
       dryRun,
+      inAdvance,
       planned: plan.length,
       byBasis: {
         optIn: plan.filter((p) => p.basis === 'opt_in').length,
@@ -3285,6 +3314,43 @@ export class Store {
       skipped,
       added,
     };
+  }
+
+  /** Tells somebody who is approved already that only their own device is missing. */
+  _askToRegister(election, userId) {
+    return this.addNotification({
+      userId,
+      type: 'register_again',
+      title: `Please confirm your registration: ${election.title}`,
+      body: `You are approved for ${election.title}. Open its registration page and confirm with your passkey, so that your device can make your entry on the roll. No officer needs to look at it again.`,
+      electionId: election.id,
+      link: `/register?election=${encodeURIComponent(election.id)}`,
+      persist: false,
+    });
+  }
+
+  /**
+   * Takes the people who are registered for this vote off its roll and approves them in advance
+   * instead: for a vote that moves to ZkVotingRollupV2, where every device makes a new entry.
+   * Returns how many there are.
+   */
+  async askToRegisterAgain(electionId) {
+    const election = this.requireElection(electionId);
+    const here = (row) => String(row.electionId) === String(election.id);
+    const people = this.data.identityLinks
+      .filter((l) => here(l) && !isSoftDeleted(l) && !this.isDisqualified(election.id, l.identityCommitment))
+      .map((l) => l.userId);
+    const waiting = this.data.registrationRequests.filter((r) => here(r) && !isSoftDeleted(r) && r.status === 'pending').map((r) => r.userId);
+    this.data.registrations = this.data.registrations.filter((r) => !here(r));
+    this.data.identityLinks = this.data.identityLinks.filter((l) => !here(l));
+    this.data.registrationRequests = this.data.registrationRequests.filter((r) => !(here(r) && r.status === 'pending'));
+    election.participantCount = 0;
+    this.rebuildDisqualificationTree(election);
+    this.rebuildEligibleTree(election);
+    if (people.length) await this.saveEligibilityList(election.id, [...new Set(people)].map((value) => ({ kind: 'user', value })), { by: 'move to the new rollup' });
+    for (const userId of new Set([...people, ...waiting])) await this._askToRegister(election, userId);
+    await this.persist();
+    return new Set([...people, ...waiting]).size;
   }
 
   async setRollCarryOver(userId, on) {
@@ -3676,7 +3742,8 @@ export class Store {
       electionId: electionId ? String(electionId) : null,
       read: false,
       createdAt: new Date().toISOString(),
-      ...(key ? { key: String(key), vars: vars || {}, category: category || null, link: link || null } : {}),
+      ...(key ? { key: String(key), vars: vars || {}, category: category || null } : {}),
+      ...(key || link ? { link: link || null } : {}),
     };
     this.data.notifications.push(n);
     // Email per the person's notification settings (src/notify.mjs). Never blocks the notice.

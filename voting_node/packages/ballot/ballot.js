@@ -13,6 +13,13 @@
  * where it has a content security policy.
  */
 
+/**
+ * Is this a voter's entry for a roll: four numbers of the circuits' field, eight bytes each? The
+ * circuits would read any 32 bytes as one, but then the same entry could look like two.
+ */
+export const isEntry = (entry) =>
+  /^0x[0-9a-f]{64}$/.test(entry) && entry.slice(2).match(/.{16}/g).every((x) => BigInt(`0x${x}`) < 0xffffffff00000001n) && !/^0x0+$/.test(entry);
+
 /** Asks a worker, one promise for each question. */
 export function ask(worker) {
   const waiting = new Map();
