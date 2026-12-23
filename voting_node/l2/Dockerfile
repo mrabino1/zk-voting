@@ -26,7 +26,7 @@ COPY scripts/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN mkdir -p /opt/deps /data \
     && cd /opt/deps \
     && npm init -y >/dev/null \
-    && npm install --omit=dev --no-audit --no-fund viem@2.56.5 \
+    && npm install --omit=dev --no-audit --no-fund viem@2.58.15 \
     && ln -s /opt/deps/node_modules /node_modules \
     && printf '{"type":"module"}\n' > /apps/node/package.json \
     && chmod 755 /usr/local/bin/docker-entrypoint.sh \
