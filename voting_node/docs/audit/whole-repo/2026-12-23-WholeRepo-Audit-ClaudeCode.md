@@ -130,6 +130,10 @@
 | Auditor, packages, docs, setup | 12, 24, 12, 20 pass |
 | Contracts (`forge test`, unchanged code) | 161 pass, 1 skipped |
 
+**After the contract and circuit changes** of the same day: node app 1,150 of 1,150; L2 operators 75 and one
+that runs on request (it passes: an election with real proofs on the real verifiers, 4 minutes); prover 34;
+contracts 160, 1 skipped; packages 32; auditor 12, docs 12, setup 20; the full-stack civic vote passes.
+
 The attacks of §6 were replayed against the fixed service with real proofs and an L1 on Anvil: crafted ballots are dropped, honest ones after them settle, and a restart works.
 
 ## 5. v1 contracts

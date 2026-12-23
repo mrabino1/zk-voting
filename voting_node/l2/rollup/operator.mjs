@@ -76,6 +76,12 @@ export class Operator {
       this.syncedBlock = g.block - 1n;
       if (this.state.root !== this.last.stateRoot) throw new Error('L1 genesis root is not the empty L2 state');
     }
+    // A contract from before December 2026 computes another batch commitment. Found out only
+    // after a commit, that would leave a batch on L1 which nobody can go on from.
+    await this.l1.read('MIN_BALLOTS').catch((err) => {
+      if (!/returned no data|reverted/i.test(err.message)) throw err;
+      throw new Error('this ZkVotingRollup is older than the operator; deploy it again (docs/self-hosting/upgrading.md)');
+    });
     await this.sync();
     return this;
   }
