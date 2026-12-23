@@ -94,10 +94,10 @@ export default {
 
 [联系支持人员]({supportUrl})`,
 
-  'mail.role.subject': '{brand}：您现在是 {role}',
+  'mail.role.subject': '{brand}：您现在是{role}',
   'mail.role.body': `{name}，您好：
 
-您现在是 {brand} 的 {role}。
+您现在是 {brand} 的{role}。
 
 {scope}
 

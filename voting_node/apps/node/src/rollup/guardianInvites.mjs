@@ -15,6 +15,7 @@ import { createHash, randomBytes } from 'node:crypto';
 
 import { HttpError } from '../http.mjs';
 import { renderMail, whenFor } from '../mails/index.mjs';
+import { formatWhen, tell, translate } from '../notify.mjs';
 
 /** Guardian phases with a deadline, in order. */
 export const GUARDIAN_PHASES = Object.freeze(['register', 'commit', 'receive', 'decrypt']);
@@ -77,15 +78,11 @@ export const guardianInviteMail = ({ electionTitle, label, link, deadlines = {},
   renderMail('guardianInvitation', {
     locale,
     vars: { election: electionTitle, seat: label, url: link, days },
-    blocks: { deadlines: { list: GUARDIAN_PHASES.filter((p) => deadlines[p]).map((p) => `${PHASE_TEXT[p]}: ${whenFor(locale, deadlines[p])}`) } },
+    blocks: { deadlines: { list: GUARDIAN_PHASES.filter((p) => deadlines[p]).map((p) => `${translate(locale, stepKey(p))}: ${whenFor(locale, deadlines[p])}`) } },
   });
 
-const PHASE_TEXT = Object.freeze({
-  register: 'Make your guardian key',
-  commit: 'Key ceremony: commit',
-  receive: 'Key ceremony: check your shares',
-  decrypt: 'Open the final count',
-});
+/** What a guardian has to do in a phase, in every language (public/locales). */
+const stepKey = (phase) => `notify.guardianStep.${phase}`;
 
 /** Email the invite. Returns a short delivery summary; never throws on mail failure. */
 export async function sendGuardianInvite({ mailer, config, election, slot, token }) {
@@ -152,12 +149,12 @@ export const phasesOnL1 = (client) => async (election) => {
  * guardian whose open phase has a deadline within `before` seconds, once per phase.
  * `phases(election)` gives a function from a guardian's seat to their open phase, or null.
  * `only(election)` leaves votes to another service. `notify({ userId, electionId, phase,
- * deadline, title, body })` defaults to an in-app notification (store.addNotification).
+ * deadline, key, vars })` defaults to a message in the guardian's language (notify.mjs).
  */
 export async function remindGuardians({ store, phases, only = () => true, now, before = REMIND_BEFORE_SECONDS, notify } = {}) {
   const send =
     notify ||
-    ((n) => store.addNotification({ userId: n.userId, type: 'guardian_reminder', title: n.title, body: n.body, electionId: n.electionId, link: `/guardian/${n.electionId}` }));
+    ((n) => tell(store, { userId: n.userId, type: 'guardian_reminder', key: n.key, vars: n.vars, electionId: n.electionId, link: `/guardian/${n.electionId}`, category: 'duties' }));
   const sent = [];
   for (const election of store.listElections()) {
     const r = election.rollup;
@@ -178,8 +175,8 @@ export async function remindGuardians({ store, phases, only = () => true, now, b
         electionId: election.id,
         phase,
         deadline,
-        title: `Guardian step due: ${PHASE_TEXT[phase]}`,
-        body: `"${election.title || 'Vote'}": ${PHASE_TEXT[phase]} by ${new Date(deadline * 1000).toUTCString()}. Open /guardian/${election.id} to do it.`,
+        key: 'guardianDue',
+        vars: { title: election.title || '', stepKey: stepKey(phase), until: formatWhen(deadline) },
       };
       await send(n);
       sent.push(n);

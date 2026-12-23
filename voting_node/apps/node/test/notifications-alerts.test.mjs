@@ -638,7 +638,7 @@ describe('notifications and operator alerts', () => {
         assert.deepEqual(ph(value), ph(lookup(dicts.en, key)), `${code} ${key} placeholders`);
       }
     }
-    assert.equal(translate('ko', 'notify.msg.l1Unreachable'), 'L1 RPC에 연결할 수 없습니다.');
+    assert.equal(translate('ko', 'notify.msg.l1Unreachable'), '사이트가 Ethereum에 연결할 수 없습니다.');
     assert.equal(translate('xx', 'notify.alertsHeading'), 'Trouble with the site');
   });
 });

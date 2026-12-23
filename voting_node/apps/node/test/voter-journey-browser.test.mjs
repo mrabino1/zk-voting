@@ -95,7 +95,7 @@ test('a voter goes from the first visit to the result without a stumble', { time
   await api('POST', `/api/elections/${id}/freeze`, {});
 
   const receipt = await voter.vote(id, ['Yes']);
-  assert.match(receipt, /BALLOT HASH\s+0x[0-9a-f]{64}/i);
+  assert.match(receipt, /FINGERPRINT OF THE BALLOT\s+0x[0-9a-f]{64}/i);
   assert.doesNotMatch(receipt, /\b(Yes|No)\b/, 'the receipt does not say how they voted');
   assert.equal((await api('GET', `/api/elections/${id}/ballots`)).ballots.length, 1);
 

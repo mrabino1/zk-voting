@@ -1646,6 +1646,14 @@ export default {
     officialResultBody: "Le dépouillement est fait. Sur /outcomes/verify, vous pouvez vérifier si un PDF du résultat est authentique.",
     newOfficeTitle: "Vous avez une nouvelle fonction : {role}",
     newOfficeBody: "Ce qui s’y rapporte se trouve dans le menu, sous {menu}.",
+    guardianStep: {
+      register: "Créez votre clé de gardien",
+      commit: "Créez votre part de la clé",
+      receive: "Vérifiez les parts des autres",
+      decrypt: "Ouvrez votre part du résultat",
+    },
+    guardianDueTitle: "Il vous reste quelque chose à faire en tant que gardien : {title}",
+    guardianDueBody: "{step}. Le délai se termine le {until}. Ouvrez votre page de gardien.",
   },
   explorer: {
     kicker: "{brand} L2 · chaîne 27427",

@@ -1411,12 +1411,12 @@ function renderReceipt(state, { h, api, announce, election, paint, voteCopy, for
         ? h("li", {}, h("span", { text: sealedUntilLabel(election, formatTime) }))
         : null,
       receipt.published === false
-        ? h("li", {}, h("span", { class: "lbl", text: t("vote.publicProof", "Public proof") }), h("span", { text: t("receipt.fixed.hourOpen", "After the end of this hour") }))
+        ? h("li", {}, h("span", { class: "lbl", text: t("vote.publicProof", "In the public record") }), h("span", { text: t("receipt.fixed.hourOpen", "After the end of this hour") }))
         : receipt.published
-          ? h("li", {}, h("span", { class: "lbl", text: t("vote.publicProof", "Public proof") }), h("span", { text: t("vote.disclosed", "Made public") }))
+          ? h("li", {}, h("span", { class: "lbl", text: t("vote.publicProof", "In the public record") }), h("span", { text: t("vote.disclosed", "Made public") }))
           : null
     ),
-    h("label", { class: "field", for: "receipt-proof-copy" }, t("vote.proofToCopy", "Proof to copy")),
+    h("label", { class: "field", for: "receipt-proof-copy" }, t("vote.receiptToCopy", "Receipt to copy")),
     h("textarea", {
       id: "receipt-proof-copy",
       class: "proof-paste",
@@ -1430,7 +1430,7 @@ function renderReceipt(state, { h, api, announce, election, paint, voteCopy, for
       h("button", {
         class: "btn",
         type: "button",
-        text: t("vote.copyProof", "Copy proof"),
+        text: t("vote.copyProof", "Copy the receipt"),
         onClick: () => {
           rememberProof(proof);
           return copyText(proof, announce);

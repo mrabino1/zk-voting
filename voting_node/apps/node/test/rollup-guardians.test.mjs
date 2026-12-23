@@ -52,6 +52,9 @@ class MemStore {
   listDisqualifications() {
     return [];
   }
+  getUser(id) {
+    return { id, notifyPrefs: { locale: 'es' } };
+  }
   async addNotification(n) {
     this.notifications.push(n);
   }
@@ -199,6 +202,8 @@ describe('guardian roster before publish (service)', () => {
     const sent = await remindGuardians({ store, phases: phasesOnL1(client), now });
     assert.deepEqual(sent.map((n) => [n.userId, n.phase]), [['u1', 'commit']], 'guardian 2 already committed');
     assert.equal(store.notifications[0].type, 'guardian_reminder');
+    assert.equal(store.notifications[0].title, 'Tiene algo pendiente como guardián: Parks', 'in the language of the guardian');
+    assert.match(store.notifications[0].body, /^Cree su parte de la clave\. .*2030-03-17/);
     assert.equal((await remindGuardians({ store, phases: phasesOnL1(client), now })).length, 0, 'once per phase');
     await svc.setGuardianSchedule('e1', { deadlines: { commit: now + 5 * 86400 } });
     assert.equal((await remindGuardians({ store, phases: phasesOnL1(client), now })).length, 0, 'not yet due');

@@ -669,7 +669,7 @@ export default {
     confirmPin: "Tiếp tục",
     backToBallot: "Quay lại lá phiếu",
     forgotPin: "Tôi quên mã PIN",
-    wrongPin: "Đó không phải là mã PIN của bạn.",
+    wrongPin: "Mã PIN không đúng.",
     registerHere: "Đăng ký tham gia cuộc bỏ phiếu này",
     before: "Trước khi bỏ phiếu",
     markNow: "Bạn đã có thể chọn ngay. Không có gì được gửi đi trước khi bạn nộp lá phiếu.",
@@ -1646,6 +1646,14 @@ export default {
     officialResultBody: "Đã kiểm phiếu xong. Tại /outcomes/verify, bạn có thể kiểm tra tệp PDF của kết quả có phải là bản thật hay không.",
     newOfficeTitle: "Bạn có nhiệm vụ mới: {role}",
     newOfficeBody: "Những việc thuộc nhiệm vụ này nằm trong trình đơn, ở mục {menu}.",
+    guardianStep: {
+      register: "Tạo khóa người giám hộ của bạn",
+      commit: "Tạo phần khóa của bạn",
+      receive: "Kiểm tra phần của những người khác",
+      decrypt: "Mở phần kết quả của bạn",
+    },
+    guardianDueTitle: "Bạn còn việc phải làm với tư cách người giám hộ: {title}",
+    guardianDueBody: "{step}. Hạn chót: {until}. Hãy mở trang người giám hộ của bạn.",
   },
   explorer: {
     kicker: "{brand} L2 · chuỗi 27427",
@@ -2583,7 +2591,7 @@ export default {
     smartCard: "Thẻ thông minh",
     status: {
       active: "còn hiệu lực",
-      pendingReview: "chờ xem xét",
+      pendingReview: "đang xem xét",
       expired: "đã hết hạn",
       revoked: "đã thu hồi",
     },

@@ -72,7 +72,7 @@ Magsasara ang rehistro sa {closes}.`,
   'mail.guardianInvitation.subject': '{brand}: papayag ka bang maging tagapangalaga ng “{election}”?',
   'mail.guardianInvitation.body': `Iniimbitahan kang maging tagapangalaga ng botohang “{election}” ({seat}).
 
-Hawak ng mga tagapangalaga ang susi na nagbubukas ng kabuuan sa pagtatapos. Walang tagapangalaga ang makapagbubukas nito nang mag-isa, at walang makakakita ng iisang balota. Ilang minuto lang ang bawat hakbang sa browser mo.
+Hawak ng mga tagapangalaga ang susi na nagbubukas ng kabuuan sa pagtatapos. Walang tagapangalaga ang makapagbubukas nito nang mag-isa, at walang makakakita ng kahit isang balota. Ilang minuto lang ang bawat hakbang sa browser mo.
 
 [Tanggapin ang imbitasyon]({url})
 
@@ -118,5 +118,5 @@ Ibinigay ito ni {grantedBy}.`,
   'mail.fixed.nobodyAsks': "Walang may karapatang magtanong sa iyo kung paano ka bumoto, at hindi iyon kailanman itinatanong ng site na ito.",
   'mail.fixed.guardianKey': "Ginagawa sa browser mo ang lihim mong susi at nananatili ito roon. Huwag itong ipadala kaninuman kailanman, at itago sa ligtas na lugar ang backup file nito.",
   'mail.fixed.notAReceipt': "Hindi resibo ng boto ang mensaheng ito. Hindi kailanman nakasaad sa isang email kung paano bumoto ang sinuman.",
-  'mail.fixed.nfp': "HINDI PARA SA TUBO — para sa kabutihan ng publiko. Hindi komersyal na produkto.",
+  'mail.fixed.nfp': "HINDI PARA SA TUBO — pampublikong kabutihang sibil. Hindi komersyal na produkto.",
 };

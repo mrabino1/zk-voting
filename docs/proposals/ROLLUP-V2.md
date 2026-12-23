@@ -3,8 +3,8 @@
 **NOT FOR PROFIT** — civic public good, not a commercial product.
 
 **Status, 2026-12-23: built and tested, not audited by anybody else, test chains only.** The
-deploy script and the operator refuse other chains. The site's own pages still use v1; what is
-missing before they can switch is in [§11](#11-what-is-still-open).
+deploy script and the operator refuse other chains. The site's own pages use it for every new civic
+vote. What is still open is in [§11](#11-what-is-still-open).
 
 This describes what the code does. Where the code is:
 
@@ -63,7 +63,9 @@ touch a vote.
    With fewer ballots than `leastBallots` (at least 5) the proof only says so, and the totals stay
    closed for good.
 
-The tools: `npm run desk` for clerks and guardians, `openBooth` in `packages/ballot` for voters.
+On a site all of this happens in the browser: `/office` for whoever runs votes, `/guardian/<id>` for guardians, the ballot
+page for voters (`apps/node/src/rollup/civicVote.mjs`). `npm run desk` does the same from a terminal, and `openBooth` in
+`packages/ballot` puts a ballot into any other page.
 
 ## 4. What keeps a vote secret
 
@@ -233,10 +235,12 @@ A phone was not at hand. Expect 10 to 30 seconds; the page can show progress (`o
 
 **What this means.** An operator *accepts* ballots as fast as it can check them, several hundred a
 second for each core, and *proves* them in the background. Steps do not depend on each other, so proving
-spreads over any number of machines (`ZKV_PROVER_WORKERS`), each an ordinary server, and twice the
-machines prove twice the ballots. An election with a million voters over 12 hours needs 23 ballots a
-second on average: 7 machines of this small size, or one large one. A run on many machines has not
-been measured yet.
+spreads over any number of machines, each an ordinary server, and twice the machines prove twice the
+ballots. They come by themselves and may go at any time (Site admin > Civic votes: proofs,
+[A machine for proofs](../../voting_node/docs/self-hosting/prover.md)). An election with a million voters over 12 hours
+needs 23 ballots a second on average: 7 machines of this small size, or one large one. A run on many
+machines has not been measured yet. A batch that only such a machine proved, over HTTPS, was final on L1 after
+15 seconds for five ballots.
 
 On L1 a proof costs the same for one ballot as for thousands. The old design took 340,000 gas a
 ballot. One batch of 5,060 in every Ethereum block would be some 400 ballots a second, one of 14,168
@@ -258,8 +262,7 @@ cannot ignore. Different on purpose:
 ## 11. What is still open
 
 1. **An audit by a professional firm**, of the circuits first. Nothing binding before that.
-2. **The site's own pages** use v1. Switching them means: collect an entry (`voterFromSeed` derives
-   it from the passkey), show the booth, and give guardians a page instead of the desk tool.
+2. **Sepolia and Hoodi**: a site can start its own L2 there from `/setup`. That has been rehearsed on a local chain only.
 3. **Rolls beyond about a million** are slow for phones (32 bytes an entry). Large countries should
    split elections by area, which they do anyway.
 4. **Receipt-freeness**: protection against vote buying needs a design such as MACI on top.

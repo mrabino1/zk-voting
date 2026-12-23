@@ -1,89 +1,96 @@
-# Docker Compose quickstart
+# Your own server, with Docker
 
 **NOT FOR PROFIT** — civic public good. Not a commercial product.
 
-This is the fastest way to run a complete zk-voting Node on one machine: the web app and API, the rollup operator, Postgres, and (by default) a local Ethereum chain with ZkVotingRollup deployed on it. No paid service and no public chain are needed.
+One command installs a complete voting site: the website, its database, the part that brings ballots to
+Ethereum and proves the count, a practice chain for trying everything out, and HTTPS. Everything else is
+chosen in the browser afterwards.
 
-## 1. Clone and configure
+You need a Linux server with Docker ([Requirements](./requirements.md)) and a name for the site that leads
+to it, such as `vote.example.org`. To try it out on your own computer you need only Docker.
+
+## Install
 
 ```bash
-git clone https://github.com/<your-org>/zk-voting.git
+git clone https://github.com/<your-account>/zk-voting.git
 cd zk-voting/voting_node
-./setup.sh            # or ./setup.sh -y to take every default
+./setup.sh
 ```
 
-Replace `<your-org>` with the organization you forked into. `./setup.sh` writes `.env`
-(gitignored). Its defaults run a **local demo** with nothing to sign up for: a local Ethereum
-chain with ZkVotingRollup deployed for you, the bundled Postgres with a generated password, no
-outbound mail, passkeys on `localhost`.
+It asks for one thing: the site's address. Leave it empty to try the site out on this computer. Then it
+makes the passwords, builds and starts everything, and prints a link. The first time takes 5 to 20
+minutes, mostly for the program that proves the count.
 
-By hand instead: `cp .env.example .env`, then set the database (there is no default password):
+Open the link and follow the steps ([First launch](./first-launch.md)). Keep the link to yourself: whoever
+opens it first gets the site.
 
-```env
-POSTGRES_USER=zkvote
-POSTGRES_PASSWORD=<long random string>
-POSTGRES_DB=zkvote
-DATABASE_URL=postgres://zkvote:<same password>@db:5432/zkvote
-L2_BALLOT_TOKEN=<long random string>
-```
+| Option | |
+| --- | --- |
+| `--domain vote.example.org` | the address, without being asked |
+| `--own-proxy` | your own web server or tunnel does HTTPS for that address already. The site then listens on this machine only, at port 3000 |
+| `--port NUMBER` | another port than 3000 |
+| `-y` | ask nothing |
+| `--no-start` | only write `.env` |
 
-For anything public, also set:
+Choose the final address before anybody registers. People sign in with passkeys, and those belong to the
+address: with another one, everybody has to register again.
 
-```env
-VOTE_FQDN=vote.example.org        # bare hostname you control, no https://
-SUPER_ADMIN_EMAIL=clerk@example.org
-# Leave IS_DEMO unset for a real election. IS_DEMO=true only on the public demo.
-RECEIPT_PDF_SECRET=<long random string>
-```
+Without `--own-proxy`, the site gets a certificate by itself (Caddy) and needs ports 80 and 443. Run
+`./setup.sh` again at any time, for example to give a site that you have tried out its address.
 
-Generate random values with `openssl rand -hex 32`. See the [configuration reference](./configuration.md) for every variable.
-
-## 2. Start
+## Update
 
 ```bash
-docker compose up -d --build
+./update.sh
 ```
 
-The first build installs npm workspaces inside the image and takes a few minutes. Later starts reuse the cached layers.
-
-## 3. Check health
-
-```bash
-curl -fsS http://127.0.0.1:3000/health
-curl -fsS http://127.0.0.1:8546/health
-docker compose ps
-```
-
-Both return JSON with `"ok": true`. `docker compose ps` should show `db`, `node`, and `l2` as `healthy`. Details: [Health checks](./health-checks.md).
-
-## 4. Open the app
-
-Open `http://localhost:3000`. Continue with [First launch](./first-launch.md) to register the first administrator.
+It gets the newest version, builds it while the site goes on, makes a backup under `voting_node/backups`,
+and changes over. Your settings, texts, looks and votes stay. If the new version does not work for you:
+`./update.sh --back`. More in [Upgrading](./upgrading.md). Site admin says when there is a newer version.
 
 ## Everyday commands
 
+In `voting_node`:
+
 ```bash
-docker compose logs -f node      # follow the web app logs
-docker compose restart node      # restart one service
-docker compose down              # stop (volumes are kept)
-./system_actions.sh status       # host helper: status, logs, health
+docker compose ps                # is everything running?
+docker compose logs -f node      # what the site is doing
+docker compose restart node      # start one part anew
+docker compose down              # stop. Everything is kept
 ```
 
-`docker compose down -v` **deletes the volumes** and every vote, roll and batch on this host, including the local chain. Do not run it on a real election host.
+`docker compose down --volumes` **deletes the site** with every vote and all keys.
 
-## Data
+## What runs, and where things are kept
 
-| Volume | Mounted at | Contains |
+| Service | Does | Keeps |
 | --- | --- | --- |
-| `postgres-data` | `/var/lib/postgresql/data` in `db` | Accounts, elections, ballots, receipts. Dump this with `pg_dump` to move it. |
-| `node-data` | `/data` in `node` | Ceremony files, plugin uploads, and the writer lease. App state is in Postgres. |
-| `l2-data` | `/data` in `l2` | The operator's state (`rollup-operator.json`): the rollup state tree, ballots not yet in a batch, receipts, batch history. |
-| `l1-data`, `l1-deployment` | `l1`, `l1-deploy` (profile `local-l1`) | The local chain's state and the deployment record. Not used on a public chain. |
+| `node` | the website | `node-data`: uploads, plugins, keys of polls |
+| `db` | Postgres | `postgres-data`: people, votes, settings, texts, pictures |
+| `l2` | takes the ballots of civic votes, proves them and brings them to Ethereum | `l2-data`: ballots that are not final yet |
+| `l1` | the practice chain | `l1-data` |
+| `https` | HTTPS, if the site has an address and no other proxy | `https-data`: certificates |
 
-Back them up before every upgrade: [Backups](./backups.md).
+The volume `install` has what `/setup` has saved, and **the keys of the site's accounts on Ethereum**. `.env`
+has the password of the database. `./update.sh` copies all of these; how to keep and use such a backup is
+in [Backups](./backups.md).
+
+## By hand
+
+`.env` is all that `./setup.sh` writes. [`.env.example`](../../.env.example) says what belongs into it. Any
+[setting](./configuration.md) can stand there as well. What stands there wins over the browser, and
+Site admin shows it as fixed.
+
+```bash
+docker compose up -d --build
+curl -fsS http://127.0.0.1:3000/health
+```
 
 ## Variants
 
-- **Private or HTTPS-on-tailnet**: `docker-compose.tailscale.yml` adds a `tailscale/tailscale:stable` sidecar. See [Tailscale sidecar](./tailscale.md).
-- **Rolling update smoke test**: `docker-compose.rolling.yml`. See [Rolling updates](./rolling-updates.md).
-- **Host-specific mounts**: copy `docker-compose.override.example.yml` to `docker-compose.override.yml` (gitignored).
+- **Private, in a tailnet:** [Tailscale sidecar](./tailscale.md).
+- **The program for proofs on another machine:** [A machine for proofs](./prover.md).
+- **Polls only:** `L2_PROVER=none` in `.env` leaves the program for civic votes out and builds in a few minutes.
+- **Two containers during an update:** [Rolling updates](./rolling-updates.md).
+- **Something of your own in the Compose file:** `docker-compose.override.yml` (git ignores it; there is an
+  example next to it).

@@ -1646,6 +1646,14 @@ export default {
     officialResultBody: "A votação já foi apurada. Em /outcomes/verify você pode conferir se um PDF do resultado é autêntico.",
     newOfficeTitle: "Você tem uma nova função: {role}",
     newOfficeBody: "O que faz parte dela está no menu, em {menu}.",
+    guardianStep: {
+      register: "Crie sua chave de guardião",
+      commit: "Crie sua parte da chave",
+      receive: "Confira as partes dos outros",
+      decrypt: "Abra sua parte do resultado",
+    },
+    guardianDueTitle: "Você tem algo a fazer como guardião: {title}",
+    guardianDueBody: "{step}. O prazo termina em {until}. Abra sua página de guardião.",
   },
   explorer: {
     kicker: "{brand} L2 · cadeia 27427",

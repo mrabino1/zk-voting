@@ -48,7 +48,7 @@ export default {
     navProfile: "Profile",
     navVerify: "Verify email",
     navPublic: "Public",
-    session: "Session",
+    session: "Your account",
     officeBadge: "Not for profit",
     loading: "Loading {brand}…",
     footerNfp: "NOT FOR PROFIT — {brand} is a civic public good. Not a commercial product.",
@@ -95,7 +95,7 @@ export default {
     demo: "Demo",
     votingDemo: "Voting demo:",
     demoVote: "Vote",
-    demoTally: "Tally",
+    demoTally: "Results",
     navVotes: "Votes",
   },
   common: {
@@ -146,7 +146,7 @@ export default {
       rollFrozen: "Registration closed",
       open: "Open",
       closed: "Closed",
-      tallied: "Tallied",
+      tallied: "Counted",
       state: "State {state}",
     },
     voter: {
@@ -171,7 +171,7 @@ export default {
     rankedIrv: "Ranked choice (IRV)",
     yes: "Yes",
     no: "No",
-    irvNotComputed: "Ranked-choice / IRV was not computed for this question.",
+    irvNotComputed: "The result by order of choice is not worked out for this question.",
   },
   register: {
     flow: {
@@ -217,7 +217,7 @@ export default {
     passkeyExisting:
       "A passkey wallet is already stored on this browser profile. Creating another one replaces the wrapped seed on this device.",
     passkeyStale:
-      "This browser still has a v1 passkey wrap. v1 derived the vote identity from the account seed (weaker than the spec). Reset it, then create a new passkey so account and identity use separate PRF domains.",
+      "The passkey in this browser is from an old version. Reset it, then make a new one.",
     passkeyHelp:
       "Use the platform authenticator (Touch ID, Windows Hello, a hardware key). You will be asked to verify it is you. The account key and the vote identity are derived under separate PRF domains.",
     authenticatorName: "Name for this passkey",
@@ -246,7 +246,7 @@ export default {
     rollHelp:
       "POST /api/elections/:id/register after the passkey exists. The Node (or a clerk) posts the commitment, not your name.",
     sampleList: "These votes are made up: this demo has none of its own right now.",
-    electionOption: "{title} — {state} — cutoff {cutoff}",
+    electionOption: "{title}: {state}, until {cutoff}",
     swear:
       "I am registering for this election, I understand the clerk may still require documents, and I know this screen will never show a seed phrase or my trapdoor.",
     submit: "Submit registration (passkey + relay)",
@@ -275,7 +275,7 @@ export default {
     needSession:
       "You are not signed in any more. Sign in with your passkey and try again.",
     resetConfirm:
-      "Remove the wrapped passkey wallet from this browser? This cannot show a seed phrase because none exists.",
+      "Remove your key from this browser? It cannot be brought back.",
     walletCleared: "Device wallet cleared.",
     displayNamePlaceholder: "This device",
     identifyHow: "How you identify",
@@ -285,7 +285,7 @@ export default {
     cardBoundAnnounce: "The card is added.",
     selectElection: "Select an election.",
     failed: "Registration failed.",
-    staleDemoWrap: "This wrap is from an older demo. Reset the device wallet and create a new passkey.",
+    staleDemoWrap: "This key is from an older demo. Reset it, then make a new passkey.",
     prfFallback:
       "This passkey gives the page no secret of its own, so the key stays in this browser. Vote with this browser.",
     tabCard: "Smart card ID",
@@ -530,7 +530,7 @@ export default {
     down: "Down",
     remove: "Remove",
     rankedHelp:
-      "Rank in order of preference (1 = first choice). Drag to reorder, use rank numbers, or move names from the unranked list. Leaving a name unranked is an undervote on that candidate. Instant-runoff (IRV) eliminates last place until a majority.",
+      "Put the names in order: 1 is your first choice. Drag them, type the numbers, or move names over from the list. You may leave names out. If nobody has more than half of the first choices, the last one drops out and those ballots count for their next choice, until somebody has.",
     noneRanked: "No candidates ranked yet.",
     notRanked: "Not ranked",
     assignRank: "Assign rank for {label}",
@@ -552,12 +552,12 @@ export default {
     officialBallot: "Official ballot · {count} questions",
     officialBallot_one: "Official ballot · {count} question",
     swear:
-      "I am eligible to mark this ballot, I am not submitting it under coercion that I wish to report to the clerk, and I understand the receipt will not list my choices.",
+      "I may vote in this vote, nobody is forcing me in a way that I want to report to the election office, and I know that the receipt does not show how I voted.",
     waitingRelay: "Waiting for passkey / relay…",
     submit: "Submit ballot with passkey",
     resetWrap: "Reset the v1 passkey wrap on the register page, then create a new passkey.",
     registerFirst: "Register a passkey on this device before voting.",
-    undervoteConfirm: "Every question is blank. Submit an undervote?",
+    undervoteConfirm: "You have not chosen anything. Hand in an empty ballot?",
     notOpenConfirm: "This election is not open. Try to relay anyway? The Node should reject the vote.",
     confirmPasskey: "Confirm your passkey. Your choices will not appear on the receipt.",
     accepted: "Your ballot is accepted.",
@@ -566,7 +566,7 @@ export default {
     offlineAccept:
       "Passkey signature stored. The Node /api/elections/:id/vote endpoint did not respond; this device kept a local receipt without listing your choices.",
     submitted: "Ballot submitted. Receipt does not include your choices.",
-    rejected: "The relay rejected this ballot.",
+    rejected: "Your ballot was refused.",
     maxOptions: "You may choose at most {count} options.",
     siteKeyNote: "This site holds the key that opens the result. Only the total of all ballots is opened, with a proof anyone can check. The site operator could open a single ballot, but the ballot does not say whose it is.",
     noTallyKey: "You cannot vote yet: the key of this poll is not ready.",
@@ -596,8 +596,8 @@ export default {
     aspectsCount: "{count} questions on this ballot",
     aspectsCount_one: "{count} question on this ballot",
     nonePublished: "None published",
-    selectUpTo: "Select up to {count}.",
-    selectOne: "Select one. Leaving this blank is an undervote.",
+    selectUpTo: "Choose up to {count}.",
+    selectOne: "Choose one. You may also leave this empty.",
     yourRanking: "Your ranking",
     care: {
       practice: "This is a practice vote. It is counted on a network for tests, so it is good for trying things out, but it decides nothing.",
@@ -699,10 +699,10 @@ export default {
     pdfFailed: "The PDF could not be downloaded.",
     pdfDone: "The PDF is downloaded. It does not say how you voted.",
     pdfNotDownloaded: "The PDF could not be downloaded.",
-    publicProof: "Public proof",
+    publicProof: "In the public record",
     disclosed: "Made public",
     proofToCopy: "Proof to copy",
-    copyProof: "Copy proof",
+    copyProof: "Copy the receipt",
     preparingPdf: "Making the PDF…",
     downloadPdf: "Download as a PDF",
     openReceiptCheck: "Check a receipt",
@@ -755,7 +755,7 @@ export default {
     noTally: "Not counted yet",
     electionId: "Election id",
     opens: "Opens",
-    cutoff: "Cutoff",
+    cutoff: "Ends",
     proofChecking: "Checking the proof of this result…",
     proofOk: "Checked in this browser: these counts are what the {ballots} encrypted ballots add up to.",
     proofBad: "These counts do not match the encrypted ballots. Do not rely on them. ({error})",
@@ -773,8 +773,8 @@ export default {
     certifiedResults: "Final result",
     resultsStatus: "Results status",
     irvMethod: "Instant-runoff (ranked choice).",
-    irvMissing: "Ranked-choice / IRV is not computed here.",
-    plurality: "Plurality (most votes).",
+    irvMissing: "The result by order of choice is not worked out here.",
+    plurality: "Whoever has the most votes wins.",
     sampleApi:
       "This is a made-up vote.",
     irvNote: "Ranked-choice winner is not computed on this page.",
@@ -791,15 +791,15 @@ export default {
     votingOpen: "Voting is open",
     rollFrozen: "Registration closed",
     notPosted: "Results not posted",
-    pluralityWinner: "Plurality winner",
-    pluralityWinners: "Plurality winners",
-    pluralitySeats: "Plurality, {count} seats.",
+    pluralityWinner: "Most votes",
+    pluralityWinners: "Most votes",
+    pluralitySeats: "{count} seats for those with the most votes.",
     questionFallback: "Question",
     declared: "{names} declared.",
     typePoll: "Poll",
     typeVote: "Vote",
     sealedUntil: "Results sealed until {end}",
-    sealedBody: "Choice counts and partial tallies stay sealed for everyone, including officials, until this election ends. Turnout is visible.",
+    sealedBody: "Until this vote ends, nobody can see how it stands, not even the people who run it. How many have voted is shown.",
     sealedStatus: "Results sealed",
     almostLive: "Almost live",
     howBlocksWork: "How these blocks work",
@@ -945,7 +945,7 @@ export default {
   },
   wallet: {
     webAuthnUnavailable:
-      "{brand} requires a device passkey (WebAuthn) with a resident key and user verification. Use a current browser (Safari 16+, Chrome 108+, Firefox 122+, Edge) on a device with a platform authenticator. No seed phrase is ever shown.",
+      "{brand} needs passkeys, and there are none here. Use a current browser (Safari 16, Chrome 108, Firefox 122 or Edge, or newer) on a device with a screen lock.",
     productionNote:
       "The address shown for this device is only a label. It is not an account on Ethereum.",
     staleWrap:
@@ -1373,7 +1373,7 @@ export default {
     working: "Working… keep this page open.",
     committed: "Done. Your sealed shares were sent to {count} guardians.",
     received: "Done. {count} shares checked.",
-    disputesOpened: "{count} problems were reported on L1 for the guardians concerned.",
+    disputesOpened: "{count} problems were reported on Ethereum for the guardians concerned.",
     decrypted: "Done. Your part of the count is posted.",
     forgetConfirm: "Remove the key from this browser? You will need your backup file and passphrase to continue.",
     forgotten: "Removed from this browser.",
@@ -1665,6 +1665,14 @@ export default {
     failed: "That did not work: {error}",
     newOfficeTitle: "You have a new office: {role}",
     newOfficeBody: "What belongs to it is in the menu, under {menu}.",
+    guardianStep: {
+      register: "Make your guardian key",
+      commit: "Make your part of the key",
+      receive: "Check the parts of the others",
+      decrypt: "Open your part of the result",
+    },
+    guardianDueTitle: "Something is left to do for you as a guardian: {title}",
+    guardianDueBody: "{step}. The time for it ends {until}. Open your guardian page.",
   },
   explorer: {
     kicker: "{brand} L2 · chain 27427",
@@ -2140,7 +2148,7 @@ export default {
   feedback: {
     title: "Feedback",
     kicker: "Contact",
-    lede: "Tell the operator of this {brand} site what should change. This is not a ballot. Do not include a vote choice, a document number, or a seed phrase.",
+    lede: "Tell the people who run this {brand} site what should change. This is not a ballot. Never write here how you vote, a number of an ID, or the secret words of a wallet.",
     nameLabel: "Name (optional)",
     emailLabel: "Reply-to email (optional)",
     emailHint: "Used only as the Reply-To address on the message to the operator. Leave blank to send no reply address.",

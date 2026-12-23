@@ -7,44 +7,28 @@
 > [`../site/`](../site). Commands in this README run from `voting_node/`.
 
 A **zero-knowledge, Ethereum-settled voting and polling system** that anyone can self-host, fork
-and rebrand, the way a community runs its own Discourse. Default product name: **ZK-Voting**, until
-an administrator renames it.
-
-> **Your fork, your name.** A super admin sets the product name, short name and tagline in
-> **Site admin > Appearance > Branding**; that wins over `BRAND_NAME` / `BRAND_SHORT_NAME` /
-> `BRAND_TAGLINE`, which win over the built-in "ZK-Voting". The name is rendered into page titles,
-> headers, docs, emails, PDFs and the WebAuthn relying-party name. Some identifiers keep the old
-> name for compatibility (`zk-voting.json`, the `zk-voting` Compose network).
+and rebrand, the way a community runs its own Discourse.
 
 ## Quickstart
 
-**One click on Coolify, nothing to type:** deploy your fork with Base Directory `/voting_node`
-and Docker Compose Location `/docker-compose.coolify.yml`, open the site, and follow `/setup`.
-Guide: [Coolify](./docs/self-hosting/coolify.md).
-
-**Your own server:** you need Docker with Compose v2 (and Node.js 20+ once, for the setup script). Full guide:
-[Docker Compose quickstart](./docs/self-hosting/docker-compose.md).
+You need Docker. On your own server, or on your computer to try it out:
 
 ```bash
 git clone https://github.com/mrabino1/zk-voting.git
 cd zk-voting/voting_node
-./setup.sh                    # guided: writes .env, never prints a secret
-docker compose up -d --build  # setup.sh prints this exact command for your answers
-curl -fsS http://127.0.0.1:3000/health
+./setup.sh
 ```
 
-`./setup.sh` (also `npm run setup`) asks for the super admin and setup token, the chain id, the
-entropy ceremony and setup entropy, the hostname, port, proxy and database, and the rollup: a
-**local chain** in Compose (the default; Anvil with ZkVotingRollup deployed for you, no paid
-service) or **an existing deployment**. Optional `L1_RPC_AUTH_TOKEN` is a bearer token for an L1
-RPC that requires auth; leave it empty when the endpoint does not. Run it again any time: your
-answers are the defaults. `--deploy coolify` prints the Coolify settings instead. By hand:
-`cp .env.example .env`.
+It asks for the site's address (leave it empty to try it out), makes the passwords, starts everything and prints a
+link. Open it: name, looks, languages, texts, email and civic votes are all chosen in the browser, on `/setup` first and
+in **Site admin** later. `./update.sh` brings newer versions and leaves your choices alone.
 
-Then open the site and finish [first-run setup](./docs/self-hosting/first-launch.md) at `/setup`.
+**On Coolify** there is nothing to type at all: deploy your fork with Base Directory `/voting_node` and Docker Compose
+Location `/docker-compose.coolify.yml`, and open the site.
 
-Private by default: [`docker-compose.tailscale.yml`](./docker-compose.tailscale.yml) runs the same
-stack behind a Tailscale sidecar with HTTPS on your tailnet and no public ports.
+Guides: [your own server](./docs/self-hosting/docker-compose.md), [Coolify](./docs/self-hosting/coolify.md),
+[first launch](./docs/self-hosting/first-launch.md), [a machine for proofs](./docs/self-hosting/prover.md). For a site that only your own
+tailnet reaches there is [`docker-compose.tailscale.yml`](./docker-compose.tailscale.yml).
 
 ## Self-hosting docs
 
@@ -61,6 +45,7 @@ The same guides are served by every node at **`/docs`** and live in
 | [Tailscale sidecar](./docs/self-hosting/tailscale.md) | [Health checks](./docs/self-hosting/health-checks.md) |
 | [Configuration reference](./docs/self-hosting/configuration.md) | [Groth16 ceremony](./docs/self-hosting/ceremony.md) |
 | [First launch](./docs/self-hosting/first-launch.md) | [Community forum (Discourse)](./docs/self-hosting/discourse.md) |
+| [A machine for proofs](./docs/self-hosting/prover.md) | [Customizing](./docs/self-hosting/customizing.md) |
 
 Day-two operations, guardians and keys: [`docs/OPERATOR.md`](./docs/OPERATOR.md).
 
@@ -105,17 +90,17 @@ License: AGPL-3.0-or-later. Full charter: [`NOT_FOR_PROFIT.md`](./docs/NOT_FOR_P
 
 ## Two kinds of contest
 
-The creator of each contest picks one:
+Whoever makes a contest picks one:
 
 | | **Civic vote** | **Poll** |
 | --- | --- | --- |
-| Where it is counted | **ZkVotingRollup** on Ethereum L1, through an L2 operator | On your Node |
-| What is ever decrypted | **Only the final per-option sum**, by k-of-n guardians, checked by L1 | Only sums, with a proof: by the Node (`site_key`) or by t-of-n guardians (`opens_ballots`). Ranked ballots are opened one by one, without a name |
-| Interim results | None. No partial sum exists in decryptable form. | Hourly disclosure blocks; per-choice counts after a turnout gate |
-| Ballot methods | 1–4 questions, choose exactly one per question (at most 8 options in all; an Abstain option lets voters skip a question) | Plurality, multi-choice, ranked choice (IRV), several questions; token polls also approval and weighted (split) |
-| Anonymity floor | Below `minBallots` the result is **Withheld** | `RESULTS_MIN_VOTES` gate on per-choice counts |
-| Token weighting | No | ERC-20 token polls (`POLLS_ENABLED`); created by the site owner, by token holders over a threshold, or both (`POLL_PROPOSERS`) |
-| Privacy | Strongest this stack offers | Weaker, and the app labels it so |
+| Where it is counted | **ZkVotingRollupV2** on Ethereum, on this site's own L2 | On your server |
+| What is ever opened | **Only the total**, by k of n guardians, with a proof that Ethereum checks | Only sums, with a proof: by the site (`site_key`) or by t of n guardians. Orders of choice are opened one by one, without a name |
+| Interim results | None. No partial sum can be opened | Hourly, after a minimum of votes |
+| Questions | Choose exactly one answer per question, at most 8 answers in all; an Abstain answer lets voters skip one | One or several answers, order of choice (IRV); token polls also approval and weighted |
+| Too few ballots | Below a number that is fixed before the start (at least 5) the total stays closed for good | `RESULTS_MIN_VOTES` for the numbers per answer |
+| Token weighting | No | ERC-20 token polls (`POLLS_ENABLED`) |
+| Privacy | The strongest that this software offers | Weaker, and the pages say so |
 
 ![ZK-Voting civic vote workflow: identity is not the ballot; publish, register, vote, close, decrypt the sum, results; Node, L2 operator and Ethereum L1](./docs/images/election-workflow.png)
 
@@ -129,30 +114,28 @@ Polls: [`docs/POLLS.md`](./docs/POLLS.md).
 
 | Area | State |
 | --- | --- |
-| `ZkVotingRollup` (L1) | In-tree, tested (`forge test`): jurisdictions, elections, Feldman DKG with Baby Jubjub guardian keys, priority queue, commit/verify/execute/revert, desert mode, threshold decryption of the final sum. **Not deployed on a public chain.** |
-| L2 operator (`l2/rollup`) | In-tree: state tree, pubdata, batches, HTTP API. Settles against `MockBatchVerifier` on the local chain only. |
-| **Batch validity circuit** | **None in v1.** The operator refuses a real verifier, so **no public-chain civic vote is possible yet**. v2 ([`ROLLUP-V2`](../docs/proposals/ROLLUP-V2.md)) proves every ballot, batch and result, and works on test chains with its own tools ([L2](./docs/L2.md#the-v2-rollup-zkvotingrollupv2)). **Not audited**, and not behind the site's pages yet. |
-| Ballot proofs | Real: each option ciphertext is 0 or 1 and each question's options sum to one (checked by the operator). |
-| Eligibility | **Not proven in zero knowledge yet.** The Node gates civic ballots with one blind vote pass per voter on the roll, and keeps a poll book of who took a pass (never which ballot). |
-| Node (`apps/node`) | Express API + vanilla JS pages, Postgres (or JSON files without Compose). Voter, back office, site admin, explorer, results, outcomes monitor, bot API. |
-| Polls | Node-side: plurality, IRV, sealed ranked choice, hourly disclosure, a proved tally with the site's key (`site_key`) or with guardians (`opens_ballots`, **NON-PRODUCTION** P-256 Feldman), ERC-20 token polls. |
-| Poll circuits (`circuits/`) | Circom vote / tally circuits with **untrusted** local keys; the phase-2 ceremony tooling is in-tree and has **not** been run. |
-| Docker Compose | One command to a full local stack (Node, operator, Postgres, Anvil, deploy). |
-| Accessibility | WCAG 2.2 AA axe checks on the main shells ([`docs/ACCESSIBILITY.md`](./docs/ACCESSIBILITY.md)). |
-| Bot API | Public `/api` docs, OpenAPI and `llms.txt`; personal API keys on `/me` ([`docs/BOT_API.md`](./docs/BOT_API.md)). |
-| Independent auditor | `tools/auditor verify-rollup` re-checks a civic vote from L1 alone: ballots in batch pubdata, joint key, floor, and the result against every k-subset of guardian shares ([`docs/AUDITOR.md`](./docs/AUDITOR.md)). |
+| **Audit** | **None yet by anybody outside the project.** Nothing binding before that. Ethereum mainnet cannot be chosen. |
+| `ZkVotingRollupV2` and its verifiers (L1) | In the repository, tested: independent L2s, elections that every guardian has signed, batches and results that are proved, forced ballots, replaceable verifiers. **Not on a public chain yet.** Design: [ROLLUP-V2](../docs/proposals/ROLLUP-V2.md) |
+| Prover (`prover`, Rust, Plonky2) | Proves every ballot on the voter's device, every batch, and every result, with 100 bits of security (on the usual assumption about FRI) and no trusted setup. 3.4 ballots a second on 4 processors ([more machines](./docs/self-hosting/prover.md)) |
+| L2 operator (`l2/rollup`) | Takes ballots, makes and settles batches. Also the operator of the first contract, for votes that are still on it |
+| Site (`apps/node`) | Everything for voters, guardians and the office in the browser; `/setup`, Site admin; Postgres |
+| Practice chain | Part of every installation (service `l1`). Its contract believes this server, and the pages say so |
+| Sepolia, Hoodi | Can be chosen on `/setup`. Rehearsed on a local chain with the same contracts and real proofs, not on those networks themselves |
+| Polls | Counted by the site: several answers, order of choice, hourly publication, a proved count, ERC-20 token polls. Polls with guardians are **not for production** |
+| Languages | Ten on the pages and in the emails. Site admin, the back office, the explorer and the documentation are in English |
+| Accessibility | Checks with axe for WCAG 2.2 AA on the main pages ([`docs/ACCESSIBILITY.md`](./docs/ACCESSIBILITY.md)) |
+| Bot API | Public `/api` docs, OpenAPI and `llms.txt`; personal API keys on `/me` ([`docs/BOT_API.md`](./docs/BOT_API.md)) |
+| Independent auditor | `tools/auditor` checks a civic vote again from L1 alone ([`docs/AUDITOR.md`](./docs/AUDITOR.md)) |
 
 Also know:
 
-- Civic ballots appear in L1 batch pubdata as a nullifier and a hiding commitment, so **turnout
-  over time is public at batch granularity**, though no choice is.
-- The operator sees ciphertexts and, while a ballot waits, when it came in. A threshold of colluding guardians together
-  with the operator could decrypt individual ballots; that is the honest-threshold assumption.
-- Civic revoting is off: nothing yet proves the sender owns a nullifier.
-- A civic vote counts one choice per question. Choose-up-to-k (approval, "pick two") and ranked
-  questions are polls only; a civic question voters may skip needs an explicit Abstain option.
-  The layout is capped at 4 questions and 8 options in all (see
-  [ROLLUP.md, Ballot layout](../smart-contracts/docs/ROLLUP.md#ballot-layout)).
+- How many ballots an election has is public on L1 after each batch. No ballot of a civic vote is there, only encrypted
+  sums and one number for each ballot that says nothing about its voter.
+- Enough guardians together with the operator's data could open single ballots, which still do not say whose they are.
+- One ballot per person and civic vote, and it is final. Polls can allow voting again (`ALLOW_REVOTE`).
+- Voters can show a buyer how they voted if they want to. Nothing here prevents that.
+- Votes that were made on the first contract, `ZkVotingRollup`, go on there until they are counted. It has no proof for its
+  batches ([ROLLUP.md](../smart-contracts/docs/ROLLUP.md)).
 
 ---
 
@@ -160,16 +143,18 @@ Also know:
 
 ```text
 voting_node/
-  apps/node/            Express API + vanilla JS pages (public/), the rollup client (src/rollup/)
-  l2/rollup/            L2 operator: state, pubdata, batches, HTTP API (main.mjs)
-  packages/             @zk-voting/types, proof-helpers, chain-client (poll path)
+  setup.sh, update.sh   install and update; prover.sh: a machine that makes proofs
+  apps/node/            the site: Express API + vanilla JS pages (public/), civic votes (src/rollup/)
+  l2/rollup/            L2 operator (v2/: for ZkVotingRollupV2), l2/relay: hides voters' addresses
+  prover/               circuits, prover and its service (Rust); box/: the prover on another machine
+  packages/ballot/      what voters' and guardians' devices run (WebAssembly)
+  packages/             @zk-voting/types, proof-helpers, chain-client
   circuits/             Circom poll circuits and the ceremony scripts
   tools/                setup, deploy, auditor, load harness
   scripts/              start-anvil, deploy, ABI export, image smoke, migrations-verify
   docs/                 operator docs; docs/self-hosting is served at /docs
-  docker-compose.yml    node, l2, db, and the local-l1 profile (l1, l1-deploy)
-../smart-contracts/     ZkVotingRollup, libraries (Guardians, Ops, StateTree, BabyJub, PoseidonT3),
-                        verifiers (FRI, Desert, Mock), Foundry tests
+  docker-compose.yml    node, l2, db, l1 (the practice chain), https
+../smart-contracts/     ZkVotingRollupV2 (src/v2), the first ZkVotingRollup, libraries, verifiers, Foundry tests
 ```
 
 The Node talks to the rollup. It is never a second, private source of a civic vote's truth.
@@ -184,27 +169,23 @@ The Node talks to the rollup. It is never a second, private source of a civic vo
 
 ```bash
 npm ci
-npm run dev                               # the Node on :3000 (JSON store under apps/node/data/)
-npm run l2:operator                       # the L2 operator (needs L1_RPC, ROLLUP_ADDRESS, OPERATOR_PRIVATE_KEY, L2_BALLOT_TOKEN; optional L1_RPC_AUTH_TOKEN)
-./scripts/start-anvil.sh --background     # a local chain
-./scripts/deploy.sh --target local        # ZkVotingRollup on it; writes a deployment record
+npm run dev                               # the site on :3000 (JSON store under apps/node/data/)
+npm run prover:build && npm run ballot:build   # once: prover (3 minutes) and the devices' program (1 minute)
 ```
+
+Civic votes need a chain, the contract and an operator as well: [L2](./docs/L2.md) has the commands.
 
 **Tests:**
 
 ```bash
 npm test                                  # everything below
-npm run test:node                         # Node API, pages, crypto (Chrome needed for the a11y tests)
-npm run test:l2                           # operator, including integration against Anvil
+npm run test:node                         # the site; whole votes in real browsers (needs Chrome)
+npm run test:l2                           # operator, against a local chain (needs Foundry)
 npm run test:contracts                    # cd ../smart-contracts && forge test
-npm run test:packages
-npm run test:setup
-npm run test:docs
+npm run prover:test                       # circuits and prover (needs Rust)
+npm run test:packages && npm run test:setup && npm run test:docs && npm run test:auditor && npm run test:fullstack
+ZKV_E2E_REAL_PROVER=1 node --test l2/rollup/test/v2-real-prover.test.mjs   # real proofs, some minutes, 10 GB
 ```
-
-Guardians of a civic vote use their guardian page, `/guardian/<election id>`, in the browser, or
-`npm run guardian:rollup -- init | commit | receive | decrypt | backup | restore` from `apps/node`
-([`docs/OPERATOR.md`](./docs/OPERATOR.md)). Both run the same code (`public/guardian-core.js`).
 
 Host menu: `./system_actions.sh` (status, logs, health, deploy).
 
@@ -212,31 +193,23 @@ Host menu: `./system_actions.sh` (status, logs, health, deploy).
 
 ## How a civic vote works
 
-1. **Draft and publish.** A clerk drafts a VOTE on the Node. In the back office, under
-   **Guardians and tally**, they set k and the anonymity floor (`minBallots`), invite guardians by
-   email (each makes their Baby Jubjub identity key in their browser), and publish. The Node account (`ROLLUP_PRIVATE_KEY`, the
-   jurisdiction's clerk on L1) calls `createElection`.
-2. **Key ceremony.** Each guardian takes part on their guardian page (or runs `guardian:rollup commit`, then `receive`). The Node relays
-   their signed messages; it cannot forge them. Anyone finalizes the joint key on L1.
-3. **Roll.** Until the start, the Node's tick syncs registrations and disqualifications to L1
-   through the priority queue. The roll is fixed on L1 at `startTime`.
-4. **Voting.** A voter on the roll takes one blind vote pass (signed in, PIN). The browser gets
-   the nullifier `Poseidon(nullifierSecret, l1ElectionId)` from the passkey wallet, encrypts the
-   ballot to the joint key with its 0/1 proofs and one sum-to-one proof per question, and sends
-   it **without cookies**.
-   The Node relays it to the operator and keeps only a receipt. A voter whose ballot is refused
-   can force it in through L1.
-5. **Close.** After the cutoff anyone (normally the Node's tick) closes the election; L1 stores
-   the final encrypted accumulator.
-6. **Decrypt the sum.** Guardians open their part on their guardian page (or run `guardian:rollup decrypt`). `finalizeResult` checks the totals
-   against their Chaum-Pedersen shares and that each question's totals add up to the ballot
-   count. Below
-   `minBallots` the result is **Withheld**.
-7. **Results.** `/elections/:id/results` reads the certified totals from L1.
+1. **Prepare.** Somebody who runs votes makes it under **Office > New vote** and invites guardians, two or more, by a link.
+2. **The key.** Each guardian opens the link and, in their own browser, makes a part of the key. Together these parts are the key
+   that ballots are closed with; nobody has it. Then each guardian reads the questions and times and signs them. Only with all
+   signatures does the contract take the vote, and from then on nothing about it can change.
+3. **The roll.** People register. Their device makes an entry for this vote alone out of their passkey, and the office admits
+   them. When registration closes, all entries go to Ethereum together. The roll is public and says no names.
+4. **Voting.** The voter's device reads the vote from Ethereum and compares it with what the page shows. It encrypts the ballot, proves
+   that it is a valid one by somebody on the roll, without saying who, and sends it to the operator without cookies, best through a
+   [relay](./docs/L2.md#the-v2-rollup-zkvotingrollupv2) that hides its internet address. Everybody can vote once. If the
+   operator refuses a ballot, it can go straight to Ethereum.
+5. **Batches.** The operator adds the encrypted ballots up and proves that it did so rightly. Ethereum checks each proof and keeps the
+   encrypted sums.
+6. **The result.** After the end the guardians open their parts, in their browsers. As soon as enough have, anybody can prove the
+   total, and Ethereum checks that as well. With too few ballots the total stays closed for good.
 
-If the operator stops serving the queue for three days, anyone can activate **desert mode** and
-finish closed elections from the last proven state.
-
+If the operator is gone, somebody else can go on, and requests that wait for three days can be settled by anybody. The design, with
+what it protects against and what not: [ROLLUP-V2](../docs/proposals/ROLLUP-V2.md).
 
 ---
 
@@ -263,12 +236,11 @@ choice (IRV), interim disclosure, and token weighting.
 
 ## Identity, registration and eligibility
 
-A person identifies with **email** (up to 5, one primary), an **Ethereum wallet**, a
-**smart-card reader**, a **driver's license or passport** (hashed; no images or full numbers
-stored), or a **passkey** (up to 5). Every sign-in completes with **email MFA** when SES is
-configured. Profile setup includes a **vote PIN** (4–8 digits, tapped on a shuffled keypad when
-casting). WebAuthn **PRF** derives, under a separate domain, the identity trapdoor and nullifier
-secret; the roll leaf is the identity commitment, never a wallet address or a name.
+People sign in with a **passkey** (up to 5) or an **email code**; an administrator can switch on Ethereum wallets
+(setting `SIGN_IN_METHODS`). When the site can send email, every sign-in also takes a code from an email. Smart cards and
+driver's licences exist as mock-ups for demos only. Some polls also ask for a **vote PIN** (4 to 8 digits, tapped on a shuffled keypad).
+WebAuthn **PRF** gives the voter's device a secret from the passkey; the roll has an entry made from it, never a name
+or a wallet address. In civic votes that entry is another one for every vote, so nobody can tell that two of them are the same person.
 [`docs/IDENTITY.md`](./docs/IDENTITY.md), [`docs/PASSKEYS.md`](./docs/PASSKEYS.md).
 
 Registration ends in a commitment on the roll. A voter's `POST /api/elections/:id/register` is
@@ -313,8 +285,7 @@ public **reason code** and the hash of sealed evidence:
 | 6 `MOVED_OUT` | Left the jurisdiction | 13 `SANCTION_OR_PROHIBITION` | Legal prohibition |
 | 7 `DISTRICT_MISMATCH` | Wrong district | 14 `OTHER` | Needs a memo reference |
 
-- For a civic vote, disqualifications reach L1 through the priority queue before `startTime`
-  and are public as events; after the start the roll is fixed.
+- In a civic vote people can be taken off the roll until registration closes; after that the roll is fixed.
 - The **fact** of a disqualification and its code are public; the evidence and the person's file
   are not; a ballot is never attached to it.
 - Revoking a disqualification is its own auditable event. Nothing is silently deleted.
@@ -327,9 +298,8 @@ database the night before the vote.
 ## Ballots and aspects
 
 Question types in the Node: `YES_NO`, `SINGLE_CHOICE`, `MULTI_CHOICE`, `RANKED` (IRV),
-`MEASURE`, `ARTICLE`. A **civic vote** has 1 to 4 questions, one choice each (`YES_NO`,
-`SINGLE_CHOICE`, `MEASURE`, `ARTICLE`, or `MULTI_CHOICE` with one selection); each option is one
-ciphertext, at most 8 over the whole ballot. L1 stores the layout (options per question) with the
+`MEASURE`, `ARTICLE`. A **civic vote** asks for one choice per question (`YES_NO`, `SINGLE_CHOICE`, `MEASURE`, `ARTICLE`, or
+`MULTI_CHOICE` with one selection), with at most 8 options over the whole ballot. L1 stores the layout with the
 election, and results show one table per question. A voter must answer every question: to skip
 one, they choose its Abstain option, so the clerk adds one wherever skipping should be allowed.
 A **poll** can carry several questions on one envelope, plurality or ranked choice;
@@ -340,20 +310,20 @@ The ballot definition is hashed, so the UI cannot later show a different questio
 
 ## Roles
 
-| Role | Node | L1 (civic votes) |
+| Role | On the site | On L1 (civic votes) |
 | --- | --- | --- |
-| Voter | Register, see status, vote, keep a receipt; appoint, accept or revoke a proxy where the election allows it | Can force a refused ballot in |
-| Proxy (member elections) | Votes for a member who appointed them, with that member's vote pass; sees that vote | — (refused on rollup civic votes) |
-| Registrar | Approve registrations; view and revoke proxy appointments with a reason | Roll changes until the start (via the Node account) |
-| Disqualification officer | Apply and revoke reason codes | Disqualify until the start |
-| Clerk | Create, publish and close elections; turn proxy voting on for a member election; view and revoke proxy appointments | The jurisdiction's clerk account |
-| Guardian | Holds a key share | Key ceremony; one decryption share per option after close |
-| Tally operator | Poll tallies on the Node | — |
-| Platform admin / super admin | Host, branding, users | — |
-| Anyone | Read public pages and the API | Close after cutoff, finalize, desert mode |
+| Voter | Register, see where they stand, vote, keep a receipt; appoint, accept or revoke a proxy where a poll allows it | Can bring a refused ballot there themselves |
+| Proxy (member elections) | Votes for a member who appointed them; sees that vote | Not in civic votes |
+| Registrar | Admits people; views and revokes proxy appointments with a reason | Entries on the roll, through the site's account |
+| Disqualification officer | Takes people off the roll, with a public reason | Until registration closes |
+| Clerk | Makes votes and polls, invites guardians, calls a vote off before it starts | Elections of this site's L2, through its account |
+| Guardian | A page of their own, `/guardian/<id>` | Signs the election; opens a part of the total |
+| Tally operator | Counts polls | |
+| Super admin, admin | The site: settings, looks, people; `/setup` and Site admin | Admin of the site's L2 |
+| Anybody | Reads public pages and the API | Ends a vote after its time, brings proofs and results |
 
-The L2 operator orders ballots and commits batches. It cannot create an election, change a roll,
-censor a ballot (it can be forced in) or invent a result.
+The operator puts ballots into batches. It cannot make an election, change a roll or a ballot, leave out a ballot that went to L1,
+or invent a result.
 
 ---
 
@@ -361,9 +331,9 @@ censor a ballot (it can be forced in) or invent a result.
 
 | Goal | Approach |
 | --- | --- |
-| Privacy of choice | Ballots are encrypted in the browser. Civic votes decrypt only the final sum; polls open ballots only at tally. |
-| Unlinkability | The ballot request carries no session, user id or commitment; the vote pass is blind; the active wallet is not the roll leaf. |
-| Verifiability | L1 checks the civic result against the guardians' shares; anyone can read the rollup's events and batches; the outcomes monitor and explorer show public state. |
+| Privacy of choice | Ballots are encrypted on the voter's device. Of a civic vote only the total is ever opened; of a poll, only sums. |
+| Unlinkability | A ballot comes without session or name. In a civic vote its proof says "somebody on this roll, once" and nothing else, and a relay can hide the internet address. In a poll a blind vote pass separates the person from the ballot. |
+| Verifiability | Ethereum checks a proof for every batch and every result of a civic vote. Anybody can check it again from there, with the page of the result or with `tools/auditor`. |
 | Coercion | Receipts list hashes only and cannot prove a choice. Polls may allow revoting. MACI-style collusion resistance is not implemented. |
 | Disqualification transparency | Reason codes are public so a mass purge cannot hide. |
 | Proxy voting (opt-in, member elections) | **Not secret from the proxy**: the proxy marks the ballot. The ballot itself is still blind and cookie-less. The appointment (member → proxy) and its use are public by default, or visible to officers only; the explorer logs each step (an officer's revoke reason as a hash). Off by default; refused on rollup civic votes. |
@@ -376,22 +346,19 @@ Threat model: [`docs/THREAT_MODEL.md`](./docs/THREAT_MODEL.md).
 ## Forking
 
 Forking is **the intended way** to run ZK-Voting. A jurisdiction copies the Node, runs it on its
-own host, and keeps taking upstream releases. On a public chain every fork uses the **one shared**
-ZkVotingRollup and gets its own jurisdiction there; it does not deploy its own contract. Keep your
-changes in configuration, the CMS, plugins and theme tokens so upstream merges stay clean.
+own host, and keeps taking upstream releases. Every fork has an L2 of its own on the **one shared** contract. Name, looks,
+texts and settings are kept with the site, not in the code, and what goes further belongs into a plugin, so that new
+versions fit without conflicts.
 
 Guide: [Forking and staying current](./docs/self-hosting/forking.md). AGPL-3.0-or-later: a
 modified Node run as a network service must offer its source.
 
 ### Voting subdomain
 
-Publish the Node on a subdomain you control, for example `vote.domain.tld`, and set
-`VOTE_FQDN=vote.domain.tld`. That hostname is the voting authority: voters open it, passkeys are
-bound to it, and official links and QR codes print it. Leave it empty for a local demo
-(WebAuthn on `localhost`). When it is set, `RP_ID` becomes that hostname (set `RP_ID` only to
-use a parent domain), `https://vote.domain.tld` is always an allowed origin, and
-`PUBLIC_BASE_URL` defaults to it. Terminate TLS in front of the Node. Set `VOTE_FQDN` before
-voters register passkeys; changing it later means they register again.
+Give the site a name of its own that you control, for example `vote.example.org`: `./setup.sh` asks for it, and on Coolify it
+is the domain of the service `node`. Voters open it, passkeys belong to it, and links and QR codes show it. Choose it before
+anybody registers; with another name everybody has to register again. HTTPS comes with the installation, unless a proxy of your own
+does it.
 
 ---
 
@@ -429,10 +396,8 @@ Guide: [Community forum](./docs/self-hosting/discourse.md).
 - **Workflow diagram:** `npm run docs:workflow` renders
   [`docs/diagrams/election-workflow.mmd`](./docs/diagrams/election-workflow.mmd).
 
-Still ahead of a binding civic election: the batch validity circuit (with eligibility proofs),
-a public ZkVotingRollup deployment, and a production review of the guardian
-ceremony. Do not treat `MockBatchVerifier`, untrusted local keys or the poll guardian tally as
-production cryptography.
+Still ahead of a binding civic vote: an audit by professionals, the circuits first, and the contract on Ethereum. Do not take the
+practice chain or polls with guardians for production cryptography.
 
 ---
 
@@ -440,21 +405,23 @@ production cryptography.
 
 | Term | Meaning here |
 | --- | --- |
-| **ZkVotingRollup** | The one L1 contract that settles civic votes for every jurisdiction. |
-| **L2 operator** | Orders ballots into batches and commits them to L1 (`l2/rollup`). |
-| **Civic vote** | A contest settled on the rollup; only its final sum is decrypted. |
-| **Poll** | A contest counted on the Node; weaker privacy, more features. |
+| **ZkVotingRollupV2** | The one contract on Ethereum on which every site has an L2 of its own for its civic votes. |
+| **ZkVotingRollup** | The first contract. Votes that are on it go on until they are counted. |
+| **L2 operator** | Takes ballots, puts them into batches and brings them to L1 with a proof (`l2/rollup`). |
+| **Prover** | The program that makes these proofs (`prover`), on the site's server or on [another machine](./docs/self-hosting/prover.md). |
+| **Relay** | Passes ballots on without the voter's internet address. Somebody who has nothing to do with the site should run it. |
+| **Civic vote** | A vote that Ethereum counts; only its total is ever opened. |
+| **Poll** | A vote counted by the site; weaker privacy, more kinds of questions. |
 | **Guardian** | Holder of one share of an election's decryption key (k-of-n). |
-| **Desert mode** | Permanent freeze anyone can trigger when the operator ignores the L1 queue. |
-| **Withheld** | A civic result with fewer ballots than `minBallots`; never decrypted. |
+| **Withheld** | The total of a civic vote with too few ballots; it is never opened. |
 | **Jurisdiction** | The body that owns a roll and its elections. |
 | **Roll** | The registered identity commitments of an election. |
-| **Nullifier** | `Poseidon(nullifierSecret, electionId)`: lets a person be counted once without naming them. |
-| **Vote pass** | A blind-signed token the Node issues once per eligible voter; it gates a ballot without linking it to the voter. |
+| **Nullifier** | One number for each voter and vote, made from the device's secret: a person is counted once, and it does not say who. |
+| **Vote pass** | Polls: a blind-signed token, one for each voter, that lets a ballot in without saying whose it is. |
 | **Poll book** | The Node's record of who took a vote pass, never of which ballot is whose. |
 | **`localElectionId`** | The Node's own numeric sequence for an election (the poll proof's electionId). |
 | **`rollupElectionId`** | A civic vote's election id on L1. |
-| **Voting FQDN** | The subdomain a jurisdiction serves the Node on (`VOTE_FQDN`). |
+| **Voting FQDN** | The site's name (`VOTE_FQDN`). |
 
 ---
 

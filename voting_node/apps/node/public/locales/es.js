@@ -1648,6 +1648,14 @@ export default {
     officialResultBody: "El recuento ha terminado. En /outcomes/verify puede comprobar si un PDF del resultado es auténtico.",
     newOfficeTitle: "Tiene un cargo nuevo: {role}",
     newOfficeBody: "Lo que le corresponde está en el menú, en {menu}.",
+    guardianStep: {
+      register: "Cree su clave de guardián",
+      commit: "Cree su parte de la clave",
+      receive: "Compruebe las partes de los demás",
+      decrypt: "Abra su parte del resultado",
+    },
+    guardianDueTitle: "Tiene algo pendiente como guardián: {title}",
+    guardianDueBody: "{step}. El plazo termina el {until}. Abra su página de guardián.",
   },
   explorer: {
     kicker: "{brand} L2 · cadena 27427",

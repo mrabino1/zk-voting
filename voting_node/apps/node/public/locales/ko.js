@@ -669,7 +669,7 @@ export default {
     confirmPin: "계속",
     backToBallot: "투표지로 돌아가기",
     forgotPin: "PIN을 잊었습니다",
-    wrongPin: "내 PIN이 아닙니다.",
+    wrongPin: "PIN이 맞지 않습니다.",
     registerHere: "이 투표에 등록하기",
     before: "투표하기 전에",
     markNow: "지금 미리 선택해 둘 수 있습니다. 투표지를 제출하기 전에는 아무것도 전송되지 않습니다.",
@@ -1646,6 +1646,14 @@ export default {
     officialResultBody: "집계가 끝났습니다. 결과 PDF가 진본인지는 /outcomes/verify에서 확인할 수 있습니다.",
     newOfficeTitle: "새 직책을 맡으셨습니다: {role}",
     newOfficeBody: "관련된 일은 메뉴의 ‘{menu}’에 있습니다.",
+    guardianStep: {
+      register: "가디언 키 만들기",
+      commit: "키에서 맡은 부분 만들기",
+      receive: "다른 가디언의 부분 확인하기",
+      decrypt: "결과에서 맡은 부분 열기",
+    },
+    guardianDueTitle: "가디언으로서 할 일이 남아 있습니다: {title}",
+    guardianDueBody: "{step}. 기한: {until}. 가디언 페이지를 여세요.",
   },
   explorer: {
     kicker: "{brand} L2 · 체인 27427",
@@ -2583,7 +2591,7 @@ export default {
     smartCard: "스마트카드",
     status: {
       active: "유효",
-      pendingReview: "검토 대기",
+      pendingReview: "검토 중",
       expired: "만료됨",
       revoked: "취소됨",
     },

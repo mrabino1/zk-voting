@@ -669,7 +669,7 @@ export default {
     confirmPin: "继续",
     backToBallot: "返回选票",
     forgotPin: "我忘记了 PIN",
-    wrongPin: "这不是您的 PIN。",
+    wrongPin: "PIN 不正确。",
     registerHere: "登记参加本次投票",
     before: "投票前的准备",
     markNow: "您现在就可以选择。提交选票之前，不会发送任何内容。",
@@ -1647,6 +1647,14 @@ export default {
     officialResultBody: "计票已完成。您可以在 /outcomes/verify 查验结果的 PDF 是不是真的。",
     newOfficeTitle: "您有了新职务：{role}",
     newOfficeBody: "相关的工作在菜单的“{menu}”里。",
+    guardianStep: {
+      register: "创建您的守护者密钥",
+      commit: "生成您的那一份密钥",
+      receive: "检查其他守护者的部分",
+      decrypt: "打开您的那一份结果",
+    },
+    guardianDueTitle: "作为守护者，您还有事情要做：{title}",
+    guardianDueBody: "{step}。截止时间：{until}。请打开您的守护者页面。",
   },
   explorer: {
     kicker: "{brand} L2 · 链 27427",
@@ -2584,7 +2592,7 @@ export default {
     smartCard: "智能卡",
     status: {
       active: "有效",
-      pendingReview: "待审核",
+      pendingReview: "审核中",
       expired: "已过期",
       revoked: "已撤销",
     },
