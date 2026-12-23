@@ -1106,6 +1106,14 @@
     $("link-explorer").href = "/explorer#/election/" + encodeURIComponent(id);
   }
 
+  /** The open panel of a vote on ZkVotingRollupV2 (civic-office.js). */
+  let civicOffice = null;
+  const civicRequest = (path, options) =>
+    request(path, options).catch((err) => {
+      err.message = errText(err);
+      throw err;
+    });
+
   /** electionId -> "civic" | "poll", from the last election list. Picks the tally tools. */
   const electionKinds = new Map();
 
@@ -1117,7 +1125,9 @@
   async function showTallyMode() {
     const id = $("t-election").value;
     const kind = id ? electionKinds.get(String(id)) || "poll" : null;
-    $("tally-civic").hidden = kind !== "civic";
+    const onDevice = kind === "civic" && Number(electionRows.get(String(id))?.rollupVersion) === 2;
+    $("tally-civic").hidden = kind !== "civic" || onDevice;
+    $("tally-civic-v2").hidden = !onDevice;
     $("tally-poll").hidden = kind !== "poll";
     $("tally-none").hidden = Boolean(kind);
     $("t-election-kind").textContent =
@@ -1126,7 +1136,16 @@
         : kind === "poll"
           ? "Poll: counted on this Node."
           : "";
-    if (kind === "civic") await loadRollup();
+    if (civicOffice) civicOffice.stop();
+    civicOffice = null;
+    if (onDevice) {
+      const { mountCivicOffice } = await import("./civic-office.js");
+      const host = document.createElement("div");
+      host.className = "stack";
+      $("tally-civic-v2").replaceChildren(host);
+      civicOffice = mountCivicOffice(host, { request: civicRequest, id, election: electionRows.get(String(id)), onChange: () => renderOverview() });
+      await civicOffice.ready;
+    } else if (kind === "civic") await loadRollup();
     else if (kind === "poll") await loadTallyElection(id);
   }
 
@@ -1160,10 +1179,11 @@
       return;
     }
     const now = Math.floor(Date.now() / 1000);
+    const { overviewStep } = await import("./civic-office.js");
     const items = await Promise.all(
       rows.map(async (row) => {
         const view = isCivicVoteRow(row) ? await rollupViewFor(row) : null;
-        return { row, view, next: helper.nextStep(row, view, now) };
+        return { row, view, next: view && view.version === 2 ? overviewStep(view, row, now) : helper.nextStep(row, view, now) };
       })
     );
     const rank = { urgent: 0, action: 1, wait: 2, done: 3 };

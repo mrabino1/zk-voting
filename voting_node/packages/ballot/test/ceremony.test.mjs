@@ -97,6 +97,9 @@ test('guardians make the key of an election and sign it', { skip }, async () => 
   );
   for (const [i, p] of people.entries()) papers.signs[i] = await ceremony.sign(client, { ...papers, deals: shuffled.deals }, p.secret, p);
 
+  // A copy from before the dealing cannot tell whether one's own part was changed on its way.
+  await assert.rejects(ceremony.sign(client, papers, { ...people[0].secret, dealing: undefined }, people[0]), { code: 'NOT_DEALT_HERE' });
+
   const { plan, election } = await ceremony.electionOf(client, papers);
   assert.equal(electionDigest(plan, election), hashTypedData(typed(election)));
   assert.equal(await recoverTypedDataAddress({ ...typed(election), signature: papers.signs[2].signature }), people[2].address);

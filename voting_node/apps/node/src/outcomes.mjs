@@ -13,7 +13,7 @@ import {
   presentElection,
   rollFixed,
 } from './electionState.mjs';
-import { buildAuditorPack } from './auditorPack.mjs';
+import { buildAuditorPack, rollupOf } from './auditorPack.mjs';
 import { sealedResultsBody, voteResultsSealed } from './electionType.mjs';
 import { buildResults } from './results.mjs';
 import { verifyAuditorBundle } from '../../../tools/auditor/verify.mjs';
@@ -157,8 +157,8 @@ function chainStatusView(election, deps) {
     rollup: election.rollup?.electionId
       ? {
           electionId: election.rollup.electionId,
-          address: deps.rollup?.client?.address || null,
-          chainId: deps.rollup?.client?.chainId || null,
+          address: rollupOf(deps, election)?.address || null,
+          chainId: rollupOf(deps, election)?.chainId || null,
         }
       : null,
   };

@@ -125,8 +125,15 @@ async function load() {
     sessionStorage.removeItem(`zkv-guardian-invite:${state.electionId}`);
     history.replaceState(null, "", window.location.pathname);
   }
+  const view = await http(base());
+  if (view.version === 2) {
+    // A vote on ZkVotingRollupV2 has other steps, and a page of its own.
+    const { mountGuardianV2 } = await import("./guardian-v2.js");
+    await mountGuardianV2({ root, flash, el, http, electionId: state.electionId, user: state.user });
+    return true;
+  }
   state.seat = await http(`${base()}/guardians/me`);
-  state.view = bc.fromJSONSafe(await http(base()));
+  state.view = bc.fromJSONSafe(view);
 }
 
 async function refresh() {
@@ -429,7 +436,7 @@ async function main() {
     return;
   }
   try {
-    await load();
+    if (await load()) return;
   } catch (err) {
     flash("err", err.message);
   }

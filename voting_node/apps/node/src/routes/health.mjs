@@ -117,12 +117,13 @@ export function configRouter(deps) {
           configured: Boolean(deps.rollup?.enabled),
           address: deps.rollup?.client?.address || null,
           chainId: deps.rollup?.client?.chainId || null,
-          version: deps.config.rollup?.version || 1,
-          note: deps.rollup?.enabled
-            ? 'Civic votes settle on ZkVotingRollup, the one L1 contract. Results are decrypted only as the final sum and certified on L1. Polls stay on this node.'
-            : deps.config.rollup?.version === 2
-              ? 'The rollup is ZkVotingRollupV2. Its L2 operator settles batches, but this node cannot publish v2 elections yet (the browser voter proof and the guardian tools move to v2 next). Polls work.'
-              : 'No rollup connection (ROLLUP_ADDRESS, L1_RPC). Polls work; civic votes cannot be published until the node is connected.',
+          version: deps.rollup?.version || deps.config.rollup?.version || 1,
+          l2Id: deps.rollup?.client?.l2Id ?? null,
+          note: !deps.rollup?.enabled
+            ? 'Civic votes are not set up on this site yet (/setup). Polls work.'
+            : deps.rollup.version === 2
+              ? "Civic votes are on this site's own L2, on ZkVotingRollupV2. Every ballot is made and proved on the voter's device, and L1 checks the result. Polls stay on this node."
+              : 'Civic votes settle on ZkVotingRollup, the one L1 contract. Results are decrypted only as the final sum and certified on L1. Polls stay on this node.',
         },
         allowRevote: deps.config.allowRevote === true,
         coercion: {

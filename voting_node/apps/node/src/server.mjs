@@ -156,7 +156,7 @@ const NEVER_FRAMED_RE = /^\/(admin|back-office|office|site-admin|setup|guardian|
 /** Headers every page gets. The ceremony and site-admin pages set a CSP of their own first. */
 function setPageSecurityHeaders(req, res, config) {
   if (!res.getHeader('Content-Security-Policy')) {
-    res.setHeader('Content-Security-Policy', pageCsp(NEVER_FRAMED_RE.test(req.path || '') ? {} : config));
+    res.setHeader('Content-Security-Policy', pageCsp(NEVER_FRAMED_RE.test(req.path || '') ? { ...config, frameAncestors: [] } : config));
   }
   // The same rule for old browsers. X-Frame-Options cannot name an allowed site, so it is left
   // out only where the policy above names one.
@@ -481,7 +481,7 @@ export async function createApp(overrides = {}) {
   const mfa = createMfaService({ config, store, mailer, terms });
   const pin = createPinService({ store, config });
   const votePass = createVotePassService(config, { store });
-  const rollup = rollupOverride || createRollups({ store, config, log: (msg) => console.warn(msg) });
+  const rollup = rollupOverride || createRollups({ store, config, nowFn: config.nowFn, log: (msg) => console.warn(msg) });
   const tokenRegistry = tokenRegistryOverride || createTokenRegistry(config);
   // Event bus → notifications (in-app + email per person) and operator alerts.
   const events = createEventBus({ log: (msg) => console.warn(msg) });

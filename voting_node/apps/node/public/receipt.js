@@ -7,6 +7,7 @@
 import { brandName } from "./brand.js";
 import { resultsAreSealed, sealedUntilLabel } from "./election-type-ui.js";
 import { t } from "./i18n.js";
+import { isCounted, readReceipt } from "./device-vote.js";
 
 function proofFromQuery(query) {
   const raw = query?.get?.("proof") || query?.get?.("receipt") || "";
@@ -107,6 +108,20 @@ export async function renderReceiptPortal(main, ctx) {
     if (!proof && !state.pdfFile) {
       state.busy = false;
       state.error = "Paste a receipt or drop the emailed PDF.";
+      paint();
+      return;
+    }
+    // A ballot that somebody's own device made: this device looks for it on Ethereum itself.
+    const device = readReceipt(proof);
+    if (device) {
+      try {
+        state.info = t((await isCounted(api, device)) ? "vote.device.checkFound" : "vote.device.checkMissing");
+        announce(state.info);
+      } catch (err) {
+        state.error = err.message;
+        announce(state.error);
+      }
+      state.busy = false;
       paint();
       return;
     }
@@ -385,7 +400,7 @@ export async function renderReceiptPortal(main, ctx) {
   }
 
   await loadMetrics(state.electionId);
-  if (state.proof) {
+  if (state.proof && !readReceipt(state.proof)) {
     try {
       state.result = await api("/api/receipts/verify", { method: "POST", body: { proof: state.proof } });
       state.electionId = state.result.electionId || state.electionId;

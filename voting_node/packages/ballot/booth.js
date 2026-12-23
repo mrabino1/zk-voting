@@ -90,7 +90,8 @@ const sha256 = async (bytes) => toHex(new Uint8Array(await crypto.subtle.digest(
  * @param {string} [what.operator] address of the L2's operator; not needed with a relay
  * @param {string | null} [what.relay] address of a relay that somebody else runs
  * @param {number} what.election
- * @param {ReturnType<typeof createBallotMaker>} [what.maker] one can serve several elections
+ * @param {ReturnType<typeof createBallotMaker> | null} [what.maker] one can serve several elections;
+ *   null for a booth that only looks at an election and does not vote
  */
 export async function openBooth({ place, rpc, operator, relay = null, election, maker = createBallotMaker() }) {
   const under = (path) => new URL(path, `${(relay ?? operator).replace(/\/$/, '')}/`).href;
@@ -136,13 +137,22 @@ export async function openBooth({ place, rpc, operator, relay = null, election, 
 
   let roll = null;
   let made = null;
+  const theRoll = async () => (roll ??= new Uint8Array(await (await get(at('/roll'))).arrayBuffer()));
+  /** Is this among them: `size` bytes each, one after the other? */
+  const among = (list, item, size) => {
+    const mine = fromHex(item);
+    for (let i = 0; i + size <= list.length; i += size) if (mine.every((b, k) => list[i + k] === b)) return true;
+    return false;
+  };
   return {
     /** The questions and all else that voters are shown, as the guardians have signed it. */
     manifest,
     start: real.start,
     end: real.end,
     /** Resolves when the device is ready to make the ballot at once. */
-    ready: maker.ready,
+    ready: maker?.ready ?? null,
+    /** Whether this entry may vote. The device looks for itself, and tells nobody whom it looks for. */
+    onRoll: async (entry) => among(await theRoll(), entry, 32),
     /**
      * Makes the ballot and sends it. If only sending fails, calling it again sends the same
      * ballot; it counts once however often it arrives.
@@ -151,9 +161,8 @@ export async function openBooth({ place, rpc, operator, relay = null, election, 
      *   receipt. Nobody else can tell whose it is, so it should stay with the voter.
      */
     async vote({ secret, choices }) {
-      roll ??= new Uint8Array(await (await get(at('/roll'))).arrayBuffer());
       const key = JSON.stringify([secret, choices]);
-      if (made?.key !== key) made = { key, ballot: await maker.make({ ...checked, secret, choices }, roll) };
+      if (made?.key !== key) made = { key, ballot: await maker.make({ ...checked, secret, choices }, await theRoll()) };
       await send(made.ballot);
       return { election: made.ballot.election, nullifier: made.ballot.nullifier };
     },
@@ -164,10 +173,7 @@ export async function openBooth({ place, rpc, operator, relay = null, election, 
      * ask for one would tell the operator who is asking.
      */
     async counted(nullifier) {
-      const all = toHex(new Uint8Array(await (await get(at('/ballots'))).arrayBuffer())).slice(2);
-      const mine = nullifier.replace(/^0x/, '').toLowerCase();
-      for (let i = 0; i < all.length; i += 16) if (all.slice(i, i + 16) === mine) return true;
-      return false;
+      return among(new Uint8Array(await (await get(at('/ballots'))).arrayBuffer()), nullifier, 8);
     },
   };
 }

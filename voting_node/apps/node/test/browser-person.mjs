@@ -33,8 +33,9 @@ export const PIN = '4826';
 /**
  * One person: their own browser profile, a device that makes passkeys, and what went wrong.
  * `clock.ahead` is the number of seconds by which the test's world is ahead of the real one.
+ * `prf: false`: their passkey gives pages no secret bytes, as on many computers.
  */
-export async function personIn(browser, base, clock = { ahead: 0 }) {
+export async function personIn(browser, base, clock = { ahead: 0 }, { prf = true } = {}) {
   const context = await browser.createBrowserContext();
   const page = await context.newPage();
   const problems = [];
@@ -47,7 +48,7 @@ export async function personIn(browser, base, clock = { ahead: 0 }) {
   const device = await page.createCDPSession();
   await device.send('WebAuthn.enable');
   await device.send('WebAuthn.addVirtualAuthenticator', {
-    options: { protocol: 'ctap2', ctap2Version: 'ctap2_1', transport: 'internal', hasResidentKey: true, hasUserVerification: true, hasPrf: true, isUserVerified: true, automaticPresenceSimulation: true },
+    options: { protocol: 'ctap2', ctap2Version: 'ctap2_1', transport: 'internal', hasResidentKey: true, hasUserVerification: true, hasPrf: prf, isUserVerified: true, automaticPresenceSimulation: true },
   });
 
   /** What the person reads. A word like "null" is a part of the page that is not there. */
@@ -119,13 +120,21 @@ export async function personIn(browser, base, clock = { ahead: 0 }) {
       await page.type('#display-name', name);
       await person.click('#main button', 'Create passkey');
       await person.reads('Passkey created.');
-      await person.reads('Set a 4–8 digit PIN now.');
     },
 
-    /** From the account to the request for a place on the roll of the election in the link. */
-    async join(name, electionId) {
+    /**
+     * From the account to the request for a place on the roll of the election in the link.
+     * `pin: false`: for a vote that the voter's own device makes.
+     */
+    async join(name, electionId, { pin = true } = {}) {
       await person.register(name, `/register?election=${electionId}`);
       assert.equal(await page.$eval('#election-select', (e) => e.value), electionId, 'still the election from the link');
+      if (!pin) {
+        await person.tick('#attest');
+        await person.click('#main button', 'Request registration (civil review)');
+        return person.reads('Registration submitted for civil review.');
+      }
+      await person.reads('Set a 4–8 digit PIN now.');
       await person.tapPin();
       await person.click('#main button', 'Continue');
       await person.reads('Enter the same PIN again to confirm.');
@@ -135,6 +144,18 @@ export async function personIn(browser, base, clock = { ahead: 0 }) {
       await person.tick('#attest');
       await person.click('#main button', 'Request registration (civil review)');
       await person.reads('Registration submitted for civil review.');
+    },
+
+    /** The same where the voter's own device makes the ballot and proves it. */
+    async voteOnDevice(electionId, options) {
+      await person.go(`/vote/${electionId}`);
+      for (const option of options) await person.click('#main label', option);
+      await person.tick('#swear');
+      await person.click('#main button', 'Vote with your passkey');
+      await page
+        .waitForFunction(() => /YOUR BALLOT (IS ON ITS WAY|COUNTS)/i.test(document.querySelector('#main').innerText), { timeout: 90_000 })
+        .catch(async () => assert.fail(`no receipt, but:\n${(await words()).slice(0, 1500)}`));
+      return words();
     },
 
     /** Marks one option of each question and hands the ballot in. Resolves with what the receipt page says. */

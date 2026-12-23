@@ -445,6 +445,12 @@ const RECEIPT_EXTRAS = [
   "passKeyHash",
   "votePass",
   "recastSecret",
+  // A ballot that this device made and proved (device-vote.js).
+  "device",
+  "vote",
+  "place",
+  "election",
+  "earlier",
 ];
 
 export function announce(message) {

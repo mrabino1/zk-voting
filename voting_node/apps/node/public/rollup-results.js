@@ -10,7 +10,8 @@
  * the ballot count (every ballot chooses one option per question).
  */
 
-import { contestPhaseStrip } from "./contests.js";
+import { contestPhaseStrip, contestPlace } from "./contests.js";
+import { t } from "./i18n.js";
 import { present } from "./nodes.js";
 
 /** Rows, winners and headline of one question's slice of the certified counts. */
@@ -115,6 +116,14 @@ export function rollupResultsModel(view, election) {
       model.headline = "Status unknown";
       model.detail = "The node could not read this vote from L1.";
   }
+  if (view?.version === 2) {
+    // A vote on ZkVotingRollupV2 goes other ways, and L1 checks more of it.
+    const key = { dealing: "signing", creating: "signing", closing: "closing" }[view.stage] || view.stage;
+    const vars = { done: view.stage === "opening" ? sharesPosted : guardians.filter((g) => g.signed).length, total: model.guardianCount, needed: threshold, least: model.minBallots };
+    if (key !== "counted") model.headline = t(`results.device.${key}`);
+    model.detail = t(`results.device.${key}Detail`, vars);
+    if (view.late) model.detail = t("results.device.lateDetail");
+  }
   return model;
 }
 
@@ -140,7 +149,7 @@ export async function renderRollupResults(main, ctx, election) {
     h(
       "div",
       { class: "page-head" },
-      h("p", { class: "kicker", text: election.jurisdiction || election.jurisdictionId || "Election results" }),
+      h("p", { class: "kicker", text: contestPlace(election) }),
       h("h1", { text: election.title || "Election results" }),
       h(
         "p",
@@ -191,8 +200,8 @@ export async function renderRollupResults(main, ctx, election) {
         row("Anonymity floor", m.minBallots != null ? `${m.minBallots} ballots` : null),
         row("Guardians", m.guardianCount ? `${m.guardianCount} (any ${m.threshold ?? "?"} decrypt the sum)` : null),
         row("L1 election", m.l1ElectionId),
-        row("Rollup contract", m.rollup ? `${m.rollup} (chain ${m.chainId})` : null, true),
-        row("Result hash", m.resultHash, true)
+        row("Rollup contract", m.rollup ? `${m.rollup} (chain ${m.chainId}${view?.l1?.l2Id ? `, L2 ${view.l1.l2Id}` : ""})` : null, true),
+        row(view?.version === 2 ? t("results.device.transaction") : "Result hash", m.resultHash, true)
       )
     ),
     h(

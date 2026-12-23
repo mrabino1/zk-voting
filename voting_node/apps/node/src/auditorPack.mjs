@@ -10,6 +10,9 @@ import { electionDisclosurePolicy, publicExclusion, publicVoteRecord } from './s
 export const AUDITOR_SCHEMA = 'zk-voting.auditor.v1';
 export const POLL_AUDITOR_SCHEMA = 'zk-voting.auditor.poll.v1';
 
+/** The contract that a vote is on: a site can have votes on the first rollup and on the second. */
+export const rollupOf = (deps, election) => (deps.rollup?.of ? deps.rollup.of(election) : deps.rollup)?.client ?? null;
+
 /**
  * Build a JSON bundle an independent verifier can check without the Node
  * private DB. Uses only public election fields and already-disclosed votes.
@@ -37,8 +40,9 @@ export function buildAuditorPack(election, deps) {
     resultsSealed: sealed,
     ...(seal || {}),
     rollup: {
-      address: deps.rollup?.client?.address || null,
-      chainId: deps.rollup?.client?.chainId || null,
+      address: rollupOf(deps, election)?.address || null,
+      chainId: rollupOf(deps, election)?.chainId || null,
+      ...(rollupOf(deps, election)?.l2Id ? { l2Id: rollupOf(deps, election).l2Id } : {}),
       electionId: election.rollup?.electionId != null ? String(election.rollup.electionId) : null,
     },
     roots: {

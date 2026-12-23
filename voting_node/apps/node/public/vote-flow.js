@@ -7,6 +7,8 @@
  */
 
 import { electionTypeNameOf } from "./election-type-ui.js";
+import { isDeviceVote } from "./ballot-v2.js";
+import { t } from "./i18n.js";
 import { isRollupVote } from "./rollup-vote.js";
 
 /**
@@ -21,6 +23,7 @@ export function ballotPath(election, source) {
       body: "Practice only. Nothing you mark here is counted.",
     };
   }
+  if (isDeviceVote(election)) return { kind: "civic", title: t("vote.device.pathTitle"), body: t("vote.device.pathBody") };
   if (isRollupVote(election)) {
     return {
       kind: "civic",
@@ -69,10 +72,19 @@ export function voteSteps(step, { busy = false, withPin = true } = {}) {
  * What still has to happen before a live ballot can be cast, in the order a voter does it.
  * An empty list means the ballot can go. A sample ballot is never blocked.
  */
-export function voteBlockers({ source, signedIn, pinBound, publicRecord, electionId }) {
+export function voteBlockers({ source, signedIn, pinBound, publicRecord, electionId, election = null }) {
   if (source === "sample") return [];
   const out = [];
   const register = `/register${electionId != null ? `?election=${encodeURIComponent(electionId)}` : ""}`;
+  if (isDeviceVote(election)) {
+    // The device proves that somebody on the roll votes. The site need not know who, so nobody
+    // has to sign in. It can only say if somebody who is signed in is not on the roll.
+    const stage = election.me?.rollStage;
+    if (stage && !["on_l1", "waiting_l1", "approved"].includes(stage)) {
+      out.push({ id: "roll", text: t("vote.device.notRegistered"), href: register, cta: t(`civicRoll.stage.${stage}`) });
+    }
+    return out;
+  }
   if (!signedIn) {
     out.push({ id: "signin", text: "Sign in.", href: "/signin", cta: "Sign in" });
   }

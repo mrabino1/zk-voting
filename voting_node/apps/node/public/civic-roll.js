@@ -8,15 +8,17 @@
  *     batch rejected. Nothing here reads or shows a choice.
  */
 
+import { isDeviceVote } from "./ballot-v2.js";
 import { t } from "./i18n.js";
 
 const STAGES = ["on_l1", "waiting_l1", "approved", "pending", "too_late", "closed", "disqualified", "not_registered"];
 
-/** The status line for GET /api/elections/:id `me`. */
-export function rollStageText(me, { formatTime = (s) => new Date(Number(s) * 1000).toLocaleString() } = {}) {
+/** The status line for GET /api/elections/:id `me`. A vote on ZkVotingRollupV2 has some words of its own. */
+export function rollStageText(me, { formatTime = (s) => new Date(Number(s) * 1000).toLocaleString(), election = null } = {}) {
   const stage = STAGES.includes(me?.rollStage) ? me.rollStage : me?.registered ? "approved" : me?.pending ? "pending" : "not_registered";
   const when = me?.rollClosesAt ? formatTime(me.rollClosesAt) : "";
-  return t(`civicRoll.stage.${stage}`, { when });
+  const own = isDeviceVote(election) && ["on_l1", "waiting_l1", "approved"].includes(stage);
+  return t(`civicRoll.${own ? "stageV2" : "stage"}.${stage}`, { when });
 }
 
 const ERROR_CODES = [
@@ -151,9 +153,9 @@ export function renderRollPanel(h, { api, electionId, me, election, formatTime, 
     const parts = [
       h("h2", { id: "roll-status-heading", text: t("civicRoll.statusHeading") }),
       cancelledNotice(h, election),
-      h("p", { class: "notice", role: "status", "data-roll-stage": me?.rollStage || "", text: rollStageText(me, { formatTime }) }),
+      h("p", { class: "notice", role: "status", "data-roll-stage": me?.rollStage || "", text: rollStageText(me, { formatTime, election }) }),
       me?.rollClosesAt && !["too_late", "closed"].includes(me?.rollStage)
-        ? h("p", { class: "field-hint", text: t("civicRoll.rollClosesAt", { when: formatTime(me.rollClosesAt) }) })
+        ? h("p", { class: "field-hint", text: t(isDeviceVote(election) ? "civicRoll.rollClosesBefore" : "civicRoll.rollClosesAt", { when: formatTime(me.rollClosesAt) }) })
         : null,
       me?.onEligibilityList && !me?.registered ? h("p", { class: "field-hint", text: t("civicRoll.preApproved") }) : null,
       lostDevice(),
@@ -171,7 +173,7 @@ export function renderRollPanel(h, { api, electionId, me, election, formatTime, 
               ui.message = t("civicRoll.carryOverSaved");
             }),
         }),
-        h("span", { text: t("civicRoll.carryOver") })
+        h("span", { text: t(isDeviceVote(election) ? "civicRoll.carryOverV2" : "civicRoll.carryOver") })
       ),
       h("button", {
         class: "btn btn-secondary",

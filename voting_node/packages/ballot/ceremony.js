@@ -107,6 +107,7 @@ const plain = (value) =>
 /** All dealings, after looking for this guardian's own: nobody can have changed it on its way. */
 function dealings(plan, papers, secret, me) {
   const list = all(papers.deals, plan, 'deal').map((d) => d.dealing);
+  if (!secret.dealing) throw Object.assign(new Error('your part was not made here, so it cannot be checked here'), { code: 'NOT_DEALT_HERE' });
   if (plain(list[me - 1]) !== plain(secret.dealing)) throw new Error('your own dealing was altered on its way; stop, and tell the others');
   return list;
 }
@@ -185,7 +186,9 @@ export function unsigned(plan, election, signs) {
 
 /**
  * This guardian's part of the result. Whether the election is over, and what its sums are, it
- * asks Ethereum and not the operator.
+ * asks Ethereum and not the operator. All it takes is the key from `join`: a copy that was made
+ * then is good enough. The dealings need no second look, because the share they make fits the
+ * key that Ethereum has, or it opens nothing.
  * @param {{ rpc: string | string[], election: number, said: { number: number, evidence: object } }} where
  *   `said` is what the operator answers to GET /v2/elections/:id
  */
@@ -198,7 +201,7 @@ export async function open(client, papers, secret, account, { rpc, election, sai
   const { share } = client.call('guardianKeys', {
     ceremony: await ceremonyOf(papers),
     threshold: plan.threshold,
-    dealings: dealings(plan, papers, secret, me),
+    dealings: all(papers.deals, plan, 'deal').map((d) => d.dealing),
     me,
     receive: secret.receive,
   });

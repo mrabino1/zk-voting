@@ -33,6 +33,8 @@ import {
 } from "./rollup-vote.js";
 import { encryptPollBallot } from "./poll-ballot.js";
 
+import { isDeviceVote } from "./ballot-v2.js";
+import { deviceReceipt, openDeviceVote, progressBar, receiptText } from "./device-vote.js";
 import { ballotPath, voteBlockers, voteSteps } from "./vote-flow.js";
 import { canRecast, cancelledNotice, rejectedReceiptText, rollErrorText } from "./civic-roll.js";
 import { t } from "./i18n.js";
@@ -41,6 +43,9 @@ import { proxyBallotBanner, proxyErrorText, proxyNullifierScope } from "./proxy-
 /** Why a ballot cannot be cast yet, in plain words, with the scheduled time. */
 function notOpenMessage(election, formatTime, now = Date.now() / 1000) {
   const opens = formatTime(election.startTime);
+  if (now < Number(election.rollClosesAt)) {
+    return `Voting opens ${opens}. You can register until ${formatTime(election.rollClosesAt)}, and read the questions now.`;
+  }
   if (election.state === 1) {
     return `Voting opens ${opens}. The voter roll is final. You can read the questions now and come back then.`;
   }
@@ -236,6 +241,29 @@ export async function renderVote(main, ctx) {
   const root = h("div", { class: "ballot-page" });
   main.replaceChildren(root);
 
+  // The voter's own device makes the ballot. It gets ready while they read the questions. What it
+  // says goes into a place of its own: the marks on the ballot must not be drawn anew.
+  let device = null;
+  const deviceSays = h("div", { class: "device-says" });
+  function getDeviceReady() {
+    device = openDeviceVote({
+      api,
+      election,
+      onChange: (said) => {
+        const bar = deviceSays.querySelector(".device-progress");
+        const meter = bar?.querySelector("progress");
+        if (bar?.dataset.phase === said.phase && meter && said.share != null) meter.value = Math.round(100 * said.share);
+        else if (bar?.dataset.phase !== said.phase) deviceSays.replaceChildren(...[progressBar(h, said)].filter(Boolean));
+      },
+    });
+    device.ready.catch((err) => deviceSays.replaceChildren(h("div", { class: "notice notice-error", role: "alert" }, h("p", { text: err.message }))));
+    const leave = setInterval(() => {
+      if (root.isConnected && !state.receipt) return;
+      clearInterval(leave);
+      device.close();
+    }, 3000);
+  }
+
   function header() {
     return h(
       "div",
@@ -278,9 +306,9 @@ export async function renderVote(main, ctx) {
     const path = ballotPath(election, source);
     const facts = contestFacts(h, [
       isRollupVote(election)
-        ? { label: "Runs on", value: `ZkVotingRollup on L1, election ${election.rollupElectionId}` }
+        ? { label: "Runs on", value: isDeviceVote(election) ? `Ethereum, election ${election.rollupElectionId}` : `ZkVotingRollup on L1, election ${election.rollupElectionId}` }
         : null,
-      isRollupVote(election)
+      isRollupVote(election) && !isDeviceVote(election)
         ? {
             label: "Encryption",
             value: "Encrypted in your browser to the guardians' joint key. Only the final sum is decrypted, after the cutoff, and L1 checks it.",
@@ -294,7 +322,9 @@ export async function renderVote(main, ctx) {
       { class: "how-counted" },
       h("summary", { text: "How this is counted" }),
       path.kind === "sample" ? null : h("p", {}, h("strong", { text: path.title }), ` ${path.body}`),
-      h("p", { text: election.tallyPubKey && !election.tallyCeremony?.siteHeld ? voteCopy("vote.envelopeHelpTally") : voteCopy("vote.envelopeHelp") }),
+      isDeviceVote(election)
+        ? h("p", { text: t("vote.device.noPin") })
+        : h("p", { text: election.tallyPubKey && !election.tallyCeremony?.siteHeld ? voteCopy("vote.envelopeHelpTally") : voteCopy("vote.envelopeHelp") }),
       election.tallyCeremony?.siteHeld ? h("p", { "data-site-key": "", text: t("vote.siteKeyNote") }) : null,
       resultsAreSealed(election) ? h("p", { text: t("results.sealedBody") }) : null,
       facts
@@ -489,7 +519,7 @@ export async function renderVote(main, ctx) {
         : null,
       ranked
         ? rankedField(question, index)
-        : h("p", { class: "field-hint", text: multi ? `Select up to ${question.maxSelections}.` : "Select one. Leaving this blank is an undervote." }),
+        : h("p", { class: "field-hint", text: multi ? `Select up to ${question.maxSelections}.` : isRollupVote(election) ? "Select one." : "Select one. Leaving this blank is an undervote." }),
       ranked
         ? null
         : h(
@@ -556,17 +586,17 @@ export async function renderVote(main, ctx) {
   }
 
   function needsVotePin() {
-    return signedIn();
+    return signedIn() && !isDeviceVote(election);
   }
 
   function currentBlockers() {
-    return voteBlockers({ source, signedIn: signedIn(), pinBound: pinBound(), publicRecord, electionId: election.id });
+    return voteBlockers({ source, signedIn: signedIn(), pinBound: pinBound(), publicRecord, electionId: election.id, election });
   }
 
   /** Where the voter is, and which path the ballot takes. Shown on every step. */
   function flowGuide() {
     const path = ballotPath(election, source);
-    const steps = voteSteps(state.step, { busy: state.busy, withPin: needsVotePin() || source !== "sample" });
+    const steps = voteSteps(state.step, { busy: state.busy, withPin: needsVotePin() || (source !== "sample" && !isDeviceVote(election)) });
     return h(
       "div",
       { class: "vote-flow" },
@@ -690,7 +720,9 @@ export async function renderVote(main, ctx) {
 
     if (state.receipt && (state.step === "receipt" || election.state === 2)) {
       children.push(
-        state.receipt.rollup
+        state.receipt.device
+          ? deviceReceipt(h, { receipt: state.receipt, api, announce, copyText, paint, save: (r) => recordVoteReceipt(receiptKey, r) })
+          : state.receipt.rollup
           ? renderRollupReceipt(state, { h, api, announce, election, paint, recordVoteReceipt })
           : renderReceipt(state, { h, api, announce, election, paint, voteCopy, formatTime, allowRevote })
       );
@@ -699,7 +731,13 @@ export async function renderVote(main, ctx) {
           "p",
           { class: "cluster" },
           h("a", { class: "btn", href: "/", "data-nav": "", text: "Return to elections" }),
-          h("a", { class: "btn btn-secondary", href: `/receipt`, "data-nav": "", text: "Check this proof" }),
+          h("a", {
+            class: "btn btn-secondary",
+            href: `/receipt`,
+            "data-nav": "",
+            text: "Check this proof",
+            onClick: () => state.receipt.device && rememberProof(receiptText(state.receipt)),
+          }),
           h("a", { class: "btn btn-secondary", href: `/elections/${encodeURIComponent(election.id)}/results`, "data-nav": "", text: "Results" })
         )
       );
@@ -763,6 +801,8 @@ export async function renderVote(main, ctx) {
       return;
     }
 
+    if (device) children.push(deviceSays);
+
     children.push(
       h(
         "form",
@@ -790,7 +830,9 @@ export async function renderVote(main, ctx) {
               type: "submit",
               disabled: Boolean(state.busy || blockers.length || (notOpen && source !== "sample")),
               "aria-busy": state.busy ? "true" : "false",
-              text: state.busy
+              text: isDeviceVote(election) && source !== "sample"
+                ? t(state.busy ? "vote.device.working" : "vote.device.cast")
+                : state.busy
                 ? "Waiting for your passkey…"
                 : needsVotePin()
                   ? "Next: vote PIN"
@@ -812,6 +854,7 @@ export async function renderVote(main, ctx) {
     if (state.busy) return;
     const form = event.target;
     const answers = collectAnswers(form, questions);
+    if (device) return submitDeviceBallot(answers, form.querySelector("button[type=submit]"));
     const blank = answers.every((a) => (a.ranking ? a.ranking.length === 0 : (a.optionIds || []).length === 0));
     if (blank && !window.confirm("Every question is blank. Submit an undervote?")) return;
     if (election.state !== 2 && source !== "sample") {
@@ -935,6 +978,31 @@ export async function renderVote(main, ctx) {
     } finally {
       state.busy = false;
       paint();
+    }
+  }
+
+  /**
+   * A vote on ZkVotingRollupV2: this device makes the ballot, proves it, and sends it past this
+   * site's accounts. The passkey is asked in the turn of the click, before anything is drawn.
+   */
+  async function submitDeviceBallot(answers, button) {
+    const passkeys = (identityOf()?.passkeys || []).map((p) => p.credentialId || p.id).filter(Boolean);
+    const work = device.vote({ answers, questions, passkeys });
+    state.busy = true;
+    button.disabled = true;
+    button.textContent = t("vote.device.working");
+    try {
+      acceptReceipt(await work, t("vote.device.receiptSent"));
+      paint();
+    } catch (err) {
+      const why = err.message || t("civicRoll.errors.generic");
+      deviceSays.replaceChildren(h("div", { class: "notice notice-error", role: "alert" }, h("p", { text: why })));
+      deviceSays.scrollIntoView({ block: "center" });
+      announce(why);
+      button.disabled = false;
+      button.textContent = t("vote.device.cast");
+    } finally {
+      state.busy = false;
     }
   }
 
@@ -1075,6 +1143,7 @@ export async function renderVote(main, ctx) {
     }
   }
 
+  if (source === "api" && isDeviceVote(election) && election.state === 2 && !state.receipt) getDeviceReady();
   paint();
 }
 

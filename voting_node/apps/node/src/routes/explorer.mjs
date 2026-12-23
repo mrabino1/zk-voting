@@ -34,6 +34,17 @@ export function explorerRouter(deps) {
           status = rest;
         }
         batches = Array.isArray(list?.batches) ? list.batches : [];
+        if (st?.rollupVersion === 2) {
+          // What an operator is troubled with is for the back office, not for the public.
+          const { troubles: _troubles, ...told } = status;
+          status = { ...told, lastBatch: st.committed };
+          batches = batches.map((b) => ({
+            batchNumber: b.number,
+            ops: { requests: b.requests, ballots: b.ballots },
+            txs: { commit: b.commit, execute: b.final },
+            executed: Boolean(b.final) || b.number <= st.finalized,
+          }));
+        }
       } catch (err) {
         error = err.code === 'L2_DEGRADED' ? err.message : err.message || 'the L2 operator is unreachable';
         code = err.code || null;

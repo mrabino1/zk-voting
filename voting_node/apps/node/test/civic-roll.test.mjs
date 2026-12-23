@@ -70,7 +70,8 @@ describe('civic roll rules (pure)', () => {
     resetLocaleForTests('en');
     assert.match(rollStageText({ rollStage: 'waiting_l1', rollClosesAt: 10 }, { formatTime: () => 'T' }), /Waiting to be sent.*\(T\)/);
     assert.match(rollStageText({ rollStage: 'too_late' }), /Too late/);
-    assert.match(rollErrorText({ data: { code: 'ROLL_CLOSED' }, message: 'x' }), /registration closed/);
+    assert.match(rollStageText({ rollStage: 'waiting_l1', rollClosesAt: 10 }, { formatTime: () => 'T', election: { rollupVersion: 2 } }), /registration has closed \(T\)/);
+    assert.match(rollErrorText({ data: { code: 'ROLL_CLOSED' }, message: 'x' }), /registration for this vote is closed/);
     assert.equal(rollErrorText({ message: 'plain' }), 'plain');
     assert.equal(canRecast({ rollup: true, status: 'rejected' }), true);
     assert.equal(canRecast({ rollup: true, status: 'pending' }), false);

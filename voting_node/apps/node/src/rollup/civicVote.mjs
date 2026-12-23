@@ -17,6 +17,7 @@
 import * as ceremony from '../../../../packages/ballot/ceremony.js';
 import { checksumAddress, electionDigest, signerOf } from '../../../../packages/ballot/ethereum.js';
 import { redactL1RpcAuth } from '../../../../l2/l1RpcAuth.js';
+import { questionsToSign } from '../../public/ballot-v2.js';
 import { rollupBallotProblems } from '../../public/rollup-vote.js';
 import { ROLL_CLOSE_WARNING_SECONDS, rollCloseTime } from '../civicRoll.mjs';
 import { ELECTION_TYPE_VOTE, electionTypeOf } from '../electionType.mjs';
@@ -46,7 +47,7 @@ const STATUS = {
   cancelled: 'halted',
   unopened: 'halted',
 };
-const OVER = ['counted', 'withheld', 'cancelled', 'unopened'];
+export const OVER = ['counted', 'withheld', 'cancelled', 'unopened'];
 /** What L1 and the operator have said is good for so long. */
 const FRESH_SECONDS = 10;
 /** A guardian's dealing for 16 others is some 20 KB. */
@@ -59,7 +60,7 @@ function asHttp(err) {
 
 let client = null;
 /** The guardians' arithmetic, to check what comes in. Loaded with the first ceremony. */
-const arithmetic = () => (client ??= import('../../../../packages/ballot/node.js').then((m) => m.nodeClient()));
+export const arithmetic = () => (client ??= import('../../../../packages/ballot/node.js').then((m) => m.nodeClient()));
 
 export class CivicVotes extends GuardianRoster {
   /**
@@ -288,10 +289,7 @@ export class CivicVotes extends GuardianRoster {
     const manifest = JSON.stringify(
       {
         title: election.title,
-        questions: election.questions.map((q) => ({
-          text: String(q.prompt || q.text || 'Question'),
-          options: (q.options?.length ? q.options : [{ label: 'Yes' }, { label: 'No' }]).map((o) => String(o.label ?? o.text ?? o.id)),
-        })),
+        questions: questionsToSign(election),
         guardians: seats.map((g) => ({ name: g.label, account: g.account })),
         site: { url: this.config?.publicBaseUrl || null, vote: String(election.id) },
         sealKey: status.sealKey,

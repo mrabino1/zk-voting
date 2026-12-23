@@ -10,6 +10,9 @@ import { atEmailCap, atPasskeyCap, identityCapNote, renderCivicCredentials, rend
 import { mountSignInPanel, notifySession } from "./signin.js";
 import { renderRollPanel, rollErrorText } from "./civic-roll.js";
 import { renderProxyPanel } from "./proxy-voting.js";
+import { isDeviceVote } from "./ballot-v2.js";
+import { t } from "./i18n.js";
+import { voterKeys } from "./voter-key.js";
 
 /** What to go on with when the page is drawn anew for somebody who has just registered on it. */
 let carried = null;
@@ -48,7 +51,7 @@ export async function renderRegister(main, ctx) {
     info: before?.info || "",
     record: publicRecord,
     identity: me?.identity || me?.me?.identity || null,
-    methodTab: before?.methodTab || "email",
+    methodTab: before?.methodTab || "passkey",
     mfa: null,
     pin: null,
     selected:
@@ -78,7 +81,9 @@ export async function renderRegister(main, ctx) {
   const rollHost = h("div", { id: "roll-status-root" });
   // "Proxy voting" for the selected election when the clerk turned it on (proxy-voting.js).
   const proxyHost = h("div", { id: "proxy-voting-root" });
-  main.replaceChildren(signInHost, root);
+  main.replaceChildren(root, signInHost);
+  // Whoever is signed in has the way out at the top of every page.
+  if (me?.user) signInHost.hidden = true;
   mountSignInPanel(signInHost);
 
   function passkeyPrepKey() {
@@ -160,655 +165,688 @@ export async function renderRegister(main, ctx) {
 
   function paint() {
     const rec = state.record;
-    fill(root,
+    const signedIn = Boolean(me?.user);
+    const chosen = elections.find((e) => String(e.id) === String(state.selected));
+    // A vote on ZkVotingRollupV2 needs a passkey and no PIN; polls and older votes want a PIN.
+    const wantsPin = elections.some((e) => e.state <= 2 && !isDeviceVote(e));
+    const wantsPasskey = signedIn && !rec && !passkeyIds().length;
+    const fold = (key, ...kids) => h("details", { class: "panel register-more" }, h("summary", { text: t(`register.flow.${key}`) }), ...kids);
+
+    const head = h(
+      "div",
+      { class: "page-head" },
+      h("p", { class: "kicker", text: t("register.flow.kicker") }),
+      h("h1", { text: t(signedIn ? "register.flow.titleIn" : "register.flow.title") }),
+      h("p", { class: "lede", text: t(signedIn ? "register.flow.ledeIn" : "register.flow.lede") }),
+    );
+    const steps = h("ol", { class: "steps" }, ...["step1", "step2", "step3"].map((key) => h("li", { text: t(`register.flow.${key}`) })));
+    const noPasskeys = !wallet.hasWebAuthn()
+      ? h("div", { class: "notice notice-error", role: "alert" }, h("p", { text: wallet.webAuthnUnavailableMessage() }))
+      : null;
+    const wrong = state.error ? h("div", { class: "notice notice-error", role: "alert" }, h("p", { text: state.error })) : null;
+    const said = state.info ? h("div", { class: "notice notice-ok", role: "status" }, h("p", { text: state.info })) : null;
+    const terms = h(
+      "section",
+      { class: "panel terms-agree", "aria-labelledby": "terms-agree-heading" },
+      h("h2", { id: "terms-agree-heading", text: "Terms of Use" }),
       h(
-        "div",
-        { class: "page-head" },
-        h("p", { class: "kicker", text: "Intake" }),
-        h("h1", { text: "Identify yourself" }),
+        "p",
+        {
+          text: "First-time registration records the SHA-256 of the current Terms PDF on your person. If this site sends email, you get that PDF by email.",
+        }
+      ),
+      h(
+        "label",
+        { class: "check-row", for: "reg-accepted-terms" },
+        h("input", {
+          id: "reg-accepted-terms",
+          name: "acceptedTerms",
+          type: "checkbox",
+          checked: state.acceptedTerms,
+          onChange: (event) => {
+            state.acceptedTerms = Boolean(event.target.checked);
+            prefetchPasskey();
+          },
+        }),
         h(
-          "p",
-          { class: "lede" },
-          "A person is unique. You may verify email, a Web3 wallet, a smart-card reader, a driver’s license or passport, and a passkey. Up to 5 emails (exactly one primary) and 5 passkeys. Several Ethereum addresses can be internally verified; only one is active. The public roll still stores an identity commitment, never your name, never a document number, and never the active address as the Merkle leaf."
+          "span",
+          {},
+          "I agree to the ",
+          h("a", { href: "/terms", "data-nav": "", text: "Terms of Use" }),
+          " (PDF SHA-256 is stored on this person)."
+        )
+      )
+    );
+    const mfa = state.mfa
+      ? h(
+          "section",
+          { class: "panel", "aria-labelledby": "reg-mfa-heading" },
+          h("h2", { id: "reg-mfa-heading", text: "Email verification code" }),
+          h("p", {
+            text: state.mfa.needsEmail
+              ? "Enter the email that will receive your sign-in code."
+              : `Enter the 6-digit code sent to ${state.mfa.emailHint || "your email"}.`,
+          }),
+          state.mfa.needsEmail
+            ? h(
+                "form",
+                { class: "stack", onSubmit: onMfaEmail },
+                h(
+                  "label",
+                  { class: "field", for: "reg-mfa-email" },
+                  "Email",
+                  h("input", { id: "reg-mfa-email", name: "email", type: "email", required: true })
+                ),
+                h("div", { class: "toolbar" }, h("button", { class: "btn", type: "submit", text: "Send code" }))
+              )
+            : h(
+                "form",
+                { class: "stack", onSubmit: onMfaVerify },
+                h(
+                  "label",
+                  { class: "field", for: "reg-mfa-code" },
+                  "One-time code",
+                  h("input", {
+                    id: "reg-mfa-code",
+                    name: "code",
+                    class: "otp-input",
+                    inputmode: "numeric",
+                    maxlength: "6",
+                    required: true,
+                  })
+                ),
+                h("div", { class: "toolbar" }, h("button", { class: "btn", type: "submit", text: "Verify code" }))
+              )
+        )
+      : null;
+
+    // Ways to show who you are: one form at a time.
+    const tabs = h(
+      "div",
+      { class: "method-tabs", role: "tablist", "aria-label": "How you identify" },
+      ...["email", "web3", "smart_card", "civic_id", "passkey"].map((tab) =>
+        h(
+          "button",
+          {
+            type: "button",
+            role: "tab",
+            "aria-selected": state.methodTab === tab ? "true" : "false",
+            text:
+              tab === "email"
+                ? "Email"
+                : tab === "web3"
+                  ? "Web3 wallet"
+                  : tab === "smart_card"
+                    ? "Smart card"
+                    : tab === "civic_id"
+                      ? "License / passport"
+                      : "Passkey",
+            onClick: () => {
+              state.methodTab = tab;
+              paint();
+            },
+          }
+        )
+      )
+    );
+    const byEmail = state.methodTab === "email"
+      ? h(
+          "section",
+          { class: "panel", "aria-labelledby": "email-heading" },
+          h("h2", { id: "email-heading", text: "Email username" }),
+          h(
+            "p",
+            {
+              text: "You may bind up to 5 addresses. Exactly one is primary — MFA and Terms PDF use that inbox by default. Sign-in with any bound address still sends the code to that inbox.",
+            }
+          ),
+          me?.user && state.identity
+            ? [
+                h("p", { class: "field-hint", text: identityCapNote(state.identity) }),
+                renderEmailAccounts(h, state.identity, {
+                  busy: state.busy,
+                  onPrimary: (row) => onSetPrimaryEmail(row),
+                  onRemove: (row) => onRemoveEmail(row),
+                }),
+              ]
+            : null,
+          atEmailCap(state.identity)
+            ? h("p", { class: "notice notice-warn", text: "Email cap reached (5). Remove a non-primary address, or switch primary first, before adding another." })
+            : h(
+            "form",
+            { class: "stack", onSubmit: onBindEmail },
+            h(
+              "label",
+              { class: "field", for: "reg-email" },
+              "Email",
+              h("input", {
+                id: "reg-email",
+                name: "email",
+                type: "email",
+                autocomplete: "email",
+                required: true,
+              })
+            ),
+            h(
+              "label",
+              { class: "field", for: "reg-email-handle" },
+              "Public handle (optional)",
+              h("input", {
+                id: "reg-email-handle",
+                name: "handle",
+                type: "text",
+                autocomplete: "username",
+              })
+            ),
+            h(
+              "div",
+              { class: "toolbar" },
+              h(
+                "button",
+                {
+                  class: "btn",
+                  type: "submit",
+                  disabled: Boolean(state.busy),
+                  text: state.busy ? "Sending code…" : "Email me a code",
+                }
+              )
+            )
+          )
+        )
+      : null;
+    const byDocument = state.methodTab === "civic_id"
+      ? h(
+          "section",
+          { class: "panel", "aria-labelledby": "civic-heading" },
+          h("h2", { id: "civic-heading", text: "Driver’s license or passport" }),
+          h(
+            "p",
+            {
+              text: "Socially certified photo ID. The Node stores a hash of the document type, issuing jurisdiction, and number — never the image and never the number itself. This desk is not a court-ready identity-verification product.",
+            }
+          ),
+          h(
+            "form",
+            { class: "stack", onSubmit: onBindCivic },
+            h(
+              "label",
+              { class: "field", for: "civic-kind" },
+              "Document",
+              h(
+                "select",
+                { id: "civic-kind", name: "kind", required: true },
+                h("option", { value: "drivers_license", text: "Driver’s license" }),
+                h("option", { value: "passport", text: "Passport" })
+              )
+            ),
+            h(
+              "label",
+              { class: "field", for: "civic-issuer" },
+              "Issuing jurisdiction (for example US-CA)",
+              h("input", { id: "civic-issuer", name: "issuer", type: "text", required: true })
+            ),
+            h(
+              "label",
+              { class: "field", for: "civic-number" },
+              "Document number (hashed, not stored)",
+              h("input", {
+                id: "civic-number",
+                name: "documentNumber",
+                type: "password",
+                autocomplete: "off",
+                required: true,
+              })
+            ),
+            h(
+              "label",
+              { class: "field", for: "civic-email" },
+              "Email for MFA",
+              h("input", { id: "civic-email", name: "email", type: "email", autocomplete: "email" })
+            ),
+            h(
+              "div",
+              { class: "toolbar" },
+              h(
+                "button",
+                {
+                  class: "btn",
+                  type: "submit",
+                  disabled: Boolean(state.busy),
+                  text: "Bind ID and send email code",
+                }
+              )
+            )
+          )
+        )
+      : null;
+    const byWallet = state.methodTab === "web3"
+      ? h(
+          "section",
+          { class: "panel", "aria-labelledby": "web3-heading" },
+          h("h2", { id: "web3-heading", text: "Web3 wallet" }),
+          h(
+            "p",
+            {
+              text: `Sign a ${brandName()} binding message. The address is uniquely yours. After the signature, email MFA still runs.`,
+            }
+          ),
+          h(
+            "form",
+            { class: "stack", onSubmit: onBindWeb3 },
+            h(
+              "div",
+              { class: "toolbar" },
+              h(
+                "button",
+                {
+                  class: "btn",
+                  type: "submit",
+                  disabled: Boolean(state.busy),
+                  text: state.busy ? "Waiting for wallet…" : "Connect and sign",
+                }
+              )
+            )
+          )
+        )
+      : null;
+    const byCard = state.methodTab === "smart_card"
+      ? h(
+          "section",
+          { class: "panel", "aria-labelledby": "card-heading" },
+          h("h2", { id: "card-heading", text: "Smart card digital ID" }),
+          h(
+            "p",
+            {
+              text: "PIV, CAC, or national eID at a reader. A clerk can also attest a card at the desk. This Node demo accepts a certificate fingerprint (kiosk / mock path), then email MFA.",
+            }
+          ),
+          h(
+            "form",
+            { class: "stack", onSubmit: onBindCard },
+            h(
+              "label",
+              { class: "field", for: "card-fp" },
+              "Certificate fingerprint or PEM",
+              h("input", {
+                id: "card-fp",
+                name: "fingerprint",
+                type: "text",
+                spellcheck: "false",
+                placeholder: "0x… or paste PEM",
+                required: true,
+              })
+            ),
+            h(
+              "div",
+              { class: "toolbar" },
+              h(
+                "button",
+                {
+                  class: "btn",
+                  type: "submit",
+                  disabled: Boolean(state.busy),
+                  text: "Bind smart card",
+                }
+              )
+            )
+          )
+        )
+      : null;
+    const byPasskey = state.methodTab === "passkey"
+      ? h(
+          "section",
+          { class: "panel", "aria-labelledby": "passkey-heading" },
+          h("h2", { id: "passkey-heading", text: t("register.flow.passkeyTitle") }),
+          h(
+            "p",
+            {
+              text: rec
+                ? rec.staleWrap
+                  ? "This browser still has a v1 passkey wrap. v1 derived the vote identity from the account seed (weaker than the spec). Reset it, then create a new passkey so account and identity use separate PRF domains."
+                  : "A passkey wallet is already stored on this browser profile. Creating another one replaces the wrapped seed on this device (and still counts toward the 5-passkey cap if the Node records a new credential)."
+                : t("register.flow.passkeyWhat"),
+            }
+          ),
+          me?.user && state.identity
+            ? [
+                h("p", { class: "field-hint", text: identityCapNote(state.identity) }),
+                renderPasskeyAccounts(h, state.identity, {
+                  busy: state.busy,
+                  onRemove: (row) => onRemovePasskey(row),
+                }),
+              ]
+            : null,
+          atPasskeyCap(state.identity)
+            ? h("p", { class: "notice notice-warn", text: "Passkey cap reached (5). Remove one on this page or My desk before registering another." })
+            : h(
+            "form",
+            {
+              class: "stack",
+              onSubmit: onCreatePasskey,
+            },
+            h(
+              "label",
+              { class: "field", for: "display-name" },
+              "Name for this authenticator (not placed on chain)",
+              h("span", {
+                class: "field-hint",
+                text: "Shown only to your device. The roll stores a commitment, not this label.",
+              }),
+              h("input", {
+                id: "display-name",
+                name: "displayName",
+                type: "text",
+                maxlength: "64",
+                autocomplete: "username webauthn",
+                value: state.passkeyName || rec?.displayName || "voter",
+                onInput: (event) => {
+                  const previous = passkeyPrepKey();
+                  state.passkeyName = event.target.value;
+                  if (passkeyPrepKey() === previous) return;
+                  state.prepared = null;
+                  state.preparedKey = "";
+                  state.prepFailedKey = "";
+                  state.prepError = "";
+                  prefetchPasskey();
+                },
+              })
+            ),
+            h(
+              "div",
+              { class: "toolbar" },
+              h(
+                "button",
+                {
+                  class: "btn",
+                  type: "submit",
+                  "data-register-passkey": "",
+                  "data-label": rec ? "Replace passkey on this device" : "Create passkey",
+                  disabled: Boolean(
+                    state.busy
+                    || !wallet.hasWebAuthn()
+                    || (
+                      (me?.user || state.acceptedTerms)
+                      && !(
+                        (state.prepared && state.preparedKey === passkeyPrepKey())
+                        || (state.prepError && state.prepFailedKey === passkeyPrepKey())
+                      )
+                    )
+                  ),
+                  "aria-busy": state.busy ? "true" : "false",
+                  text: state.busy
+                    ? "Waiting for authenticator…"
+                    : state.preparingKey === passkeyPrepKey()
+                      ? "Preparing passkey…"
+                      : rec
+                        ? "Replace passkey on this device"
+                        : "Create passkey",
+                }
+              )
+            )
+          )
+        )
+      : null;
+    const commitment = h(
+      "section",
+      { class: "panel", "aria-labelledby": "commitment-heading" },
+      h("h2", { id: "commitment-heading", text: "Identity commitment" }),
+      rec
+        ? [
+            h(
+              "p",
+              {
+                text: "This hex is what a registrar inserts into the election Merkle tree. It is not your wallet address and it is not a ballot.",
+              }
+            ),
+            h("p", { class: "field-label", text: "Identity commitment" }),
+            h("div", { class: "commitment", id: "commitment-hex", text: rec.identityCommitment }),
+            h(
+              "div",
+              { class: "copy-row" },
+              h(
+                "button",
+                {
+                  class: "btn btn-secondary",
+                  type: "button",
+                  onClick: () => copyText(rec.identityCommitment, "Identity commitment copied."),
+                  text: "Copy commitment",
+                }
+              )
+            ),
+            h("p", { class: "field-label", text: `${brandName()} local address` }),
+            h("div", { class: "hex", text: `${rec.address}  ·  ${rec.addressScheme}` }),
+            h("p", { class: "field-hint", text: rec.productionAddressNote }),
+            rec.staleWrap
+              ? h(
+                  "p",
+                  {
+                    class: "notice notice-warn",
+                    text: rec.migrationNote || "This wrap is from an older demo. Reset the device wallet and create a new passkey.",
+                  }
+                )
+              : rec.prfSupported
+              ? h("p", { text: "PRF wrap: account material uses salt zk-voting:account:v1; the ZK trapdoor uses salt zk-voting:identity:v1. They are not the same bytes." })
+              : h(
+                  "p",
+                  {
+                    class: "notice notice-warn",
+                    text: rec.fallbackNote || "PRF was not available. Fallback wrap is weaker than production PRF. The trapdoor still uses a separate HKDF domain from the account seed.",
+                  }
+                ),
+          ]
+        : h("p", { text: "Create a passkey to derive the commitment. The trapdoor never appears on this screen." })
+    );
+    const ethereum = h(
+      "section",
+      { class: "panel", "aria-labelledby": "active-eth-heading" },
+      h("h2", { id: "active-eth-heading", text: "Active Ethereum address" }),
+      h(
+        "p",
+        {
+          text: state.identity?.activeEthAddress
+            ? `Active: ${state.identity.activeEthAddress}. ${state.identity.verifiedEthAddressCount || 0} address(es) verified internally. Additional wallets must sign a challenge.`
+            : "No active Ethereum address yet. Connect a wallet and sign a challenge. Several addresses may be verified; only one can be active.",
+        }
+      ),
+      renderEthAccounts(h, state.identity, {
+        busy: state.busy,
+        onActive: (row) => onSetActive(row.address),
+      }),
+      h(
+        "form",
+        { class: "stack", onSubmit: onRegisterLocalAddress },
+        h("p", {
+          class: "field-hint",
+          text: rec
+            ? `This device’s passkey helper address is ${rec.address} (${rec.addressScheme}). Production wallets are verified by signature, not by that demo label.`
+            : "Connect a browser wallet and sign to verify another Ethereum address.",
+        }),
+        h(
+          "div",
+          { class: "toolbar" },
+          h("button", { class: "btn btn-secondary", type: "submit", text: "Verify a wallet (signature)" })
         )
       ),
+      state.identity?.authMethods?.length
+        ? h(
+            "p",
+            {
+              class: "field-hint",
+              text: `Verified methods: ${state.identity.authMethods.map((m) => m.type).join(", ")}.`,
+            }
+          )
+        : null
+    );
+    const cards = h(
+      "section",
+      { class: "panel", "aria-labelledby": "cred-heading" },
+      h("h2", { id: "cred-heading", text: "Smart cards and driver’s licenses" }),
+      h("p", {
+        class: "field-hint",
+        text: "You may bind several. A civil officer can inspect each one and revoke it if that license or card registration has expired. Automated DMV checks are Future; review is manual today.",
+      }),
+      renderCivicCredentials(h, state.identity, { busy: state.busy }),
+      h("p", { class: "field-hint", text: identityCapNote(state.identity) })
+    );
+    const pin = me?.user
+      ? renderPinManager(h, {
+          api,
+          identity: state.identity,
+          ui: state,
+          announce,
+          busy: state.busy,
+          onUpdated: async () => {
+            await refreshIdentity();
+            paint();
+          },
+        })
+      : h(
+          "section",
+          { class: "panel", "aria-labelledby": "vote-pin-heading" },
+          h("h2", { id: "vote-pin-heading", text: "Vote PIN" }),
+          h("p", {
+            text: "After you identify yourself, set a 4–8 digit PIN on this page. You will tap it on a scrambled phone keypad when you finalize a ballot. Keyboard typing is not allowed.",
+          })
+        );
+
+    // What people come here for.
+    const roll = h(
+      "section",
+      { class: "panel", "aria-labelledby": "roll-heading" },
+      h("h2", { id: "roll-heading", text: t("register.flow.rollTitle") }),
       h(
-        "ol",
-        { class: "steps" },
-        h("li", {}, h("strong", { text: "Prove who you are" }), " with email, Ethereum, a smart-card reader, or a driver’s license / passport."),
-        h("li", {}, h("strong", { text: "Set a vote PIN" }), " — 4–8 digits on a phone keypad. At the ballot the numbers are shuffled so a watcher cannot copy a tap pattern."),
-        h("li", {}, h("strong", { text: "Keep one active Ethereum address" }), " — more can be verified internally."),
-        h("li", {}, h("strong", { text: "Submit a commitment" }), " to an election roll — never a name, never the wallet as the leaf.")
+        "p",
+        {
+          text: "You submit an identity commitment. A registrar or clerk of this election’s jurisdiction must approve before you are on the roll. The leaf is never your name or wallet.",
+        }
       ),
-      !wallet.hasWebAuthn()
-        ? h("div", { class: "notice notice-error", role: "alert" }, h("p", { text: wallet.webAuthnUnavailableMessage() }))
+      source === "sample"
+        ? h("p", { class: "field-hint", text: "Election list is the sample calendar until the Node API responds." })
         : null,
-      state.error ? h("div", { class: "notice notice-error", role: "alert" }, h("p", { text: state.error })) : null,
-      state.info ? h("div", { class: "notice notice-ok", role: "status" }, h("p", { text: state.info })) : null,
       h(
-        "section",
-        { class: "panel terms-agree", "aria-labelledby": "terms-agree-heading" },
-        h("h2", { id: "terms-agree-heading", text: "Terms of Use" }),
+        "form",
+        { class: "stack", onSubmit: onSubmitRoll },
         h(
-          "p",
-          {
-            text: "First-time registration records the SHA-256 of the current Terms PDF on your person. If this site sends email, you get that PDF by email.",
-          }
+          "label",
+          { class: "field", for: "election-select" },
+          "Election",
+          h(
+            "select",
+            {
+              id: "election-select",
+              name: "electionId",
+              required: true,
+              onChange: (ev) => {
+                const other = isDeviceVote(elections.find((e) => String(e.id) === ev.target.value)) !== isDeviceVote(chosen);
+                state.selected = ev.target.value;
+                if (other) paint();
+                refreshRollPanel();
+              },
+            },
+            ...elections.map((election) => {
+              const st = electionStateInfo(election.state);
+              const opt = h("option", {
+                value: election.id,
+                text: `${election.title} — ${st.label} — cutoff ${formatTime(election.cutoffTime)}`,
+              });
+              if (election.id === state.selected) opt.selected = true;
+              if (election.state > 2) opt.disabled = true;
+              return opt;
+            })
+          )
         ),
         h(
           "label",
-          { class: "check-row", for: "reg-accepted-terms" },
-          h("input", {
-            id: "reg-accepted-terms",
-            name: "acceptedTerms",
-            type: "checkbox",
-            checked: state.acceptedTerms,
-            onChange: (event) => {
-              state.acceptedTerms = Boolean(event.target.checked);
-              prefetchPasskey();
-            },
-          }),
+          { class: "choice", for: "attest" },
+          h("input", { id: "attest", name: "attest", type: "checkbox", required: true }),
           h(
             "span",
-            {},
-            "I agree to the ",
-            h("a", { href: "/terms", "data-nav": "", text: "Terms of Use" }),
-            " (PDF SHA-256 is stored on this person)."
+            {
+              text: "I am requesting registration for this election. I understand a civil officer must approve, the clerk may still require documents, and this screen will never show a seed phrase or my trapdoor.",
+            }
           )
-        )
-      ),
-      state.mfa
-        ? h(
-            "section",
-            { class: "panel", "aria-labelledby": "reg-mfa-heading" },
-            h("h2", { id: "reg-mfa-heading", text: "Email verification code" }),
-            h("p", {
-              text: state.mfa.needsEmail
-                ? "Enter the email that will receive your sign-in code."
-                : `Enter the 6-digit code sent to ${state.mfa.emailHint || "your email"}.`,
-            }),
-            state.mfa.needsEmail
-              ? h(
-                  "form",
-                  { class: "stack", onSubmit: onMfaEmail },
-                  h(
-                    "label",
-                    { class: "field", for: "reg-mfa-email" },
-                    "Email",
-                    h("input", { id: "reg-mfa-email", name: "email", type: "email", required: true })
-                  ),
-                  h("div", { class: "toolbar" }, h("button", { class: "btn", type: "submit", text: "Send code" }))
-                )
-              : h(
-                  "form",
-                  { class: "stack", onSubmit: onMfaVerify },
-                  h(
-                    "label",
-                    { class: "field", for: "reg-mfa-code" },
-                    "One-time code",
-                    h("input", {
-                      id: "reg-mfa-code",
-                      name: "code",
-                      class: "otp-input",
-                      inputmode: "numeric",
-                      maxlength: "6",
-                      required: true,
-                    })
-                  ),
-                  h("div", { class: "toolbar" }, h("button", { class: "btn", type: "submit", text: "Verify code" }))
-                )
-          )
-        : null,
-      h(
-        "div",
-        { class: "method-tabs", role: "tablist", "aria-label": "How you identify" },
-        ...["email", "web3", "smart_card", "civic_id", "passkey"].map((tab) =>
+        ),
+        h(
+          "div",
+          { class: "toolbar" },
           h(
             "button",
             {
-              type: "button",
-              role: "tab",
-              "aria-selected": state.methodTab === tab ? "true" : "false",
-              text:
-                tab === "email"
-                  ? "Email"
-                  : tab === "web3"
-                    ? "Web3 wallet"
-                    : tab === "smart_card"
-                      ? "Smart card"
-                      : tab === "civic_id"
-                        ? "License / passport"
-                        : "Passkey",
-              onClick: () => {
-                state.methodTab = tab;
-                paint();
-              },
+              class: "btn",
+              type: "submit",
+              disabled: Boolean(state.busy || !(rec || passkeyIds().length)),
+              text: "Request registration (civil review)",
             }
           )
         )
       ),
-      state.methodTab === "email"
-        ? h(
-            "section",
-            { class: "panel", "aria-labelledby": "email-heading" },
-            h("h2", { id: "email-heading", text: "Email username" }),
-            h(
-              "p",
-              {
-                text: "You may bind up to 5 addresses. Exactly one is primary — MFA and Terms PDF use that inbox by default. Sign-in with any bound address still sends the code to that inbox.",
-              }
-            ),
-            me?.user && state.identity
-              ? [
-                  h("p", { class: "field-hint", text: identityCapNote(state.identity) }),
-                  renderEmailAccounts(h, state.identity, {
-                    busy: state.busy,
-                    onPrimary: (row) => onSetPrimaryEmail(row),
-                    onRemove: (row) => onRemoveEmail(row),
-                  }),
-                ]
-              : null,
-            atEmailCap(state.identity)
-              ? h("p", { class: "notice notice-warn", text: "Email cap reached (5). Remove a non-primary address, or switch primary first, before adding another." })
-              : h(
-              "form",
-              { class: "stack", onSubmit: onBindEmail },
-              h(
-                "label",
-                { class: "field", for: "reg-email" },
-                "Email",
-                h("input", {
-                  id: "reg-email",
-                  name: "email",
-                  type: "email",
-                  autocomplete: "email",
-                  required: true,
-                })
-              ),
-              h(
-                "label",
-                { class: "field", for: "reg-email-handle" },
-                "Public handle (optional)",
-                h("input", {
-                  id: "reg-email-handle",
-                  name: "handle",
-                  type: "text",
-                  autocomplete: "username",
-                })
-              ),
-              h(
-                "div",
-                { class: "toolbar" },
-                h(
-                  "button",
-                  {
-                    class: "btn",
-                    type: "submit",
-                    disabled: Boolean(state.busy),
-                    text: state.busy ? "Sending code…" : "Email me a code",
-                  }
-                )
-              )
-            )
-          )
-        : null,
-      state.methodTab === "civic_id"
-        ? h(
-            "section",
-            { class: "panel", "aria-labelledby": "civic-heading" },
-            h("h2", { id: "civic-heading", text: "Driver’s license or passport" }),
-            h(
-              "p",
-              {
-                text: "Socially certified photo ID. The Node stores a hash of the document type, issuing jurisdiction, and number — never the image and never the number itself. This desk is not a court-ready identity-verification product.",
-              }
-            ),
-            h(
-              "form",
-              { class: "stack", onSubmit: onBindCivic },
-              h(
-                "label",
-                { class: "field", for: "civic-kind" },
-                "Document",
-                h(
-                  "select",
-                  { id: "civic-kind", name: "kind", required: true },
-                  h("option", { value: "drivers_license", text: "Driver’s license" }),
-                  h("option", { value: "passport", text: "Passport" })
-                )
-              ),
-              h(
-                "label",
-                { class: "field", for: "civic-issuer" },
-                "Issuing jurisdiction (for example US-CA)",
-                h("input", { id: "civic-issuer", name: "issuer", type: "text", required: true })
-              ),
-              h(
-                "label",
-                { class: "field", for: "civic-number" },
-                "Document number (hashed, not stored)",
-                h("input", {
-                  id: "civic-number",
-                  name: "documentNumber",
-                  type: "password",
-                  autocomplete: "off",
-                  required: true,
-                })
-              ),
-              h(
-                "label",
-                { class: "field", for: "civic-email" },
-                "Email for MFA",
-                h("input", { id: "civic-email", name: "email", type: "email", autocomplete: "email" })
-              ),
-              h(
-                "div",
-                { class: "toolbar" },
-                h(
-                  "button",
-                  {
-                    class: "btn",
-                    type: "submit",
-                    disabled: Boolean(state.busy),
-                    text: "Bind ID and send email code",
-                  }
-                )
-              )
-            )
-          )
-        : null,
-      state.methodTab === "web3"
-        ? h(
-            "section",
-            { class: "panel", "aria-labelledby": "web3-heading" },
-            h("h2", { id: "web3-heading", text: "Web3 wallet" }),
-            h(
-              "p",
-              {
-                text: `Sign a ${brandName()} binding message. The address is uniquely yours. After the signature, email MFA still runs.`,
-              }
-            ),
-            h(
-              "form",
-              { class: "stack", onSubmit: onBindWeb3 },
-              h(
-                "div",
-                { class: "toolbar" },
-                h(
-                  "button",
-                  {
-                    class: "btn",
-                    type: "submit",
-                    disabled: Boolean(state.busy),
-                    text: state.busy ? "Waiting for wallet…" : "Connect and sign",
-                  }
-                )
-              )
-            )
-          )
-        : null,
-      state.methodTab === "smart_card"
-        ? h(
-            "section",
-            { class: "panel", "aria-labelledby": "card-heading" },
-            h("h2", { id: "card-heading", text: "Smart card digital ID" }),
-            h(
-              "p",
-              {
-                text: "PIV, CAC, or national eID at a reader. A clerk can also attest a card at the desk. This Node demo accepts a certificate fingerprint (kiosk / mock path), then email MFA.",
-              }
-            ),
-            h(
-              "form",
-              { class: "stack", onSubmit: onBindCard },
-              h(
-                "label",
-                { class: "field", for: "card-fp" },
-                "Certificate fingerprint or PEM",
-                h("input", {
-                  id: "card-fp",
-                  name: "fingerprint",
-                  type: "text",
-                  spellcheck: "false",
-                  placeholder: "0x… or paste PEM",
-                  required: true,
-                })
-              ),
-              h(
-                "div",
-                { class: "toolbar" },
-                h(
-                  "button",
-                  {
-                    class: "btn",
-                    type: "submit",
-                    disabled: Boolean(state.busy),
-                    text: "Bind smart card",
-                  }
-                )
-              )
-            )
-          )
-        : null,
-      state.methodTab === "passkey"
-        ? h(
-            "section",
-            { class: "panel", "aria-labelledby": "passkey-heading" },
-            h("h2", { id: "passkey-heading", text: "1. Device passkey" }),
-            h(
-              "p",
-              {
-                text: rec
-                  ? rec.staleWrap
-                    ? "This browser still has a v1 passkey wrap. v1 derived the vote identity from the account seed (weaker than the spec). Reset it, then create a new passkey so account and identity use separate PRF domains."
-                    : "A passkey wallet is already stored on this browser profile. Creating another one replaces the wrapped seed on this device (and still counts toward the 5-passkey cap if the Node records a new credential)."
-                  : "Use the platform authenticator (Touch ID, Windows Hello, a hardware key). You will be asked to verify it is you. You may register up to 5 passkeys; any of them can sign in.",
-              }
-            ),
-            me?.user && state.identity
-              ? [
-                  h("p", { class: "field-hint", text: identityCapNote(state.identity) }),
-                  renderPasskeyAccounts(h, state.identity, {
-                    busy: state.busy,
-                    onRemove: (row) => onRemovePasskey(row),
-                  }),
-                ]
-              : null,
-            atPasskeyCap(state.identity)
-              ? h("p", { class: "notice notice-warn", text: "Passkey cap reached (5). Remove one on this page or My desk before registering another." })
-              : h(
-              "form",
-              {
-                class: "stack",
-                onSubmit: onCreatePasskey,
-              },
-              h(
-                "label",
-                { class: "field", for: "display-name" },
-                "Name for this authenticator (not placed on chain)",
-                h("span", {
-                  class: "field-hint",
-                  text: "Shown only to your device. The roll stores a commitment, not this label.",
-                }),
-                h("input", {
-                  id: "display-name",
-                  name: "displayName",
-                  type: "text",
-                  maxlength: "64",
-                  autocomplete: "username webauthn",
-                  value: state.passkeyName || rec?.displayName || "voter",
-                  onInput: (event) => {
-                    const previous = passkeyPrepKey();
-                    state.passkeyName = event.target.value;
-                    if (passkeyPrepKey() === previous) return;
-                    state.prepared = null;
-                    state.preparedKey = "";
-                    state.prepFailedKey = "";
-                    state.prepError = "";
-                    prefetchPasskey();
-                  },
-                })
-              ),
-              h(
-                "div",
-                { class: "toolbar" },
-                h(
-                  "button",
-                  {
-                    class: "btn",
-                    type: "submit",
-                    "data-register-passkey": "",
-                    "data-label": rec ? "Replace passkey on this device" : "Create passkey",
-                    disabled: Boolean(
-                      state.busy
-                      || !wallet.hasWebAuthn()
-                      || (
-                        (me?.user || state.acceptedTerms)
-                        && !(
-                          (state.prepared && state.preparedKey === passkeyPrepKey())
-                          || (state.prepError && state.prepFailedKey === passkeyPrepKey())
-                        )
-                      )
-                    ),
-                    "aria-busy": state.busy ? "true" : "false",
-                    text: state.busy
-                      ? "Waiting for authenticator…"
-                      : state.preparingKey === passkeyPrepKey()
-                        ? "Preparing passkey…"
-                        : rec
-                          ? "Replace passkey on this device"
-                          : "Create passkey",
-                  }
-                )
-              )
-            )
-          )
-        : null,
-      h(
-        "section",
-        { class: "panel", "aria-labelledby": "commitment-heading" },
-        h("h2", { id: "commitment-heading", text: "2. Identity commitment" }),
-        rec
-          ? [
-              h(
-                "p",
-                {
-                  text: "This hex is what a registrar inserts into the election Merkle tree. It is not your wallet address and it is not a ballot.",
-                }
-              ),
-              h("p", { class: "field-label", text: "Identity commitment" }),
-              h("div", { class: "commitment", id: "commitment-hex", text: rec.identityCommitment }),
-              h(
-                "div",
-                { class: "copy-row" },
-                h(
-                  "button",
-                  {
-                    class: "btn btn-secondary",
-                    type: "button",
-                    onClick: () => copyText(rec.identityCommitment, "Identity commitment copied."),
-                    text: "Copy commitment",
-                  }
-                )
-              ),
-              h("p", { class: "field-label", text: `${brandName()} local address` }),
-              h("div", { class: "hex", text: `${rec.address}  ·  ${rec.addressScheme}` }),
-              h("p", { class: "field-hint", text: rec.productionAddressNote }),
-              rec.staleWrap
-                ? h(
-                    "p",
-                    {
-                      class: "notice notice-warn",
-                      text: rec.migrationNote || "This wrap is from an older demo. Reset the device wallet and create a new passkey.",
-                    }
-                  )
-                : rec.prfSupported
-                ? h("p", { text: "PRF wrap: account material uses salt zk-voting:account:v1; the ZK trapdoor uses salt zk-voting:identity:v1. They are not the same bytes." })
-                : h(
-                    "p",
-                    {
-                      class: "notice notice-warn",
-                      text: rec.fallbackNote || "PRF was not available. Fallback wrap is weaker than production PRF. The trapdoor still uses a separate HKDF domain from the account seed.",
-                    }
-                  ),
-            ]
-          : h("p", { text: "Create a passkey to derive the commitment. The trapdoor never appears on this screen." })
-      ),
-      h(
-        "section",
-        { class: "panel", "aria-labelledby": "active-eth-heading" },
-        h("h2", { id: "active-eth-heading", text: "Active Ethereum address" }),
-        h(
-          "p",
-          {
-            text: state.identity?.activeEthAddress
-              ? `Active: ${state.identity.activeEthAddress}. ${state.identity.verifiedEthAddressCount || 0} address(es) verified internally. Additional wallets must sign a challenge.`
-              : "No active Ethereum address yet. Connect a wallet and sign a challenge. Several addresses may be verified; only one can be active.",
-          }
-        ),
-        renderEthAccounts(h, state.identity, {
-          busy: state.busy,
-          onActive: (row) => onSetActive(row.address),
-        }),
-        h(
-          "form",
-          { class: "stack", onSubmit: onRegisterLocalAddress },
-          h("p", {
-            class: "field-hint",
-            text: rec
-              ? `This device’s passkey helper address is ${rec.address} (${rec.addressScheme}). Production wallets are verified by signature, not by that demo label.`
-              : "Connect a browser wallet and sign to verify another Ethereum address.",
-          }),
-          h(
-            "div",
-            { class: "toolbar" },
-            h("button", { class: "btn btn-secondary", type: "submit", text: "Verify a wallet (signature)" })
-          )
-        ),
-        state.identity?.authMethods?.length
-          ? h(
-              "p",
-              {
-                class: "field-hint",
-                text: `Verified methods: ${state.identity.authMethods.map((m) => m.type).join(", ")}.`,
-              }
-            )
-          : null
-      ),
-      h(
-        "section",
-        { class: "panel", "aria-labelledby": "cred-heading" },
-        h("h2", { id: "cred-heading", text: "Smart cards and driver’s licenses" }),
-        h("p", {
-          class: "field-hint",
-          text: "You may bind several. A civil officer can inspect each one and revoke it if that license or card registration has expired. Automated DMV checks are Future; review is manual today.",
-        }),
-        renderCivicCredentials(h, state.identity, { busy: state.busy }),
-        h("p", { class: "field-hint", text: identityCapNote(state.identity) })
-      ),
-      me?.user
-        ? renderPinManager(h, {
-            api,
-            identity: state.identity,
-            ui: state,
-            announce,
-            busy: state.busy,
-            onUpdated: async () => {
-              await refreshIdentity();
-              paint();
-            },
-          })
-        : h(
-            "section",
-            { class: "panel", "aria-labelledby": "vote-pin-heading" },
-            h("h2", { id: "vote-pin-heading", text: "Vote PIN" }),
-            h("p", {
-              text: "After you identify yourself, set a 4–8 digit PIN on this page. You will tap it on a scrambled phone keypad when you finalize a ballot. Keyboard typing is not allowed.",
-            })
-          ),
-      h(
-        "section",
-        { class: "panel", "aria-labelledby": "roll-heading" },
-        h("h2", { id: "roll-heading", text: "3. Request a place on an election roll" }),
-        h(
-          "p",
-          {
-            text: "You submit an identity commitment. A registrar or clerk of this election’s jurisdiction must approve before you are on the roll. The leaf is never your name or wallet.",
-          }
-        ),
-        source === "sample"
-          ? h("p", { class: "field-hint", text: "Election list is the sample calendar until the Node API responds." })
-          : null,
-        h(
-          "form",
-          { class: "stack", onSubmit: onSubmitRoll },
-          h(
-            "label",
-            { class: "field", for: "election-select" },
-            "Election",
-            h(
-              "select",
-              {
-                id: "election-select",
-                name: "electionId",
-                required: true,
-                onChange: (ev) => {
-                  state.selected = ev.target.value;
-                  refreshRollPanel();
-                },
-              },
-              ...elections.map((election) => {
-                const st = electionStateInfo(election.state);
-                const opt = h("option", {
-                  value: election.id,
-                  text: `${election.title} — ${st.label} — cutoff ${formatTime(election.cutoffTime)}`,
-                });
-                if (election.id === state.selected) opt.selected = true;
-                if (election.state > 2) opt.disabled = true;
-                return opt;
-              })
-            )
-          ),
-          h(
-            "label",
-            { class: "choice", for: "attest" },
-            h("input", { id: "attest", name: "attest", type: "checkbox", required: true }),
-            h(
-              "span",
-              {
-                text: "I am requesting registration for this election. I understand a civil officer must approve, the clerk may still require documents, and this screen will never show a seed phrase or my trapdoor.",
-              }
-            )
-          ),
-          h(
-            "div",
-            { class: "toolbar" },
-            h(
-              "button",
-              {
-                class: "btn",
-                type: "submit",
-                disabled: Boolean(state.busy || !rec),
-                text: "Request registration (civil review)",
-              }
-            )
-          )
-        ),
-        rollHost,
-        proxyHost
-      ),
-      me?.user
-        ? h(
-            "section",
-            {},
-            h("h2", { text: "Node account" }),
-            h("p", { text: me.status ? `Status from /api/me: ${me.status}` : `Signed in as ${me.user.handle || me.user.role || "voter"}.` })
-          )
-        : null,
-      rec
-        ? h(
-            "section",
-            {},
-            h("h2", { text: "This device" }),
-            h(
-              "p",
-              {
-                text: "Resetting removes the wrapped seed from IndexedDB (wallet record v2). It cannot print the seed because the seed is never kept in plaintext. A new passkey is required afterwards. v1 wraps cannot be migrated; reset is the demo upgrade path.",
-              }
-            ),
-            h(
-              "button",
-              {
-                class: "btn btn-danger",
-                type: "button",
-                onClick: onReset,
-                text: "Reset this device’s passkey wallet",
-              }
-            )
-          )
-        : null
+      rollHost,
+      proxyHost
     );
+    const nodeAccount = me?.user
+      ? h(
+          "section",
+          {},
+          h("h2", { text: "Node account" }),
+          h("p", { text: me.status ? `Status from /api/me: ${me.status}` : `Signed in as ${me.user.handle || me.user.role || "voter"}.` })
+        )
+      : null;
+    const device = rec
+      ? h(
+          "section",
+          {},
+          h("h2", { text: "This device" }),
+          h(
+            "p",
+            {
+              text: "Resetting removes the wrapped seed from IndexedDB (wallet record v2). It cannot print the seed because the seed is never kept in plaintext. A new passkey is required afterwards. v1 wraps cannot be migrated; reset is the demo upgrade path.",
+            }
+          ),
+          h(
+            "button",
+            {
+              class: "btn btn-danger",
+              type: "button",
+              onClick: onReset,
+              text: "Reset this device’s passkey wallet",
+            }
+          )
+        )
+      : null;
+
+    const ways = [tabs, byEmail, byDocument, byWallet, byCard, byPasskey];
+    if (signedIn) {
+      fill(
+        root,
+        head,
+        noPasskeys,
+        wrong,
+        said,
+        mfa,
+        wantsPasskey ? h("p", { class: "notice notice-warn", text: t("register.flow.needPasskey") }) : null,
+        ...(wantsPasskey ? ways : []),
+        // The PIN comes first where the chosen poll or vote cannot do without one.
+        wantsPin && !isDeviceVote(chosen) ? pin : null,
+        roll,
+        fold("account", ...(wantsPasskey ? [] : ways), ethereum, cards, wantsPin && !isDeviceVote(chosen) ? null : pin, nodeAccount),
+        fold("technical", commitment, device),
+      );
+    } else {
+      fill(root, head, steps, noPasskeys, wrong, said, terms, mfa, ...ways);
+    }
     if (state.methodTab === "passkey") prefetchPasskey();
+  }
+
+  /** Votes on ZkVotingRollupV2 have an entry for each person and vote that only their device can make. */
+  const onDevice = (id) => isDeviceVote(elections.find((e) => String(e.id) === String(id)));
+  const passkeyIds = () => (state.identity?.passkeys || []).map((p) => p.credentialId || p.id).filter(Boolean);
+
+  /** What goes on the roll for this person. It asks for the passkey in the turn of the click. */
+  async function rollEntry(id) {
+    if (!onDevice(id)) return (await wallet.authorizeBallot({ electionId: id, ballotBytes: null })).identityCommitment;
+    const [key] = await voterKeys(id, { passkeys: passkeyIds(), make: true });
+    state.keyOnlyHere = key.onlyHere;
+    return key.entry;
   }
 
   async function refreshRollPanel() {
@@ -829,7 +867,7 @@ export async function renderRegister(main, ctx) {
           election: dto,
           formatTime,
           announce,
-          getCommitment: async () => (await wallet.authorizeBallot({ electionId: id, ballotBytes: null })).identityCommitment,
+          getCommitment: () => rollEntry(id),
           onChange: refreshRollPanel,
         })
       );
@@ -1200,24 +1238,26 @@ export async function renderRegister(main, ctx) {
   async function onSubmitRoll(event) {
     event.preventDefault();
     if (state.busy) return;
-    if (!state.record) {
+    const electionId = event.target.electionId?.value || state.selected;
+    if (!state.record && !(onDevice(electionId) && passkeyIds().length)) {
       state.error = "Create a passkey before submitting to the roll.";
       paint();
       return;
     }
-    const electionId = event.target.electionId?.value || state.selected;
     if (!electionId) {
       state.error = "Select an election.";
       paint();
       return;
     }
+    const asked = rollEntry(electionId);
     state.busy = true;
     state.error = "";
     state.info = "";
-    paint();
+    state.keyOnlyHere = false;
     announce("Confirm the passkey to authorize registration.");
     try {
-      const auth = await wallet.authorizeBallot({ electionId, ballotBytes: null });
+      const auth = { identityCommitment: await asked };
+      paint();
       // Only the commitment goes to the Node. The smart-account address,
       // credential id, signature and userOp hash stay on this device: any of
       // them seen at /register could later be matched against a ballot.
@@ -1245,6 +1285,7 @@ export async function renderRegister(main, ctx) {
           state.info = `Passkey authorized locally. The Node at /api/elections/${electionId}/register did not respond, so this device stored a local receipt only.`;
         }
       }
+      if (state.keyOnlyHere) state.info += ` ${t("vote.device.onlyHere")}`;
       recordRegistration(electionId, { identityCommitment: auth.identityCommitment, status });
       announce("Registration submitted.");
       refreshRollPanel();

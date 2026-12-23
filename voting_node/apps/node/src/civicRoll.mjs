@@ -318,6 +318,13 @@ export function registeredNotice(election, { how = 'officer', isCivicVote = fals
       : how === 'copied'
         ? 'Your identity from an earlier election was copied to the roll'
         : 'A civil officer approved your registration';
+  if (election.rollup?.version === 2) {
+    const [opens, closes] = [election.startTime, rollCloseTime(election)].map((t) => new Date(Number(t) * 1000).toUTCString());
+    return {
+      title: `You may vote in ${title}`,
+      body: `${by} for ${title}. When registration closes (${closes}), your place on the roll goes to Ethereum together with everybody else's. Voting opens ${opens}. Vote with the passkey that you have registered with.`,
+    };
+  }
   if (isCivicVote) {
     const opens = Number.isFinite(Number(election.startTime)) ? new Date(Number(election.startTime) * 1000).toUTCString() : 'voting opens';
     return {

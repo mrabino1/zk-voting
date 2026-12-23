@@ -91,6 +91,8 @@ export function createRollupClientV2(cfg, { fetchImpl = globalThis.fetch } = {})
       const [balanceWei, gasPriceWei] = await Promise.all([l1.publicClient.getBalance({ address: l1.account }), l1.publicClient.getGasPrice()]);
       return { balanceWei, gasPriceWei };
     },
+    /** Do this L2's verifiers believe everybody? Then nothing on it is a real vote. */
+    isMock: onL1(() => l1.isMock()),
     now: async () => Number((await l1.publicClient.getBlock({ blockTag: 'latest' })).timestamp),
     /** Lets time pass on the built-in test chain; `times` are the ones that votes wait for. */
     keepTime: (times) => l1.keepTime(times),

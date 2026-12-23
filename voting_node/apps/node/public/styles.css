@@ -4377,3 +4377,19 @@ html[data-nav="top"] .page-strip > .custom-header {
   max-width: var(--measure, 72rem);
   margin: 0.5rem auto;
 }
+
+/* While a voter's device makes the ballot. */
+.device-progress progress {
+  width: min(100%, 32rem);
+  height: 0.75rem;
+}
+
+/* Registration: what most people do not need is folded away. */
+.register-more > summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 1.1rem;
+}
+.register-more[open] > summary {
+  margin-bottom: 1rem;
+}
