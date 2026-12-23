@@ -44,7 +44,16 @@ export function createSiteTally(config, { store }) {
     });
   }
 
-  return {
+  const tally = {
+    /** Gives polls from older versions a key, when nobody has voted in them yet (store.mjs). */
+    async adopt(explorer) {
+      for (const election of store.adoptPollsWithoutKey()) {
+        await tally.open(election);
+        await explorer?.append('tally_key', { electionId: String(election.id), tallyPubKey: election.tallyPubKey });
+        console.log(`the poll "${election.title}" is from an older version and had no key: it has one now`);
+      }
+    },
+
     /** Make the poll's key and publish its public half. Called once, when the poll is created. */
     async open(election) {
       const x = await load(election.id, async () => ({ x: scalarToHex(randomScalar()) }));
@@ -95,4 +104,5 @@ export function createSiteTally(config, { store }) {
       }
     },
   };
+  return tally;
 }

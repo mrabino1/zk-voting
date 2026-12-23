@@ -155,28 +155,28 @@ describe('website i18n', () => {
 
   test('receipt help follows ALLOW_REVOTE in every locale', () => {
     const once = {
-      en: 'You may vote only once; a second ballot from you is rejected.',
-      es: 'Solo puede votar una vez; una segunda boleta de usted es rechazada.',
-      zh: '您只能投票一次；您的第二张选票会被拒绝。',
-      fil: 'Maaari kang bumoto nang isang beses lamang; tinatanggihan ang pangalawang balota mula sa iyo.',
-      vi: 'Bạn chỉ được bỏ phiếu một lần; phiếu thứ hai của bạn bị từ chối.',
-      ar: 'يمكنك التصويت مرة واحدة فقط؛ تُرفض ورقة ثانية منك.',
-      fr: 'Vous ne pouvez voter qu’une fois ; un second bulletin de votre part est rejeté.',
-      ko: '한 번만 투표할 수 있으며, 본인의 두 번째 투표용지는 거부됩니다.',
-      pt: 'Você pode votar apenas uma vez; uma segunda cédula sua é rejeitada.',
-      hi: 'आप केवल एक बार मत दे सकते हैं; आपका दूसरा मतपत्र अस्वीकार किया जाता है।',
+      en: 'You can vote only once; a second ballot from you is refused.',
+      es: 'Solo puede votar una vez; una segunda boleta suya se rechaza.',
+      zh: '您只能投票一次；您提交的第二张选票会被拒绝。',
+      fil: 'Isang beses ka lang makakaboto; tinatanggihan ang pangalawang balota mula sa iyo.',
+      vi: 'Bạn chỉ có thể bỏ phiếu một lần; lá phiếu thứ hai của bạn sẽ bị từ chối.',
+      ar: 'يمكنك التصويت مرة واحدة فقط، وأي ورقة ثانية منك تُرفض.',
+      fr: 'Vous ne pouvez voter qu’une fois ; un second bulletin de votre part est refusé.',
+      ko: '투표는 한 번만 할 수 있고, 두 번째 투표지는 거부됩니다.',
+      pt: 'Você só pode votar uma vez; uma segunda cédula sua é recusada.',
+      hi: 'आप केवल एक बार वोट दे सकते हैं; आपका दूसरा मतपत्र अस्वीकार कर दिया जाता है।',
     };
     const revote = {
-      en: 'may re-vote until the deadline, with the last vote counting',
-      es: 'puede volver a votar hasta la fecha límite, y cuenta el último voto',
-      zh: '截止前可以重新投票，最后一次投票计入',
-      fil: 'maaaring bumoto muli hanggang sa deadline; ang huling boto ang binibilang',
-      vi: 'có thể bỏ phiếu lại cho đến hạn chót; phiếu cuối cùng được tính',
-      ar: 'يمكنه إعادة التصويت حتى الموعد النهائي، ويُحتسب آخر تصويت',
-      fr: 'peut revoter jusqu’à la date limite ; le dernier vote compte',
-      ko: '마감 전까지 다시 투표할 수 있고, 마지막 투표가 집계됩니다',
-      pt: 'pode votar de novo até o prazo; o último voto é o que conta',
-      hi: 'समय सीमा तक फिर मत दे सकता है; अंतिम मत गिना जाता है',
+      en: 'Until the poll ends you can vote again; only your last ballot counts.',
+      es: 'Hasta que termine la encuesta puede votar de nuevo; solo cuenta su última boleta.',
+      zh: '民意调查结束之前，您可以重新投票；只有您的最后一张选票会被计入。',
+      fil: 'Hanggang matapos ang poll, maaari kang bumoto ulit; ang huling balota mo lang ang binibilang.',
+      vi: 'Cho đến khi cuộc thăm dò kết thúc, bạn có thể bỏ phiếu lại; chỉ lá phiếu cuối cùng của bạn được tính.',
+      ar: 'حتى نهاية الاستطلاع يمكنك التصويت مرة أخرى، ولا تُحتسب إلا ورقتك الأخيرة.',
+      fr: 'Jusqu’à la fin du sondage, vous pouvez voter à nouveau ; seul votre dernier bulletin compte.',
+      ko: '여론조사가 끝날 때까지 다시 투표할 수 있으며, 마지막 투표지만 집계됩니다.',
+      pt: 'Até a enquete terminar, você pode votar de novo; só vale a sua última cédula.',
+      hi: 'पोल समाप्त होने तक आप फिर से वोट दे सकते हैं; केवल आपका आखिरी मतपत्र गिना जाता है।',
     };
     assert.equal(receiptHelpKey(false), 'vote.receiptHelp');
     assert.equal(receiptHelpKey(undefined), 'vote.receiptHelp');

@@ -1574,33 +1574,10 @@ export class Store {
     let tallyPubKeyY = params.tallyPubKeyY || null;
     let tallyCeremony = null;
     if (siteHeld) {
-      // One guardian, this node (src/siteTally.mjs). The caller makes the key next.
-      tallyCeremony = {
-        scheme: SITE_KEY_SCHEME,
-        siteHeld: true,
-        threshold: 1,
-        guardians: 1,
-        aggregation: 'homomorphic',
-        production: false,
-        status: 'awaiting_key',
-        warning: SITE_KEY_NOTICE,
-        publicKey: null,
-        publicKeyX: null,
-        publicKeyY: null,
-        verificationKeys: null,
-        roster: [],
-      };
+      tallyCeremony = this._siteCeremony(id);
       tallyPubKey = null;
       tallyPubKeyX = null;
       tallyPubKeyY = null;
-      if (!this.data.tallyGuardians) this.data.tallyGuardians = [];
-      this.data.tallyGuardians.push({
-        electionId: String(id),
-        scheme: SITE_KEY_SCHEME,
-        deals: [],
-        partials: [],
-        createdAt: new Date().toISOString(),
-      });
       // Counted exactly like a guardian poll.
       tallyScheme = TALLY_SCHEME_OPENS_BALLOTS;
     } else if (tallyScheme === TALLY_SCHEME_OPENS_BALLOTS) {
@@ -3548,6 +3525,44 @@ export class Store {
     });
     await this.persist();
     return bucket.deals;
+  }
+
+  /** One guardian, this node (src/siteTally.mjs). The caller makes the key next. */
+  _siteCeremony(id) {
+    this.data.tallyGuardians ||= [];
+    this.data.tallyGuardians.push({ electionId: String(id), scheme: SITE_KEY_SCHEME, deals: [], partials: [], createdAt: new Date().toISOString() });
+    return {
+      scheme: SITE_KEY_SCHEME,
+      siteHeld: true,
+      threshold: 1,
+      guardians: 1,
+      aggregation: 'homomorphic',
+      production: false,
+      status: 'awaiting_key',
+      warning: SITE_KEY_NOTICE,
+      publicKey: null,
+      publicKeyX: null,
+      publicKeyY: null,
+      verificationKeys: null,
+      roster: [],
+    };
+  }
+
+  /**
+   * Polls from before December 2026 have no key: nobody could count them, and an operator typed the
+   * result in. Those in which nobody has voted yet become like new ones; the caller makes the key.
+   */
+  adoptPollsWithoutKey() {
+    if (this.mockProofs) return [];
+    const open = this.data.elections.filter(
+      (e) => !isSoftDeleted(e) && e.tallyScheme === TALLY_SCHEME_SUM_ONLY && !e.tallyCeremony && !e.rollup && !e.tally && !e.cancelled && Number(e.electionType) !== 1 && Number(e.cutoffTime) > this.nowSeconds(),
+    );
+    return open.filter((e) => {
+      if (this.listEnvelopes(e.id).length || this.data.votes.some((v) => String(v.electionId) === String(e.id))) return false;
+      e.tallyCeremony = this._siteCeremony(e.id);
+      e.tallyScheme = TALLY_SCHEME_OPENS_BALLOTS;
+      return true;
+    });
   }
 
   async markCeremonyReady(electionId, { publicKey, publicKeyX, publicKeyY, verificationKeys }) {

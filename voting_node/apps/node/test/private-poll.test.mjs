@@ -217,6 +217,32 @@ describe('a poll for people, with no test shortcuts', () => {
     assert.equal((await verifyTally(pack)).ok, true);
   });
 
+  test('a poll of an older version gets a key when nobody has voted in it, and is counted like any other', async () => {
+    const voters = await Promise.all([person(), person()]);
+    const [open, begun] = [await openPoll(voters), await openPoll(voters)];
+    // As the version before December 2026 left them. In one of them somebody had voted already.
+    for (const { id } of [open, begun]) {
+      const e = created.store.requireElection(id);
+      Object.assign(e, { tallyScheme: 'sum_only', tallyCeremony: null, tallyPubKey: null, tallyPubKeyX: null, tallyPubKeyY: null });
+      delete e.votePassKeyHash;
+      created.store.data.tallyGuardians = created.store.data.tallyGuardians.filter((g) => g.electionId !== id);
+    }
+    created.store.data.votes.push({ electionId: begun.id, nullifier: '0x01', ballotHash: '0x02', acceptedAt: clock });
+    await created.siteTally.adopt(created.explorer);
+    await created.siteTally.adopt(created.explorer);
+    assert.equal(created.store.requireElection(begun.id).tallyPubKey, null, 'nobody can open the ballot that is there, so it takes no more');
+    assert.ok(JSON.stringify(created.explorer.chain).includes(created.store.requireElection(open.id).tallyPubKey.slice(2)), 'the key is on the public record');
+
+    const poll = await browser({})(`/api/elections/${open.id}`);
+    assert.equal(poll.tallyCeremony.siteHeld, true);
+    for (const [i, v] of voters.entries()) await cast(poll, String(77 + i), seal(poll, String(77 + i), answersOf('elm', [])), await v.pass(poll.id));
+    clock += 3600 + 7 * 86400;
+    await browser(admin)(`/api/elections/${poll.id}/tally`, { method: 'POST', body: {} });
+    const pack = await browser({})(`/api/elections/${poll.id}/artifacts`);
+    assert.deepEqual(pack.tally.counts, [0, 2, 0, 0, 0]);
+    assert.equal((await verifyTally(pack)).ok, true);
+  });
+
   test('typed-in results are not offered', async () => {
     await assert.rejects(openPoll([], { tallyScheme: 'sum_only' }), refused('TALLY_SCHEME_UNVERIFIABLE'));
     const { tally } = await browser({})('/api/config');

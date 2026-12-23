@@ -776,7 +776,7 @@ export async function createApp(overrides = {}) {
   });
 
   app.use(errorHandler);
-  return { app, store, office: deps.office, settings, siteTexts, files, layoutService, termsVersions, explorer, rollup, config, mailer, mfa, terms, pin, votePass, writer, plugins, ceremonies: deps.ceremonies, events, notifier, lifecycle, alerts, pollTally: deps.pollTally };
+  return { app, store, office: deps.office, siteTally: deps.siteTally, settings, siteTexts, files, layoutService, termsVersions, explorer, rollup, config, mailer, mfa, terms, pin, votePass, writer, plugins, ceremonies: deps.ceremonies, events, notifier, lifecycle, alerts, pollTally: deps.pollTally };
 }
 
 export async function startServer(overrides = {}) {
@@ -822,6 +822,7 @@ export async function startServer(overrides = {}) {
   let opsTimer = null;
   const armOpsTimer = () => {
     if (opsTimer || created.config.writerActive === false || !created.lifecycle) return;
+    created.siteTally.adopt(created.explorer).catch((err) => console.error(`polls from an older version: ${err.message}`));
     const seconds = secondsSetting('NOTIFY_SCAN_SECONDS', process.env.NOTIFY_SCAN_SECONDS, { min: 15, fallback: 60 });
     const run = async () => {
       for (const step of [() => created.alerts.check(), () => created.office.tick(), () => created.lifecycle.scan(), () => created.notifier.flush()]) {
