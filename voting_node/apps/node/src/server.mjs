@@ -146,14 +146,17 @@ export function pageCsp(config = {}) {
   ].join('; ');
 }
 
+/** Pages where someone signs in, holds a key or runs the site: no other site may frame them, whatever FRAME_ANCESTORS says. */
+const NEVER_FRAMED_RE = /^\/(admin|back-office|office|site-admin|setup|guardian|signin|register|me|profile)(\/|$)/i;
+
 /** Headers every page gets. The ceremony and site-admin pages set a CSP of their own first. */
 function setPageSecurityHeaders(req, res, config) {
-  const office = NO_CUSTOM_CSS_RE.test(req.path || '');
   if (!res.getHeader('Content-Security-Policy')) {
-    res.setHeader('Content-Security-Policy', pageCsp(office ? {} : config));
+    res.setHeader('Content-Security-Policy', pageCsp(NEVER_FRAMED_RE.test(req.path || '') ? {} : config));
   }
-  // X-Frame-Options cannot name an allowed site, so it is left out where one is allowed.
-  if (office || !config.frameAncestors?.length) res.setHeader('X-Frame-Options', 'DENY');
+  // The same rule for old browsers. X-Frame-Options cannot name an allowed site, so it is left
+  // out only where the policy above names one.
+  if (/frame-ancestors 'none'/.test(String(res.getHeader('Content-Security-Policy')))) res.setHeader('X-Frame-Options', 'DENY');
   // The address of a receipt or ballot page is nobody else's business.
   res.setHeader('Referrer-Policy', 'same-origin');
 }
