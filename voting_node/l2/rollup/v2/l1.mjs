@@ -40,12 +40,35 @@ export function proofParts(proof) {
   return [0, half].map((first) => [first, cut(0, HEAD), cut(HEAD + first * QUERY, HEAD + (first + half) * QUERY)]);
 }
 
+/** `ZkVotingRollupV2.PAGE_ENTRIES`, and how many pages go into one transaction (64 KB). */
+const PAGE = 256;
+const PAGES_PER_TX = 8;
+
+/**
+ * A roll as the calls to `registerVoters` that write it: [{ page, bytes }]. In an order that says
+ * nothing about when somebody was put on the list. `before` is how many entries the roll on L1
+ * has: a shorter one is filled up with zeros, which nobody can vote with, so that none stays.
+ */
+export function pagesOf(entries, before = 0) {
+  const all = entries.map((e) => e.toLowerCase()).sort();
+  while (all.length < before) all.push(`0x${'0'.repeat(64)}`);
+  const out = [];
+  for (let at = 0; at < all.length; at += PAGE * PAGES_PER_TX) {
+    const part = all.slice(at, at + PAGE * PAGES_PER_TX);
+    out.push({ page: at / PAGE, bytes: `0x${part.map((e) => e.slice(2)).join('')}` });
+  }
+  return out;
+}
+
+/** The JSON form of an election (`packages/ballot/ceremony.js`), as viem wants it. */
+export const forAbi = (e) => ({ ...e, jointKey: e.jointKey.map(BigInt) });
+
 /**
  * @param {object} opts
  * @param {string} opts.rpcUrl
  * @param {number} opts.chainId
  * @param {string} opts.rollup
- * @param {number} opts.l2Id
+ * @param {number} opts.l2Id 0 while there is none yet (`registerL2`)
  * @param {string} [opts.privateKey] without it: read only
  */
 export function createL1V2({ rpcUrl, chainId, rollup, l2Id, privateKey, env = process.env }) {
@@ -91,6 +114,18 @@ export function createL1V2({ rpcUrl, chainId, rollup, l2Id, privateKey, env = pr
     publicClient,
     read,
     send,
+
+    /** Starts an L2 for this account, which becomes its admin, operator and clerk; gives its id. */
+    async registerL2() {
+      const said = parseEventLogs({ abi: ROLLUP_V2_ABI, logs: (await send('registerL2', [])).logs, eventName: 'L2Registered' });
+      return Number(said[0].args.l2Id);
+    },
+
+    /** Puts an election on L1 that every guardian has signed; gives its id. */
+    async createElection(election, signatures) {
+      const { logs } = await send('createElection', [id, forAbi(election), signatures]);
+      return Number(parseEventLogs({ abi: ROLLUP_V2_ABI, logs, eventName: 'ElectionCreated' })[0].args.electionId);
+    },
 
     /** The L2, the time on L1, and what this account may do. */
     async now() {

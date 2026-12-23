@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // NOT FOR PROFIT — civic public good, not a commercial product.
-// For the people who run an election on a v2 rollup: its clerk and its guardians.
+// For the people who run an election on a v2 rollup: its clerk and its guardians. A site does all
+// this on its own pages (docs/L2.md); this is for those who want no site in between, and for a
+// guardian who trusts a terminal more than a page.
 //
 // An election is a folder. It holds nothing secret and goes around by mail, a shared drive or
 // a repository; each command reads what is there and adds a file. What a guardian must keep
@@ -15,6 +17,9 @@
 //   clerk      desk roll FOLDER ENTRIES   a file with one voter's entry a line
 //   guardian   desk open FOLDER        after the end: their part of the result
 //   anybody    desk result FOLDER      what L1 says
+//   guardian   desk join ROOM          for an election on a site: prints what its page asks for
+//   anybody    desk fetch FOLDER URL   gets the folder of an election from a site
+//                                      (https://vote.example.org/api/elections/<id>)
 //   admin      desk register           starts an L2 for this account (once)
 //   operator   desk revert             takes back batches that another operator sent and does not
 //                                      prove. Ballots that only that operator had are lost
@@ -24,71 +29,25 @@
 //   CLERK_PRIVATE_KEY | GUARDIAN_PRIVATE_KEY  the Ethereum account of whoever runs this
 //   GUARDIAN_HOME, GUARDIAN_PASSPHRASE        where a guardian's secret is kept, and what locks it
 
-import { createCipheriv, createDecipheriv, createHash, randomBytes, scryptSync } from 'node:crypto';
+import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { getAddress, isAddress, verifyMessage } from 'viem';
-import { privateKeyToAccount } from 'viem/accounts';
+import { getAddress, isAddress } from 'viem';
 
-import { onEthereum } from '../../../packages/ballot/booth.js';
+import * as ceremony from '../../../packages/ballot/ceremony.js';
+import { addressOf } from '../../../packages/ballot/ethereum.js';
 import { nodeClient } from '../../../packages/ballot/node.js';
-import { createL1V2 } from './l1.mjs';
+import { createL1V2, forAbi, pagesOf } from './l1.mjs';
 
-const sha256 = (...parts) => {
-  const h = createHash('sha256');
-  for (const p of parts) h.update(p);
-  return `0x${h.digest('hex')}`;
-};
-const PAGE = 256;
-/** Pages in one transaction: 64 KB. */
-const PAGES_PER_TX = 8;
-
-/** What the guardians sign (`ZkVotingRollupV2.electionDigest`). */
-export function electionTypedData({ chainId, rollup, l2Id }, election) {
-  return {
-    domain: { name: 'ZkVotingRollup', version: '2', chainId, verifyingContract: getAddress(rollup) },
-    types: {
-      Election: [
-        { name: 'l2Id', type: 'uint32' },
-        { name: 'configHash', type: 'bytes32' },
-        { name: 'start', type: 'uint32' },
-        { name: 'end', type: 'uint32' },
-        { name: 'leastBallots', type: 'uint32' },
-        { name: 'questionSizes', type: 'uint8[]' },
-        { name: 'jointKey', type: 'uint64[10]' },
-        { name: 'threshold', type: 'uint8' },
-        { name: 'guardians', type: 'address[]' },
-        { name: 'ceremony', type: 'bytes32' },
-      ],
-    },
-    primaryType: 'Election',
-    message: { l2Id, ...election },
-  };
-}
-
-/**
- * Checks what voters will be shown: `{title, questions: [{text, options: [text]}], sealKey}`,
- * and anything else that a page wants to show. One option a question; at most 8 options in all.
- */
-export function checkManifest(text) {
-  const m = JSON.parse(text);
-  if (!m.title || !Array.isArray(m.questions) || !m.questions.length) throw new Error('manifest.json needs a title and questions');
-  for (const q of m.questions) {
-    if (!q.text || !Array.isArray(q.options) || q.options.length < 2) throw new Error('every question needs a text and two or more options');
-  }
-  if (m.questions.reduce((n, q) => n + q.options.length, 0) > 8) throw new Error('an election has at most 8 options over all its questions');
-  if (!/^0x04[0-9a-f]{128}$/.test(m.sealKey || '')) throw new Error("manifest.json needs sealKey, the operator's key for sealed ballots (GET /v2/status)");
-  return m;
-}
+const { checkManifest, checkPlan } = ceremony;
 
 /** An election's folder. */
 class Folder {
   constructor(dir) {
     this.dir = path.resolve(dir);
-    this.manifest = this.text('manifest.json');
   }
   text(name) {
     const file = path.join(this.dir, name);
@@ -99,37 +58,19 @@ class Folder {
   json = (name) => JSON.parse(this.text(name));
   write = (name, value) => writeFileSync(path.join(this.dir, name), `${JSON.stringify(value, null, 1)}\n`);
 
-  get plan() {
-    return this.json('plan.json');
-  }
-  /** Ties what guardians exchange to this plan and these questions. */
-  get ceremony() {
-    return sha256(this.text('plan.json'), '\0', this.manifest);
-  }
-  /** One file of every guardian, in order. */
-  all(kind) {
-    const missing = this.plan.guardians.filter((_, i) => !this.has(`${kind}-${i + 1}.json`));
-    if (missing.length) throw new Error(`still missing: ${kind} of ${missing.join(', ')}`);
-    return this.plan.guardians.map((_, i) => this.json(`${kind}-${i + 1}.json`));
-  }
-  /** The keys that guardians receive values with, each signed by its guardian. */
-  async receivers() {
-    const joins = this.all('join');
-    for (const [i, j] of joins.entries()) {
-      const ok = await verifyMessage({ address: this.plan.guardians[i], message: joinText(this.ceremony, j.receiver), signature: j.signature });
-      if (!ok) throw new Error(`join-${i + 1}.json was not signed by ${this.plan.guardians[i]}`);
-    }
-    return joins.map((j) => j.receiver);
+  /** What is there, as `packages/ballot/ceremony.js` wants it. */
+  get papers() {
+    const [plan, manifest] = [this.text('plan.json'), this.text('manifest.json')];
+    const all = (kind) => checkPlan(plan).guardians.map((_, i) => (this.has(`${kind}-${i + 1}.json`) ? this.json(`${kind}-${i + 1}.json`) : null));
+    return { plan, manifest, joins: all('join'), deals: all('deal'), signs: all('sign') };
   }
 }
 
-const joinText = (ceremony, receiver) => `zk-voting guardian\nelection ${ceremony}\nreceives with ${receiver}`;
-
 /** A guardian's secrets, one file for each election. */
 class Home {
-  constructor(env, ceremony) {
+  constructor(env, room) {
     this.dir = env.GUARDIAN_HOME || path.join(homedir(), '.zk-voting', 'guardian');
-    this.file = path.join(this.dir, `${ceremony.slice(2, 18)}.json`);
+    this.file = path.join(this.dir, `${room.slice(2, 18)}.json`);
     this.passphrase = env.GUARDIAN_PASSPHRASE || '';
   }
   _key = (salt) => scryptSync(this.passphrase, salt, 32, { N: 2 ** 17, r: 8, p: 1, maxmem: 2 ** 28 });
@@ -195,13 +136,8 @@ export async function desk(argv, env = process.env, say = console.log) {
 
   if (command === 'register') {
     const p = await place();
-    const l1 = l1For(p, need(env, 'CLERK_PRIVATE_KEY'));
-    await l1.send('registerL2', []);
-    const l2Id = await l1.read('l2Count');
-    for (let id = Number(l2Id); id > 0; id -= 1) {
-      if ((await l1.read('getL2', [id])).admin === l1.account) return say(`L2 ${id} is yours. Set ROLLUP_L2_ID=${id}`);
-    }
-    throw new Error('the L2 was not found');
+    const id = await l1For(p, need(env, 'CLERK_PRIVATE_KEY')).registerL2();
+    return say(`L2 ${id} is yours. Set ROLLUP_L2_ID=${id}`);
   }
   if (command === 'revert') {
     const l1 = l1For(await place(), need(env, 'OPERATOR_PRIVATE_KEY'));
@@ -211,66 +147,75 @@ export async function desk(argv, env = process.env, say = console.log) {
     return say(`batches ${finalized + 1} to ${committed} are taken back`);
   }
   if (!dir) throw new Error('desk plan | join | deal | sign | create | roll | open | result FOLDER (or: desk register | revert)');
+  // With a site: the guardian takes the files to the site's page by hand.
+  if (command === 'join' && /^0x[0-9a-f]{64}$/.test(dir)) {
+    const key = need(env, 'GUARDIAN_PRIVATE_KEY');
+    const { secret, file: joined } = await ceremony.join(await nodeClient(), dir, { key });
+    new Home(env, dir).create(secret);
+    return say(JSON.stringify({ address: addressOf(key), ...joined }));
+  }
+  if (command === 'fetch') {
+    const res = await fetch(`${need({ URL: file }, 'URL').replace(/\/$/, '')}/rollup/papers`);
+    if (!res.ok) throw new Error(`the site says: ${(await res.json().catch(() => ({}))).error || res.status}`);
+    const got = await res.json();
+    mkdirSync(path.resolve(dir), { recursive: true });
+    const put = (name, text) => writeFileSync(path.resolve(dir, name), text);
+    put('plan.json', got.plan);
+    put('manifest.json', got.manifest);
+    for (const [kind, list] of [['join', got.joins], ['deal', got.deals], ['sign', got.signs]]) {
+      list.forEach((one, i) => one && put(`${kind}-${i + 1}.json`, JSON.stringify(one)));
+    }
+    if (got.election) put('election.json', JSON.stringify({ election: got.election }));
+    return say(`${path.resolve(dir)} has what the site has`);
+  }
   const folder = new Folder(dir);
-  const manifest = checkManifest(folder.manifest);
+  const manifest = checkManifest(folder.text('manifest.json'));
 
   if (command === 'plan') {
     const guardians = String(flags.guardians || '').split(',').map((a) => a.trim()).filter(Boolean);
     if (!guardians.every((a) => isAddress(a))) throw new Error('--guardians are Ethereum addresses');
     const plan = {
       ...(await place()),
+      room: ceremony.newRoom(),
       start: seconds(flags.start, '--start'),
       end: seconds(flags.end, '--end'),
       leastBallots: Number(flags['least-ballots'] || 10),
       threshold: Number(flags.threshold),
-      guardians: guardians.map((a) => getAddress(a)).sort((a, b) => (BigInt(a) < BigInt(b) ? -1 : 1)),
+      guardians: ceremony.inOrder(guardians.map((a) => getAddress(a))),
     };
-    const n = plan.guardians.length;
-    if (!(plan.threshold >= 2 && plan.threshold <= Math.min(8, n) && n <= 16)) throw new Error('2 to 8 guardians open the result, of at most 16');
-    if (plan.leastBallots < 5) throw new Error('--least-ballots is at least 5');
+    checkPlan(JSON.stringify(plan));
     folder.write('plan.json', plan);
-    return say(`Send the folder to the ${n} guardians. Each of them runs: desk join, desk deal, desk sign`);
+    return say(`Send the folder to the ${guardians.length} guardians. Each of them runs: desk join, desk deal, desk sign`);
   }
 
-  const { plan } = folder;
-  const questionSizes = manifest.questions.map((q) => q.options.length);
-  const showPlan = () => {
+  const { papers } = folder;
+  const plan = checkPlan(papers.plan);
+  const showPlan = async () => {
     say(`${manifest.title}\n${manifest.questions.map((q) => `  ${q.text}\n${q.options.map((o) => `    - ${o}`).join('\n')}`).join('\n')}`);
     say(`  from ${new Date(plan.start * 1000).toISOString()} to ${new Date(plan.end * 1000).toISOString()}`);
     say(`  ${plan.threshold} of ${plan.guardians.length} guardians open the result, if there are at least ${plan.leastBallots} ballots`);
+    say(`  check code, the same for every guardian: ${ceremony.checkCode(await ceremony.ceremonyOf(papers))}`);
   };
 
   if (command === 'create' || command === 'roll') {
     const l1 = l1For(plan, need(env, 'CLERK_PRIVATE_KEY'));
     if (command === 'create') {
-      const signed = folder.all('sign');
-      const election = signed[0].election;
-      if (signed.some((s) => JSON.stringify(s.election) !== JSON.stringify(election))) throw new Error('the guardians have signed different things; start again');
-      await l1.send('createElection', [plan.l2Id, forAbi(election), signed.map((s) => s.signature)]);
-      const count = (await l1.now()).elections;
-      for (let id = count; id > 0; id -= 1) {
-        if ((await l1.election(id)).configHash === election.configHash) {
-          folder.write('election.json', { election: id });
-          return say(`Election ${id} is on L1. Next: desk roll`);
-        }
-      }
-      throw new Error('the election was not found');
+      const { election } = await ceremony.electionOf(await nodeClient(), papers);
+      const missing = ceremony.unsigned(plan, election, papers.signs);
+      if (missing) throw new Error(`${missing} has not signed this election`);
+      const id = await l1.createElection(election, papers.signs.map((s) => s.signature));
+      folder.write('election.json', { election: id });
+      return say(`Election ${id} is on L1. Next: desk roll`);
     }
     const { election } = folder.json('election.json');
     if (!file) throw new Error('desk roll FOLDER ENTRIES');
     const entries = readFileSync(file, 'utf8').split(/\s+/).filter(Boolean).map((e) => e.toLowerCase());
     if (!entries.length || entries.some((e) => !/^0x[0-9a-f]{64}$/.test(e))) throw new Error('every line is an entry: 0x and 64 digits');
     if (new Set(entries).size !== entries.length) throw new Error('an entry is there twice');
-    // In an order that says nothing about when somebody was put on the list.
-    entries.sort();
-    for (let at = 0; at < entries.length; at += PAGE * PAGES_PER_TX) {
-      const part = entries.slice(at, at + PAGE * PAGES_PER_TX);
-      await l1.send('registerVoters', [plan.l2Id, election, at / PAGE, `0x${part.map((e) => e.slice(2)).join('')}`]);
-    }
+    for (const part of pagesOf(entries)) await l1.send('registerVoters', [plan.l2Id, election, part.page, part.bytes]);
     await untilKnown(env, election);
-    await put(env, `elections/${election}/manifest`, folder.manifest);
-    const dealings = folder.all('deal').map((d) => d.dealing);
-    await put(env, `elections/${election}/ceremony`, JSON.stringify({ ceremony: folder.ceremony, dealings }));
+    await put(env, `elections/${election}/manifest`, papers.manifest);
+    await put(env, `elections/${election}/ceremony`, JSON.stringify({ ceremony: await ceremony.ceremonyOf(papers), dealings: papers.deals.map((d) => d.dealing) }));
     return say(`${entries.length} voters are on the roll of election ${election}`);
   }
 
@@ -287,73 +232,39 @@ export async function desk(argv, env = process.env, say = console.log) {
   }
 
   // ---------------------------------------------------------------- guardians
-  const account = privateKeyToAccount(need(env, 'GUARDIAN_PRIVATE_KEY'));
-  const me = plan.guardians.indexOf(account.address) + 1;
-  if (!me) throw new Error(`${account.address} is not a guardian of this election`);
-  const { ceremony } = folder;
-  const home = new Home(env, ceremony);
+  const key = need(env, 'GUARDIAN_PRIVATE_KEY');
+  const account = { key, address: addressOf(key) };
+  const me = ceremony.numberOf(plan, account.address);
+  const home = new Home(env, plan.room);
   const client = await nodeClient();
-  const dealings = () => {
-    const all = folder.all('deal').map((d) => d.dealing);
-    // Everybody signs the same dealings, so nobody can have changed one on its way.
-    if (JSON.stringify(all[me - 1]) !== JSON.stringify(home.read().dealing)) throw new Error('your own dealing was altered on its way; stop, and tell the others');
-    return all;
-  };
 
   if (command === 'join') {
-    showPlan();
-    const { receive, receiver } = client.call('guardianNew');
-    home.create({ receive });
-    folder.write(`join-${me}.json`, { receiver, signature: await account.signMessage({ message: joinText(ceremony, receiver) }) });
+    await showPlan();
+    const { secret, file: joined } = await ceremony.join(client, plan.room, account);
+    home.create(secret);
+    folder.write(`join-${me}.json`, joined);
     return say(`You are guardian ${me}. Send join-${me}.json to the others. Keep ${home.file}: without it your part of the result is lost`);
   }
   if (command === 'deal') {
-    const secret = home.read();
-    const receivers = await folder.receivers();
-    if (folder.has(`deal-${me}.json`) || secret.dealing) throw new Error('you have dealt already');
-    const dealing = client.call('guardianDeal', { ceremony, from: me, threshold: plan.threshold, receivers });
-    home.write({ ...secret, dealing });
-    folder.write(`deal-${me}.json`, { dealing });
+    const { secret, file: dealt } = await ceremony.deal(client, papers, home.read(), account);
+    home.write(secret);
+    folder.write(`deal-${me}.json`, dealt);
     return say(`Send deal-${me}.json to the others`);
   }
   if (command === 'sign') {
-    showPlan();
-    const { receive } = home.read();
-    const { keys, digest } = client.call('guardianKeys', { ceremony, threshold: plan.threshold, dealings: dealings(), me, receive });
-    const election = {
-      configHash: sha256(folder.manifest),
-      start: plan.start,
-      end: plan.end,
-      leastBallots: plan.leastBallots,
-      questionSizes,
-      jointKey: keys.jointKey.slice(2).match(/.{16}/g).map((x) => `0x${x}`),
-      threshold: plan.threshold,
-      guardians: plan.guardians,
-      ceremony: digest,
-    };
-    const signature = await account.signTypedData(electionTypedData(plan, forAbi(election)));
-    folder.write(`sign-${me}.json`, { election, signature });
+    await showPlan();
+    folder.write(`sign-${me}.json`, await ceremony.sign(client, papers, home.read(), account));
     return say(`Your share of the key works. Send sign-${me}.json to the clerk`);
   }
   if (command === 'open') {
     const { election } = folder.json('election.json');
-    const at = `${need(env, 'L2_OPERATOR').replace(/\/$/, '')}/v2/elections/${election}`;
-    const said = await (await fetch(at)).json();
-    if (!said.evidence) throw new Error('the election is not on L1 yet');
-    // From L1, not from the operator: is it over, and what are its sums?
-    const real = await onEthereum({ rpc: need(env, 'L1_RPC'), place: plan, election, number: said.number });
-    if (real.configHash !== sha256(folder.manifest)) throw new Error('election.json is about another election');
-    const { receive } = home.read();
-    const { share } = client.call('guardianKeys', { ceremony, threshold: plan.threshold, dealings: dealings(), me, receive });
-    const part = client.call('guardianOpen', { me, share, election, leastBallots: real.leastBallots, state: real.state, evidence: said.evidence });
+    const said = await (await fetch(`${need(env, 'L2_OPERATOR').replace(/\/$/, '')}/v2/elections/${election}`)).json();
+    const part = await ceremony.open(client, papers, home.read(), account, { rpc: need(env, 'L1_RPC'), election, said });
     await put(env, `elections/${election}/shares`, JSON.stringify(part.share), 'POST');
     return say(`Your part of the result over ${part.ballots} ballots is with the operator`);
   }
   throw new Error(`there is no command ${command}`);
 }
-
-/** The JSON form of an election, as viem wants it. */
-const forAbi = (e) => ({ ...e, jointKey: e.jointKey.map(BigInt) });
 
 /** Waits until the operator has read the election from L1. */
 async function untilKnown(env, election) {

@@ -7,8 +7,16 @@
   "type": "module",
   "exports": {
     ".": "./ballot.js",
+    "./booth": "./booth.js",
+    "./ceremony": "./ceremony.js",
+    "./ethereum": "./ethereum.js",
+    "./keccak": "./keccak.js",
     "./node": "./node.js",
-    "./seal": "./seal.js"
+    "./seal": "./seal.js",
+    "./wasm": "./wasm.js"
+  },
+  "dependencies": {
+    "@noble/secp256k1": "3.3.0"
   },
   "scripts": {
     "build": "node build.mjs",
