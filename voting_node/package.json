@@ -1,7 +1,7 @@
 {
   "name": "zk-voting",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "NOT FOR PROFIT \u2014 zero-knowledge civic voting for a democratic republic.",
   "license": "AGPL-3.0-or-later",
   "workspaces": [

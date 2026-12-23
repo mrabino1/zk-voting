@@ -14,7 +14,8 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { gzipSync } from 'node:zlib';
+import { promisify } from 'node:util';
+import { gzip, gzipSync } from 'node:zlib';
 
 import { Router } from 'express';
 
@@ -22,6 +23,7 @@ import { l1RpcHeaders } from '../../../../l2/l1RpcAuth.js';
 import { rewriteModuleSpecifiers } from '../publicAssets.mjs';
 import { l1AuthEnv } from '../rollup/client.mjs';
 
+const packed = promisify(gzip);
 const JSON_TYPE = 'application/json; charset=utf-8';
 const MB = 1024 * 1024;
 
@@ -107,7 +109,11 @@ export function operatorDoor({ l2Url, fetchImpl = globalThis.fetch, asks = 600, 
         if (!body) return say(413, 'too large');
         const line = /^[a-z]$/.test(String(req.query?.line || '')) ? `?line=${req.query.line}` : '';
         const answer = await forward(`${req.path}${line}`, { method: 'POST', body, headers: { authorization: req.headers.authorization, 'content-type': 'application/json' } });
-        return answer.status === 204 ? res.status(204).end() : res.status(answer.status).type(JSON_TYPE).send(answer.body);
+        if (answer.status === 204) return res.status(204).end();
+        // The ballots of a job are some 11 MB of numbers, and half of that when they are packed.
+        const pack = answer.body.length > 10_000 && /\bgzip\b/.test(String(req.headers['accept-encoding'] || ''));
+        if (pack) res.set('Content-Encoding', 'gzip');
+        return res.status(answer.status).type(JSON_TYPE).send(pack ? await packed(answer.body, { level: 1 }) : answer.body);
       } catch {
         return say(502, 'the L2 operator does not answer; try again in a minute');
       }

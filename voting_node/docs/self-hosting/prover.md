@@ -23,7 +23,7 @@ graphics card is not used.
 | Processor | 4 virtual processors, x86-64 with AVX2 | 16 to 32 cores with AVX-512 (AMD EPYC 9004, Ryzen 9 7950X, Intel Xeon of 2023, or later) |
 | Memory | 16 GB, of which it uses about 10 | 64 GB |
 | Disk | 20 GB | 20 GB |
-| Network | goes out only, with HTTPS | the same |
+| Network | goes out only, with HTTPS; about 0.13 MB for each ballot, so 1.3 GB for 10,000 | the same |
 
 Measured on a cloud server with 4 virtual processors (that is 2 cores) with AVX-512 and 15 GB:
 

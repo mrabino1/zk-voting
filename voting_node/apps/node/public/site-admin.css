@@ -89,3 +89,6 @@
 .sa-files img { display: block; width: 100%; height: 9rem; object-fit: contain; background: repeating-conic-gradient(#d8d8d8 0% 25%, #ffffff 0% 50%) 50% / 16px 16px; }
 .sa-file-font { height: 9rem; margin: 0; display: grid; place-items: center; background: var(--canvas); }
 .sa-terms-preview { max-height: 44rem; overflow-y: auto; padding: 0 1rem; border: 1px solid var(--border); border-radius: var(--radius, 4px); }
+/* Civic votes: proofs. */
+.sa-add { margin-top: 1rem; }
+.sa-line { min-height: 0; margin: 0.4rem 0; }

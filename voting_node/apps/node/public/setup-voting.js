@@ -259,7 +259,9 @@ export function votingStep(ctx) {
             h("legend", { class: "field-label", text: `There is no shared voting contract on ${chosen.name} yet, so this site puts one there. How should it check the count?` }),
             ...[
               [true, "It takes this server's word", "For practice. Works on any server."],
-              [false, "It checks proofs, as in a real election", `The server that proves needs about ${v.machine.proofsNeedGb} GB of memory and many minutes for each batch of ballots.${weak ? ` This one has ${v.machine.memoryGb} GB.` : ""}`],
+              [false, "It checks proofs, as in a real election", weak
+                  ? `Making the proofs takes about ${v.machine.proofsNeedGb} GB of memory, and this server has ${v.machine.memoryGb} GB. So you need a second Linux computer for them. Site admin gives you one line to paste there (Civic votes: proofs).`
+                  : "This server makes the proofs, up to 10,000 ballots an hour for every 4 processors. You can add other machines for that in Site admin (Civic votes: proofs)."],
             ].map(([value, title, hint]) =>
               h(
                 "label",
@@ -281,7 +283,11 @@ export function votingStep(ctx) {
           )
         : null,
       chosen?.available && !chosen.ownContract && weak
-        ? h("div", { class: "notice notice-warn", role: "status" }, h("p", { text: `Proving the count needs about ${v.machine.proofsNeedGb} GB of memory; this server has ${v.machine.memoryGb} GB. Votes would be taken, but not counted. Use a larger server, or prove on another one (docs/L2.md).` }))
+        ? h(
+            "div",
+            { class: "notice notice-warn", role: "status" },
+            h("p", { text: `Making the proofs takes about ${v.machine.proofsNeedGb} GB of memory, and this server has ${v.machine.memoryGb} GB. So you need a second Linux computer for them; until it is there, ballots are taken, but no result can be shown. Site admin gives you one line to paste there (Civic votes: proofs).` })
+          )
         : null,
       chosen?.available
         ? h(

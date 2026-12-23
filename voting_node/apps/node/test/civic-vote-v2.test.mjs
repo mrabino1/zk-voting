@@ -163,6 +163,18 @@ test('from the invitation of guardians to a counted result', { skip, timeout: 24
   assert.equal((await view()).rollSynced, 0, 'nothing of the roll is on L1 before registration closes');
   // One is taken off the roll before it closes.
   await admin.api('POST', `${election}/disqualify`, { identityCommitment: voters[5].entry, reasonCode: 1 });
+  // One has lost their phone, and registers with another one before it closes (FAQ: "lost-device").
+  const old = voters[4];
+  assert.equal((await old.call('POST', `${election}/roll/recovery/start`, {})).json.code, 'EMAIL_REQUIRED');
+  world.created.store.getUserByHandle(old.handle).email = 'voter-4@example.org';
+  assert.equal((await old.call('POST', `${election}/roll/recovery`, { identityCommitment: old.entry, code: '000000' })).json.code, 'RECOVERY_CODE_EXPIRED');
+  await old.api('POST', `${election}/roll/recovery/start`, {});
+  const { code } = world.created.mailer.sent.at(-1).meta;
+  const phone = client.call('newVoter');
+  const swap = await old.api('POST', `${election}/roll/recovery`, { identityCommitment: phone.entry, code });
+  await admin.api('POST', `${election}/registration-requests/${swap.request.id}/approve`, {});
+  voters[4] = { ...old, ...phone };
+  assert.ok(!JSON.stringify(world.created.explorer.chain).includes(phone.entry.slice(2)), 'nor with which new entry');
 
   await world.later(7200 - 500);
   assert.equal((await (await world.person('late')).call('POST', `${election}/register`, { identityCommitment: voters[0].entry })).json.code, 'ROLL_CLOSED');
@@ -185,6 +197,7 @@ test('from the invitation of guardians to a counted result', { skip, timeout: 24
   for (const [i, choices] of [[0, 0], [0, 1], [1, 0], [0, 0], [2, 0]].entries()) receipts.push(await at.vote({ secret: voters[i].secret, choices }));
   await assert.rejects((await open()).vote({ secret: voters[0].secret, choices: [1, 1] }), /has voted/);
   await assert.rejects((await open()).vote({ secret: voters[5].secret, choices: [1, 1] }), /not on the roll/);
+  await assert.rejects((await open()).vote({ secret: old.secret, choices: [1, 1] }), /not on the roll/, 'the lost phone cannot vote');
   await until(() => at.counted(receipts[4].nullifier), 'the ballots on L1');
   assert.equal((await view()).l1.ballotCount, 0, 'no count while people vote');
 

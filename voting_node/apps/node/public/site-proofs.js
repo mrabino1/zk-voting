@@ -139,7 +139,7 @@ export async function renderProofsView(env) {
   const adding = h(
     "form",
     {
-      class: "sa-row",
+      class: "sa-row sa-add",
       onsubmit: (event) => {
         event.preventDefault();
         return act(async () => {
@@ -148,7 +148,7 @@ export async function renderProofsView(env) {
           data = await call("GET", "/api/site-admin/proofs");
           paint();
           const line = lineFor({ site: window.location.origin, code, sourceUrl: data.sourceUrl });
-          const field = h("textarea", { id: "sa-proofs-line", rows: "3", readonly: "", class: "sa-field-wide sa-code", spellcheck: "false" });
+          const field = h("textarea", { id: "sa-proofs-line", rows: "3", readonly: "", class: "sa-field-wide sa-code sa-line", spellcheck: "false" });
           field.value = line;
           box.line.replaceChildren(
             h(

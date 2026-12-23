@@ -26,6 +26,7 @@ describe('Site admin > Proofs', () => {
   let base;
   let live = null;
   const seen = [];
+  const job = JSON.stringify({ Step: Array.from({ length: 5_000 }, (_, i) => i * 7919) });
 
   const api = async (as, method, url, body) => {
     const headers = { cookie: as.cookie, 'content-type': 'application/json', 'x-csrf-token': as.csrf };
@@ -44,6 +45,7 @@ describe('Site admin > Proofs', () => {
     l2 = createServer((req, res) => {
       seen.push({ method: req.method, url: req.url, authorization: req.headers.authorization || null, cookie: req.headers.cookie || null });
       req.resume();
+      if (req.url === '/v2/work/next?line=b') return res.writeHead(200).end(job);
       if (req.url.startsWith('/v2/work/next')) return res.writeHead(204).end();
       res.writeHead(live ? 200 : 503, { 'content-type': 'application/json' });
       return res.end(JSON.stringify(live || { error: 'standby' }));
@@ -141,6 +143,10 @@ describe('Site admin > Proofs', () => {
     const code = 'x'.repeat(32);
     assert.equal((await fetch(`${at}/next?line=a&more=1`, { method: 'POST', headers: { authorization: `Bearer ${code}`, cookie: 'zkv=1' } })).status, 204);
     assert.deepEqual(seen, [{ method: 'POST', url: '/v2/work/next?line=a', authorization: `Bearer ${code}`, cookie: null }]);
+    const big = await fetch(`${at}/next?line=b`, { method: 'POST', headers: { authorization: `Bearer ${code}` } });
+    assert.equal(big.headers.get('content-encoding'), 'gzip');
+    assert.equal(await big.text(), job);
+    seen.pop();
     assert.equal((await fetch(`${at}/next?line=a`, { method: 'POST' })).status, 401);
     assert.equal((await fetch(at)).status, 404, 'who works for this site is not for everybody');
     assert.equal((await fetch(`${at}/other`, { method: 'POST', headers: { authorization: `Bearer ${code}` } })).status, 404);

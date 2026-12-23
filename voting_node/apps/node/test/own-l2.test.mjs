@@ -161,3 +161,20 @@ test('how long money lasts', () => {
     [['ok', 1], ['ok', 3], ['low', 0.5], ['empty', 0.1]],
   );
 });
+
+test('the overview says who has to make the proofs', async () => {
+  const { siteOverview } = await import('../src/siteOverview.mjs');
+  const { addMachine, setHere } = await import('../src/provers.mjs');
+  const deps = { installDir: path.join(dir, 'overview'), config: {}, store: { data: { users: [] }, listElections: () => [] } };
+  const settled = { mode: 'shared', network: 'sepolia', chainId: 11155111, l1Rpc: 'https://rpc.example', rollupAddress: `0x${'11'.repeat(20)}`, rollupVersion: 2, l2Id: 1, deployBlock: 1 };
+  const line = (id) => siteOverview(deps).todo.find((t) => t.id === id);
+  install.writeVotingConfig(deps.installDir, { ...settled, practice: true });
+  setHere(deps, false);
+  assert.equal(line('proofs'), undefined, 'a practice contract wants none');
+  assert.match(line('voting').text, /for practice: the contract there takes/);
+  install.writeVotingConfig(deps.installDir, settled);
+  assert.match(line('proofs').text, /^Nobody makes the proofs/);
+  addMachine(deps, 'box');
+  assert.equal(line('proofs'), undefined);
+  assert.equal(siteOverview(deps).todo.filter((t) => t.id === 'voting').length, 1);
+});

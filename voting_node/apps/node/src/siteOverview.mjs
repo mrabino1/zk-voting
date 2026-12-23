@@ -3,11 +3,15 @@
 // people, and whether everything runs. Shown at the end of /setup and as the first page of Site
 // admin. It tells nothing about voters.
 
+import { createRequire } from 'node:module';
+
 import { insecurePublicUrl } from './platformEnv.mjs';
 import { brandDefaults } from './branding.mjs';
 import { isClaimedPerson } from './identity.mjs';
 import { resolveSiteIdentity } from './siteIdentity.mjs';
 import { votingSetupStatus } from './votingSetup.mjs';
+
+const { readProvers } = createRequire(import.meta.url)('@zk-voting/chain-client/install');
 
 /** One line: done, or what to do and where. `ok: null`: nothing to do, but good to know. */
 const line = (id, ok, text, href = null) => ({ id, ok, text, href });
@@ -51,6 +55,12 @@ export function siteOverview(deps) {
   else if (voting.mode === 'local-test') todo.push(line('voting', null, 'Civic votes run on this server\u2019s practice chain. That is for trying them out, not for a vote that matters.', '/site-admin/network'));
   else if (voting.mode === 'environment') todo.push(line('voting', null, 'Civic votes: the settings are in the server\u2019s environment.', '/site-admin/network'));
   else todo.push(line('voting', null, 'Civic votes are off: this site holds polls only.', '/site-admin/network'));
+  if (voting.mode === 'shared' && !voting.practice && deps.installDir) {
+    const { here, machines } = readProvers(deps.installDir);
+    const { memoryGb, proofsNeedGb } = voting.machine;
+    if (!machines.length && !here) todo.push(line('proofs', false, 'Nobody makes the proofs that Ethereum wants, so no civic vote can be counted. Add a machine, or let this server do it.', '/site-admin/proofs'));
+    else if (!machines.length && memoryGb < proofsNeedGb) todo.push(line('proofs', false, `This server has too little memory to make the proofs that Ethereum wants (${memoryGb} GB of about ${proofsNeedGb}). Add another machine for them.`, '/site-admin/proofs'));
+  }
 
   const { version, found } = deps.updates?.view() || {};
   if (found?.changes) {
