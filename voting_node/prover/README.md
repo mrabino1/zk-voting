@@ -162,7 +162,7 @@ per level, so throughput grows with prover machines while latency stays a few se
 
 ## Prover service
 
-`zkv_prover --chain-id <id> --rollup <0x address> [--state-log file] [--shape 4,8,4]` builds the
+`zkv_prover --chain-id <id> --rollup <0x address> [--state-log file] [--shape 4,8,4] [--test-helpers]` builds the
 circuits (only the default shape matches the verifying key compiled into `FriBatchVerifier`), prints `{"ready": true}` and then answers one JSON request per line:
 
 | Op | Does |
@@ -172,10 +172,22 @@ circuits (only the default shape matches the verifying key compiled into `FriBat
 | `seal` | apply up to one batch (priority ops first), prove it down to the Keccak last layer, return roots, ops chain, commitment, the op records and `proof` (the bytes `verifyBatch` takes, also written to `out_dir/proof.bin`) |
 | `force_prove` | check a ballot as `ballot` does, then prove it for L1's forced-ballot path: returns the claim fields and `proof` |
 | `status` | state root, batch count, queue sizes |
-| `voter_prove`, `identity`, `test_key` | test helpers: what a voter's browser and the guardians compute |
+| `voter_prove`, `identity`, `test_key` | what a voter's browser and the guardians compute. They take a secret, so the service refuses them unless it was started with `--test-helpers` (tests only) |
 
-Applied ops go to the state log, which a restart replays. A ballot that no longer fits at seal
-time (window over, roll changed) is dropped and reported. `l2/rollup/test/prover.test.mjs`
+Applied ops go to the state log (mode 0600), which a restart replays. A ballot that no longer fits
+at seal time (window over, roll changed) is dropped and reported, and when nothing else is left
+`seal` answers `"batch_number": null` instead of proving an empty batch. If proving a batch fails, the
+service goes back to the state before it, so the same batch can be sealed again. One ballot waits
+per nullifier: the last one.
+
+**What the circuit cannot add, the service refuses.** The point-addition gadget has no case for
+adding a point to itself or to its negative. A voter can aim for that by choosing the ElGamal
+randomness. The service checks every sum before it accepts a ballot into a batch, drops one that
+cannot be proved ("encrypt it again with fresh randomness") and carries on. It cannot do that for
+a **forced** ballot: L1 has already queued it, and the queue is strict. Until the circuit covers
+that case (a proposal in the audit report below), one crafted forced ballot stops a v2 rollup.
+This is one of the reasons v2 is not for deployment: see
+[`docs/audit/`](../docs/audit/README.md). `l2/rollup/test/prover.test.mjs`
 runs an election through it (about 2 minutes with a small shape).
 
 ## Run

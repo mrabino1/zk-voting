@@ -311,3 +311,61 @@ fn refuses_an_l2_ballot_with_the_dummy_proof() {
     let wit = s.apply_ballot(&forced(&w.ballots[1]), TS).unwrap();
     assert!(!proves(genesis, &[wit], TS));
 }
+
+/// A ballot for election 7 with randomness the "voter" picked. The proof is another voter's:
+/// these tests are about the sum, which the state checks before any proof is made.
+fn chosen(nullifier: u32, randomness: [BigUint; OPTIONS]) -> SignedBallot {
+    let w = world();
+    let ciphertexts: Vec<Ciphertext> = randomness
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let vote = if i == 0 { generator() } else { Point::Infinity };
+            (generator().mul(r), vote.add(w.key.mul(r)))
+        })
+        .collect();
+    SignedBallot {
+        election_id: 7,
+        nullifier: [nullifier; 8],
+        commitment: ballot_commitment(&ciphertexts),
+        ciphertexts,
+        proof: w.ballots[0].proof.clone(),
+    }
+}
+
+/// The running sum of an empty election is (G, PK). A voter who picks r = 1 or r = -1 makes
+/// c1 = G or -G, and affine addition has no answer. Such a ballot must be refused on its own:
+/// inside a batch it would make the whole batch unprovable, and r = -1 used to end the process.
+#[test]
+fn a_ballot_that_cannot_be_added_is_refused_and_changes_nothing() {
+    let order = zk_voting_prover::ecgfp5::order();
+    let far = |k: u32| BigUint::from(1_000_003u32) * k + 77u32;
+    for r in [BigUint::from(1u32), order - 1u32] {
+        let mut s = state();
+        let (root, leaf) = (s.root(), s.leaves[&7]);
+        let refused = s.apply_ballot(&chosen(9, [r.clone(), far(1), far(2)]), TS).unwrap_err().to_string();
+        assert!(refused.contains("fresh randomness"), "{refused}");
+        assert_eq!((s.root(), s.leaves[&7]), (root, leaf));
+        assert!(s.ballots.is_empty());
+        // Once the sum has moved on, the same ballot is an ordinary one.
+        s.apply_ballot(&world().ballots[1], TS).unwrap();
+        s.apply_ballot(&chosen(9, [r, far(1), far(2)]), TS).unwrap();
+    }
+}
+
+/// The circuit also computes sums it then discards, with stand-in points whose discrete logs
+/// are public. A voter who steers the running sum onto one of them must not make the next
+/// ballots unprovable.
+#[test]
+fn a_sum_steered_onto_a_stand_in_point_does_not_block_the_next_ballot() {
+    let far = |k: u32| BigUint::from(1_000_003u32) * k + 77u32;
+    let mut s = state();
+    // The empty sum is G, so this r puts option 0 on the stand-in for "no old ballot".
+    let r = BigUint::from(0xF111_0000_0000u64 + 100 - 1);
+    s.apply_ballot(&chosen(9, [r, far(1), far(2)]), TS).unwrap();
+    assert_eq!(s.accumulators[&7][0].0, zk_voting_prover::state::filler(100));
+    let prev = s.root();
+    let next = s.apply_ballot(&world().ballots[1], TS).unwrap();
+    assert!(next.sums_can_be_proved());
+    assert!(proves(prev, &[next], TS), "the next voter's ballot still proves");
+}

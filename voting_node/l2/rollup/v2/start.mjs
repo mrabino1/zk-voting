@@ -35,7 +35,7 @@ export function proverShape(raw) {
  * @param {string} opts.privateKey operator key
  * @param {{ deployBlock?: number|null } | null} [opts.deployment]
  * @param {(...a: unknown[]) => void} [opts.log]
- * @param {object} [opts.deps] test seams: createL1V2, startProver
+ * @param {object} [opts.deps] test seams: createL1V2, startProver, exit
  * @returns {Promise<{ l1: object, operator: OperatorV2 }>}
  */
 export async function startV2({ env, chainId, privateKey, deployment = null, log = () => {}, deps = {} }) {
@@ -63,6 +63,12 @@ export async function startV2({ env, chainId, privateKey, deployment = null, log
     shape: shape || undefined,
     binary: String(env.ZKV_PROVER_BIN || '').trim() || DEFAULT_BINARY,
     log: (line) => log(line),
+    // Without its prover this process can only refuse ballots. End it: the container's restart
+    // policy brings both back, and the operator picks up from its files.
+    onExit: (code) => {
+      log(`the prover service stopped (code ${code}); restarting the operator`);
+      (deps.exit || process.exit)(4);
+    },
   });
   const fromBlock = /^\d+$/.test(String(env.ROLLUP_DEPLOY_BLOCK || '').trim())
     ? Number(env.ROLLUP_DEPLOY_BLOCK)

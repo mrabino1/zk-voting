@@ -7,7 +7,7 @@
 import { createRequire } from 'node:module';
 
 import { redactL1RpcAuth, scrubL1RpcAuthError } from '../l1RpcAuth.js';
-import { createApi } from './server.mjs';
+import { createApi, openBallotsAllowed } from './server.mjs';
 
 // l1.mjs (viem) and operator.mjs load on first use, after the server listens. A module
 // that fails to load is then an init failure (degraded or fail-fast with its reason),
@@ -304,6 +304,7 @@ export async function startOperator(opts = {}) {
   const deps = { ...defaultDeps(env, log), ...opts.deps };
   const allow = allowDegraded(env);
   const runtime = {
+    chainId: null,
     mode: 'starting',
     reason: null,
     operator: null,
@@ -318,6 +319,7 @@ export async function startOperator(opts = {}) {
   const port = opts.port ?? Number(env.L2_RPC_PORT || 8546);
   const server = createApi(null, {
     ballotToken: env.L2_BALLOT_TOKEN,
+    openBallots: () => openBallotsAllowed({ host, chainId: runtime.chainId }),
     gate: {
       health: () => healthBody(runtime),
       operator: () => (runtime.mode === 'ready' ? runtime.operator : null),
@@ -394,6 +396,7 @@ export async function startOperator(opts = {}) {
         if (runtime.stopped) return;
         runtime.operator = ready.operator;
         runtime.l1 = ready.l1;
+        runtime.chainId = ready.chainId;
         runtime.mode = 'ready';
         runtime.reason = null;
         log.info(`L2 operator for ${ready.l1?.address || env.ROLLUP_ADDRESS} ready`);

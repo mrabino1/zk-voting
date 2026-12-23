@@ -53,7 +53,7 @@ test('a v2 election settles on L1 with real FRI proofs', { skip, timeout: 3_600_
     assert.equal(await l1.isMockVerifier(), false);
 
     let t = Date.now();
-    prover = await startProver({ chainId: 31337, rollup: l1.address, stateLog: path.join(dataDir, 'prover-state.log'), log });
+    prover = await startProver({ chainId: 31337, rollup: l1.address, stateLog: path.join(dataDir, 'prover-state.log'), testHelpers: true, log });
     log(`prover ready in ${((Date.now() - t) / 1000).toFixed(1)} s, shape ${JSON.stringify(prover.shape)}`);
     const op = await new OperatorV2({ l1, prover, chainId: 31337, dataDir, log }).init();
 

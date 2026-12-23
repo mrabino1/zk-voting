@@ -78,6 +78,9 @@ export function nullifierLimbs(bytes32) {
 /** The eight limbs back to the 32-byte form (and the receipt key `BigInt` of it). */
 export function nullifierHex(limbs) {
   if (!Array.isArray(limbs) || limbs.length !== 8) throw new Error('a v2 nullifier is 8 limbs');
+  // A larger limb would name one ballot here and another one in the prover.
+  const fine = (l) => (typeof l === 'number' || (typeof l === 'string' && /^\d{1,10}$/.test(l))) && Number.isInteger(Number(l)) && Number(l) >= 0 && Number(l) <= 0xffffffff;
+  if (!limbs.every(fine)) throw new Error('a v2 nullifier limb is a 32-bit number');
   return `0x${limbs.map((l) => Number(l).toString(16).padStart(8, '0')).join('')}`;
 }
 
@@ -125,11 +128,11 @@ export function requestsConsumed({ priority_records: priority = [], ballot_recor
   return priority.length + forced;
 }
 
-/** Ballot-lane records that came from L2 (`POST /v1/ballots`): election id and nullifier key. */
+/** Ballot-lane records that came from L2 (`POST /v1/ballots`): election id, nullifier key, commitment. */
 export function l2BallotKeys(ballotRecords = []) {
   return ballotRecords
     .filter((r) => recordType(r) === OP.BALLOT)
-    .map((r) => ({ electionId: Number(u(r, 1, 5)), nullifier: u(r, 5, 37) }));
+    .map((r) => ({ electionId: Number(u(r, 1, 5)), nullifier: u(r, 5, 37), commitment: `0x${strip(r).slice(74, 138)}` }));
 }
 
 /** Concatenate a lane's records for `commitBatch`. */

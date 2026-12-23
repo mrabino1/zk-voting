@@ -165,7 +165,7 @@ test('the v2 operator settles an election on ZkVotingRollupV2 through the prover
 
     // A ballot before the start is refused; in the window it is taken and settled.
     const nullifier = [1, 2, 3, 4, 5, 6, 7, 8];
-    const ballot = { electionId: 1, nullifier, ciphertexts: [[[1], [2]]], proof: '0xgood' };
+    const ballot = { electionId: 1, nullifier, ciphertexts: [[[1], [2]]], proof: '0x900d' };
     await assert.rejects(op.submitBallot(ballot), (e) => e.status === 409 && /not started/.test(e.message));
     await anvil.warp(3700);
     await op.sync();

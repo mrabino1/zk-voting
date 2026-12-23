@@ -63,6 +63,7 @@ fn main() -> Result<()> {
     std::fs::create_dir_all(&out)?;
     let log = |m: &str| println!("{m}");
     let mut s = Service::new(Shape::DEFAULT, CHAIN_ID, ROLLUP, None, &log)?;
+    s.test_helpers = true;
 
     let key = call(&mut s, json!({ "op": "test_key", "secret": "31337" }))?["joint_key"].clone();
     let voters = [

@@ -20,15 +20,18 @@ export const DEFAULT_BINARY = path.resolve(here, '../../prover/target/release/zk
  * @param {string} [opts.stateLog] file the service appends applied ops to (replayed on start)
  * @param {number[]} [opts.shape] [prioritySlots, ballotSlots, ballotChunks]
  * @param {string} [opts.binary]
+ * @param {boolean} [opts.testHelpers] allow the ops that take a voter's or guardian's secret (tests)
  * @param {(line: string) => void} [opts.log]
+ * @param {(code: number|null) => void} [opts.onExit] the service stopped by itself
  */
-export async function startProver({ chainId, rollup, stateLog, shape, binary = DEFAULT_BINARY, log = () => {} }) {
+export async function startProver({ chainId, rollup, stateLog, shape, binary = DEFAULT_BINARY, testHelpers = false, log = () => {}, onExit = null }) {
   if (!existsSync(binary)) {
     throw new Error(`prover binary not found at ${binary}; build it with: cd voting_node/prover && cargo build --release`);
   }
   const args = ['--chain-id', String(chainId), '--rollup', rollup];
   if (stateLog) args.push('--state-log', stateLog);
   if (shape) args.push('--shape', shape.join(','));
+  if (testHelpers) args.push('--test-helpers');
   const child = spawn(binary, args, { stdio: ['pipe', 'pipe', 'pipe'] });
   createInterface({ input: child.stderr }).on('line', log);
   const lines = createInterface({ input: child.stdout });
@@ -39,11 +42,19 @@ export async function startProver({ chainId, rollup, stateLog, shape, binary = D
     ready = { resolve, reject };
   });
   const exited = new Promise((resolve) => child.on('exit', (code) => resolve(code)));
+  /** Set once the process is gone: nothing sent to it afterwards would ever be answered. */
+  let gone = null;
+  let stopping = false;
+  let isReady = false;
   child.on('exit', (code) => {
-    const err = new Error(`prover exited with code ${code}`);
-    ready.reject(err);
-    for (const { reject } of waiting.values()) reject(err);
+    gone = Object.assign(new Error(`prover exited with code ${code}`), { status: 503, proverGone: true });
+    ready.reject(gone);
+    for (const { reject } of waiting.values()) reject(gone);
     waiting.clear();
+    if (isReady && !stopping && onExit) onExit(code);
+  });
+  child.stdin.on('error', () => {
+    /* the pipe breaks when the process dies; `exit` reports it */
   });
   lines.on('line', (line) => {
     let msg;
@@ -60,11 +71,16 @@ export async function startProver({ chainId, rollup, stateLog, shape, binary = D
     else w.reject(Object.assign(new Error(msg.error), { prover: true }));
   });
   const info = await readyPromise;
+  isReady = true;
 
   /** Send one request; resolves with the response (or rejects with the service's error). */
   function request(op, fields = {}) {
     const id = nextId++;
     return new Promise((resolve, reject) => {
+      if (gone) {
+        reject(gone);
+        return;
+      }
       waiting.set(id, { resolve, reject });
       child.stdin.write(`${JSON.stringify({ id, op, ...fields })}\n`);
     });
@@ -73,6 +89,7 @@ export async function startProver({ chainId, rollup, stateLog, shape, binary = D
   return {
     shape: info.shape,
     request,
+    alive: () => gone === null,
     status: () => request('status'),
     create: (f) => request('create', f),
     register: (electionId, commitment) => request('register', { election_id: electionId, commitment }),
@@ -86,6 +103,7 @@ export async function startProver({ chainId, rollup, stateLog, shape, binary = D
     /** An L1 forced ballot (`ForcedBallotQueued`), queued in L1 order with the priority ops. */
     forced: (f) => request('forced', f),
     async stop() {
+      stopping = true;
       child.stdin.end();
       return exited;
     },

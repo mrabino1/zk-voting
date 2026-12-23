@@ -52,8 +52,15 @@ async function readJson(req, limit = MAX_BODY) {
   }
 }
 
+/**
+ * Without a token, ballots are taken only on this machine's own address and for the local
+ * test chain. Anywhere else an open endpoint lets anyone who can reach it fill the batches.
+ */
+export function openBallotsAllowed({ host, chainId }) {
+  return Number(chainId) === 31337 && ['127.0.0.1', '::1', 'localhost'].includes(String(host || '127.0.0.1'));
+}
+
 function bearerOk(req, token) {
-  if (!token) return true;
   const got = Buffer.from(String(req.headers.authorization || '').replace(/^Bearer\s+/i, ''));
   const want = Buffer.from(token);
   return got.length === want.length && timingSafeEqual(got, want);
@@ -66,12 +73,13 @@ function safeReason(reason) {
 
 /**
  * @param {import('./operator.mjs').Operator | null} operator
- * @param {{ ballotToken?: string, gate?: { health: () => object, operator: () => object | null } }} [opts]
- *        when `ballotToken` is set, POST /v1/ballots needs `Authorization: Bearer <token>`
- *        (the node submits on behalf of voters it has authenticated).
+ * @param {{ ballotToken?: string, openBallots?: () => boolean, gate?: { health: () => object, operator: () => object | null } }} [opts]
+ *        POST /v1/ballots needs `Authorization: Bearer <ballotToken>` (the node submits on
+ *        behalf of voters it has authenticated). Without a token it is refused, unless
+ *        `openBallots()` says this is a local test setup.
  *        `gate` serves /health before rollup init and answers other routes with 503 while degraded.
  */
-export function createApi(operator, { ballotToken, gate } = {}) {
+export function createApi(operator, { ballotToken, openBallots = () => false, gate } = {}) {
   const live = () => {
     if (!gate) return operator;
     const current = gate.operator();
@@ -92,8 +100,13 @@ export function createApi(operator, { ballotToken, gate } = {}) {
       const parts = url.pathname.split('/').filter(Boolean);
 
       if (req.method === 'GET' && url.pathname === '/health') {
+        const current = gate ? gate.operator() : operator;
+        const status = current?.status() || {};
+        if (status.prover === 'stopped' || status.broken) {
+          return send(res, 503, { ok: false, status: 'degraded', reason: status.broken ? 'prover_state' : 'prover_unavailable' });
+        }
         if (gate) return send(res, 200, gate.health());
-        return send(res, 200, { ok: true, status: 'ok', ...operator.status() });
+        return send(res, 200, { ok: true, status: 'ok', ...status });
       }
       if (req.method === 'GET' && url.pathname === '/v1/status') {
         return send(res, 200, live().status());
@@ -124,7 +137,10 @@ export function createApi(operator, { ballotToken, gate } = {}) {
         return r ? send(res, 200, r) : send(res, 404, { error: 'no ballot under this nullifier' });
       }
       if (req.method === 'POST' && url.pathname === '/v1/ballots') {
-        if (!bearerOk(req, ballotToken)) return send(res, 401, { error: 'unauthorized' });
+        if (!ballotToken && !openBallots()) {
+          return send(res, 503, { error: 'this operator has no L2_BALLOT_TOKEN, so it takes no ballots; set the same value for the node and the operator' });
+        }
+        if (ballotToken && !bearerOk(req, ballotToken)) return send(res, 401, { error: 'unauthorized' });
         const current = live();
         if (current.version === 2) {
           // v2 (ZkVotingRollupV2): { electionId, nullifier: [8 limbs], ciphertexts, proof }, as is.

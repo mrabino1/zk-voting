@@ -166,13 +166,25 @@ pub fn accumulator_hash(acc: &[Ciphertext]) -> Digest {
 
 /// Fixed stand-in points for witness slots that the circuit computes but discards (unused
 /// options, the old ballot of a first vote, inactive slots). Distinct, far from small
-/// multiples of G, so no discarded addition hits an exceptional case.
+/// multiples of G. Their discrete logs are public, so a voter can steer a running sum onto
+/// one of them; `witness_at` then takes the next.
 pub fn filler(tag: u64) -> Point {
     generator().mul(&num::BigUint::from(0xF111_0000_0000u64 + tag))
 }
 
-fn padded(cts: &[Ciphertext], tag: u64) -> Vec<Ciphertext> {
-    (0..MAX_OPTIONS).map(|i| cts.get(i).copied().unwrap_or((filler(tag + 2 * i as u64), filler(tag + 2 * i as u64 + 1)))).collect()
+/// The circuit adds affine points, which has no answer when both have the same x coordinate
+/// (a point plus itself or its negative). That holds for the sums it discards, too.
+fn addable(p: Point, q: Point) -> bool {
+    match (p, q) {
+        (Point::Affine { x: a, .. }, Point::Affine { x: b, .. }) => a != b,
+        _ => false,
+    }
+}
+
+/// `real`, or the first filler for this slot that can be added to `base`. (At infinity there is
+/// none; `sums_can_be_proved` then says no.)
+fn stand_in(real: Option<Point>, base: Point, tag: u64) -> Point {
+    real.unwrap_or_else(|| (0..4u64).map(|k| filler(tag + 1_000 * k)).find(|f| addable(base, *f)).unwrap_or(filler(tag)))
 }
 
 pub const ROLL_DEPTH: usize = crate::voter::ROLL_DEPTH;
@@ -756,6 +768,9 @@ impl State {
             bail!("wrong number of options");
         }
         let witness = self.witness_for(ballot);
+        if !witness.sums_can_be_proved() {
+            bail!("this ballot cannot be added to the running sum; encrypt it again with fresh randomness");
+        }
         let tree = self.nullifiers.get_mut(&election_id).unwrap();
         let bits = nullifier_bits(&nullifier);
         let is_new = tree.get(&bits) == zero_digest();
@@ -788,12 +803,24 @@ impl State {
         let old = self.ballots.get(&(election_id, nullifier)).cloned().unwrap_or_default();
         let tree = &self.nullifiers[&election_id];
         let bits = nullifier_bits(&nullifier);
+        let old_value = tree.get(&bits);
+        let accumulator = self.accumulators[&election_id].clone();
+        let mut ciphertexts = Vec::with_capacity(MAX_OPTIONS);
+        let mut old_ciphertexts = Vec::with_capacity(MAX_OPTIONS);
+        for (i, sum) in accumulator.iter().enumerate() {
+            let (new, prev, t) = (ballot.ciphertexts.get(i), old.get(i), 2 * i as u64);
+            let o = (stand_in(prev.map(|c| c.0), sum.0, 100 + t), stand_in(prev.map(|c| c.1), sum.1, 101 + t));
+            // What the new ballot is added to: the sum without the old one, on a revote.
+            let base = if old_value == zero_digest() { *sum } else { (sum.0.sub(o.0), sum.1.sub(o.1)) };
+            ciphertexts.push((stand_in(new.map(|c| c.0), base.0, t), stand_in(new.map(|c| c.1), base.1, 1 + t)));
+            old_ciphertexts.push(o);
+        }
         BallotWitness {
             election_id,
             leaf,
             election_siblings: self.elections.siblings(&election_bits(election_id)),
             nullifier,
-            old_value: tree.get(&bits),
+            old_value,
             nullifier_siblings: tree.siblings(&bits),
             commitment,
             forced: false,
@@ -802,9 +829,29 @@ impl State {
             joint_key,
             option_count,
             question_starts,
-            ciphertexts: padded(&ballot.ciphertexts, 0),
-            old_ciphertexts: padded(&old, 100),
-            accumulator: self.accumulators[&election_id].clone(),
+            ciphertexts,
+            old_ciphertexts,
+            accumulator,
         }
+    }
+}
+
+impl BallotWitness {
+    /// True when the circuit has an answer for every point addition of this ballot, in its
+    /// order: sum - old (kept on a revote only), then + new. A voter who picks their own
+    /// randomness can hit the exception (c1 = G in the first ballot, for one); it must be
+    /// refused here, because a batch that contains it can never be proved.
+    pub fn sums_can_be_proved(&self) -> bool {
+        let revote = self.old_value != zero_digest();
+        let one = |sum: Point, old: Point, new: Point| {
+            if !addable(sum, old) {
+                return false;
+            }
+            addable(if revote { sum.sub(old) } else { sum }, new)
+        };
+        (0..MAX_OPTIONS).all(|i| {
+            let (sum, old, new) = (self.accumulator[i], self.old_ciphertexts[i], self.ciphertexts[i]);
+            one(sum.0, old.0, new.0) && one(sum.1, old.1, new.1)
+        })
     }
 }

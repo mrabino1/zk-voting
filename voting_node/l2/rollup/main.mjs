@@ -39,7 +39,7 @@
 import { createRequire } from 'node:module';
 import { allowDegraded, startOperator, redactOperatorLog } from './boot.mjs';
 import { redactL1RpcAuth } from '../l1RpcAuth.js';
-import { createApi, createStandbyApi } from './server.mjs';
+import { createApi, createStandbyApi, openBallotsAllowed } from './server.mjs';
 
 // Settings /setup saved on the shared install volume fill whatever the environment left
 // empty (an explicit variable always wins). See packages/chain-client/install.js.
@@ -217,7 +217,11 @@ if (allowDegraded(process.env)) {
 
   if (started) {
     const { l1, operator } = started;
-    createApi(operator, { ballotToken: env.L2_BALLOT_TOKEN }).listen(port, host, () => {
+    const openBallots = () => openBallotsAllowed({ host, chainId });
+    if (!env.L2_BALLOT_TOKEN && !openBallots()) {
+      console.error('L2_BALLOT_TOKEN is not set: no ballots will be accepted. Set the same value for the node and the operator.');
+    }
+    createApi(operator, { ballotToken: env.L2_BALLOT_TOKEN, openBallots }).listen(port, host, () => {
       console.log(`L2 operator for ${l1.address} on http://${host}:${port}`);
     });
 

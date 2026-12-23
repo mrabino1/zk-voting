@@ -19,9 +19,12 @@
 //!                             → roots, ops, commitment, "proof": "0x…" (L1 last layer, also
 //!                               written to out_dir/proof.bin), records
 //!   {"id": 8, "op": "force_prove", <ballot fields>}  → the claim and "proof" for L1's forceBallot
-//!   {"id": 9, "op": "voter_prove", …}     test helper: what a voter's browser computes
+//!   {"id": 9, "op": "voter_prove", …}     test helper (--test-helpers only): it takes a
+//!                               voter's secret, so it must never run for a real voter
 //!
-//! Responses: {"id": n, "ok": true, …} or {"id": n, "ok": false, "error": "…"}.
+//! Responses: {"id": n, "ok": true, …} or {"id": n, "ok": false, "error": "…"}. A request can
+//! be refused; it cannot stop the service or leave the state half changed. A batch that fails
+//! to prove puts the state and both queues back as they were.
 //!
 //! Priority ops and ballots are queued and applied at `seal` (priority ops first, in arrival
 //! order, as the batch proves them). A forced ballot is applied in the ballot lane (before
@@ -30,11 +33,15 @@
 //! touches an election with a forced ballot accepted in that batch, since the ballot lane
 //! runs after the priority lane. A ballot's voter proof is verified on arrival; a ballot
 //! that no longer fits the state at seal time (window over, roll changed) is dropped and
-//! reported. Applied ops are appended to `state_log` so a restart replays the state.
+//! reported; when that leaves nothing to prove, `seal` answers `"batch_number": null` and
+//! proves nothing. One ballot waits per nullifier, the last one sent. Applied ops are appended to
+//! `state_log` (readable by its owner only: it holds every ciphertext next to its nullifier)
+//! so a restart replays the state.
 
 use std::collections::VecDeque;
 use std::fs::OpenOptions;
 use std::io::Write as _;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 
 use anyhow::{anyhow, bail, ensure, Context, Result};
@@ -57,6 +64,11 @@ pub struct Service {
     pub rollup: [u8; 20],
     pending_priority: VecDeque<Value>,
     pending_ballots: VecDeque<SignedBallot>,
+    /// `state` with the waiting priority ops applied, to check the next one against. Kept from
+    /// request to request: replaying the queue for each one would take hours for a large roll.
+    probe: Option<State>,
+    /// Answer `voter_prove`, `test_key` and `identity` (they take secrets).
+    pub test_helpers: bool,
     log_path: Option<PathBuf>,
     pub batches: u64,
     /// The last-layer proof of the last `seal` or `force_prove` (fixtures trace it).
@@ -72,9 +84,11 @@ fn hex32(v: &Value) -> Result<[u8; 32]> {
 }
 
 pub fn hex_decode(s: &str) -> Result<Vec<u8>> {
-    let s = s.strip_prefix("0x").unwrap_or(s);
-    ensure!(s.len() % 2 == 0, "odd hex length");
-    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).map_err(Into::into)).collect()
+    // By bytes: the text comes from anyone, and slicing a str inside a character panics.
+    let b = s.strip_prefix("0x").unwrap_or(s).as_bytes();
+    ensure!(b.len() % 2 == 0, "odd hex length");
+    let digit = |c: u8| (c as char).to_digit(16).ok_or_else(|| anyhow!("not a hex string"));
+    b.chunks_exact(2).map(|p| Ok((digit(p[0])? * 16 + digit(p[1])?) as u8)).collect()
 }
 
 pub fn hex_encode(b: &[u8]) -> String {
@@ -162,6 +176,8 @@ impl Service {
             rollup,
             pending_priority: VecDeque::new(),
             pending_ballots: VecDeque::new(),
+            probe: None,
+            test_helpers: false,
             log_path,
             batches: 0,
             last_l1_proof: None,
@@ -228,8 +244,11 @@ impl Service {
 
     fn append_log(&self, v: &Value) -> Result<()> {
         if let Some(path) = &self.log_path {
-            let mut f = OpenOptions::new().create(true).append(true).open(path)?;
-            writeln!(f, "{v}")?;
+            let mut options = OpenOptions::new();
+            options.create(true).append(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+            writeln!(options.open(path)?, "{v}")?;
         }
         Ok(())
     }
@@ -256,14 +275,40 @@ impl Service {
         let ciphertexts = ciphertexts_from(&v["ciphertexts"])?;
         Ok(SignedBallot {
             election_id: field_u64(v, "election_id")? as u32,
-            nullifier: u64s(&v["nullifier"])?.iter().map(|&x| x as u32).collect::<Vec<_>>().try_into().map_err(|_| anyhow!("nullifier is 8 limbs"))?,
+            nullifier: nullifier_from(&v["nullifier"])?,
             commitment: crate::voter::ballot_commitment(&ciphertexts),
             ciphertexts,
             proof,
         })
     }
 
+    /// Answer one request. Whatever it contains, the service is as it was when it fails.
     pub fn handle(&mut self, req: &Value, log: &dyn Fn(&str)) -> Result<Value> {
+        match catch_unwind(AssertUnwindSafe(|| self.answer(req, log))) {
+            Ok(answer) => answer,
+            Err(panic) => {
+                self.probe = None;
+                bail!("the request could not be handled: {}", panic_text(&*panic))
+            }
+        }
+    }
+
+    /// The state with every waiting priority op applied.
+    fn probe(&mut self) -> Result<&mut State> {
+        if self.probe.is_none() {
+            let mut probe = self.state.clone();
+            for p in self.pending_priority.iter().filter(|p| p["op"] != "forced") {
+                apply_priority(&mut probe, p)?;
+            }
+            self.probe = Some(probe);
+        }
+        Ok(self.probe.as_mut().unwrap())
+    }
+
+    fn answer(&mut self, req: &Value, log: &dyn Fn(&str)) -> Result<Value> {
+        if matches!(req["op"].as_str(), Some("voter_prove" | "test_key" | "identity")) {
+            ensure!(self.test_helpers, "this op takes a secret and is for tests: start zkv_prover with --test-helpers");
+        }
         match req["op"].as_str().unwrap_or("") {
             "status" => Ok(json!({
                 "state_root": hex_encode(&digest_bytes(self.state.root())),
@@ -282,12 +327,10 @@ impl Service {
                 Ok(json!({ "queued": self.pending_priority.len(), "commitment": hex_encode(&digest_bytes(b.commitment)) }))
             }
             "create" | "register" | "disqualify" | "close" => {
-                // Validate against a copy of the state with the queue applied.
-                let mut probe = self.state.clone();
-                for p in self.pending_priority.iter().filter(|p| p["op"] != "forced") {
-                    apply_priority(&mut probe, p)?;
+                if let Err(e) = apply_priority(self.probe()?, req) {
+                    self.probe = None;
+                    return Err(e);
                 }
-                apply_priority(&mut probe, req)?;
                 self.pending_priority.push_back(req.clone());
                 Ok(json!({ "queued": self.pending_priority.len() }))
             }
@@ -295,6 +338,8 @@ impl Service {
                 let b = self.ballot_from(req)?;
                 self.check_ballot(&b)?;
                 let commitment = hex_encode(&digest_bytes(b.commitment));
+                // A voter's last ballot counts, and waits in one place however often it is sent.
+                self.pending_ballots.retain(|w| (w.election_id, w.nullifier) != (b.election_id, b.nullifier));
                 self.pending_ballots.push_back(b);
                 Ok(json!({ "queued": self.pending_ballots.len(), "commitment": commitment }))
             }
@@ -324,6 +369,20 @@ impl Service {
 
     fn seal(&mut self, batch_number: u64, timestamp: u64, out_dir: Option<PathBuf>, log: &dyn Fn(&str)) -> Result<Value> {
         ensure!(batch_number == self.batches + 1, "next batch is {}", self.batches + 1);
+        let before = (self.state.clone(), self.pending_priority.clone(), self.pending_ballots.clone());
+        let sealed = catch_unwind(AssertUnwindSafe(|| self.seal_now(batch_number, timestamp, out_dir, log)));
+        let error = match sealed {
+            Ok(Ok(batch)) => return Ok(batch),
+            Ok(Err(e)) => e,
+            Err(panic) => anyhow!("{}", panic_text(&*panic)),
+        };
+        // `batches` and the log change last, once the proof exists.
+        (self.state, self.pending_priority, self.pending_ballots) = before;
+        self.probe = None;
+        Err(error.context(format!("batch {batch_number} could not be proved; nothing was changed")))
+    }
+
+    fn seal_now(&mut self, batch_number: u64, timestamp: u64, out_dir: Option<PathBuf>, log: &dyn Fn(&str)) -> Result<Value> {
         let prev = self.state.root();
         let shape = self.pipeline.shape;
 
@@ -372,14 +431,26 @@ impl Service {
             accepted.push(entry);
             ballots.push(w);
         }
+        // Ballots for an election that has not started at this batch's time wait for the next.
+        let mut later = VecDeque::new();
+        let mut drop_ballot = |b: &SignedBallot, reason: String| {
+            dropped.push(json!({
+                "election_id": b.election_id, "nullifier": b.nullifier,
+                "commitment": hex_encode(&digest_bytes(b.commitment)), "reason": reason,
+            }))
+        };
         while ballots.len() < shape.max_ballots() {
             let Some(b) = self.pending_ballots.pop_front() else { break };
+            if self.state.leaves.get(&b.election_id).is_some_and(|l| timestamp < l.start_time) {
+                later.push_back(b);
+                continue;
+            }
             let claim = VoterClaim::of(&b.proof.public_inputs);
             let fits = self.state.leaves.get(&b.election_id).map(|l| {
                 l.eligible_root == claim.eligible_root && l.election_key == claim.election_key
             });
             if fits != Some(true) {
-                dropped.push(json!({ "election_id": b.election_id, "nullifier": b.nullifier, "reason": "roll or key changed" }));
+                drop_ballot(&b, "roll or key changed".into());
                 continue;
             }
             match self.state.apply_ballot(&b, timestamp) {
@@ -392,8 +463,15 @@ impl Service {
                     }));
                     ballots.push(w);
                 }
-                Err(e) => dropped.push(json!({ "election_id": b.election_id, "nullifier": b.nullifier, "reason": e.to_string() })),
+                Err(e) => drop_ballot(&b, e.to_string()),
             }
+        }
+
+        later.append(&mut self.pending_ballots);
+        self.pending_ballots = later;
+        // Every ballot was dropped, or waits: a batch of nothing would only cost L1 gas.
+        if priority.is_empty() && ballots.is_empty() && !(dropped.is_empty() && self.pending_ballots.is_empty()) {
+            return Ok(json!({ "batch_number": null, "dropped": dropped }));
         }
 
         let sealed = self.pipeline.prove(
@@ -436,7 +514,6 @@ impl Service {
         }))
     }
 
-    /// What a voter's browser does: find its roll entry, encrypt the choice, prove.
     /// A forced ballot's L1 proof: the voter proof re-proved through `forced.rs` and the Keccak
     /// last layer, with the claim fields `ZkVotingRollup.forceBallot` takes.
     fn force_prove(&mut self, req: &Value, log: &dyn Fn(&str)) -> Result<Value> {
@@ -460,6 +537,9 @@ impl Service {
         }))
     }
 
+    /// Test helper: what a voter's browser does. Find its roll entry, encrypt the choice, prove.
+    /// The randomness comes from `seed`, so a test can repeat it; whoever knows the seed can
+    /// read the vote. A real voter's device draws it from the system's secure generator.
     fn voter_prove(&self, v: &Value) -> Result<Value> {
         let id = field_u64(v, "election_id")? as u32;
         let t = u64s(&v["trapdoor"])?;
@@ -473,10 +553,7 @@ impl Service {
         let index = member.elements[1].to_canonical_u64() as u32;
         let (joint_key, option_count, question_starts) = self.state.keys[&id];
         let seed = field_u64(v, "seed")?;
-        let randomness = (0..option_count)
-            .map(|i| BigUint::from(seed).pow(7) * 1_000_003u32 + BigUint::from(i as u64 + 17) % crate::ecgfp5::order())
-            .map(|r| r % crate::ecgfp5::order())
-            .collect();
+        let randomness = (0..option_count).map(|i| test_randomness(seed, i as u64)).collect();
         let ballot = self.pipeline.voter.prove(
             &VoterSecret { trapdoor, secret, roll_index: index, roll_siblings: self.state.rolls[&id].siblings(&roll_bits(index)) },
             &VoterStatement {
@@ -497,6 +574,24 @@ impl Service {
             "proof": hex_encode(&ballot.proof.to_bytes()),
         }))
     }
+}
+
+/// Independent-looking randomness for one option of a test ballot: 64 bytes of SHA-256 output,
+/// reduced. (Values that differ by a known amount would let anyone read the vote.)
+fn test_randomness(seed: u64, option: u64) -> BigUint {
+    let block = |n: u8| {
+        let mut v = b"zk-voting test ballot randomness".to_vec();
+        v.extend_from_slice(&seed.to_be_bytes());
+        v.extend_from_slice(&option.to_be_bytes());
+        v.push(n);
+        sha256(&v)
+    };
+    BigUint::from_bytes_be(&[block(0), block(1)].concat()) % crate::ecgfp5::order()
+}
+
+fn panic_text(panic: &(dyn std::any::Any + Send)) -> String {
+    let text = panic.downcast_ref::<String>().cloned().or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()));
+    text.unwrap_or_else(|| "internal error".into())
 }
 
 /// Apply one priority op request to a state, returning its witness.
@@ -522,5 +617,35 @@ pub fn apply_priority(state: &mut State, v: &Value) -> Result<PriorityWitness> {
             digest_from(&v["eligible_root"])?,
         ),
         other => bail!("unknown priority op {other:?}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hex_from_anyone_is_refused_without_a_panic() {
+        assert_eq!(hex_decode("0x00ff10").unwrap(), [0, 255, 16]);
+        assert_eq!(hex_decode("").unwrap(), Vec::<u8>::new());
+        // Two characters of two and three bytes: slicing this text by index panics.
+        for bad in ["€a", "0x€a", "ab€", "+1", "0x0", "zz", "é"] {
+            assert!(hex_decode(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn nullifier_limbs_are_32_bits_or_refused() {
+        assert_eq!(nullifier_from(&json!([1, 2, 3, 4, 5, 6, 7, 4_294_967_295u64])).unwrap()[7], u32::MAX);
+        assert!(nullifier_from(&json!([1, 2, 3, 4, 5, 6, 7, 4_294_967_296u64])).is_err());
+        assert!(nullifier_from(&json!([1, 2, 3])).is_err());
+    }
+
+    #[test]
+    fn test_randomness_gives_unrelated_values() {
+        let r: Vec<BigUint> = (0..3).map(|i| test_randomness(7, i)).collect();
+        assert!(r.iter().all(|x| x.bits() > 300), "about the size of the group order");
+        assert!(r[0] != r[1] && r[1] != r[2]);
+        assert_eq!(r[0], test_randomness(7, 0));
     }
 }

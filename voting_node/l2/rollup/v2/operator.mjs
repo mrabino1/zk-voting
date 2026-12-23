@@ -34,6 +34,8 @@ import {
 const CUTOFF_MARGIN_SECONDS = 120;
 /** ZkVotingRollupV2.MAX_TIMESTAMP_LAG: a batch timestamp may trail the L1 block by this much. */
 export const MAX_TIMESTAMP_LAG_SECONDS = 15 * 60;
+/** Of that, kept for proving a batch and landing its commit. */
+const PROVING_ALLOWANCE_SECONDS = 7 * 60;
 /** The empty L2 state (`ZkVotingRollupV2.EMPTY_STATE_ROOT`, `SparseTree::new(32).root()`). */
 export const EMPTY_STATE_ROOT = '0xe479b9bb36c3fc43b1e4dac93c0cde8e29332a714327ba72d65af5933a094e83';
 
@@ -71,8 +73,15 @@ export class OperatorV2 {
     this.fed = 0;
     /** A request the prover refused: the queue is stuck at it. */
     this.stuck = null;
+    /** Why no batch may be sent any more (the prover's state is not L1's). */
+    this.broken = null;
+    /** The batch whose proof failed last time: { batchNumber, reason }. */
+    this.unproved = null;
     /** L2 ballots accepted by the prover, not yet in a sealed batch (raw, re-fed on restart). */
     this.mempool = new Map();
+    /** When each of them came in. Memory only: a stored or public time next to a nullifier
+     *  could be matched with who was online then. */
+    this.arrivals = new Map();
     this.receipts = new Map();
     this.elections = new Map();
     this.batches = [];
@@ -118,7 +127,8 @@ export class OperatorV2 {
       try {
         await this.prover.ballot(raw);
       } catch (err) {
-        this.mempool.delete(key);
+        if (!err.prover) throw err;
+        this._forget(key);
         this.receipts.set(key, { status: 'rejected', reason: String(err.message || 'refused') });
       }
     }
@@ -153,6 +163,7 @@ export class OperatorV2 {
         const { op, ...fields } = req;
         await this.prover.request(op, fields);
       } catch (err) {
+        if (err.proverGone) throw err;
         // A request the state cannot take holds the L1 queue; after PRIORITY_EXPIRATION
         // anyone can open desert mode. Say so loudly; do not skip it.
         this.stuck = { id: this.fed, opType: r.opType, reason: String(err.message || err) };
@@ -201,17 +212,21 @@ export class OperatorV2 {
       throw fail(400, 'bad nullifier');
     }
     if (!Array.isArray(body.ciphertexts) || typeof body.proof !== 'string') throw fail(400, 'a v2 ballot has ciphertexts and a proof');
+    if (!/^(0x)?[0-9a-f]*$/i.test(body.proof)) throw fail(400, 'the proof is hex');
     const raw = { election_id: electionId, nullifier: body.nullifier.map(Number), ciphertexts: body.ciphertexts, proof: body.proof };
     let res;
     try {
       res = await this.prover.ballot(raw);
     } catch (err) {
       if (err.prover) throw fail(400, `ballot refused: ${err.message}`);
+      if (err.proverGone) throw fail(503, 'the prover is restarting; send the ballot again in a few minutes');
       throw err;
     }
+    // One ballot waits per nullifier, here and in the prover: the last one.
     const key = keyOf(electionId, n);
-    this.mempool.set(key, raw);
-    this.receipts.set(key, { status: 'pending', commitment: res.commitment, receivedAt: this.now() });
+    this.mempool.set(key, { ...raw, commitment: res.commitment });
+    if (!this.arrivals.has(key)) this.arrivals.set(key, this.now());
+    this.receipts.set(key, { status: 'pending', commitment: res.commitment });
     this._save();
     return { electionId, nullifier: n.toString(), commitment: res.commitment, status: 'pending' };
   }
@@ -232,6 +247,7 @@ export class OperatorV2 {
     try {
       await this.sync();
       if (this.desert) return null;
+      if (this.broken) throw new Error(this.broken);
       await this._finishUnsettled();
       if (this.sealed) return await this._commitSealed();
       const requests = this.fed - this.nextRequest;
@@ -248,7 +264,8 @@ export class OperatorV2 {
     if (!this.batchMaxWaitSeconds) return true;
     const l1Now = this.estimatedL1Time();
     for (const [key, raw] of this.mempool) {
-      const receivedAt = this.receipts.get(key)?.receivedAt ?? 0;
+      // Unknown after a restart: then it has waited long enough.
+      const receivedAt = this.arrivals.get(key) ?? 0;
       if (nowMs - receivedAt >= this.batchMaxWaitSeconds * 1000) return true;
       const e = this.elections.get(raw.election_id);
       if (e && e.cutoffTime - l1Now <= this.batchMaxWaitSeconds + CUTOFF_MARGIN_SECONDS) return true;
@@ -260,10 +277,20 @@ export class OperatorV2 {
    * The batch timestamp: the latest L1 block's, or (on an idle local chain whose last block is
    * old) a minute before the wall clock, so it is still inside MAX_TIMESTAMP_LAG when the
    * commit lands. Proving must finish within that window.
+   *
+   * A ballot accepted before its election's cutoff counts only in a batch whose time is
+   * before the cutoff too. L1 takes such a batch for a while after the cutoff, so the batch
+   * is dated back when that is what it takes to keep an accepted ballot.
    */
   batchTimestamp() {
     const wall = Math.floor(this.now() / 1000);
-    return this.l1Time >= wall - 10 * 60 ? this.l1Time : wall - 60;
+    let at = this.l1Time >= wall - 10 * 60 ? this.l1Time : wall - 60;
+    const earliest = Math.max(Number(this.last.timestamp || 0), at - (MAX_TIMESTAMP_LAG_SECONDS - PROVING_ALLOWANCE_SECONDS));
+    for (const raw of this.mempool.values()) {
+      const cutoff = Number(this.elections.get(raw.election_id)?.cutoffTime);
+      if (cutoff <= at && cutoff - 1 >= earliest) at = cutoff - 1;
+    }
+    return at;
   }
 
   async _seal() {
@@ -272,7 +299,33 @@ export class OperatorV2 {
     const outDir = this.dataDir ? path.join(this.dataDir, 'batches', String(number)) : undefined;
     if (outDir) mkdirSync(outDir, { recursive: true });
     const started = this.now();
-    const r = await this.prover.seal(Number(number), timestamp, outDir);
+    let r;
+    try {
+      r = await this.prover.seal(Number(number), timestamp, outDir);
+    } catch (err) {
+      // The service is back where it was before this batch, so the next tick tries it again.
+      this.unproved = { batchNumber: Number(number), reason: String(err.message || err) };
+      throw err;
+    }
+    this.unproved = null;
+    for (const d of r.dropped || []) {
+      const key = keyOf(d.election_id, nullifierHex(d.nullifier));
+      // The voter may have sent another ballot since: that one still waits.
+      if (d.commitment && this.mempool.get(key)?.commitment !== d.commitment) continue;
+      this._forget(key);
+      this.receipts.set(key, { status: 'rejected', reason: String(d.reason || 'dropped') });
+    }
+    if (r.batch_number == null) {
+      // Nothing was left to prove.
+      this._save();
+      return null;
+    }
+    if (String(r.prev_root).toLowerCase() !== String(this.last.stateRoot).toLowerCase()) {
+      // L1 would take the commit and could never verify it, and every later batch would wait
+      // behind it. Send nothing.
+      this.broken = `the prover sealed batch ${number} from root ${r.prev_root}, but L1 is at ${this.last.stateRoot}; restore the prover state log that belongs to this data directory`;
+      throw new Error(this.broken);
+    }
     const consumed = requestsConsumed(r);
     this.sealed = {
       batchNumber: Number(number),
@@ -291,20 +344,22 @@ export class OperatorV2 {
       seconds: r.seconds ?? (this.now() - started) / 1000,
     };
     this.nextRequest += consumed;
-    for (const { electionId, nullifier } of l2BallotKeys(r.ballot_records)) {
+    for (const { electionId, nullifier, commitment } of l2BallotKeys(r.ballot_records)) {
       const key = keyOf(electionId, nullifier);
-      this.mempool.delete(key);
-      const prev = this.receipts.get(key) || {};
-      this.receipts.set(key, { ...prev, status: 'sealed', batchNumber: Number(number) });
-    }
-    for (const d of r.dropped || []) {
-      const key = keyOf(d.election_id, nullifierHex(d.nullifier));
-      this.mempool.delete(key);
-      this.receipts.set(key, { status: 'rejected', reason: String(d.reason || 'dropped') });
+      // The voter may have sent another ballot since: its receipt stays pending.
+      const waiting = this.mempool.get(key);
+      if (waiting && waiting.commitment !== commitment) continue;
+      this._forget(key);
+      this.receipts.set(key, { status: 'sealed', commitment, batchNumber: Number(number) });
     }
     this._save();
     this.log(`batch ${number} sealed in ${Number(this.sealed.seconds).toFixed(1)} s: ${r.priority_records.length} priority, ${r.ballot_records.length} ballot records`);
     return this._commitSealed();
+  }
+
+  _forget(key) {
+    this.mempool.delete(key);
+    this.arrivals.delete(key);
   }
 
   _proofOf(sealed) {
@@ -421,7 +476,8 @@ export class OperatorV2 {
     this.requests = new Map(raw.requests.map((r) => [Number(r.id), r]));
     this.elections = new Map(raw.elections.map((e) => [Number(e.id), e]));
     this.mempool = new Map(raw.mempool);
-    this.receipts = new Map(raw.receipts);
+    // Older files kept the time each ballot came in. Leave it behind.
+    this.receipts = new Map(raw.receipts.map(([key, { receivedAt, ...receipt }]) => [key, receipt]));
     this.batches = raw.batches;
     this.sealed = raw.sealed;
     this.unsettled = raw.unsettled.map((u) => ({ ...u, stored: stored(u.stored) }));
@@ -441,6 +497,9 @@ export class OperatorV2 {
       stateRoot: this.last.stateRoot,
       queued: Math.max(0, this.requests.size - this.nextRequest),
       stuck: this.stuck,
+      ...(this.broken ? { broken: this.broken } : {}),
+      ...(this.unproved ? { unproved: this.unproved } : {}),
+      prover: this.prover.alive?.() === false ? 'stopped' : 'running',
       pendingBallots: this.mempool.size,
       l1Time: this.l1Time,
     };

@@ -1,6 +1,6 @@
 //! NOT FOR PROFIT - civic public good, not a commercial product.
 //!
-//! zkv_prover --chain-id 11155111 --rollup 0x… [--state-log file] [--shape 4,8,4]
+//! zkv_prover --chain-id 11155111 --rollup 0x… [--state-log file] [--shape 4,8,4] [--test-helpers]
 //!
 //! The operator's prover service (see `service.rs` for the protocol): JSON requests on stdin,
 //! one per line; JSON responses on stdout, one per line, after a first `{"ready": true, …}`.
@@ -30,6 +30,7 @@ fn main() -> Result<()> {
     };
     let log = |m: &str| eprintln!("[zkv_prover] {m}");
     let mut service = Service::new(shape, chain_id, rollup, arg("--state-log").map(PathBuf::from), &log)?;
+    service.test_helpers = args.iter().any(|a| a == "--test-helpers");
 
     let stdout = std::io::stdout();
     let mut out = stdout.lock();

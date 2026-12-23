@@ -16,7 +16,7 @@ import { DEFAULT_BINARY, startProver } from '../prover.mjs';
 const skip = existsSync(DEFAULT_BINARY) ? false : 'zkv_prover not built (cd voting_node/prover && cargo build --release)';
 /** `FriVerifier.PROOF_LENGTH`. */
 const PROOF_BYTES = 159_528;
-const opts = { chainId: 11155111, rollup: `0x${'ab'.repeat(20)}`, shape: [4, 2, 2] };
+const opts = { chainId: 11155111, rollup: `0x${'ab'.repeat(20)}`, shape: [4, 2, 2], testHelpers: true };
 
 test('an election runs through the prover service and the state log replays', { skip, timeout: 1_800_000 }, async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'zkv-prover-'));
@@ -82,6 +82,14 @@ test('an election runs through the prover service and the state log replays', { 
     assert.match(b3.ballot_records[0], /01$/);
     assert.equal(b3.priority_records.length, 1);
     assert.match(b3.priority_records[0], /^0x05/);
+    // A ballot whose election is over by the batch's time is dropped. Nothing else waits, so
+    // no batch is proved for it.
+    const { id: _l, ok: _m, ...over } = await prover.request('voter_prove', { election_id: 7, ...voters[0], choices: [2], seed: 11 });
+    await prover.ballot(over);
+    const none = await prover.seal(4, 600, path.join(dir, 'batch-4'));
+    assert.equal(none.batch_number, null);
+    assert.equal(none.dropped.length, 1);
+    assert.equal(none.dropped[0].commitment, over.commitment);
     const before = await prover.status();
     assert.equal(before.batches, 3);
     await prover.stop();

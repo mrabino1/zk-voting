@@ -36,7 +36,7 @@ per-option sum, carried in the CLOSE response that L1 hands to the guardians.
 | `GET /v1/elections/:id/roll/:commitment` | Membership path for a voter's ballot proof |
 | `GET /v1/receipts/:electionId/:nullifier` | `pending` → `committed` → `settled` (with batch and L1 transaction), or `rejected` |
 | `GET /v1/elections/:id/desert-proof` | Arguments for `desertClose`, only once L1 is in desert mode |
-| `POST /v1/ballots` | `{ electionId, nullifier, ciphertexts, proof, eligibility }`. Needs `Authorization: Bearer $L2_BALLOT_TOKEN` when that is set. |
+| `POST /v1/ballots` | `{ electionId, nullifier, ciphertexts, proof, eligibility }`. Needs `Authorization: Bearer $L2_BALLOT_TOKEN`. Without a token the operator takes no ballots, except on `127.0.0.1` with the local test chain (31337). |
 
 The operator checks every ballot's validity proof before queueing it: each option encrypts 0 or
 1, and they add up to exactly 1. Eligibility (membership in the roll without revealing who) is
@@ -71,7 +71,7 @@ npm run l2:operator
 | `L2_DATA_DIR` | `./data` | Private operator state (`rollup-operator.json`, mode 0600) |
 | `L2_RPC_HOST`, `L2_RPC_PORT` | `127.0.0.1`, `8546` | API bind |
 | `L2_BATCH_SECONDS` | `10` | Batch interval |
-| `L2_BALLOT_TOKEN` | unset | Bearer token for `POST /v1/ballots` |
+| `L2_BALLOT_TOKEN` | unset | Bearer token for `POST /v1/ballots`, the same value as the node's. Required off the local test chain |
 | `L2_ALLOW_DEGRADED` | empty (off) | `1`, `true`, `yes`, or `on`: if genesis is missing, the rollup address or operator key is missing or unusable, the L1 chain id check fails, or there is no batch prover, stay up instead of exiting. `/health` is HTTP 200 with `status: "degraded"` and a short `reason`. The process does not batch, prove, or submit to L1, and it retries init (2s, then 4s, 8s, 16s, capped at 30s) until that succeeds. Empty, `false`, `0`, or `off` keeps the fail-fast exit. Set it when the stack should stay up while L1 is still coming online. |
 | `ZK_VOTING_ALLOW_MOCK_PROOFS` | unset | `1`: accept ballots without an eligibility proof. Only on chain 31337 and the trusted testnets Sepolia (11155111) and Hoodi (560048) |
 | `L2_STANDBY_WHEN_UNCONFIGURED` | unset | `true`, and only when `L2_ALLOW_DEGRADED` is off: when the rollup is not usable (unset, no genesis, L1 unreachable, no batch prover), serve `/health` as `"status":"standby"` and 503 elsewhere instead of exiting. No ballots, batches, L1 transactions, or retry. Restart `l2` after fixing the rollup |

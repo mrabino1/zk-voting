@@ -29,6 +29,7 @@ export function createFakeProver({ chainId, rollup, failOn = null }) {
   const counts = new Map();
   let root = EMPTY_STATE_ROOT;
   let batches = 0;
+  let accepted = 0;
   const calls = [];
 
   function priorityRecord(op, f) {
@@ -60,8 +61,13 @@ export function createFakeProver({ chainId, rollup, failOn = null }) {
     if (op === 'status') return { state_root: root, batches, pending_priority: pending.length, pending_ballots: ballots.length };
     if (op === 'ballot') {
       if (fields.proof === '0xbad') throw Object.assign(new Error('voter proof does not verify'), { prover: true });
-      ballots.push(fields);
-      return { queued: ballots.length, commitment: `0x${zeros(31)}${hex(ballots.length, 1)}` };
+      accepted += 1;
+      const commitment = `0x${zeros(31)}${hex(accepted, 1)}`;
+      // One waits per nullifier, as in the service.
+      const at = ballots.findIndex((b) => b.election_id === fields.election_id && String(b.nullifier) === String(fields.nullifier));
+      if (at >= 0) ballots.splice(at, 1);
+      ballots.push({ ...fields, commitment });
+      return { queued: ballots.length, commitment };
     }
     if (op === 'seal') {
       if (fields.batch_number !== batches + 1) throw new Error(`next batch is ${batches + 1}`);
@@ -70,7 +76,7 @@ export function createFakeProver({ chainId, rollup, failOn = null }) {
       const ballotRecords = taken.map((b) => {
         counts.set(b.election_id, (counts.get(b.election_id) || 0) + 1);
         const nullifier = b.nullifier.map((l) => hex(l, 4)).join('');
-        return `0x04${hex(b.election_id, 4)}${nullifier}${zeros(31)}07${'00'}`;
+        return `0x04${hex(b.election_id, 4)}${nullifier}${strip(b.commitment)}${'00'}`;
       });
       const prev = root;
       root = `0x${zeros(24)}${hex(fields.batch_number, 8)}`;
