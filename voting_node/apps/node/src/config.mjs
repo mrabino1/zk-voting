@@ -50,6 +50,8 @@ export function pollProposalConfig(overrides = {}) {
     minDurationSeconds: num(overrides.minDurationSeconds ?? env.POLL_PROPOSAL_MIN_DURATION_SECONDS, 86400, 60),
     maxDurationSeconds: num(overrides.maxDurationSeconds ?? env.POLL_PROPOSAL_MAX_DURATION_SECONDS, 30 * 86400, 60),
     maxActivePerProposer: num(overrides.maxActivePerProposer ?? env.POLL_PROPOSAL_MAX_ACTIVE, 3, 1),
+    // Tokens can move to the next wallet, so there is a limit for the whole site as well.
+    maxActive: num(overrides.maxActive ?? env.POLL_PROPOSAL_MAX_TOTAL, 50, 1),
   };
 }
 

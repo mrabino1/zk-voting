@@ -969,6 +969,36 @@
     color: var(--muted);
   }
 
+  /* Forms: one field under the other, each label above its input. */
+  .app-shell .form-grid {
+    display: grid;
+    gap: 0.75rem;
+    justify-items: start;
+  }
+
+  .app-shell .form-grid > .field {
+    display: grid;
+    gap: 0.35rem;
+    width: min(100%, 42rem);
+  }
+
+  .app-shell .form-grid > .field[hidden] {
+    display: none;
+  }
+
+  .app-shell .form-grid > :is(input, select, textarea):not([type="checkbox"], [type="radio"]),
+  .app-shell .form-grid > .field > :is(input, select, textarea):not([type="checkbox"], [type="radio"]) {
+    box-sizing: border-box;
+    width: min(100%, 42rem);
+    max-width: none;
+  }
+
+  /* A label that holds its own input (feedback). */
+  .app-shell label.field > :is(input, select, textarea):not([type="checkbox"], [type="radio"]) {
+    display: block;
+    margin-top: 0.35rem;
+  }
+
   /* Notices: a tinted tile with a coloured dot, no side bar. ------------------- */
 
   .app-shell .notice {

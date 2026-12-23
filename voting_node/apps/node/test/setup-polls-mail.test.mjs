@@ -113,6 +113,17 @@ describe('install volume: token polls and email (node only)', () => {
 });
 
 describe('token polls step', () => {
+  test('a start block after the deployment is refused, and a narrow log range is a warning', async () => {
+    const check = (startBlock, source = fakeSource()) =>
+      checkTokenSetup(deps('c-start'), { tokenAddress: TOKEN, rpc1: RPC, startBlock }, hooksFor(source));
+    await assert.rejects(check('1300'), (err) => err.extra.code === 'SETUP_BAD_START_BLOCK' && /already existed/.test(err.message));
+    await assert.rejects(check('1200'), (err) => err.extra.code === 'SETUP_BAD_START_BLOCK' && /did not exist yet/.test(err.message));
+    const wide = await check('1234', { ...fakeSource(), logRange: async () => 10_000n });
+    assert.equal(wide.warnings.some((w) => /event logs/.test(w)), false);
+    const narrow = await check('1234', { ...fakeSource(), logRange: async () => 10n });
+    assert.ok(narrow.warnings.some((w) => /only 10 blocks at a time/.test(w)), narrow.warnings.join(' | '));
+  });
+
   test('checks chain, token, vote checkpoints and archive state', async () => {
     const r = await checkTokenSetup(deps('c1'), { tokenAddress: TOKEN, rpc1: RPC, startBlock: '1234' }, hooksFor(fakeSource()));
     assert.equal(r.chainId, 1);

@@ -3,6 +3,7 @@
 // Tie breaks match irv.mjs: lexicographically first id wins a first-place
 // tie; lexicographically last id is eliminated from a last-place tie.
 
+import { compareText } from './compareText.mjs';
 import { ABSTAIN_ID, SIGNAL_LABEL, pollBallotFormat, pollDecisionRule, pollQuestions, pollWeighting } from './pollTypedData.mjs';
 import { firstPlaceTieWinner, lastPlaceTieEliminated } from './irv.mjs';
 
@@ -14,6 +15,13 @@ function asBig(value) {
 
 function decStr(value) {
   return asBig(value).toString();
+}
+
+/** Counts by option id. No prototype, so an id can never name something else than a count. */
+function emptyCounts(ids) {
+  const counts = Object.create(null);
+  for (const id of ids || []) counts[id] = 0n;
+  return counts;
 }
 
 /**
@@ -55,7 +63,7 @@ export function hasWeightedMajority(votes, continuing) {
 }
 
 function sortIds(ids) {
-  return [...ids].sort((a, b) => String(a).localeCompare(String(b)));
+  return [...ids].sort(compareText);
 }
 
 /**
@@ -81,8 +89,7 @@ export function computeWeightedIrv(optionIds, ballots) {
   }
   const limit = ids.length + 2;
   for (let n = 1; n <= limit && remaining.size > 0; n += 1) {
-    const counts = {};
-    for (const id of remaining) counts[id] = 0n;
+    const counts = emptyCounts(remaining);
     let exhausted = 0n;
     for (const ballot of lists) {
       const pick = ballot.choices.find((id) => remaining.has(id));
@@ -94,7 +101,7 @@ export function computeWeightedIrv(optionIds, ballots) {
     for (const id of remaining) continuing += counts[id];
     const remainingIds = sortIds([...remaining]);
     const byVotesDesc = [...remainingIds].sort((a, b) => {
-      if (counts[a] === counts[b]) return String(a).localeCompare(String(b));
+      if (counts[a] === counts[b]) return compareText(a, b);
       return counts[a] > counts[b] ? -1 : 1;
     });
     const top = byVotesDesc[0];
@@ -131,7 +138,7 @@ export function computeWeightedIrv(optionIds, ballots) {
       return { winner, tieBroken, exhausted, rounds };
     }
     const byVotesAsc = [...remainingIds].sort((a, b) => {
-      if (counts[a] === counts[b]) return String(b).localeCompare(String(a));
+      if (counts[a] === counts[b]) return compareText(b, a);
       return counts[a] < counts[b] ? -1 : 1;
     });
     const low = byVotesAsc[0];
@@ -169,8 +176,7 @@ const MAX_SHARE = 1_000_000;
  */
 export function tallyWeightedByType(pollType, optionIds, ballots) {
   const ids = (optionIds || []).map(String);
-  const counts = {};
-  for (const id of ids) counts[id] = 0n;
+  const counts = emptyCounts(ids);
   let nonAbstain = 0n;
   let roundingDust = 0n;
   for (const ballot of ballots || []) {
@@ -291,7 +297,7 @@ export function evaluateWeightedPoll({
     return {
       participation,
       turnoutBps,
-      counts: Object.fromEntries((optionIds || []).map((id) => [id, 0n])),
+      counts: emptyCounts(optionIds),
       grossCounts,
       irv: null,
       winner: null,
@@ -305,8 +311,7 @@ export function evaluateWeightedPoll({
   if (pollType === 'ranked_irv') {
     const irv = computeWeightedIrv(optionIds, counted);
     const last = irv.rounds[irv.rounds.length - 1];
-    const counts = {};
-    for (const id of optionIds) counts[id] = 0n;
+    const counts = emptyCounts(optionIds);
     if (last) {
       for (const [id, weight] of Object.entries(last.counts)) counts[id] = weight;
     }

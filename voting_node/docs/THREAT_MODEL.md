@@ -91,18 +91,21 @@ open them ([`POLLS.md`](./POLLS.md)). Polls are labelled as weaker privacy in th
 | Threat | Handling |
 | --- | --- |
 | Flash loans | Borrowed and repaid inside one transaction, so no end-of-block balance changes. Weight is 0. |
-| Multi-block borrowing | The borrower must hold until close. The lender’s tokens do not vote while they are lent. Documented limit of any token-weighted poll. |
-| Buying during the poll | Allowed. The buyer must hold through close. The seller’s vote drops by what they sold. |
+| Borrowing for the last minute | With `holdFrom: "start"` only tokens held since before voting opened count, so a loan taken during the poll is worth nothing. With `holdFrom: "vote"` (the API default, and older polls) the borrower only has to hold from their ballot until the closing block, which can be a few seconds. |
+| Buying or borrowing before the poll | A buyer or borrower who holds for the whole period counts like any holder. Inherent to token weighting. |
 | Double counting (move-and-revote, ping-pong) | `finalWeight(a) ≤ balance(a, closeBlock)`. Distinct addresses sum to at most supply at close. No nullifier. |
-| Sybil | Not relevant. Splitting tokens across addresses does not raise total weight. The UI leads with weight. |
+| Sybil | `gross` counting: splitting tokens across addresses does not raise the total. `quadratic` counting: splitting **does** raise it (100 wallets count ten times as much as one), so it is only meaningful when every address is known to be a different person. Holders cannot propose it, and the page warns. |
 | Whale dominance | Inherent to token weighting. Stated as signal only. |
-| Forged ballot | EIP-712 or ERC-1271 signature from the holding address. |
-| Signature replay | Domain binds `pollDomain`, token, `ballotSpecHash`, and the Node's chain id (`CHAIN_ID`, 27427 by default). One ballot per address. |
+| Forged ballot | EIP-712 or ERC-1271 signature from the holding address. A contract must have code to vouch for a signature, and the block where it was asked is kept. |
+| A page that shows one option and submits another | The signed message shows the title and the chosen labels, so a wallet that displays it shows the truth. A wallet that signs blindly does not protect against this. |
+| Rules changed after people voted | Every signature covers `pollParamsHash` (quorum, threshold, times, weighting, options). Changing any of them breaks all signatures, and the auditor recomputes the hash. |
+| Signature replay | The message binds `pollDomain` (this Node and this poll), token, `ballotSpecHash`, and the Node's chain id (`CHAIN_ID`, 27427 by default). One ballot per address. |
 | Deanonymization | Public mode is public on purpose. Address-hiding is not offered. |
-| Lying RPC | Auditor re-derives weights on an independent RPC. Block hashes are pinned. A second archive RPC, if set, must agree. |
-| Reorgs | Tally waits until the close block is finalized and re-checks hashes. |
-| Operator edits the tally | Final weights are a pure function of public chain data and public ballots. |
+| Lying RPC | Auditor re-derives weights on an independent RPC. Block hashes are pinned. A second archive RPC, if set, must agree. An event missing from the token's logs stops the snapshot. |
+| Reorgs | Tally waits until a block at or after the cutoff is finalized and re-checks hashes. |
+| Operator edits the tally | Final weights are a pure function of public chain data and public ballots. The auditor with `--rpc` checks each one, the close block and the supply. |
+| Operator leaves a ballot out | Not provable from the pack alone. The voter looks up their address after the disclosure hour and holds a signed ballot and a receipt; ask for the ballot to be included or publish it. The receipt is not signed by the Node. |
 | Rebasing / fee-on-transfer / balance changes without `Transfer` | Weights read `balanceOf` at touched blocks and check the close balance. Drift is flagged `TOKEN_DRIFT`. Rebasing tokens are unsupported. |
-| Spam ballots | `minBallotWeight` defaults to 1 base unit, so a zero balance cannot vote. |
+| Spam ballots | `minBallotWeight` defaults to 1 base unit, so a zero balance cannot vote. Requests that read the token are limited per visitor. |
 | Relay censorship | The voter gets a receipt or a rejection code. |
-| Last-block games | Moves in `closeBlock` reduce weight like any other move. |
+| Last-block games | Moves in `closeBlock` reduce weight like any other move. For tokens that arrive late, see borrowing above. |

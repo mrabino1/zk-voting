@@ -2,6 +2,8 @@
 // Instant-runoff (IRV) for ranked-choice questions. Node-only demo path:
 // round transcripts are aggregate counts, never individual ballots.
 
+import { compareText } from './compareText.mjs';
+
 /**
  * Strict majority of continuing (non-exhausted) ballots.
  * @param {number} votes
@@ -68,7 +70,7 @@ export function computeIrv(optionIds, ballots) {
     const remainingIds = [...remaining];
     const byVotesDesc = remainingIds
       .map((id) => ({ id, votes: counts[id] }))
-      .sort((a, b) => b.votes - a.votes || a.id.localeCompare(b.id));
+      .sort((a, b) => b.votes - a.votes || compareText(a.id, b.id));
 
     const top = byVotesDesc[0];
     const second = byVotesDesc[1];
@@ -106,7 +108,7 @@ export function computeIrv(optionIds, ballots) {
 
     const byVotesAsc = remainingIds
       .map((id) => ({ id, votes: counts[id] }))
-      .sort((a, b) => a.votes - b.votes || b.id.localeCompare(a.id));
+      .sort((a, b) => a.votes - b.votes || compareText(b.id, a.id));
     const eliminated = byVotesAsc[0].id;
     remaining.delete(eliminated);
     rounds.push({
@@ -144,10 +146,10 @@ export function firstRoundCounts(optionIds, ballots) {
 
 /** Lexicographically first id wins a first-place tie. computeIrv is unchanged. */
 export function firstPlaceTieWinner(idA, idB) {
-  return String(idA).localeCompare(String(idB)) <= 0 ? String(idA) : String(idB);
+  return compareText(idA, idB) <= 0 ? String(idA) : String(idB);
 }
 
 /** Lexicographically last id is eliminated from a last-place tie. */
 export function lastPlaceTieEliminated(idA, idB) {
-  return String(idA).localeCompare(String(idB)) >= 0 ? String(idA) : String(idB);
+  return compareText(idA, idB) >= 0 ? String(idA) : String(idB);
 }

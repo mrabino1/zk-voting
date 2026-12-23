@@ -435,6 +435,7 @@ export async function mountTokenPolls(root, { request, me, token }) {
   function syncCredential() {
     const votes = $("p-weight").value === "erc20_votes";
     $("p-snapshot-fields").hidden = !votes;
+    $("p-holdfrom-field").hidden = votes;
   }
 
   function syncQuorum() {
@@ -505,6 +506,21 @@ export async function mountTokenPolls(root, { request, me, token }) {
           { id: "p-weight", onchange: syncCredential },
           el("option", { value: "balance_hold", text: t("pollAdmin.credentialHold") }),
           el("option", { value: "erc20_votes", text: t("pollAdmin.credentialVotes") })
+        )
+      ),
+      el(
+        "div",
+        { id: "p-holdfrom-field" },
+        field(
+          "p-holdfrom",
+          t("pollAdmin.holdFrom"),
+          el(
+            "select",
+            { id: "p-holdfrom" },
+            el("option", { value: "start", text: t("pollAdmin.holdFromStart") }),
+            el("option", { value: "vote", text: t("pollAdmin.holdFromVote") })
+          ),
+          t("pollAdmin.holdFromHint")
         )
       ),
       el(
@@ -607,6 +623,7 @@ export async function mountTokenPolls(root, { request, me, token }) {
     $("p-revote").value = poll.allowRevote ? "yes" : "no";
     $("p-weighting").value = poll.weighting || "gross";
     $("p-weight").value = poll.weightSource || "balance_hold";
+    $("p-holdfrom").value = poll.holdFrom === "vote" ? "vote" : "start";
     $("p-snaptime").value = poll.snapshotTime != null ? isoLocal(new Date(Number(poll.snapshotTime) * 1000)) : "";
     $("p-snap").value = "";
     $("p-start").value = isoLocal(new Date(Number(poll.startTime) * 1000));
@@ -714,6 +731,7 @@ export async function mountTokenPolls(root, { request, me, token }) {
         allowRevote: $("p-revote").value === "yes",
         weighting: $("p-weighting").value,
         weightSource: $("p-weight").value,
+        ...(votes ? {} : { holdFrom: $("p-holdfrom").value }),
         snapshotTime: votes ? snapshotTimeBody() : null,
         snapshotBlock: votes ? $("p-snap").value.trim() || undefined : undefined,
         startTime: toUnix($("p-start").value),

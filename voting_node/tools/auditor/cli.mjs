@@ -28,7 +28,9 @@ ERC-20 token polls:
   node tools/auditor/cli.mjs export-node --base http://127.0.0.1:3000 --poll <id> [--out poll-pack.json]
   node tools/auditor/cli.mjs verify-node --base http://127.0.0.1:3000 --poll <id> [--rpc URL]
   node tools/auditor/cli.mjs verify --file poll-pack.json [--rpc URL]
-  Exit code 0 verified, 2 failed, 3 pending disclosure (some ballots are not public yet).
+  Without --rpc the answer is at most "consistent": the token weights are what the Node says.
+  With --rpc they are read from Ethereum again, and the answer can be "verified".
+  Exit code 0 verified or consistent, 2 failed, 3 pending disclosure (some ballots are not public yet).
 
 Schema: ${AUDITOR_SCHEMA}
 `;
@@ -49,6 +51,8 @@ function printResult(result, bundle) {
     errors: result.errors,
     checks: result.checks,
     summary: result.summary,
+    ...(result.notChecked?.length ? { notChecked: result.notChecked } : {}),
+    ...(result.notes?.length ? { notes: result.notes } : {}),
     ...(result.pendingDisclosure ? { pendingDisclosure: result.pendingDisclosure } : {}),
     ...(result.contractSignatures?.length ? { contractSignatures: result.contractSignatures } : {}),
     electionId: bundle?.electionId,

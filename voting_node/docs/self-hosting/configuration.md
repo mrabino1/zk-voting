@@ -224,6 +224,7 @@ Civic votes settle on ZkVotingRollup, one L1 contract shared by every jurisdicti
 | `TALLY_CHALLENGE_SECONDS` | `86400` | Wait after a poll's cutoff before its tally. Production minimum is 1 hour. |
 | `ALLOW_REVOTE` | off | `1`: a voter may replace a poll ballot until the poll closes, from the browser that cast it. Only the last one counts. |
 | `POLL_MAX_OPTIONS` | `32` | Options a token poll may have. |
+| `POLL_PROPOSAL_MAX_ACTIVE`, `POLL_PROPOSAL_MAX_TOTAL` | `3`, `50` | Upcoming or open polls one token holder, and all holders together, may have when `POLL_PROPOSERS` lets holders propose. |
 
 In a small group, early or finely sliced results can show who voted how. Keep the defaults, or raise
 them, for anything but a demo.

@@ -9,6 +9,9 @@ function asBig(value) {
 }
 
 /**
+ * A ballot whose vote block is behind the close block (the server's clock was slow, or the
+ * chain reorganized) counts the close balance: it never blocks the tally of everyone else.
+ *
  * @returns {Promise<{
  *   finalWeight: bigint,
  *   minBlock: bigint,
@@ -19,11 +22,8 @@ function asBig(value) {
  * }>}
  */
 export async function finalWeight({ source, token, voter, voteBlock, closeBlock }) {
-  const voteB = asBig(voteBlock);
   const closeB = asBig(closeBlock);
-  if (closeB < voteB) {
-    throw new Error('close block is before the vote block');
-  }
+  const voteB = asBig(voteBlock) < closeB ? asBig(voteBlock) : closeB;
   const rawTouched = await source.touchedBlocks(token, voter, voteB, closeB);
   const touched = [];
   for (const block of rawTouched) {

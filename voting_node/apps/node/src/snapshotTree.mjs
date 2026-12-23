@@ -8,6 +8,7 @@
 // weight are public. The path is the witness. The Node checks it directly.
 // There is no Groth16 ceremony for this circuit.
 
+import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
@@ -52,88 +53,129 @@ export function compareAddresses(a, b) {
   return 0;
 }
 
-/**
- * Incremental Poseidon tree. Insertion order is the sorted address order.
- * An empty tree's root is the depth-16 zero hash, so nobody can prove a leaf.
- */
-export function buildSnapshotTree(rows, depth = SNAPSHOT_DEPTH) {
+function orderedRows(rows, depth) {
   const ordered = [...(rows || [])].sort((a, b) => compareAddresses(a.address, b.address));
   if (ordered.length > 2 ** depth) {
-    const err = new Error('snapshot has too many delegates for the Poseidon tree');
+    const err = new Error(
+      `${ordered.length} addresses have voting power and a snapshot holds at most ${2 ** depth}; set a higher minimum ballot weight`,
+    );
     err.code = 'SNAPSHOT_TOO_LARGE';
     throw err;
   }
-  const seen = new Set();
-  const zeros = snapshotZeros(depth);
-  const filled = zeros.slice(0, depth);
-  const leaves = [];
-  let root = zeros[depth];
-  ordered.forEach((row, index) => {
-    const key = String(row.address).toLowerCase();
-    if (seen.has(key)) {
+  for (let i = 1; i < ordered.length; i += 1) {
+    if (compareAddresses(ordered[i - 1].address, ordered[i].address) === 0) {
       const err = new Error('duplicate delegate in snapshot');
       err.code = 'SNAPSHOT_DUPLICATE';
       throw err;
     }
-    seen.add(key);
-    const leaf = snapshotLeaf(row.address, row.weight);
-    let cursor = index;
-    let current = leaf;
-    for (let level = 0; level < depth; level += 1) {
-      if (cursor % 2 === 0) {
-        filled[level] = current;
-        current = hash(current, zeros[level]);
-      } else {
-        current = hash(filled[level], current);
-      }
-      cursor = Math.floor(cursor / 2);
+  }
+  return ordered;
+}
+
+/**
+ * Every layer of the tree, one hash at a time: about two hashes per delegate. `yield`s now
+ * and then, so a large snapshot can be built in slices without stopping the server.
+ */
+function* treeSteps(ordered, depth) {
+  const zeros = snapshotZeros(depth);
+  const layers = [[]];
+  for (let i = 0; i < ordered.length; i += 1) {
+    layers[0].push(snapshotLeaf(ordered[i].address, ordered[i].weight));
+    if (i % 32 === 31) yield;
+  }
+  for (let level = 0; level < depth; level += 1) {
+    const layer = layers[level];
+    const next = [];
+    for (let i = 0; i < layer.length; i += 2) {
+      next.push(hash(layer[i], i + 1 < layer.length ? layer[i + 1] : zeros[level]));
+      if (i % 64 === 62) yield;
     }
-    leaves.push(leaf);
-    root = current;
-  });
-  return { depth, scheme: SNAPSHOT_SCHEME, root, leaves, ordered, zeros };
+    layers.push(next);
+  }
+  const index = new Map(ordered.map((row, i) => [String(row.address).toLowerCase(), i]));
+  return {
+    depth,
+    scheme: SNAPSHOT_SCHEME,
+    root: layers[depth][0] ?? zeros[depth],
+    leaves: layers[0],
+    layers,
+    ordered,
+    index,
+    zeros,
+  };
+}
+
+/** Trees already built, by content. Every snapshot of a poll is asked for again and again. */
+const TREES_KEPT = 32;
+const trees = new Map();
+
+function contentKey(ordered, depth) {
+  const digest = createHash('sha256').update(`${depth}\n`);
+  for (const row of ordered) digest.update(`${String(row.address).toLowerCase()} ${BigInt(row.weight)}\n`);
+  return digest.digest('hex');
+}
+
+function keep(key, tree) {
+  trees.delete(key);
+  trees.set(key, tree);
+  if (trees.size > TREES_KEPT) trees.delete(trees.keys().next().value);
+  return tree;
+}
+
+/**
+ * Poseidon Merkle tree over the sorted addresses, padded with zero subtrees. An empty
+ * tree's root is the depth-16 zero hash, so nobody can prove a leaf.
+ */
+export function buildSnapshotTree(rows, depth = SNAPSHOT_DEPTH) {
+  const ordered = orderedRows(rows, depth);
+  const key = contentKey(ordered, depth);
+  if (trees.has(key)) return keep(key, trees.get(key));
+  const steps = treeSteps(ordered, depth);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return keep(key, step.value);
+}
+
+const building = new Map();
+
+/** The same tree, built in slices of a few milliseconds. The server uses this one. */
+export function prepareSnapshotTree(rows, depth = SNAPSHOT_DEPTH) {
+  const ordered = orderedRows(rows, depth);
+  const key = contentKey(ordered, depth);
+  if (trees.has(key)) return Promise.resolve(keep(key, trees.get(key)));
+  if (!building.has(key)) {
+    const run = (async () => {
+      const steps = treeSteps(ordered, depth);
+      let started = Date.now();
+      let step = steps.next();
+      while (!step.done) {
+        if (Date.now() - started > 15) {
+          await new Promise((resolve) => setImmediate(resolve));
+          started = Date.now();
+        }
+        step = steps.next();
+      }
+      return keep(key, step.value);
+    })().finally(() => building.delete(key));
+    building.set(key, run);
+  }
+  return building.get(key);
 }
 
 export function fieldToHex(value) {
   return `0x${BigInt(value).toString(16).padStart(64, '0')}`;
 }
 
-function merkleProof(leaves, index, depth) {
-  const zeros = snapshotZeros(depth);
-  const pathElements = [];
-  const pathIndices = [];
-  let idx = Number(index);
-  let layer = leaves.map((leaf) => BigInt(leaf));
-  for (let level = 0; level < depth; level += 1) {
-    const bit = idx & 1;
-    pathIndices.push(bit);
-    if (bit === 0) {
-      const right = idx + 1;
-      pathElements.push(right < layer.length ? layer[right] : zeros[level]);
-    } else {
-      pathElements.push(layer[idx - 1]);
-    }
-    const next = [];
-    for (let i = 0; i < layer.length; i += 2) {
-      const left = layer[i];
-      const right = i + 1 < layer.length ? layer[i + 1] : zeros[level];
-      next.push(hash(left, right));
-    }
-    layer = next;
-    idx >>= 1;
-  }
-  return { pathElements, pathIndices, root: layer[0] ?? zeros[depth] };
-}
-
 export function proofForAddress(rows, address) {
   const tree = buildSnapshotTree(rows);
-  const index = tree.ordered.findIndex(
-    (row) => String(row.address).toLowerCase() === String(address).toLowerCase(),
-  );
-  if (index < 0) return null;
-  const proof = merkleProof(tree.leaves, index, tree.depth);
-  if (proof.root !== tree.root) {
-    throw new Error('snapshot proof root does not match the incremental root');
+  const index = tree.index.get(String(address).toLowerCase());
+  if (index === undefined) return null;
+  const pathElements = [];
+  const pathIndices = [];
+  for (let level = 0, i = index; level < tree.depth; level += 1, i = Math.floor(i / 2)) {
+    const sibling = tree.layers[level][i % 2 === 0 ? i + 1 : i - 1] ?? tree.zeros[level];
+    pathElements.push(sibling.toString());
+    pathIndices.push(i % 2);
   }
   const row = tree.ordered[index];
   return {
@@ -143,8 +185,8 @@ export function proofForAddress(rows, address) {
     depth: tree.depth,
     scheme: tree.scheme,
     root: fieldToHex(tree.root),
-    pathElements: proof.pathElements.map((item) => item.toString()),
-    pathIndices: proof.pathIndices,
+    pathElements,
+    pathIndices,
   };
 }
 

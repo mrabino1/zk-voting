@@ -187,7 +187,7 @@ describe('token poll API', () => {
     assert.equal(second.status, 201, second.text);
     fx.chain.mine({ timestamp: 1_700_000_600n });
     const close = await fx.chain.blockBeforeTimestamp(fx.clock.t + 400);
-    fx.chain.finalizeThrough(close.number);
+    fx.chain.finalizeThrough(close.number + 1n);
     fx.clock.t += 400;
     const early = await fx.api('POST', `/api/polls/${poll.id}/tally?wait=1`, { jar: admin.jar });
     assert.equal(early.status, 200, early.text);
@@ -215,7 +215,7 @@ describe('token poll API', () => {
     fx.chain.mine({ timestamp: 1_700_000_180n });
     fx.chain.mine({ timestamp: 1_700_000_600n });
     const close = await fx.chain.blockBeforeTimestamp(fx.clock.t + 400);
-    fx.chain.finalizeThrough(close.number);
+    fx.chain.finalizeThrough(close.number + 1n);
     fx.clock.t += 400;
     const tallied = await fx.api('POST', `/api/polls/${poll.id}/tally?wait=1`, { jar: admin.jar });
     assert.equal(tallied.status, 200, tallied.text);
@@ -245,6 +245,10 @@ describe('token poll API', () => {
     assert.equal(notFinal.json.code, 'CLOSE_NOT_FINAL');
     const close = await fx.chain.blockBeforeTimestamp(fx.clock.t);
     fx.chain.finalizeThrough(close.number);
+    // The close block itself is final, but a block before the cutoff could still follow it.
+    const early = await fx.api('POST', `/api/polls/${poll.id}/tally?wait=1`, { jar: tallyUser.jar });
+    assert.equal(early.json.code, 'CLOSE_NOT_FINAL', early.text);
+    fx.chain.finalizeThrough(close.number + 1n);
     const done = await fx.api('POST', `/api/polls/${poll.id}/tally?wait=1`, { jar: tallyUser.jar });
     assert.equal(done.status, 200, done.text);
     assert.equal(done.json.l1Mirror, 'skipped');

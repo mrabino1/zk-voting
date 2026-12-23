@@ -599,6 +599,10 @@ export const BOT_OPERATIONS = [
     tag: 'Rollup',
     summary: 'Where a ballot is: pending, committed or settled on L1 (batch number and transaction), or rejected.',
   }),
+  lookup('/api/elections/:id/rollup/receipts', {
+    tag: 'Rollup',
+    summary: 'The same, with the nullifier in the body so it does not end up in a web address or a log. Body: { nullifier }. This is what the site uses.',
+  }),
   O('POST', '/api/elections/:id/rollup/prepare', {
     tag: 'Rollup',
     auth: true,
@@ -1052,13 +1056,13 @@ export const BOT_OPERATIONS = [
     auth: true,
     apiKey: false,
     summary: `Create a draft token poll. ${OWN} The draft is not public until it is scheduled.`,
-    body: 'title, pollType, options, startTime, cutoffTime, weightSource, weighting, snapshotTime or snapshotBlock (erc20_votes), quorum, passThresholdBps, minBallotWeight, summary, body, tags, discussionUrl, jurisdictionId (optional label)',
+    body: 'title, pollType, options, startTime, cutoffTime, weightSource, holdFrom start or vote (balance_hold: tokens held since voting opened, or since the ballot), weighting, snapshotTime or snapshotBlock (erc20_votes), quorum, passThresholdBps, minBallotWeight, summary, body, tags, discussionUrl, jurisdictionId (optional label)',
   }),
   op('PATCH', '/api/polls/:id', 'officer', {
     tag: 'Polls',
     auth: true,
     apiKey: false,
-    summary: `Edit a draft, announced, or scheduled poll. ${OWN} An announced or scheduled poll gets a new pollParamsHash.`,
+    summary: `Edit a draft, announced, or scheduled poll. ${OWN} An announced or scheduled poll gets a new pollParamsHash. An announced snapshotTime cannot move (409 SNAPSHOT_ANNOUNCED).`,
     body: 'any create field',
   }),
   op('DELETE', '/api/polls/:id', 'officer', {
@@ -1115,7 +1119,7 @@ export const BOT_OPERATIONS = [
   }),
   R('/api/polls/:id/typed-data', {
     tag: 'Polls',
-    summary: 'EIP-712 typed data a holder signs, with its digest (what a Safe or other ERC-1271 wallet signs over). Query: address, choices (format 1) or answers as JSON (format 2: several questions, approval or weighted).',
+    summary: 'EIP-712 typed data a holder signs, with its digest (what a Safe or other ERC-1271 wallet signs over). The message shows the poll title and the chosen labels and covers pollParamsHash. Query: address, choices (format 1) or answers as JSON (format 2: several questions, approval or weighted).',
   }),
   lookup('/api/polls/:id/typed-data', {
     tag: 'Polls',
@@ -1127,7 +1131,7 @@ export const BOT_OPERATIONS = [
   }),
   V('POST', '/api/polls/proposals', {
     tag: 'Polls',
-    summary: 'POLL_PROPOSERS=holders or both: create and schedule a poll from a holder\'s signed proposal. The holder needs POLL_PROPOSAL_THRESHOLD at the latest finalized block. No account on this site is required.',
+    summary: 'POLL_PROPOSERS=holders or both: create and schedule a poll from a holder\'s signed proposal. The holder needs POLL_PROPOSAL_THRESHOLD at the latest finalized block. An erc20_votes proposal needs a snapshotTime in the future. No account on this site is required.',
   }),
   V('POST', '/api/polls/:id/ballots', {
     tag: 'Polls',

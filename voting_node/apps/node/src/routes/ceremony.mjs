@@ -17,6 +17,7 @@ import { HttpError, asyncHandler } from '../http.mjs';
 import { HERMEZ_PTAU } from '../ceremony/ptau.mjs';
 import { BEACON_NETWORK, BEACON_SOURCE, DEFAULT_BEACON_ITERATIONS } from '../ceremony/beacon.mjs';
 import { MAX_ATTESTATION_CHARS } from '../ceremony/service.mjs';
+import { createSlidingLimiter } from '../rateLimit.mjs';
 import { normalizeIp } from '../superAdmin/net.mjs';
 
 /** What this ceremony is for, so clients can label it (it is not needed for Plonky2 batch proofs). */
@@ -26,24 +27,7 @@ export const CEREMONY_SCOPE = Object.freeze({
   note: 'Legacy v1 voter-proof ceremony (circom Groth16). Not needed for Plonky2 batch proofs.',
 });
 
-/** Sliding-window limiter keyed by user and IP. In memory, per process. */
-export function createSlidingLimiter({ limit, windowMs, now = () => Date.now() }) {
-  const hits = new Map();
-  return {
-    take(key) {
-      const t = now();
-      const list = (hits.get(key) || []).filter((at) => t - at < windowMs);
-      if (list.length >= limit) {
-        hits.set(key, list);
-        return Math.max(1, Math.ceil((windowMs - (t - list[0])) / 1000));
-      }
-      list.push(t);
-      hits.set(key, list);
-      if (hits.size > 5000) hits.delete(hits.keys().next().value);
-      return 0;
-    },
-  };
-}
+export { createSlidingLimiter };
 
 function limited(limiter, label, onLimited) {
   return function rateLimitMiddleware(req, res, next) {
