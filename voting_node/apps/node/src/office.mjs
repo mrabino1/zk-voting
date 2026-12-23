@@ -6,7 +6,7 @@
 
 import { bodyName } from './bodies.mjs';
 import { getBranding } from './branding.mjs';
-import { publicEligibilitySummary, rollCloseTime } from './civicRoll.mjs';
+import { publicEligibilitySummary, publicRoots, rollCloseTime } from './civicRoll.mjs';
 import { countPoll } from './countPoll.mjs';
 import { electionState } from './electionState.mjs';
 import { ELECTION_TYPE_VOTE, electionTypeOf } from './electionType.mjs';
@@ -23,10 +23,7 @@ export async function closeRoll({ store, explorer }, id) {
   const election = await store.freezeElection(id);
   await explorer.append('roll_frozen', {
     electionId: String(election.id),
-    eligibleRoot: election.eligibleRoot,
-    disqualificationRoot: election.disqualificationRoot,
-    frozenEligibleRoot: election.frozenEligibleRoot,
-    frozenDisqualificationRoot: election.frozenDisqualificationRoot,
+    ...publicRoots(election),
     participantCount: election.participantCount,
     eligibleCount: election.eligibleCount,
   });

@@ -3,28 +3,19 @@
 // itself, and the batches, which the operator settles from an account of its own. This keeps the
 // operator's account filled, and says how long the money lasts. Voters never pay.
 
-/** Gas, as measured (docs/proposals/ROLLUP-V2.md, section 9), with a little room. */
-export const GAS = Object.freeze({
-  /** To put an election on L1, with a roll of a thousand people. */
-  election: 2_000_000n,
-  batch: 13_500_000n,
-  result: 12_500_000n,
-  // Without proofs.
-  practiceBatch: 600_000n,
-  practiceResult: 200_000n,
-});
-const BATCHES = 3n;
+import { BATCHES_WHILE_OPEN, LEAST_BATCHES, gasOf, priceOf } from '../../../../l2/rollup/v2/gas.mjs';
 
-/** What one election takes, so many batches of ballots: from the site and from the operator. */
-export function gasOfAnElection(practice) {
-  return {
-    site: GAS.election,
-    operator: practice ? BATCHES * GAS.practiceBatch + GAS.practiceResult : BATCHES * GAS.batch + GAS.result,
-  };
+export { priceOf };
+
+/**
+ * What one election takes, from the site and from the operator: at least, or (`full`) with as many
+ * batches while people vote as the operator makes when the money is there. It makes fewer when it is
+ * not, so the least is what a vote needs, and more of it gets ballots to L1 sooner.
+ */
+export function gasOfAnElection(practice, { full = false } = {}) {
+  const gas = gasOf(practice);
+  return { site: gas.election, operator: BigInt(LEAST_BATCHES + (full ? BATCHES_WHILE_OPEN : 0)) * gas.batch + gas.result };
 }
-
-/** Gas prices move: count on half as much again. */
-export const priceOf = (gasPriceWei) => (BigInt(gasPriceWei) * 3n) / 2n || 1n;
 
 /** How long the money lasts. `level`: ok; low (not enough for another election); empty. */
 export function lasts({ balanceWei, gasPriceWei, practice }) {
@@ -79,15 +70,18 @@ export class Purse {
     };
   }
 
-  /** Fills the operator's account up when it has less than half of an election left. */
-  async share({ force = false } = {}) {
+  /**
+   * Fills the operator's account up when it has less than half of what it may need: for an election
+   * at least, or for the `going` ones, in which people vote or soon will, with all their batches.
+   */
+  async share({ force = false, going = 0 } = {}) {
     if (!force && this.now() - this.last < EVERY_SECONDS) return null;
     this.last = this.now();
     const p = await this.look();
     if (!p?.operator) return null;
     const price = priceOf(p.gasPriceWei);
-    const gas = gasOfAnElection(p.practice);
-    const [want, keep] = [gas.operator * price, (gas.site * price) / 2n];
+    const gas = gasOfAnElection(p.practice, { full: going > 0 });
+    const [want, keep] = [BigInt(Math.max(1, going)) * gas.operator * price, (gas.site * price) / 2n];
     if (p.operatorWei * 2n >= want || p.accountWei <= keep) return null;
     const amount = want - p.operatorWei < p.accountWei - keep ? want - p.operatorWei : p.accountWei - keep;
     // A payment costs gas as well.

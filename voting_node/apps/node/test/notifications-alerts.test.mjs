@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, beforeEach, describe, test } from 'node:test';
 
-import { createAlerts, formatEth, normalizeWebhookUrl, parseEth } from '../src/alerts.mjs';
+import { alertMessage, createAlerts, formatEth, normalizeWebhookUrl, parseEth } from '../src/alerts.mjs';
 import { createEventBus } from '../src/events.mjs';
 import { createNotifier, translate } from '../src/notify.mjs';
 import { lasts } from '../src/rollup/purse.mjs';
@@ -358,6 +358,18 @@ describe('notifications and operator alerts', () => {
     created.store.data.runtime.alerts = {};
   });
 
+  test('ballots that did not get to Ethereum in time are told to the administrators at once', async () => {
+    const election = { id: 'e-late-1', title: 'Town hall', startTime: nowSec - DAY, cutoffTime: nowSec - HOUR, rollup: { version: 2, electionId: 9, guardians: [] } };
+    store.data.elections.push(election);
+    await created.events.emit('rollup.ballots_too_late', { electionId: election.id, count: 6 });
+    const alert = store.data.opsAlerts.find((x) => x.key === 'too_late:e-late-1');
+    assert.equal(alert.severity, 'critical');
+    assert.match(alertMessage(alert), /^Town hall, ballots that are not counted: 6\. /);
+    assert.match(alertMessage(alert, 'es'), /^Town hall, boletas que no se cuentan: 6\. /);
+    await created.alerts.resolve('too_late:e-late-1');
+    store.data.elections = store.data.elections.filter((e) => e !== election);
+  });
+
   test('the webhook is signed when ALERT_WEBHOOK_SECRET is set and a bad URL is refused', async () => {
     const calls = [];
     const bus = createEventBus();
@@ -430,6 +442,39 @@ describe('notifications and operator alerts', () => {
     lease.holds = () => true;
     await alerts.check();
     for (const key of ['l1_rpc', 'l1_balance', 'l2_health', 'writer_lease']) assert.equal(open(key), undefined, key);
+
+    // It answers, but something keeps it from its work. That is told when it does not pass by itself.
+    rollup.l2Troubles = async () => ['committing: insufficient funds for gas'];
+    await alerts.check();
+    await alerts.check();
+    assert.equal(open('l2_health'), undefined, 'not at once');
+    await alerts.check();
+    assert.deepEqual([open('l2_health').severity, open('l2_health').vars.status], ['warning', 'committing: insufficient funds for gas']);
+
+    // Around the end of a civic vote it is urgent: L1 takes its last ballots for a quarter of an hour.
+    const at = Math.floor(Date.now() / 1000);
+    const vote = { id: 'e-last-1', title: 'Mayor', startTime: at - DAY, cutoffTime: at + HOUR, rollup: { version: 2, electionId: 3, guardians: [] } };
+    store.data.elections.push(vote);
+    await alerts.check();
+    assert.equal(open('last_ballots:e-last-1'), undefined, 'an hour is left');
+    vote.cutoffTime = at - 5 * 60;
+    await alerts.check();
+    const urgent = open('last_ballots:e-last-1');
+    assert.equal(urgent.severity, 'critical');
+    assert.match(alertMessage(urgent), /^Mayor is at its end\. .*within a quarter of an hour.*insufficient funds.* are lost\.$/);
+    rollup.l2Troubles = async () => [];
+    await alerts.check();
+    assert.equal(open('last_ballots:e-last-1'), undefined, 'in order again');
+    assert.equal(open('l2_health'), undefined);
+    l2 = { status: 'unreachable', reason: null };
+    await alerts.check();
+    assert.match(alertMessage(open('last_ballots:e-last-1')), /unreachable/);
+    vote.cutoffTime = at - 16 * 60;
+    await alerts.check();
+    assert.equal(open('last_ballots:e-last-1'), undefined, 'nothing can be done any more');
+    l2 = { status: 'ok', reason: null };
+    await alerts.check();
+    store.data.elections = store.data.elections.filter((e) => e !== vote);
 
     // A minimum that the operator has chosen wins over the default, one more election.
     store.data.runtime.alerts = { minBalanceEth: '2' };

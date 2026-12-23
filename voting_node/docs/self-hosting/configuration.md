@@ -262,8 +262,6 @@ Site admin > Mail service saves these for you and sends a test email. A value se
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `CHAIN_ID` | `27427` | The node's own chain id (poll signatures, wallets). Set = fixed by the environment; `/setup` shows it read-only. Empty = the super admin picks it on `/setup`. The environment always wins. Not a positive integer refuses to start. Restart after changing it. |
-| `ENTROPY_CEREMONY_URL` | empty | Public entropy ceremony origin (`https://host`, or `http://localhost:…`; a bare host means https). Set = `/setup` step 3 is read-only. Not a valid URL refuses to start. See [`zk-entropy/ceremony`](../../../zk-entropy/ceremony/README.md). |
-| `ZK_ENTROPY` | empty | **Secret.** A `zke1:` entropy string (closed ceremony output or local). Set = wins over the value saved on `/setup` step 4. A bad checksum refuses to start (the value is never logged). See [`ceremony-web.md`](../ceremony-web.md). |
 
 ## Civic votes
 
@@ -299,7 +297,7 @@ The operator (container `l2`):
 | `L2_MEM_LIMIT`, `L2_CPUS` | `0` (no limit) | Limits of the container. Proofs take about 12 GB of memory and every processor there is; the site comes first where both want them. |
 | `ZKV_PROVER_WORKERS` | empty | Commands that start provers, separated by `;`, to prove on several machines. |
 | `L2_BATCH_SECONDS` | `10` | How often it looks for work. |
-| `L2_BATCH_MAX_WAIT_SECONDS` | 600, practice chain 0 | How long ballots wait for a fuller batch. Each batch costs about 13 million gas, however full. |
+| `L2_BATCH_MAX_WAIT_SECONDS` | empty, practice chain 0 | How long ballots wait for a fuller batch. Empty: about twelve batches while a vote is open, and fewer when the ETH would not last to the result ([more](../L2.md#when-batches-are-made)). Each batch costs about 13 million gas, however full. |
 | `L2_BATCH_BALLOTS` | `5100` | Ballots in one batch at most. |
 | `L2_BATCH_LEAST_BALLOTS` | 5, practice chain 1 | So many ballots of an election go into a batch together, so that no sum on Ethereum is one person's ballot. |
 | `L1_CONFIRMATIONS` | 5, practice chain 0 | How many blocks deep a request must be before it counts. |
@@ -307,19 +305,6 @@ The operator (container `l2`):
 | `L2_ALLOW_DEGRADED` | empty | `1`: it stays up whatever is wrong; `/health` says `degraded` and why. |
 | `L2_URL` | `http://l2:8546` | Where the node finds it. |
 | `ZK_VOTING_ALLOW_MOCK_PROOFS` | empty | First contract on the practice chain only. |
-
-## Trusted-setup ceremony
-
-Only used if you run a Groth16 ceremony. See [Groth16 ceremony](./ceremony.md).
-
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `CEREMONY_DIR` | `$DATA_DIR/ceremonies` | Every zkey, transcript, and export for each ceremony. |
-| `CEREMONY_INPUT_DIR` | `$DATA_DIR/ceremony-inputs` | `.r1cs` and `.ptau` files the coordinator can pick. |
-| `CEREMONY_MAX_ZKEY_MB` | `1024` | Largest contribution upload. |
-| `CEREMONY_MAX_INPUT_MB` | `2048` | Largest input uploaded through the coordinator page. |
-| `CEREMONY_ETH_RPC_URL` | unset | Ethereum **mainnet** JSON-RPC URL(s) for the beacon block hash, comma-separated (all must agree). `https://` only, except `http://localhost`. Read-only. Unset: beacon commit and finalize fail closed. Secret: often holds an API key; never logged. |
-| `CEREMONY_BEACON_MIN_BLOCKS_AHEAD` | `32` | The committed beacon block must be at least this many blocks past the head at commit time. |
 
 ## Tailscale sidecar
 
@@ -334,3 +319,20 @@ Only used by `docker-compose.tailscale.yml`. See [Tailscale sidecar](./tailscale
 ## Development only
 
 `ALLOW_DEV_LOGIN`, `ALLOW_SMART_CARD_MOCK`, `ALLOW_CIVIC_ID_MOCK` enable mock sign-in paths for local testing. Dev login is always off when `NODE_ENV=production`, which the Compose files set.
+
+## Retired
+
+These belong to the Groth16 ceremony, which made keys for the project's first circuits. It was retired in December 2026
+([what it was](./ceremony.md)). Nothing else reads them, and a new site leaves them all out. The Compose files do not hand them to
+the container; an old site that needs one adds it in a `docker-compose.override.yml`.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `CEREMONY_ALLOW_NEW` | empty | `1`: the node takes a new ceremony. For the project's own tests. |
+| `CEREMONY_DIR` | `$DATA_DIR/ceremonies` | The keys, transcript and exports of each ceremony. |
+| `CEREMONY_INPUT_DIR` | `$DATA_DIR/ceremony-inputs` | The `.r1cs` and `.ptau` files a ceremony was made from. |
+| `CEREMONY_MAX_ZKEY_MB`, `CEREMONY_MAX_INPUT_MB` | `1024`, `2048` | In MB: the largest contribution and the largest input that can be uploaded. |
+| `CEREMONY_ETH_RPC_URL` | empty | **Secret** if it holds an API key. Ethereum **mainnet** RPC addresses for the hash of the beacon's block, with commas (all must agree). `https://` only, except `http://localhost`. Empty: no beacon and no finalizing. |
+| `CEREMONY_BEACON_MIN_BLOCKS_AHEAD` | `32` | So many blocks at least must lie between the head and the beacon's block. |
+| `ENTROPY_CEREMONY_URL` | empty | The address of a public entropy ceremony. What is no valid address refuses to start. |
+| `ZK_ENTROPY` | empty | **Secret.** A `zke1:` entropy string, offered to the super admin on the ceremony's page. A wrong checksum refuses to start; the value is never logged. |

@@ -548,6 +548,8 @@ export class CivicVotes extends GuardianRoster {
       closed: op?.evidence?.status === 2,
       opened: (op?.opened || []).map((n) => guardians[n - 1]?.index).filter(Boolean),
       tx: op?.result?.tx || null,
+      /** Ballots that came in time and did not get to L1 in time: this site has lost them. */
+      tooLate: Math.max(Number(op?.tooLate) || 0, known?.tooLate || 0, r.tooLate || 0),
     };
     // The operator reads L1 a moment later, and only it knows the transaction of the result.
     seen.overSince = OVER.includes(seen.status) ? known?.overSince ?? seen.at : null;
@@ -629,6 +631,7 @@ export class CivicVotes extends GuardianRoster {
           ? { ...place, electionId: null, status: 'keygen', startTime: plan.start, cutoffTime: plan.end, threshold: r.threshold }
           : null,
       result: over?.counts ? { counts: over.counts, resultHash: over.tx || null, tx: over.tx || null } : null,
+      tooLate: r.tooLate ?? 0,
     };
   }
 
@@ -661,6 +664,17 @@ export class CivicVotes extends GuardianRoster {
     return this.client ? this.client.l2Health() : { status: 'unconfigured', reason: null };
   }
 
+  /** What keeps the operator from its work, in its own words; empty when nothing does. */
+  async l2Troubles() {
+    const said = await this.client?.l2Status().catch(() => null);
+    return Object.entries(said?.troubles || {}).map(([what, why]) => this._text({ message: `${what}: ${why}` }));
+  }
+
+  /** Votes on L1 in which people vote, or soon will, or whose result is still to come. */
+  _going() {
+    return this.store.listElections().filter((e) => isV2(e) && e.rollup.electionId && !e.rollup.result && !e.cancelled && Number(e.startTime) - this.now() < 3600).length;
+  }
+
   _text(err) {
     return redactL1RpcAuth(err.message, this.config?.rollup?.authToken || this.config?.l1RpcAuthToken || '');
   }
@@ -680,7 +694,7 @@ export class CivicVotes extends GuardianRoster {
   async tick() {
     if (!this.enabled) return;
     await this.client.keepTime(this.awaited).catch((err) => this.log(`the test chain's clock: ${this._text(err)}`));
-    await this.purse.share().catch((err) => this.log(`the operator's account: ${this._text(err)}`));
+    await this.purse.share({ going: this._going() }).catch((err) => this.log(`the operator's account: ${this._text(err)}`));
     await this.remindGuardians().catch((err) => this.log(`guardian reminders: ${err.message}`));
     const awaited = [];
     for (const election of this.store.listElections()) {
@@ -724,6 +738,11 @@ export class CivicVotes extends GuardianRoster {
       election.rollAutoFrozenAt = election.frozenAt;
     }
     if (stage === 'opening') await this._remindOf(election);
+    if (seen.tooLate > (r.tooLate ?? 0)) {
+      r.tooLate = seen.tooLate;
+      await this.store.persist();
+      await this.events?.emit(EVENTS.BALLOTS_TOO_LATE, { electionId: election.id, count: seen.tooLate });
+    }
     if (seen.last) {
       r.result = { status: stage, ballots: seen.ballots, counts: seen.counts, opened: seen.opened, tx: seen.tx, at: this.now() };
       await this.store.persist();

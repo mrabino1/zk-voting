@@ -59,8 +59,10 @@ If this file disagrees with the contracts, the contracts win.
 
 ## Civic votes on the v2 rollup
 
-`ZkVotingRollupV2`: built and tested, **not audited, test chains only**, and not yet behind the site's own
-pages. How it works: [`ROLLUP-V2.md`](../../docs/proposals/ROLLUP-V2.md).
+Every new civic vote is on `ZkVotingRollupV2`, from the site's own pages. It is tested, but **not audited, and for
+test networks only**. On the practice chain, and on a test network where a site has set it up for practice, the
+contract believes the site without a proof (`trustedSettlement`). Then the rows below about proofs do not hold, and
+the pages say so. How it works: [`ROLLUP-V2.md`](../../docs/proposals/ROLLUP-V2.md).
 
 | Attack | Control |
 | --- | --- |
@@ -71,7 +73,7 @@ pages. How it works: [`ROLLUP-V2.md`](../../docs/proposals/ROLLUP-V2.md).
 | Recognising a voter by a roll, key or question sheet made for them | The device checks all of it against the state root that it reads from L1 itself, and refuses a roll older than the last one written. |
 | Reading ballots with a key of one's own | The same check; and `createElection` needs the signature of every guardian, made after their own program checked the ceremony. |
 | Learning who voted from addresses and times | A relay run by somebody else sees addresses and closed boxes; the operator sees ballots and the relay, which also asks for the roll on the voter's behalf. Times are not written down, not even by the disk; ballots are sorted, five at least go together. |
-| An operator who refuses a ballot | `forceBallot`: L1 checks its proof, and the operator must count it or prove that it does not count. |
+| An operator who refuses a ballot | `forceBallot`: L1 checks its proof, and the operator must count it or prove that it does not count. Version 0.2.0 has no page and no command for it yet, so today it takes a programmer. |
 | Stopping an L2 with crafted input | Every request that L1 takes has a proof, as counted or as void. |
 | An operator who disappears | After three days with a request waiting anybody settles requests. All that is needed to rebuild the L2 is on L1. |
 | One L2 harming another | Separate queues, batches, admins and deadlines. |
@@ -84,6 +86,7 @@ pages. How it works: [`ROLLUP-V2.md`](../../docs/proposals/ROLLUP-V2.md).
 | The registrar decides who is a person | Every entry and change is public on L1 before the start. |
 | The page and the device | A page that lies, or malware, sees the choice. The client is one small file that others can rebuild and compare. |
 | A voter can prove their vote to a buyer | They have the secret. Needs a design such as MACI. |
+| Ballots lost at the end of a vote | L1 takes ballots for 15 minutes after the end, so that none can be added later. If the server, its Ethereum server or its ETH fails just then, the ballots of the last minutes are lost. The operator brings everything to L1 a quarter of an hour before the end, the site raises an alarm, and it says in public how many were lost. |
 | Mistakes in circuits, contract or client | Not audited by anybody else yet. |
 
 ---

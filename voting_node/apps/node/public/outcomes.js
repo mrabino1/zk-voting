@@ -431,18 +431,23 @@ export async function renderOutcomesDetail(main, ctx) {
         freeze.frozenAt
           ? h("li", {}, h("span", { class: "lbl", text: t("outcomes.frozenAt", "Roll closed") }), h("span", { text: freeze.frozenAt }))
           : null,
-        h(
-          "li",
-          {},
-          h("span", { class: "lbl", text: t("explorer.eligibleRoot") }),
-          h("span", { class: "hex", title: roots.eligibleRoot || "", text: hexShort(roots.eligibleRoot) })
-        ),
-        h(
-          "li",
-          {},
-          h("span", { class: "lbl", text: t("outcomes.disqualificationRoot", "Fingerprint of the refusals") }),
-          h("span", { class: "hex", title: roots.disqualificationRoot || "", text: hexShort(roots.disqualificationRoot) })
-        ),
+        // A civic vote has its roll on Ethereum, and no fingerprints of this site's.
+        roots.eligibleRoot
+          ? h(
+              "li",
+              {},
+              h("span", { class: "lbl", text: t("explorer.eligibleRoot") }),
+              h("span", { class: "hex", title: roots.eligibleRoot, text: hexShort(roots.eligibleRoot) })
+            )
+          : null,
+        roots.disqualificationRoot
+          ? h(
+              "li",
+              {},
+              h("span", { class: "lbl", text: t("outcomes.disqualificationRoot", "Fingerprint of the refusals") }),
+              h("span", { class: "hex", title: roots.disqualificationRoot, text: hexShort(roots.disqualificationRoot) })
+            )
+          : null,
         h(
           "li",
           {},

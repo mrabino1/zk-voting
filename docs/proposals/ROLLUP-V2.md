@@ -165,6 +165,7 @@ void.
   "desert mode": the L2 goes on, and its operator can come back at any time.
 - `forceBallot` takes a ballot past the operator. It needs a proof made for L1 (some 30 seconds on
   4 cores and 10 GB of memory); any helper can make it and learns no more than the operator would.
+  *Open in version 0.2.0:* a page or a command for it. The contract, the prover and the tests have it.
 
 ## 7. When a proof system breaks
 

@@ -114,6 +114,12 @@ test('a public network: choose it, send ETH, start the L2, and it is in use', { 
   assert.ok(look.operatorWei * 10n >= gasOfAnElection(true).operator * BigInt(look.gasPriceWei) * 14n);
   assert.equal(look.level, 'ok');
   assert.equal(await purse.share({ force: true }), null, 'it has enough now');
+  // While people vote it may make a batch every now and then, and gets the money for that beforehand.
+  const more = await purse.share({ force: true, going: 1 });
+  assert.equal(more.to, operator);
+  const full = gasOfAnElection(true, { full: true }).operator;
+  assert.ok(full > gasOfAnElection(true).operator * 2n);
+  assert.ok((await purse.look()).operatorWei * 10n >= full * BigInt(look.gasPriceWei) * 14n);
   client.l2Status = async () => ({ operator: '0x00000000000000000000000000000000000000aa' });
   assert.equal(await new Purse({ client, nowFn: () => 1e6 }).share(), null, 'nobody else is paid, whoever claims to be the operator');
 

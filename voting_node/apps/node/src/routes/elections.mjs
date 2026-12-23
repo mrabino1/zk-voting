@@ -46,7 +46,7 @@ import {
 import { isRollupElection } from '../rollup/service.mjs';
 import { publicUser } from '../roles.mjs';
 import { deliverRolePromotion } from '../promotionMail.mjs';
-import { cancelledError, registeredNotice } from '../civicRoll.mjs';
+import { cancelledError, publicRollChange, registeredNotice } from '../civicRoll.mjs';
 import { countPoll } from '../countPoll.mjs';
 import { closeRoll } from '../office.mjs';
 import { announceApproval, registerEvent, tellDenied } from './civicRoll.mjs';
@@ -112,10 +112,8 @@ async function revokeHandler(req, store, explorer) {
   });
   await explorer.append('revoke', {
     electionId: String(election.id),
-    identityCommitment: record.identityCommitment,
+    ...publicRollChange(election, record.identityCommitment),
     evidenceHash: record.revokeEvidenceHash,
-    eligibleRoot: election.eligibleRoot,
-    disqualificationRoot: election.disqualificationRoot,
     eligibleCount: election.eligibleCount,
   });
   return election;
@@ -969,11 +967,9 @@ export function electionsRouter(deps) {
       });
       await explorer.append('disqualify', {
         electionId: String(election.id),
-        ...(election.rollup?.version === 2 ? {} : { identityCommitment: record.identityCommitment }),
+        ...publicRollChange(election, record.identityCommitment),
         reasonCode: record.reasonCode,
         evidenceHash: record.evidenceHash,
-        eligibleRoot: election.eligibleRoot,
-        disqualificationRoot: election.disqualificationRoot,
         eligibleCount: election.eligibleCount,
       });
       const linked = store.findUserIdForCommitment(election.id, record.identityCommitment);

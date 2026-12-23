@@ -27,7 +27,7 @@ here for the votes that are still on it. One process runs both.
 
 L1 gets, for each batch and election, the number of its ballots, the encrypted sums over all of them, and one number
 for each ballot (its nullifier) that says nothing about its voter. The ballots themselves do not go there, not even
-encrypted, unless a voter whom the operator refuses sends one to L1 (`forceBallot`). The operator keeps the encrypted
+encrypted, unless a voter whom the operator refuses sends one to L1 (`forceBallot`; there is no page and no command for it yet). The operator keeps the encrypted
 ballots until their batch is final, and its API never returns one. How many ballots an election has so far is public
 with each batch.
 

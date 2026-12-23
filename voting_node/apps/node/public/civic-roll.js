@@ -12,7 +12,7 @@ import { errorText } from "./errors.js";
 import { isDeviceVote } from "./ballot-v2.js";
 import { t } from "./i18n.js";
 
-const STAGES = ["on_l1", "waiting_l1", "approved", "pending", "too_late", "closed", "disqualified", "not_registered"];
+const STAGES = ["on_l1", "waiting_l1", "approved", "pending", "too_late", "not_admitted", "closed", "disqualified", "not_registered"];
 
 /** The status line for GET /api/elections/:id `me`. A vote on ZkVotingRollupV2 has some words of its own. */
 export function rollStageText(me, { formatTime = (s) => new Date(Number(s) * 1000).toLocaleString(), election = null } = {}) {

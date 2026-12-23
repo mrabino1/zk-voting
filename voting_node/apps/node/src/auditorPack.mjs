@@ -3,6 +3,7 @@
 // addresses. Never reads clerk identity files or choice plaintext.
 
 import { brandName } from './branding.mjs';
+import { publicRoots } from './civicRoll.mjs';
 import { electionState, presentElection } from './electionState.mjs';
 import { sealedResultsBody } from './electionType.mjs';
 import { electionDisclosurePolicy, publicExclusion, publicVoteRecord } from './store.mjs';
@@ -46,8 +47,8 @@ export function buildAuditorPack(election, deps) {
       electionId: election.rollup?.electionId != null ? String(election.rollup.electionId) : null,
     },
     roots: {
-      eligibleRoot: election.eligibleRoot,
-      disqualificationRoot: election.disqualificationRoot,
+      eligibleRoot: publicRoots(election).eligibleRoot,
+      disqualificationRoot: publicRoots(election).disqualificationRoot,
       ballotSpecHash: election.ballotSpecHash,
     },
     window: {

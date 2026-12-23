@@ -10,7 +10,7 @@
  * the ballot count (every ballot chooses one option per question).
  */
 
-import { contestPhaseStrip, contestPlace, practiceNotice } from "./contests.js";
+import { contestPhaseStrip, contestPlace, guardiansText, practiceNotice } from "./contests.js";
 import { t } from "./i18n.js";
 import { present } from "./nodes.js";
 
@@ -53,6 +53,7 @@ export function rollupResultsModel(view, election) {
     chainId: l1?.chainId ?? null,
     threshold,
     guardianCount: guardians.length,
+    guardianNames: guardians.map((g) => String(g.label || "").trim()).filter(Boolean),
     sharesPosted,
     minBallots: Number(l1?.minBallots ?? view?.minBallots ?? 0) || null,
     // Turnout only once voting is over; never a live count.
@@ -174,6 +175,7 @@ export async function renderRollupResults(main, ctx, election) {
       { class: `panel results-rollup results-${m.status}`, "aria-labelledby": "rollup-result-h" },
       h("h2", { id: "rollup-result-h", text: m.headline }),
       h("p", { text: m.detail }),
+      view?.tooLate ? h("p", { class: "notice notice-warn", id: "results-too-late", text: t("results.device.tooLate", { count: view.tooLate }) }) : null,
       ...(m.questions || []).map((q, i) =>
         h(
           "table",
@@ -206,7 +208,7 @@ export async function renderRollupResults(main, ctx, election) {
         row(t("guardian.v2.closes"), election.cutoffTime ? formatTime(election.cutoffTime) : null),
         row(t("results.cast", "Ballots"), m.ballotCount),
         row(t("results.floor", "Ballots needed for a result"), m.minBallots != null ? t("results.blockBallots", { count: m.minBallots }) : null),
-        row(t("guardian.v2.guardians"), m.guardianCount ? t("results.anyOpen", "{total} ({needed} of them open the total)", { total: m.guardianCount, needed: m.threshold ?? "?" }) : null),
+        row(t("guardian.v2.guardians"), m.guardianCount ? guardiansText({ total: m.guardianCount, needed: m.threshold, names: m.guardianNames }) : null),
         row(t("results.l1Election", "Number on Ethereum"), m.l1ElectionId),
         row(
           t("results.contract", "Contract"),

@@ -25,6 +25,10 @@ It gets the newest version of the branch that you installed, builds it while the
 under `voting_node/backups`, and changes over in a few seconds. Civic votes can go on during an update: ballots
 that arrive in those seconds are sent again by the voters' browsers.
 
+Around the end of a civic vote it changes nothing, and says so: the last ballots have to be on Ethereum within a quarter of an
+hour, and that is no time for surprises. Try again half an hour later. The same goes for restarts by hand, and for **Redeploy**
+on Coolify, which does not look for it.
+
 If the new version does not work for you, `./update.sh --back` returns to the one before, with today's data.
 `./update.sh --help` has the other options. In a fork, get the updates into it first
 ([Forking](./forking.md#taking-an-upstream-release)).
@@ -82,6 +86,8 @@ way to make and run votes. Ten languages everywhere but in Site admin and the ba
 - *Overview* in Site admin lists what is still missing.
 - Guardians of a vote on the first contract who use the command-line tool need the one of the new version.
 - The service `l1-deploy` is gone, and the practice chain's port is not open to the host any more.
+- The Groth16 ceremony of the first circuits is retired, and no new one can be started. `ENTROPY_CEREMONY_URL` and
+  `ZK_ENTROPY` can go from your `.env`: nothing uses them.
 
 ## Security release of December 2026
 

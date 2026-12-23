@@ -19,7 +19,7 @@ import { copyText, rememberProof } from "./receipt.js";
 import { renderPinPad, STANDARD_PAD } from "./pin-pad.js";
 import { verifyVotePin } from "./identity-methods.js";
 import { castSlot, obtainVotePass } from "./vote-pass.js";
-import { contestFacts, contestPhaseStrip, contestPlace, contestTags, practiceNotice } from "./contests.js";
+import { contestFacts, contestPhaseStrip, contestPlace, contestTags, guardiansText, practiceNotice } from "./contests.js";
 import { electionTypeLabel, electionTypeNameOf, resultsAreSealed, sealedUntilLabel } from "./election-type-ui.js";
 import { freshChoiceRandomness } from "./aggregate-ballot.js";
 import {
@@ -330,6 +330,7 @@ export async function renderVote(main, ctx) {
         : election.tallyPubKey
           ? { label: t("vote.tallyEncryptionLabel"), value: tallyEncryptionBlurb(election) }
           : null,
+      election.guardians ? { label: t("guardian.v2.guardians"), value: guardiansText(election.guardians) } : null,
     ]);
     return h(
       "details",

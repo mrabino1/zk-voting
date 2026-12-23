@@ -7,8 +7,10 @@
 //                            checks everything and answers questions
 //   ROLLUP_DEPLOY_BLOCK      first L1 block to read (default: the record's deployBlock, else 0)
 //   L1_CONFIRMATIONS         blocks before a request on L1 counts here (default 0 on 31337, else 5)
-//   L2_BATCH_MAX_WAIT_SECONDS  how long ballots wait for a fuller batch (default 0 on 31337,
-//                            else 600). Each batch costs about 13 million gas, however full
+//   L2_BATCH_MAX_WAIT_SECONDS  how long ballots wait for a fuller batch (default 0 on 31337; else
+//                            the operator spreads about twelve batches over the time that a vote
+//                            is open). Each batch costs about 13 million gas, however full. When
+//                            the money is short they wait longer, so that it lasts to the result
 //   L2_BATCH_BALLOTS         ballots in one batch at most (default 5100)
 //   L2_BATCH_LEAST_BALLOTS   so many ballots of an election go into a batch together, except its
 //                            last ones (default 1 on 31337, else 5): L1 gets encrypted sums, and
@@ -115,7 +117,7 @@ export async function startV2({ env, chainId, privateKey, deployment = null, log
     dataDir,
     fromBlock,
     confirmations: whole(env, 'L1_CONFIRMATIONS', local ? 0 : 5),
-    maxWaitSeconds: whole(env, 'L2_BATCH_MAX_WAIT_SECONDS', local ? 0 : 600),
+    maxWaitSeconds: whole(env, 'L2_BATCH_MAX_WAIT_SECONDS', local ? 0 : null),
     batchBallots,
     atLeast: whole(env, 'L2_BATCH_LEAST_BALLOTS', local ? 1 : 5),
     proofs: !mock,

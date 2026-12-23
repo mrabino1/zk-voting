@@ -214,6 +214,28 @@ test('with too few ballots nothing is opened', { skip, timeout: 60_000 }, async 
   assert.equal(a.op.elections.get(quiet.id).result.ballots, 0);
 });
 
+test('a server that is gone until too late after the end says how many ballots that has cost', { skip, timeout: 120_000 }, async () => {
+  const v = await (await world.election(a, { voters: 5 })).create();
+  await world.anvil.warp(3700);
+  await final(a);
+  const cast = async (i) => (await openBooth({ place: world.place, rpc: world.anvil.rpcUrl, operator: a.url, election: v.id, maker })).vote({ secret: v.people[i].secret, choices: [0, 0] });
+  await cast(0);
+  await final(a);
+  await cast(1);
+  await cast(2);
+  assert.equal((await a.op.view(v.id)).tooLate, 0);
+  // Nothing happens here until sixteen minutes after the end; L1 takes ballots for fifteen.
+  await world.anvil.warp(v.end - (await world.anvil.now()) + 16 * 60);
+  await until(async () => (await a.op.tick(), a.op.elections.get(v.id).status === 'closing'), { what: 'the end' });
+  await final(a);
+  await final(a);
+  const view = await a.op.view(v.id);
+  assert.deepEqual([view.tooLate, view.evidence.ballots, view.evidence.status], [2, 1, 2]);
+  await a.stop();
+  a = await world.operator({ name: 'a' });
+  assert.equal((await a.op.view(v.id)).tooLate, 2, 'also after a restart');
+});
+
 test('when the operator is gone, anybody can go on', { skip, timeout: 120_000 }, async () => {
   const next = await world.election(a, { voters: 1, startsIn: 5 * 86_400 });
   for (const step of ['join', 'deal', 'sign']) for (let i = 0; i < 3; i += 1) await next.guardian(i, step, next.dir);
@@ -243,4 +265,41 @@ test('when the operator is gone, anybody can go on', { skip, timeout: 120_000 },
   a = await world.operator({ name: 'a' });
   assert.equal(a.op.l2.finalized, before + 1);
   assert.equal((await a.op.prover.request('status')).state, (await helper.op.prover.request('status')).state);
+});
+
+test('ballots wait for others, but never past the end; and the end waits for nobody', { skip, timeout: 120_000 }, async () => {
+  await a.stop();
+  const c = await world.operator({ name: 'a', more: { L2_BATCH_MAX_WAIT_SECONDS: '3600' } });
+  const v = await (await world.election(c, { voters: 5, startsIn: 3000, lasts: 3 * 3600 })).create();
+  const upTo = async (t) => world.anvil.warp(t - (await world.anvil.now()));
+  const tick = async (n = 4) => {
+    for (let i = 0; i < n; i += 1) await c.op.tick();
+    return c.op.l2.committed;
+  };
+  const cast = async (i) => (await openBooth({ place: world.place, rpc: world.anvil.rpcUrl, operator: c.url, election: v.id, maker })).vote({ secret: v.people[i].secret, choices: [0, 1] });
+  // The election and its roll wait too, until voters' devices need them.
+  await upTo(v.start - 40 * 60);
+  const before = await tick();
+  await upTo(v.start - 20 * 60);
+  assert.equal(await tick(), before + 1, 'one batch for both');
+  await upTo(v.start + 60);
+  await tick();
+  await cast(0);
+  await cast(1);
+  assert.equal(await tick(), before + 1, 'they wait for others');
+  const said = await c.op.view(v.id);
+  assert.equal(said.wait, 3600);
+  assert.equal((await openBooth({ place: world.place, rpc: world.anvil.rpcUrl, operator: c.url, election: v.id, maker: null })).wait, 3600, 'and the voter hears for how long');
+  // A quarter of an hour before the end all that is here goes to L1, and once only.
+  await upTo(v.end - 14 * 60);
+  assert.equal(await tick(), before + 2);
+  await cast(2);
+  assert.equal(await tick(), before + 2);
+  assert.ok((await c.op.view(v.id)).wait <= 14 * 60, 'nobody waits past the end');
+  // After the end: the last ballot, then the end itself, at once.
+  await upTo(v.end + 30);
+  await until(async () => (await tick(1), (await c.op.view(v.id)).evidence?.status === 2), { what: 'the end', tries: 60 });
+  const done = await c.op.view(v.id);
+  assert.deepEqual([done.evidence.ballots, done.tooLate, c.op.l2.committed], [3, 0, before + 4]);
+  await c.stop();
 });

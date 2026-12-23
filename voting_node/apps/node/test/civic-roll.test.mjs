@@ -21,6 +21,8 @@ import {
   parseEligibilityList,
   registeredNotice,
   rollClosed,
+  publicRollChange,
+  publicRoots,
   rollStage,
   syncedToL1,
   voterIdHash,
@@ -48,6 +50,21 @@ describe('civic roll rules (pure)', () => {
     assert.equal(rollStage({ election: onL1, pending: {}, now: 2500 }), 'too_late');
     assert.equal(rollStage({ election: onL1, now: 2500 }), 'closed');
     assert.equal(rollStage({ election: { startTime: 2000 }, link: { identityCommitment: '0x06' }, now: 2500 }), 'approved');
+    // The site's own roll of such a vote is in the order of admission: nothing of it may be public.
+    const roots = { eligibleRoot: '0x01', disqualificationRoot: '0x02', frozenEligibleRoot: '0x01', frozenDisqualificationRoot: '0x02' };
+    assert.deepEqual(publicRoots(roots), roots);
+    assert.deepEqual(Object.values(publicRoots({ ...roots, rollup: { version: 2 } })), [null, null, null, null]);
+    assert.deepEqual(publicRollChange({ ...roots, rollup: { version: 2 } }, '0x05'), {});
+    assert.equal(publicRollChange(roots, '0x05').identityCommitment, '0x05');
+    // On ZkVotingRollupV2 registration ends before voting starts. Meanwhile the roll goes to L1, and nothing is wrong.
+    const v2 = { startTime: 2000, rollup: { version: 2, plan: '{}', electionId: 4, rollLead: 300, synced: { commitments: ['5'] } } };
+    assert.equal(rollStage({ election: v2, link: { identityCommitment: '0x06' }, now: 1699 }), 'waiting_l1');
+    assert.equal(rollStage({ election: v2, link: { identityCommitment: '0x06' }, now: 1800 }), 'waiting_l1');
+    assert.equal(rollStage({ election: v2, link: { identityCommitment: '0x05' }, now: 1800 }), 'on_l1');
+    assert.equal(rollStage({ election: v2, link: { identityCommitment: '0x06' }, now: 2000 }), 'too_late');
+    assert.equal(rollStage({ election: v2, pending: {}, now: 1699 }), 'pending');
+    assert.equal(rollStage({ election: v2, pending: {}, now: 1800 }), 'not_admitted');
+    assert.match(rollStageText({ rollStage: 'not_admitted' }), /closed before the election office had approved/);
     assert.equal(rollClosed({ startTime: 2000 }, 2500), false, 'a node roll closes only at freeze');
     assert.equal(syncedToL1(onL1, '0x05'), true);
   });

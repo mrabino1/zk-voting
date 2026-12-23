@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import path from 'node:path';
 
 import { newSealKeys, open } from '../../../packages/ballot/seal.js';
+import { BATCHES_WHILE_OPEN, gasOf, priceOf } from './gas.mjs';
 
 /** `MAX_BATCH_AGE`: a batch with ballots must be on L1 this long after its time. */
 const MAX_BATCH_AGE = 15 * 60;
@@ -24,6 +25,16 @@ const RESULT_TIME = 90 * 24 * 60 * 60;
 const BLUR_MS = 60_000;
 /** Voters' devices check the election in a final batch, so it must be in one by the start. */
 const READY_BEFORE_START = 30 * 60;
+/**
+ * L1 takes ballots for `MAX_BATCH_AGE` after the end of an election and never again. So those that
+ * are here so long before the end go then, whatever becomes of this server at the end itself.
+ */
+const BEFORE_END = 15 * 60;
+/** Batches while people vote are at least and at most so far apart, unless it is set or the money is short. */
+const SHORTEST_WAIT = 10 * 60;
+const LONGEST_WAIT = 6 * 60 * 60;
+/** How often L1 is asked for the balance. */
+const MONEY_MS = 60_000;
 const BALLOT_BYTES = 640;
 
 const fail = (status, message, more = {}) => Object.assign(new Error(message), { status, ...more });
@@ -38,7 +49,8 @@ export class OperatorV2 {
    * @param {string} opts.dataDir
    * @param {number} [opts.fromBlock] the block in which the rollup was deployed
    * @param {number} [opts.confirmations] how deep a request must be on L1 before it counts here
-   * @param {number} [opts.maxWaitSeconds] how long requests and ballots may wait for a fuller batch
+   * @param {number | null} [opts.maxWaitSeconds] how long requests and ballots may wait for a fuller
+   *        batch. Null: the operator spreads some twelve batches over the time that a vote is open.
    * @param {number} [opts.batchBallots] a batch is full with so many
    * @param {number} [opts.atLeast] so many ballots of an election go together, except its last
    * @param {number} [opts.maxOpen] batches that may wait for their proofs at the same time
@@ -76,6 +88,10 @@ export class OperatorV2 {
     this.troubles = new Map();
     this.sealKeys = null;
     this.busy = false;
+    /** How long ballots wait for a batch, in seconds (`_wait`); null before the first look. */
+    this.wait = null;
+    /** What the account's ETH is worth in gas, and when L1 was asked. */
+    this.money = { gas: null, at: -Infinity };
   }
 
   // ---------------------------------------------------------------- start
@@ -140,6 +156,7 @@ export class OperatorV2 {
         this._trouble('verifier', new Error("this L2's verifiers are proven broken; its admin has to adopt a new version"));
         return;
       }
+      this.wait = await this._wait(this.time());
       await this._step('settling', () => this.settle());
       await this._step('committing', () => this.commit());
       await this._step('sealing', () => this.seal());
@@ -243,6 +260,7 @@ export class OperatorV2 {
       case 'ElectionClosing':
         await request('close');
         election.status = 'closing';
+        election.closing = Number(e.index);
         break;
       case 'ElectionCancelled':
         election.status = 'cancelled';
@@ -370,10 +388,63 @@ export class OperatorV2 {
     const at = await this._timeForBatch(s, requestsOnly);
     if (at == null) return;
     const { batch, dropped } = await this.prover.request('seal', { time: at, atLeast: this.atLeast, requestsOnly });
-    if (dropped.length) this.log(`${dropped.length} ballots were dropped: ${[...new Set(dropped.map((d) => d.reason))].join(', ')}`);
+    if (dropped.length) this._dropped(dropped);
     // What still waits goes on waiting; what is new since then starts to.
     if (batch) this.firstBallotAt = (await this.prover.request('status')).waiting ? this.now() : null;
     if (batch) this.log(`batch ${batch.number} sealed: ${batch.requests} requests, ${batch.ballots} ballots`);
+  }
+
+  /**
+   * Ballots that can never get to L1. That somebody votes twice is no matter; but one that came in
+   * time and did not get there in time was lost by this server, and everybody may know that.
+   */
+  _dropped(dropped) {
+    this.log(`${dropped.length} ballots were dropped: ${[...new Set(dropped.map((d) => d.reason))].join(', ')}`);
+    for (const d of dropped) {
+      const e = this.elections.get(Number(d.election));
+      if (e && d.reason !== 'this nullifier has voted') e.tooLate = (e.tooLate ?? 0) + 1;
+    }
+    this._save();
+  }
+
+  /**
+   * How long ballots wait for others now, in seconds. As it is set; or by itself, some twelve
+   * batches for the time that a vote is open. Longer when the money would not last to the end of
+   * the votes that are going on: a ballot that gets to L1 later is better than one that never does.
+   * Infinity: there is money for the end only.
+   */
+  async _wait(now) {
+    if (this.maxWaitSeconds === 0) return 0;
+    const open = [...this.elections.values()].filter((e) => e.status === 'open' && e.start <= now && now < e.end);
+    const spread = open.map((e) => Math.max(SHORTEST_WAIT, Math.floor((e.end - e.start) / BATCHES_WHILE_OPEN)));
+    const own = this.maxWaitSeconds ?? Math.min(LONGEST_WAIT, ...spread);
+    if (!open.length) return own;
+    const spare = await this._spare(now).catch(() => null);
+    if (spare == null) return own;
+    if (!spare) return Infinity;
+    const toTheEnd = Math.max(...open.map((e) => e.end)) - now;
+    return Math.max(own, Math.ceil(toTheEnd / (spare + 1)));
+  }
+
+  /**
+   * For how many batches the account has ETH while people vote, without what the votes that are
+   * going on need for their end: three batches and the result, or one and the result when the end is
+   * on L1 already. Null when nobody pays here.
+   */
+  async _spare(now) {
+    if (!this.l1.account) return null;
+    if (this.now() - this.money.at >= MONEY_MS) {
+      const { publicClient, account } = this.l1;
+      const [balance, price] = await Promise.all([publicClient.getBalance({ address: account }), publicClient.getGasPrice()]);
+      this.money = { gas: BigInt(balance) / priceOf(price), at: this.now() };
+    }
+    const { batch, result } = gasOf(!this.proofs);
+    let left = this.money.gas;
+    for (const e of this.elections.values()) {
+      if (e.status === 'closing') left -= batch + result;
+      else if (e.status === 'open' && e.start <= now + READY_BEFORE_START) left -= 3n * batch + result;
+    }
+    return left > 0n ? Number(left / batch) : 0;
   }
 
   /** The time of a batch that should be made now, or null. */
@@ -385,12 +456,18 @@ export class OperatorV2 {
     // The last block's time, or on an idle test chain nearly the wall clock's.
     let at = Math.max(s.time, this.l2.time >= wall - 600 ? this.l2.time : wall - 60);
     const now = this.time();
-    let due = requestsOnly || !this.maxWaitSeconds || waiting >= this.batchBallots;
-    if (this.firstBallotAt != null && this.now() - this.firstBallotAt >= this.maxWaitSeconds * 1000) due = true;
-    if (requests && now - (await this._requestTime(s.nextRequest)) >= this.maxWaitSeconds) due = true;
+    const wait = this.wait ?? (await this._wait(now));
+    let due = requestsOnly || !wait || waiting >= this.batchBallots;
+    if (this.firstBallotAt != null && this.now() - this.firstBallotAt >= wait * 1000) due = true;
+    // Requests cost nothing while they wait, but nobody may wait for days: L1 would let others go on.
+    if (requests && now - (await this._requestTime(s.nextRequest)) >= Math.min(wait, LONGEST_WAIT)) due = true;
     for (const e of this.elections.values()) {
       if (!['open', 'closing'].includes(e.status)) continue;
       if (e.lastRequest >= s.nextRequest && now >= e.start - READY_BEFORE_START) due = true;
+      // After the end the guardians wait for this batch.
+      if (e.closing >= s.nextRequest) due = true;
+      // Once, shortly before the end.
+      if (waiting && now >= e.end - BEFORE_END && now < e.end && s.time < e.end - BEFORE_END && (await this._waiting(e.election))) due = true;
       // An election has ended and ballots of it wait. L1 still takes them for a few minutes, in
       // a batch from before the end.
       if (waiting && now >= e.end && now < e.end + MAX_BATCH_AGE && (await this._waiting(e.election))) {
@@ -491,10 +568,13 @@ export class OperatorV2 {
 
   /** What anybody may know of an election. Not how many ballots wait. */
   async view(id) {
-    const { created, lastRequest, shares, ...e } = this._election(id);
+    const { created, lastRequest, closing: _closing, shares, tooLate = 0, ...e } = this._election(id);
     const now = await this._evidence(e.election);
     return {
       ...e,
+      // How long a ballot that comes now may wait for a batch; and how many did not get to L1 in time.
+      wait: this.wait == null ? null : Math.max(0, Math.min(this.wait, e.end - this.time())),
+      tooLate,
       ...(now ? { number: now.number, evidence: now.evidence } : { number: null, evidence: null }),
       opened: shares.map((s) => s.guardian),
     };

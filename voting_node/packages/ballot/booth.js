@@ -164,6 +164,8 @@ export async function openBooth({ place, rpc, operator, relay = null, election, 
     manifest,
     start: real.start,
     end: real.end,
+    /** How long a ballot may wait here for others, in seconds, as the operator says; or null. */
+    wait: Number.isFinite(said.wait) ? Math.max(0, said.wait) : null,
     /** Resolves when the device is ready to make the ballot at once. */
     ready: maker?.ready ?? null,
     /** Whether this entry may vote. The device looks for itself, and tells nobody whom it looks for. */

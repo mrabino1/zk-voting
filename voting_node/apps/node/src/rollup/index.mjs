@@ -73,6 +73,10 @@ export class Rollups {
   l2Health() {
     return this.current.l2Health();
   }
+  /** What keeps the operator from its work, in its own words. The first contract's says it in its health. */
+  async l2Troubles() {
+    return this.current === this.second ? this.second.l2Troubles() : [];
+  }
   /** What this site has for its steps on L1, and how many votes that lasts; null without an account. */
   async funding() {
     if (this.current === this.second) return this.second.purse?.look() ?? null;

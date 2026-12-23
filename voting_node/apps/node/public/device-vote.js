@@ -11,7 +11,7 @@ import { createBallotMaker } from "../../../packages/ballot/ballot.js";
 import { openBooth } from "../../../packages/ballot/booth.js";
 import { choicesOf, sameQuestions } from "./ballot-v2.js";
 import { programError } from "./errors.js";
-import { t } from "./i18n.js";
+import { regionTag, t } from "./i18n.js";
 import { voterKeys } from "./voter-key.js";
 
 const text = (key, vars) => t(`vote.device.${key}`, vars);
@@ -112,7 +112,7 @@ export function openDeviceVote({ api, election, onChange }) {
       let mine = null;
       for (const k of keys) if (!mine && (await booth.onRoll(k.entry))) mine = k;
       if (!mine) throw Object.assign(new Error(text("notOnRoll")), { code: "NOT_ON_ROLL" });
-      const receipt = (nullifier, more = {}) => ({ device: true, accepted: true, vote: String(election.id), place, election: number, nullifier, status: "sent", at: new Date().toISOString(), ...more });
+      const receipt = (nullifier, more = {}) => ({ device: true, accepted: true, vote: String(election.id), place, election: number, nullifier, status: "sent", at: new Date().toISOString(), by: expectedBy(booth.wait), ...more });
       tell("making", 0);
       try {
         // Making and sending are one step for the booth; the progress ends when it is made.
@@ -135,6 +135,25 @@ export function openDeviceVote({ api, election, onChange }) {
   };
 }
 
+/**
+ * A ballot waits for others, because Ethereum checks many of them at the price of one. Then its
+ * batch needs a proof: at most so long, in seconds.
+ */
+const PROOF_TIME = 30 * 60;
+
+/** Until when a ballot that is sent now should be on Ethereum. */
+export const expectedBy = (wait, now = Date.now()) => new Date(now + ((Number(wait) || 0) + PROOF_TIME) * 1000).toISOString();
+
+/** The same of a receipt; those from before this was written down waited ten minutes at most. */
+const dueAt = (receipt) => Date.parse(receipt.by) || Date.parse(receipt.at) + PROOF_TIME * 1000;
+
+/** What a page says about a ballot that is not there yet. */
+function onItsWay(receipt) {
+  const by = dueAt(receipt);
+  if (!(by - Date.parse(receipt.at) > (PROOF_TIME + 900) * 1000)) return text("notYet");
+  return text("notYetBy", { time: new Intl.DateTimeFormat(regionTag(), { dateStyle: "medium", timeStyle: "short" }).format(new Date(by)) });
+}
+
 /** What the page says while the device works. */
 export function progressBar(h, said) {
   if (!said || said.phase === "ready") return null;
@@ -147,12 +166,10 @@ export function progressBar(h, said) {
   );
 }
 
-/** After this time a ballot should be on Ethereum. If not, the operator may have lost its files. */
-const LATE_AFTER = 30 * 60_000;
-
 /**
  * The receipt on the ballot page. It looks at Ethereum by itself until the ballot is there. With
- * `again`, somebody whose ballot does not get there can make it once more: only one ever counts.
+ * `again`, somebody whose ballot does not get there can make it once more, because the operator
+ * may have lost its files: only one ever counts.
  */
 export function deviceReceipt(h, { receipt, api, announce, copyText, save, paint, again = null }) {
   const proof = receiptText(receipt);
@@ -179,8 +196,8 @@ export function deviceReceipt(h, { receipt, api, announce, copyText, save, paint
     { class: "receipt", "aria-labelledby": "receipt-heading", "data-counted": receipt.status === "counted" ? "yes" : "no" },
     h("h2", { id: "receipt-heading", text: text(receipt.status === "counted" ? "receiptCounted" : "receiptSent") }),
     receipt.earlier ? h("p", { class: "notice", text: text("earlier") }) : null,
-    h("p", { text: text(receipt.status === "counted" ? "isCounted" : "notYet") }),
-    again && receipt.status !== "counted" && Date.now() - Date.parse(receipt.at) > LATE_AFTER
+    h("p", { text: receipt.status === "counted" ? text("isCounted") : onItsWay(receipt) }),
+    again && receipt.status !== "counted" && Date.now() > dueAt(receipt)
       ? h("div", { class: "notice notice-warn" }, h("p", { text: text("late") }), h("div", { class: "cluster" }, h("button", { class: "btn btn-secondary", type: "button", text: text("again"), onClick: again })))
       : null,
     h("p", { text: text("receiptWhat") }),

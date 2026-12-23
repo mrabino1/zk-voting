@@ -14,6 +14,7 @@ import {
   rollFixed,
 } from './electionState.mjs';
 import { buildAuditorPack, rollupOf } from './auditorPack.mjs';
+import { publicRoots } from './civicRoll.mjs';
 import { sealedResultsBody, voteResultsSealed } from './electionType.mjs';
 import { buildResults } from './results.mjs';
 import { verifyAuditorBundle } from '../../../tools/auditor/verify.mjs';
@@ -169,15 +170,15 @@ function freezeView(election) {
     rollFrozen: Boolean(election.rollFrozen),
     frozenAt: election.frozenAt || null,
     lateUpdateAllowed: Boolean(election.lateUpdateAllowed),
-    frozenEligibleRoot: election.frozenEligibleRoot || null,
-    frozenDisqualificationRoot: election.frozenDisqualificationRoot || null,
+    frozenEligibleRoot: publicRoots(election).frozenEligibleRoot,
+    frozenDisqualificationRoot: publicRoots(election).frozenDisqualificationRoot,
   };
 }
 
 function rootsView(election) {
   return {
-    eligibleRoot: election.eligibleRoot || null,
-    disqualificationRoot: election.disqualificationRoot || null,
+    eligibleRoot: publicRoots(election).eligibleRoot || null,
+    disqualificationRoot: publicRoots(election).disqualificationRoot || null,
     ballotSpecHash: election.ballotSpecHash || null,
   };
 }

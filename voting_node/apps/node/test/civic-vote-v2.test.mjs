@@ -4,12 +4,18 @@
 // operator, prover and voters' proofs.
 
 import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { after, before, test } from 'node:test';
+
+import { generatePrivateKey } from 'viem/accounts';
 
 import { openBooth } from '../../../packages/ballot/booth.js';
 import * as ceremony from '../../../packages/ballot/ceremony.js';
 import { newAccount } from '../../../packages/ballot/ethereum.js';
 import { nodeBallotMaker, nodeClient } from '../../../packages/ballot/node.js';
+import { desk } from '../../../l2/rollup/v2/desk.mjs';
 import { auditVote, checkVote, report } from '../../../tools/auditor/vote.mjs';
 import { skipCivic as skip, startCivicWorld, until } from './civic-world.mjs';
 
@@ -231,6 +237,18 @@ test('from the invitation of guardians to a counted result', { skip, timeout: 24
   assert.deepEqual(done.l1.questionSizes, [3, 2]);
   assert.match(done.result.tx, /^0x[0-9a-f]{64}$/);
 
+  // Who was admitted when is nobody's business: neither an entry of the roll nor a fingerprint of it in that order is public.
+  const { store } = world.created;
+  const mine = store.requireElection(done.id ?? election.split('/').pop());
+  const secrets = [mine.eligibleRoot, mine.frozenEligibleRoot, ...store.data.registrations.filter((r) => r.electionId === mine.id).map((r) => r.identityCommitment)].filter(Boolean).map((x) => String(x).toLowerCase());
+  assert.ok(secrets.length >= 6);
+  for (const url of [election, `${election}/results`, `${election}/rollup`, election.replace('/elections/', '/outcomes/'), '/api/elections', '/api/explorer/blocks?limit=200', `/api/explorer/elections/${mine.id}`]) {
+    const res = await fetch(world.base + url);
+    assert.equal(res.status, 200, url);
+    const text = (await res.text()).toLowerCase();
+    for (const secret of secrets) assert.ok(!text.includes(secret), `${url} shows ${secret}`);
+  }
+
   // Anybody can check it, with the address of a page and an Ethereum server.
   const page = `${world.base}${election.replace('/api', '')}/results`;
   const audit = await auditVote({ page, rpc: world.chain.anvil.rpcUrl, contract: world.chain.place.rollup });
@@ -276,4 +294,52 @@ test('called off before the start: on Ethereum first, then everybody hears of it
   assert.equal((await view()).stage, 'cancelled');
   // Everybody reads it, with the reason, and not that the vote is "in preparation".
   assert.match((await admin.api('GET', election.replace('/elections/', '/outcomes/'))).cancelled.reason, /not for sale/);
+});
+
+test('a guardian who trusts a terminal more than a page hands everything in through the office', { skip, timeout: 120_000 }, async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'zkv-terminal-'));
+  try {
+    const election = await newVote({ title: 'A bridge', startsIn: 7200 });
+    const view = () => admin.api('GET', `${election}/rollup`);
+    await admin.api('POST', `${election}/rollup/prepare`, { threshold: 2, minBallots: 5 });
+    const north = await guardian(election, 'North');
+    const env = { GUARDIAN_PRIVATE_KEY: generatePrivateKey(), GUARDIAN_HOME: path.join(dir, 'home') };
+    const folder = path.join(dir, 'bridge');
+    const run = async (...argv) => {
+      const said = [];
+      await desk(argv, env, (line) => said.push(line));
+      return said.join('\n');
+    };
+    // What the office's page shows, and what it sends for them.
+    const key = JSON.parse(await run('join', (await view()).room));
+    const { guardian: seat } = await admin.api('POST', `${election}/rollup/guardians`, { label: 'South', key });
+    await admin.api('POST', `${election}/rollup/publish`, {});
+    const handIn = async (command, step) => {
+      await run('fetch', folder, world.base + election);
+      const [name] = /\w+-\d+\.json/.exec(await run(command, folder));
+      const file = JSON.parse(await readFile(path.join(folder, name), 'utf8'));
+      return admin.api('POST', `${election}/rollup/guardians/${seat.index}/${step}`, { ceremony: (await view()).ceremony, [step]: file[step] });
+    };
+    await handIn('deal', 'dealing');
+    await north.deal();
+    await handIn('sign', 'signature');
+    await north.sign();
+    assert.equal((await view()).stage, 'scheduled');
+    assert.deepEqual((await admin.api('GET', election)).guardians, { total: 2, needed: 2, names: ['North', 'South'] });
+
+    // Should the operator ever say that ballots came too late for L1, the office, the administrators and the public hear of it.
+    const { second } = world.created.rollup;
+    const ask = second.client.l2Election;
+    second.client.l2Election = async (id) => ({ ...(await ask(id)), tooLate: 3 });
+    await second.tick();
+    second.client.l2Election = ask;
+    assert.equal((await view()).tooLate, 3);
+    const alert = world.created.store.data.opsAlerts.find((a) => a.messageKey === 'ballotsTooLate');
+    assert.deepEqual([alert.severity, alert.vars.count, alert.vars.title], ['critical', 3, 'A bridge']);
+    // It stays, also when the operator forgets it.
+    await second.tick();
+    assert.equal((await view()).tooLate, 3);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

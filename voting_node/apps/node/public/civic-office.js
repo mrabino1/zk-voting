@@ -308,8 +308,56 @@ export function mountCivicOffice(host, { request, id, election, onChange = () =>
     );
   }
 
+  /** Their part of the key, their signature, and their part of the result: the same steps as in the browser. */
+  function terminalStep() {
+    const { view } = state;
+    const step = { dealing: ["deal", "dealing", "dealt"], signing: ["sign", "signature", "signed"], opening: ["open"] }[view.stage];
+    if (!step) return null;
+    const [command, path, done] = step;
+    const fetchIt = `npm run desk -- fetch FOLDER ${new URL(`/api/elections/${encodeURIComponent(id)}`, location.href).href}`;
+    if (!path) {
+      return el(
+        "details",
+        {},
+        el("summary", {}, text("terminal")),
+        el("p", { class: "field-hint" }, text("terminalOpen")),
+        el("pre", { class: "guardian-check" }, `${fetchIt}\nL2_OPERATOR=${new URL("/l2", location.href).href} npm run desk -- open FOLDER`),
+      );
+    }
+    const who = el("select", { id: "co-t-who" }, view.guardians.filter((g) => !g[done]).map((g) => el("option", { value: g.index }, `${g.index}. ${g.label}`)));
+    const file = el("textarea", { id: "co-t-file", rows: "3", spellcheck: "false" });
+    return el(
+      "details",
+      {},
+      el("summary", {}, text("terminal")),
+      el("p", { class: "field-hint" }, text("terminalNext")),
+      el("pre", { class: "guardian-check" }, `${fetchIt}\nnpm run desk -- ${command} FOLDER`),
+      el(
+        "form",
+        {
+          class: "form-grid",
+          onsubmit: (event) => {
+            event.preventDefault();
+            let given;
+            try {
+              given = JSON.parse(file.value);
+              if (!given?.[path]) throw new Error("another file");
+            } catch {
+              state.said = { ok: false, text: text("terminalBad") };
+              return paint();
+            }
+            act("POST", `/guardians/${who.value}/${path}`, { ceremony: view.ceremony, [path]: given[path] }, text("saved"));
+          },
+        },
+        field("co-t-who", t("guardian.office.guardianName"), who),
+        field("co-t-file", text("terminalFile"), file),
+        el("div", { class: "actions" }, el("button", { class: "btn btn-secondary", type: "submit", disabled: state.busy }, t("officeVotes.desk.handIn", "Hand it in"))),
+      ),
+    );
+  }
+
   function terminal() {
-    if (state.view.stage !== "draft") return null;
+    if (state.view.stage !== "draft") return terminalStep();
     const name = el("input", { id: "co-t-name", type: "text", maxlength: "120" });
     const key = el("textarea", { id: "co-t-key", rows: "3", spellcheck: "false", placeholder: '{"address": "0x…", "receiver": "0x…", "signature": "0x…"}' });
     return el(
@@ -369,6 +417,7 @@ export function mountCivicOffice(host, { request, id, election, onChange = () =>
         view.enabled ? null : el("p", { class: "notice notice-warn" }, text("notConnected")),
         strip(),
         el("p", { class: `notice ${{ urgent: "notice-error", action: "notice-warn" }[next.tone] || ""}`.trim(), role: "status", "data-next": next.tone }, next.text),
+        view.tooLate ? el("p", { class: "notice notice-error", role: "alert", id: "civic-too-late" }, text("tooLate", { count: view.tooLate })) : null,
         next.action === "edit" ? el("div", { class: "actions" }, el("a", { class: "btn", href: `/office/votes/${encodeURIComponent(id)}/edit` }, t("officeVotes.desk.edit", "Change questions or dates"))) : null,
         said ? el("p", { class: `flash show ${said.ok ? "ok" : "err"}`, role: said.ok ? "status" : "alert" }, said.text) : null,
         view.stage === "draft" ? rules() : null,

@@ -206,6 +206,12 @@ export function contestPlace(election) {
   return electionTypeNameOf(election) === "vote" ? t("civicOffice.title") : t("results.typePoll");
 }
 
+/** "3 (2 of them open the total): League of Voters, County Court, …" */
+export function guardiansText({ total, needed, names = [] }) {
+  const count = t("results.anyOpen", "{total} ({needed} of them open the total)", { total, needed: needed ?? "?" });
+  return names.length ? `${count}: ${names.join(", ")}` : count;
+}
+
 export function civicContestCard(h, election, { formatTime, state, typeLabel, href, actions, foot, sealedText, roll }) {
   const pct = windowPercent(election.startTime, election.cutoffTime);
   return contestCard(h, {

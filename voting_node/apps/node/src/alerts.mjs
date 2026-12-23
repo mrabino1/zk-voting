@@ -7,7 +7,8 @@
 // webhook the operator chooses (ALERT_WEBHOOK_URL or the /admin setting).
 //
 // Proactive checks run every minute on the active writer: node account L1
-// balance, L1 RPC reachability, L2 health, writer lease, email delivery.
+// balance, L1 RPC reachability, L2 health, the end of civic votes, writer lease,
+// email delivery.
 //
 // Alert text comes from the locale catalogs (`notify.msg.*`). Nothing here
 // names an upstream project, host or person: a fork sends its alerts only to
@@ -27,6 +28,8 @@ const RENOTIFY_MS = 24 * 3600_000;
 const KEEP_RESOLVED_MS = 30 * 24 * 3600_000;
 const MAX_ALERTS = 200;
 const TICK_FAILURES_BEFORE_ALERT = 3;
+/** L1 takes the ballots of a civic vote for so long after its end, in seconds (`MAX_BATCH_AGE`). */
+const LAST_BALLOTS = 15 * 60;
 const WEI_PER_ETH = 10n ** 18n;
 
 /** "0.0123" from wei, four decimals, no float rounding. */
@@ -112,6 +115,7 @@ export function createAlerts({
 }) {
   const touchedAt = new Map();
   const tickFailures = new Map();
+  let troubled = 0;
   let mailCounts = { sent: Number(mailer?.sendCount || 0), failed: Number(mailer?.failureCount || 0) };
   let lastStatus = { checkedAt: null, balance: null, l2: null, rollupEnabled: Boolean(rollup?.enabled), account: rollup?.client?.account || null };
 
@@ -356,7 +360,11 @@ export function createAlerts({
     const health = await rollup.l2Health();
     lastStatus.l2 = health;
     if (['ok', 'unconfigured', 'unknown'].includes(health.status)) {
-      await resolve('l2_health');
+      // It answers, but something keeps it from its work, and not only for a moment.
+      const [trouble] = (await rollup.l2Troubles?.()) || [];
+      troubled = trouble ? troubled + 1 : 0;
+      if (troubled < TICK_FAILURES_BEFORE_ALERT) return void (trouble || (await resolve('l2_health')));
+      await raise('l2_health', { severity: 'warning', source: 'l2', messageKey: 'l2Unhealthy', vars: { status: trouble.slice(0, 200) } });
       return;
     }
     await raise('l2_health', {
@@ -365,6 +373,33 @@ export function createAlerts({
       messageKey: 'l2Unhealthy',
       vars: { status: health.reason || health.status },
     });
+  }
+
+  /**
+   * Around the end of a civic vote nothing may keep its last ballots from L1: what is not there a
+   * quarter of an hour later never counts. So then everything that is in the way is urgent.
+   */
+  async function checkLastBallots() {
+    if (typeof rollup?.l2Health !== 'function') return;
+    const now = Math.floor(config.nowFn?.() ?? nowMs() / 1000);
+    const ending = (store.listElections?.() || []).filter((e) => {
+      const left = Number(e.cutoffTime) - now;
+      return e.rollup?.electionId && !e.rollup.result && !e.cancelled && left <= LAST_BALLOTS && left > -LAST_BALLOTS;
+    });
+    const why = ending.length ? await whatIsWrong() : null;
+    for (const e of ending) if (why) await raise(`last_ballots:${e.id}`, { severity: 'critical', source: 'l2', messageKey: 'lastBallots', vars: { title: e.title, status: why } });
+    // Over, or in order again.
+    for (const a of list()) {
+      if (a.resolvedAt || !a.key.startsWith('last_ballots:')) continue;
+      if (!why || !ending.some((e) => a.key.endsWith(e.id))) await resolve(a.key);
+    }
+  }
+
+  /** What keeps ballots from L1 now, in a few words, or null. */
+  async function whatIsWrong() {
+    const health = await rollup.l2Health();
+    if (!['ok', 'unconfigured', 'unknown'].includes(health.status)) return health.reason || health.status;
+    return (await rollup.l2Troubles?.())?.[0]?.slice(0, 200) ?? null;
   }
 
   async function checkWriter() {
@@ -392,7 +427,7 @@ export function createAlerts({
   /** Every proactive check. Never throws. */
   async function check() {
     if (store.writerActive === false) return lastStatus;
-    for (const fn of [checkWriter, checkBalance, checkL2, checkMail]) {
+    for (const fn of [checkWriter, checkBalance, checkL2, checkLastBallots, checkMail]) {
       try {
         await fn();
       } catch (err) {
@@ -425,6 +460,9 @@ export function createAlerts({
   events?.on(EVENTS.ROLLUP_TICK_OK, async ({ electionId }) => {
     tickFailures.delete(electionId);
     if (openAlert(`rollup_tick:${electionId}`)) await resolve(`rollup_tick:${electionId}`);
+  });
+  events?.on(EVENTS.BALLOTS_TOO_LATE, async ({ electionId, count }) => {
+    await raise(`too_late:${electionId}`, { severity: 'critical', source: 'l2', messageKey: 'ballotsTooLate', vars: { title: store.getElection(electionId)?.title || String(electionId), count } });
   });
   events?.on(EVENTS.MAIL_FAILED, async ({ failed }) => {
     await raise('email_delivery', { severity: 'warning', source: 'mail', messageKey: 'emailFailing', vars: { count: failed || 1 } });

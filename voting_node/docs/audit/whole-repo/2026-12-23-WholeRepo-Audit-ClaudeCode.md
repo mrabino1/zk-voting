@@ -362,9 +362,23 @@ What §7 and §9 asked for, and where it stands:
 - Result pages said that Ethereum had checked a proof when the contract only believes the site. They now say what is true.
 - Updating a real installation of the version before this review, with votes that were going on, showed that polls without guardians
   could not be voted in afterwards: they had no key. Those without ballots get one.
+- **Ballots could be lost at the end of a civic vote, and nobody was told.** L1 takes ballots for 15 minutes after the end. A server
+  that was away longer than that dropped the ballots that waited, with one line in its log. Now everything goes to L1 a quarter of
+  an hour before the end; an alarm comes while something can still be done; `./update.sh` changes nothing around the end; and if
+  ballots are lost all the same, the office and the public read how many.
+- **A long vote cost ten times what the site said.** There was a batch every ten minutes, each with a proof of 12 million gas, and the
+  site counted three batches a vote. A site could run out of ETH while people voted. The operator now spreads about twelve batches
+  over the vote, makes fewer when the money is short, and always keeps back what the end and the result take.
+- **Who was admitted to a civic vote when could be worked out.** The roll goes to L1 sorted, so that nobody sees that. But the site
+  published the root of its own tree, which is in the order of admission, after every change. It does not any more.
+- A backup made in Site admin could not be put back on Postgres. A person taken off the roll after registration had closed stayed on
+  L1's. A vote called off after its start went on there. A lost ballot could not be made again. All four are repaired.
+- Voters did not read who the guardians are, though the office is asked for a name "that voters see". Now they do.
+- The key ceremony for the first circuits was still offered, although its curve is broken. It is retired, and a new one is refused.
 
 **How it was checked.** With real Docker images: a new installation from a clone, set up in the browser; a whole civic vote with two
-guardians and five voters in their own browsers, updated three times while it ran; the old version, filled with a poll, a civic
+guardians and five voters in their own browsers, updated three times while it ran, and another one in real time in which the L2 was
+restarted while two people voted; a backup put back after everybody had been deleted; one version back and forward again; the old version, filled with a poll, a civic
 vote and three voters with passkeys, updated in place, and both votes finished; a separate machine that alone made the proofs for
 a contract that checks them, five ballots in 15 seconds. All of that ran on one machine with a local chain. Not tried: Sepolia, Hoodi, a
 Coolify server, telephones other than emulated ones, more than one proving machine at a time.

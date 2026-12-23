@@ -49,6 +49,10 @@ curl -fsS http://127.0.0.1:3000/l2/v2/status                     # the L2, as ev
 
 `/l2/v2/status` says more: `troubles` lists what does not work right now and is empty when all is well, and `prover` is `running` or `stopped`.
 
+**Around the end of a civic vote this matters most:** Ethereum takes its last ballots for a quarter of an hour, and what is not there by then is
+lost. If you watch your server with a tool of your own, let it call you at such a time. The site sends an urgent alert by itself
+([The end of a vote](../OPERATOR.md#the-end-of-a-vote)).
+
 ## Built-in probe
 
 ```yaml

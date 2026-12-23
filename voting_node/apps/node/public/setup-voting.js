@@ -436,7 +436,7 @@ function stateOf({ h, state }, networks, load) {
       ? h("div", { class: "notice notice-warn", role: "status" }, h("p", { text: "Not ready yet. After a start this takes a minute." }), h("ul", {}, ...problems.map((p) => h("li", { text: p }))))
       : null,
     f && f.level !== "ok" && v.mode !== "local-test"
-      ? h("div", { class: "notice notice-warn", role: "alert", id: "setup-rollup-funding" }, h("p", { text: `Send more ETH to this site's account before the next vote: one takes about ${ethUp(f.electionWei)} at today's prices.` }))
+      ? h("div", { class: "notice notice-warn", role: "alert", id: "setup-rollup-funding" }, h("p", { text: `Send more ETH to this site's account before the next vote: one takes about ${ethUp(f.electionWei)} at today's prices. With more than that, ballots get to Ethereum sooner after people have voted.` }))
       : null,
     h("div", { class: "actions" }, h("button", { class: "btn btn-secondary", type: "button", disabled: state.votingBusy, onClick: load, text: "Check again" }))
   );

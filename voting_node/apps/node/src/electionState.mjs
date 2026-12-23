@@ -7,7 +7,7 @@ import { presentAspects, presentTally, withQuestionMethods } from './ballot.mjs'
 import { disclosureSettings, publicDisclosureView, sealDisclosureView, withDisclosedCount } from './disclosure.mjs';
 import { electionDisclosurePolicy } from './store.mjs';
 import { publicIdFields } from './electionIds.mjs';
-import { publicCancellation, rollCloseTime } from './civicRoll.mjs';
+import { publicCancellation, publicRoots, rollCloseTime } from './civicRoll.mjs';
 import { publicProxySettings } from './proxyVoting.mjs';
 import {
   electionTypeName,
@@ -42,6 +42,15 @@ export function electionState(election, now = Math.floor(Date.now() / 1000)) {
 /** `rollup` once a civic vote is on L1 (ZkVotingRollup); `node` for everything else. */
 export function electionChainMode(election) {
   return election?.rollup?.electionId ? 'rollup' : 'node';
+}
+
+/**
+ * Who opens the result of a civic vote, by the names that the office has given them, and how many of
+ * them together. Voters should know whom they trust with it. Null before the office has fixed the vote.
+ */
+function publicGuardians(rollup) {
+  if (!rollup?.guardians?.length || !(rollup.plan || rollup.electionId)) return null;
+  return { total: rollup.guardians.length, needed: Number(rollup.threshold) || null, names: rollup.guardians.map((g) => String(g.label || '').trim()).filter(Boolean) };
 }
 
 /**
@@ -133,6 +142,7 @@ export function publicElection(election, now = Math.floor(Date.now() / 1000), di
     localElectionId: election.localElectionId != null ? String(election.localElectionId) : null,
     chainMode: electionChainMode(election),
     rollupElectionId: election.rollup?.electionId != null ? String(election.rollup.electionId) : null,
+    guardians: publicGuardians(election.rollup),
     // 2: voters' own devices make their entry for the roll, their ballot and its proof.
     rollupVersion: election.rollup ? election.rollup.version || 1 : null,
     // Published to L1, or being signed by its guardians: title, options and times are fixed
@@ -146,16 +156,13 @@ export function publicElection(election, now = Math.floor(Date.now() / 1000), di
     votePassKeyHash: election.votePassKeyHash || null,
     rollFrozen: election.rollFrozen,
     frozenAt: election.frozenAt,
-    frozenEligibleRoot: election.frozenEligibleRoot || null,
-    frozenDisqualificationRoot: election.frozenDisqualificationRoot || null,
+    ...publicRoots(election),
     participantCount: election.participantCount,
     eligibleCount:
       typeof election.eligibleCount === 'number'
         ? election.eligibleCount
         : election.participantCount,
     acceptedBallots,
-    eligibleRoot: election.eligibleRoot,
-    disqualificationRoot: election.disqualificationRoot,
     state,
     stateName: STATE_NAMES[state],
     tally: sealed

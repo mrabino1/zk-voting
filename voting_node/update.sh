@@ -16,6 +16,7 @@ Usage: ./update.sh [options]
   --back          go back to the version before the last update, with today's data
   --no-pull       use the source code as it is here
   --no-backup     without a backup (it goes to voting_node/backups; the last 5 stay)
+  --now           also while a civic vote is at its end
   -h, --help      this text
 
 A backup holds the site's keys and everything that people have entered: keep it safe, and somewhere
@@ -23,14 +24,31 @@ else as well. How to use one: docs/self-hosting/backups.md
 TEXT
 }
 
+# Ethereum takes the ballots of a civic vote for a quarter of an hour after its end and never again. So
+# nothing is changed from ten minutes before the end of one until twenty minutes after it.
+wait_for_last_ballots() {
+  [[ -z "$NOW" && -n "$(docker compose ps -q node 2>/dev/null)" ]] || return 0
+  local when
+  when="$(docker compose exec -T node node -e '
+    fetch(`http://127.0.0.1:${process.env.PORT || 3000}/api/elections`).then((r) => r.json()).then(({ elections = [] }) => {
+      const left = (e) => Math.round((Number(e.cutoffTime) * 1000 - Date.now()) / 60000);
+      const e = elections.find((x) => x.rollupElectionId && !x.cancelled && left(x) <= 10 && left(x) > -20);
+      if (e) console.log(left(e) > 0 ? `ends in ${left(e)} minutes` : `has ended ${-left(e)} minutes ago`);
+    }).catch(() => {});' 2>/dev/null || true)"
+  [[ -z "$when" ]] || fail "A civic vote $when. Its last ballots have to be on Ethereum within a quarter of an hour after the end,
+or they are lost, so this is no time to change anything. The site goes on as before. Try again in half
+an hour. If you have to do it now all the same:   ./update.sh --now"
+}
+
 # All in a function: getting a new version may replace this file while it runs.
 main() {
-BACK="" PULL=1 BACKUP=1
+BACK="" PULL=1 BACKUP=1 NOW="" args=()
 for arg in "$@"; do
   case "$arg" in
     --back) BACK=1 ;;
     --no-pull) PULL="" ;;
-    --no-backup) BACKUP="" ;;
+    --no-backup) BACKUP=""; args+=("$arg") ;;
+    --now) NOW=1; args+=("$arg") ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; fail "Unknown option: $arg" ;;
   esac
@@ -49,6 +67,8 @@ if [[ -n "$BACK" ]]; then
   exit 0
 fi
 
+wait_for_last_ballots
+
 # ------------------------------------------------------------------ the source
 before="$(git rev-parse --short HEAD 2>/dev/null || true)"
 if [[ -n "$PULL" && -n "$before" ]]; then
@@ -61,7 +81,7 @@ fi
 after="$(git rev-parse --short HEAD 2>/dev/null || true)"
 # The new version may update in another way.
 if [[ -n "$PULL" && "$before" != "$after" ]]; then
-  if [[ -n "$BACKUP" ]]; then exec "$DIR/update.sh" --no-pull; else exec "$DIR/update.sh" --no-pull --no-backup; fi
+  exec "$DIR/update.sh" --no-pull ${args[@]+"${args[@]}"}
 fi
 
 # ------------------------------------------------------------------- build
@@ -106,6 +126,7 @@ if [[ -n "$BACKUP" ]]; then
 fi
 
 # -------------------------------------------------------------- change over
+wait_for_last_ballots
 docker compose up -d --remove-orphans
 if ! site_answers; then
   docker compose logs --tail 30 node || true

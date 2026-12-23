@@ -2,12 +2,14 @@
 // ./setup.sh and ./update.sh with a stand-in for Docker that writes down what it is asked.
 
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 
 const HERE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const made = [];
@@ -159,5 +161,33 @@ test('a port that is taken: how to go on', { skip: process.getuid?.() === 0 ? fa
     assert.match(r.out, /Port 80 of this machine is in use[\s\S]*--own-proxy/);
   } finally {
     web.kill();
+  }
+});
+
+test('nothing is changed while the last ballots of a civic vote are on their way', async () => {
+  const p = place({ env: 'POSTGRES_PASSWORD=x\n', docker: '[[ "$*" == "compose exec -T node node -e"* ]] && echo "has ended 3 minutes ago"' });
+  let r = p.run('update.sh');
+  assert.equal(r.code, 1);
+  assert.match(r.out, /A civic vote has ended 3 minutes ago\. .*\.\/update\.sh --now/s);
+  assert.ok(!p.asked().some((l) => /^compose (build|up)|pg_dump/.test(l)));
+  r = p.run('update.sh', ['--now']);
+  assert.equal(r.code, 0, r.out);
+  assert.ok(p.asked().some((l) => l.startsWith('compose up')));
+
+  // What it asks the site, and when that matters.
+  const [, code] = /node node -e '\n([\s\S]*?)' 2>\/dev\/null/.exec(readFileSync(path.join(HERE, 'update.sh'), 'utf8'));
+  let elections = [];
+  const site = createServer((req, res) => res.end(JSON.stringify({ elections })));
+  await new Promise((ok) => site.listen(0, '127.0.0.1', ok));
+  const says = async (minutes, more = {}) => {
+    elections = [{ cutoffTime: Date.now() / 1000 + minutes * 60, rollupElectionId: '4', cancelled: null, ...more }];
+    return (await promisify(execFile)(process.execPath, ['-e', code], { env: { PORT: String(site.address().port) } })).stdout.trim();
+  };
+  try {
+    assert.equal(await says(8), 'ends in 8 minutes');
+    assert.equal(await says(-12), 'has ended 12 minutes ago');
+    for (const quiet of [await says(30), await says(-25), await says(5, { rollupElectionId: null }), await says(5, { cancelled: { reason: 'x' } })]) assert.equal(quiet, '');
+  } finally {
+    site.close();
   }
 });

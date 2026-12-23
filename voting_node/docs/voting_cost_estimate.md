@@ -59,28 +59,28 @@ On a contract that takes this server's word nobody brings proofs: a batch costs 
 
 ## 3. One civic vote
 
-**What decides the bill is the number of batches,** because each needs a proof of its own, for one ballot as for thousands. A vote has three without
-ballots: for itself, for its roll, and for its end. Ballots wait up to `L2_BATCH_MAX_WAIT_SECONDS` for others (default 600 on public networks). So while
-people vote all the time there is a batch every ten minutes, some 70 in 12 hours. A longer wait makes it cheaper.
+**What decides the bill is the number of batches,** because each needs a proof of its own, for one ballot as for thousands. So the operator does not make one
+for every ballot. It spreads about twelve over the time that a vote is open, with at least ten minutes and at most six hours between them. A vote has three more: for
+itself with its roll, for its last ballots, and for its end. **When there is less ETH it makes fewer**, and always keeps back what the end and the result take.
 
 Voting open for 12 hours, 60 of 100 people vote, 3 guardians, real proofs:
 
-| On the roll | Ballots | Batches: every 10 minutes (as it is set) | … every 2 hours | … as few as possible |
-| ---: | ---: | ---: | ---: | ---: |
-| 1,000 | 600 | 73: 880 million gas, ~$5,280 | 9: 121 million, ~$720 | 4: 61 million, ~$370 |
-| 10,000 | 6,000 | 73: 894 million gas, ~$5,360 | 9: 134 million, ~$800 | 5: 87 million, ~$520 |
-| 100,000 | 60,000 | 73: 1,029 million gas, ~$6,170 | 15: 340 million, ~$2,040 | 15: 340 million, ~$2,040 |
+| On the roll | Ballots | Batches, with enough ETH | … with as little ETH as possible |
+| ---: | ---: | ---: | ---: |
+| 1,000 | 600 | 15: 192 million gas, ~$1,150 | 4: 61 million, ~$370 |
+| 10,000 | 6,000 | 15: 205 million gas, ~$1,230 | 5: 87 million, ~$520 |
+| 100,000 | 60,000 | 15: 340 million gas, ~$2,040 | 15: 340 million, ~$2,040 |
 
 At 2 gwei and $3,000 for an ETH: a million gas is $6. At 20 gwei it is ten times that.
 
-- **Setting a longer wait.** `L2_BATCH_MAX_WAIT_SECONDS=7200` in `voting_node/.env`, then `docker compose up -d l2`, before the vote starts. Voters' pages
-  then say for longer that the ballot is on its way, and after half an hour they offer to make it once more. That does no harm: only one counts. The end of
-  the vote waits as well: the guardians can open the result only two hours after it (as it is set, ten minutes after).
-- **How much ETH a vote takes.** `/setup` and Site admin > Civic votes: network say for how many more votes the money lasts. **They count three batches a vote**
-  (55 million gas, and half as much again for a rising price). For a vote that goes on all day, set a longer wait or send more. On a test network, too: at 1 gwei
-  a vote of 12 hours takes 0.9 ETH as it is set, and faucets give little at a time.
+- **How much ETH to send.** `/setup` and Site admin > Civic votes: network say for how many more votes the money lasts. They count what a vote needs at least (four batches and the
+  result, 69 million gas) and half as much again for a rising price: at 1 gwei 0.1 ETH a vote. With 0.35 ETH the operator makes all fifteen batches, so that ballots get to
+  Ethereum sooner after people have voted. On a test network ETH is free, but faucets give little at a time.
+- **What voters see.** Their page says by when the ballot should be on Ethereum. After that time it offers to make the ballot once more, in case the server has lost it. Only one counts.
+- **Another rhythm.** `L2_BATCH_MAX_WAIT_SECONDS` in `voting_node/.env`, then `docker compose up -d l2`, before the vote starts. With 600 there is a batch every ten minutes: 70 in 12 hours, and
+  about $5,000 instead of $1,150. When the money is short, ballots wait longer all the same.
 - **The end of a vote is the moment that matters.** The last ballots go to L1 in one batch right after it, and **L1 takes them for a quarter of an hour. After that they are
-  lost.** So see to it that then there is ETH, the Ethereum server answers, and nobody is updating the site.
+  lost.** What the site does so that this does not happen, and what you can do: [The end of a vote](./OPERATOR.md#the-end-of-a-vote).
 - **The roll** is paid for once for each vote: 1.3 million gas for a thousand people. From 10,000 people on it is more than a batch.
 - **Ballots themselves** are cheap: some 330 gas each for the number that goes to L1.
 - **A million voters** in 12 hours need seven machines of four processors for the proofs, or one large one. On L1: 1,300 million gas for the roll and 1,180 for each ballot in

@@ -97,12 +97,34 @@ export function syncedToL1(election, identityCommitment) {
 }
 
 /**
+ * What may be public of this site's own roll: nothing on ZkVotingRollupV2. There the roll is on L1, sorted, so that
+ * nobody sees who was admitted when. This site's tree is in the order of admission, and whoever saw its root change and
+ * knows the entries on L1 could work that order out; with few voters, from the last root alone.
+ */
+export function publicRoots(election) {
+  const own = election.rollup?.version !== 2;
+  return {
+    eligibleRoot: own ? election.eligibleRoot ?? null : null,
+    disqualificationRoot: own ? election.disqualificationRoot ?? null : null,
+    frozenEligibleRoot: own ? election.frozenEligibleRoot || null : null,
+    frozenDisqualificationRoot: own ? election.frozenDisqualificationRoot || null : null,
+  };
+}
+
+/** Of an event in the public log that is about somebody's place on the roll: the entry and the roots, where they may be public. */
+export function publicRollChange(election, identityCommitment) {
+  if (election.rollup?.version === 2) return {};
+  return { identityCommitment, eligibleRoot: election.eligibleRoot, disqualificationRoot: election.disqualificationRoot };
+}
+
+/**
  * Where a voter stands, in words the voter page can show:
  *   on_l1        — on the roll held on L1; can vote once voting opens
  *   waiting_l1   — approved here, waiting for the node to send it to L1 (before voting opens)
  *   approved     — on this node's roll (polls, and civic votes not yet on L1)
  *   pending      — waiting for a registrar or clerk
  *   too_late     — approved or requested, but voting opened before it reached L1
+ *   not_admitted — requested, but registration ended before anybody approved it (ZkVotingRollupV2)
  *   closed       — no request, and the roll is closed
  *   disqualified — on the roll, then disqualified
  *   not_registered
@@ -110,13 +132,16 @@ export function syncedToL1(election, identityCommitment) {
 export function rollStage({ election, link, pending, disqualified = false, now }) {
   const closed = rollClosed(election, now);
   const onL1 = isPublishedToL1(election);
+  const v2 = election?.rollup?.version === 2;
   if (link) {
     if (disqualified) return 'disqualified';
     if (!onL1) return 'approved';
     if (syncedToL1(election, link.identityCommitment)) return 'on_l1';
-    return closed ? 'too_late' : 'waiting_l1';
+    // On ZkVotingRollupV2 registration ends some time before voting starts, and in between the whole
+    // roll goes to L1.
+    return closed && (!v2 || now >= Number(election.startTime)) ? 'too_late' : 'waiting_l1';
   }
-  if (pending) return closed ? 'too_late' : 'pending';
+  if (pending) return !closed ? 'pending' : v2 ? 'not_admitted' : 'too_late';
   if (closed || election?.cancelled) return 'closed';
   return 'not_registered';
 }

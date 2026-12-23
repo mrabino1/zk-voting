@@ -15,7 +15,7 @@ This software may be run **at cost** by a government, county clerk, union, coope
 1. **`apps/node`** — the site: pages for voters, guardians and the office, the HTTP API, the count of polls, and everything that prepares a civic vote and puts it on Ethereum (L1). Its state is in Postgres (or JSON without `DATABASE_URL`).
 2. **`l2/rollup`** — the operator of the site's own L2: takes the ballots of civic votes, puts them into batches, and brings those to L1 with proofs. The prover (`prover`, Rust) is in the same container; [other machines](./self-hosting/prover.md) can help.
 3. **`../smart-contracts/`** — `ZkVotingRollupV2`, one contract on each network for everybody's L2s ([design](../../docs/proposals/ROLLUP-V2.md)). Votes from before December 2026 are on the first one, `ZkVotingRollup`, until they are counted.
-4. **`circuits/`** — Circom circuits for the poll path, with untrusted local keys.
+4. **`circuits/`** — The project's first circuits (Circom, Groth16). Retired: nothing that is counted uses them.
 
 A civic vote's record is on L1. If the site is gone, what is there stays, and others can bring the vote to its end ([When something goes wrong](./L2.md#when-something-goes-wrong)).
 
@@ -130,7 +130,16 @@ Choose real proofs or a contract that takes this server's word. With real ones s
 7. **Voting** opens and closes by itself. The voter's device makes the ballot and its proof; there is no PIN and no voting pass. If a passkey cannot carry the voter's key, only the browser in which they registered can vote; the page says so.
 8. **The result.** The operator brings the end to L1, and the guardians get a message. Each presses *Open my part of the result*. As soon as enough have, the operator posts the total with a proof that L1 checks. With fewer ballots than you required, the total stays closed for good. If too few guardians come within 90 days, there is no result.
 
-Guardians who prefer a terminal find the command on the office's page of the vote (`npm run desk -- join <room>`). Guardians get reminders ([below](#notifications-and-operator-alerts)), and you can set deadlines for them.
+Guardians who prefer a terminal find the commands for each step on the office's page of the vote, under **A guardian who works in a terminal** (`npm run desk -- join <room>`, then `deal`, `sign` and `open`). They send you the files that these write, and you hand them in on the same page; nothing in them is secret. Guardians get reminders ([below](#notifications-and-operator-alerts)), and you can set deadlines for them.
+
+### The end of a vote
+
+**Ethereum takes the ballots of a vote for a quarter of an hour after its end, and never again.** That is in the contract, so that nobody can add ballots later. What this site has not brought there by then is lost. So:
+
+- Fifteen minutes before the end the operator brings everything to L1 that it has. If the server fails after that, only the ballots of the last minutes are at stake.
+- When something is in the way around the end of a vote, the super admin gets an urgent alert, by email as well: the L2 does not run, the Ethereum server does not answer, or there is no ETH.
+- `./update.sh` changes nothing from ten minutes before the end of a vote until twenty minutes after it. Do not restart the server by hand in that time either.
+- Should ballots be lost all the same, the office, the super admin and everybody who looks at the result read how many. Then decide whether the vote has to be held again.
 
 ### Votes on the first contract
 
@@ -180,7 +189,9 @@ Checks run every `NOTIFY_SCAN_SECONDS` (default 60) on the active writer:
 | --- | --- |
 | The site is running out of ETH (warning) / has too little (critical) | Not enough for one more civic vote at today's prices, or less than the minimum that you have set on `/admin` · less than a quarter of a vote. Both accounts count together. |
 | The Ethereum server does not answer (critical) | The balance cannot be read. |
-| The L2 is not healthy | It says degraded, starting or standby (warning) or cannot be reached (critical). |
+| The L2 is not healthy | It says degraded, starting or standby (warning), it cannot be reached (critical), or something has kept it from its work for three minutes (warning): the alert says what. |
+| The last ballots of a vote are at risk (critical) | From fifteen minutes before the end of a civic vote until fifteen after it, when the L2 cannot be reached or says what keeps it from its work. See [The end of a vote](#the-end-of-a-vote). |
+| Ballots came too late (critical) | The operator had ballots that did not get to L1 in time. It says how many. It stays until you mark it as resolved. |
 | Writer lease lost (critical) | This copy was the writer and no longer holds the lease. It refuses changes; the alert still shows and still posts to the webhook. |
 | Emails fail (warning) | A send failed since the last check. Clears after a successful send. |
 | A vote does not go on | The background work failed three times in a row for one election (critical when it says there is too little money). Clears on the next good try. |
@@ -404,7 +415,13 @@ A civic vote's result comes to L1 with a proof that the guardians' parts open th
 
 The practice chain, and a contract that takes this server's word, accept every result: there the proof is not checked, and the pages say so.
 
-Everybody can check a civic vote: the site does it on the page of the result (see [Outcomes monitor](#outcomes-monitor)). With a program of your own: `npm run desk -- fetch FOLDER https://vote.example.org/api/elections/<id>` gets the papers that the guardians have signed, and `npm run desk -- result FOLDER` reads the result from the Ethereum server that you name (`L1_RPC`; [`desk.mjs`](../l2/rollup/v2/desk.mjs)). `tools/auditor … verify-rollup` knows only the first contract. Polls: `export-node` / `verify` ([`AUDITOR.md`](./AUDITOR.md)).
+Everybody can check a civic vote. The site does it on the page of the result (see [Outcomes monitor](#outcomes-monitor)). Whoever does not want to believe the site takes the program `verify-vote`, with the address of any page of the vote and an Ethereum server of their choice ([`AUDITOR.md`](./AUDITOR.md#civic-votes-verify-vote)). It is in the container as well. For votes on the practice chain that is the only place where it works, because nobody else can reach that chain:
+
+```bash
+docker compose exec node node ../../tools/auditor/cli.mjs verify-vote http://127.0.0.1:3000/elections/ID --rpc http://l1:8545
+```
+
+Exit code 0: in order. 3: in order, but only practice, because the contract believes the site. 2: not in order. 1: it could not be checked. Votes on the first contract take `verify-rollup`, and polls `export-node` and `verify`; both are in the same guide.
 
 ---
 

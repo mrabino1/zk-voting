@@ -82,9 +82,9 @@ The papers (`GET /api/elections/:id/rollup/papers`) hold no secret. The key in t
 (600,000 rounds) and AES-256-GCM. The invitation's token is in the part of the link after `#`, which browsers do not send; the site keeps its
 SHA-256.
 
-**From a terminal.** Without a site, `npm run desk` does every step ([L2](./L2.md#run-an-election)). For a vote on a site it is not complete yet: the
-office's page takes what `npm run desk -- join <room>` prints, but has no place for the part and the signature after it. So use the
-browser there.
+**From a terminal.** `npm run desk` does every step, with a site and without one ([L2](./L2.md#run-an-election)). For a vote on a site the office's page
+shows the commands. The guardian sends the office what `join` prints, and later the files that `deal` and `sign` write; the office hands them in on that
+page. They hold no secret. `open` needs nobody: the guardian's part of the result goes to the operator by itself.
 
 ## Votes on the first contract
 

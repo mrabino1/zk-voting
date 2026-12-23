@@ -12,6 +12,7 @@ import {
   invitationEmail,
   parseEligibilityList,
   publicEligibilitySummary,
+  publicRollChange,
   RECOVERY_REASON_CODE,
   recoveryCodeEmail,
   registeredNotice,
@@ -49,10 +50,8 @@ export async function announceApproval({ store, explorer }, result, how = 'offic
   if (result.recovery) {
     await explorer.append('disqualify', {
       electionId: String(election.id),
-      ...(election.rollup?.version === 2 ? {} : { identityCommitment: result.previousCommitment }),
+      ...publicRollChange(election, result.previousCommitment),
       reasonCode: RECOVERY_REASON_CODE,
-      eligibleRoot: election.eligibleRoot,
-      disqualificationRoot: election.disqualificationRoot,
       eligibleCount: election.eligibleCount,
     });
   }
