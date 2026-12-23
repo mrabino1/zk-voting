@@ -117,6 +117,7 @@ export async function startCivicWorld({ rollLeadSeconds = 600, site = {} } = {})
       };
       return {
         handle,
+        cookie,
         call,
         async api(method, url, body) {
           const { status, json, text } = await call(method, url, body);

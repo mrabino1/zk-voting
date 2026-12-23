@@ -1472,7 +1472,7 @@ export default {
       result: "Résultat",
     },
     next: {
-      moveStart: "L’ouverture est trop proche ou déjà passée. Repoussez-la d’abord dans les outils du greffier.",
+      moveStart: "L’ouverture est trop proche ou déjà passée. Choisissez d’abord une ouverture plus tardive.",
       invite: "Invitez au moins deux gardiens. Plusieurs d’entre eux ouvrent ensemble le résultat ; personne ne peut le faire seul. Choisissez des personnes qui ne dépendent pas toutes de vous.",
       waitKeys: "Clés créées : {ready} sur {total}. Les autres gardiens ont une invitation dans leur messagerie.",
       fix: "Les {total} gardiens ont leur clé. Relisez encore une fois les questions et les horaires, puis figez-les et faites signer les gardiens.",

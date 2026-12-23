@@ -1472,7 +1472,7 @@ export default {
       result: "Resultado",
     },
     next: {
-      moveStart: "O início está próximo demais ou já passou. Primeiro, adie o início nas ferramentas do escrivão.",
+      moveStart: "O início está próximo demais ou já passou. Escolha primeiro um início mais tarde.",
       invite: "Convide pelo menos dois guardiões. Vários deles juntos abrem o resultado; ninguém consegue fazer isso sozinho. Escolha pessoas que não dependam todas de você.",
       waitKeys: "Chaves criadas: {ready} de {total}. Os guardiões que faltam têm um convite no e-mail.",
       fix: "Os {total} guardiões já têm sua chave. Confira mais uma vez as perguntas e os horários; depois, fixe-os definitivamente e peça aos guardiões que assinem.",

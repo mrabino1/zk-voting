@@ -18,7 +18,7 @@ Verify a public election without the Node private database.
 
 Civic votes (needs an Ethereum server that you trust; URL is any page of that vote):
   node tools/auditor/cli.mjs verify-vote URL --rpc URL [--contract 0x…] [--json]
-  Exit code 0 in order, 2 not in order, 3 in order but only practice.
+  Exit code 0 in order, 2 not in order, 3 in order but only practice, 1 it could not be checked.
 
 Civic votes on the first contract, from before December 2026 (ZkVotingRollup):
   node tools/auditor/cli.mjs verify-rollup --rpc URL --rollup 0x… --election N [--from-block B]
@@ -193,7 +193,10 @@ async function main(argv) {
       process.stderr.write('verify-vote requires the address of a page of the vote, and --rpc URL (or L1_RPC)\n');
       return 1;
     }
-    const result = await auditVote({ page, rpc, contract: arg('--contract', argv, '') });
+    const result = await auditVote({ page, rpc, contract: arg('--contract', argv, '') }).catch((err) => {
+      process.stderr.write(`This vote could not be checked. ${err.message}\n`);
+    });
+    if (!result) return 1;
     process.stdout.write(argv.includes('--json') ? `${JSON.stringify(result, null, 2)}\n` : report(result));
     if (!result.ok) return 2;
     return result.practice ? 3 : 0;

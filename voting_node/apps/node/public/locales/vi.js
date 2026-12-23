@@ -1472,7 +1472,7 @@ export default {
       result: "Kết quả",
     },
     next: {
-      moveStart: "Giờ bắt đầu quá gần hoặc đã qua. Trước tiên hãy dời giờ bắt đầu trong các công cụ của thư ký.",
+      moveStart: "Giờ bắt đầu quá gần hoặc đã qua. Trước tiên hãy chọn giờ bắt đầu muộn hơn.",
       invite: "Hãy mời ít nhất hai người giám hộ. Một số người trong họ cùng nhau mở kết quả; không ai có thể làm việc đó một mình. Đừng chỉ chọn những người phụ thuộc vào bạn.",
       waitKeys: "{ready} trên {total} người giám hộ đã tạo khóa. Những người còn lại đã có lời mời trong email.",
       fix: "Cả {total} người giám hộ đều đã có khóa. Hãy xem lại các câu hỏi và thời gian một lần nữa, rồi chốt và để những người giám hộ ký.",

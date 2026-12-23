@@ -244,6 +244,9 @@ test('from the invitation of guardians to a counted result', { skip, timeout: 24
   const { checks } = await checkVote({ papers: forged, l1, mock: true, client });
   assert.deepEqual(checks.filter((c) => !c.ok).map((c) => c.name), ['questionsOnL1', 'guardiansSigned', 'proofsChecked']);
   assert.equal((await auditVote({ page, rpc: world.chain.anvil.rpcUrl, contract: `0x${'11'.repeat(20)}` })).ok, false);
+  // An address that is none of an Ethereum server, such as the site's own narrow door to it, is named in plain words.
+  await assert.rejects(auditVote({ page, rpc: `${world.base}/l1?key=secret` }), (err) => /^The Ethereum server [\w.]+:\d+ does not answer as it should/.test(err.message) && !/secret/.test(err.message));
+  await assert.rejects(auditVote({ page, rpc: 'nonsense' }), /needs the address of an Ethereum server/);
   assert.deepEqual(world.lines.filter((l) => /tick|error/i.test(l)), []);
 });
 

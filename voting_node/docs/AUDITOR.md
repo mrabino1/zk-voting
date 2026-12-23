@@ -30,9 +30,15 @@ It prints the questions with the numbers that Ethereum has, and what it has chec
 | `countsFit` | In every question the numbers add up to the number of ballots. |
 | `proofsChecked` | The contract checks proofs. On a practice chain it believes whoever runs the site, and the answer says so. |
 
+On the server of the site everything for it is there already, and the practice chain can only be reached from there:
+
+```bash
+docker compose exec node node ../../tools/auditor/cli.mjs verify-vote http://127.0.0.1:3000/elections/ID --rpc http://l1:8545
+```
+
 The site is asked for the signed papers only (`GET /api/elections/ID/rollup/papers`), and none of what it says is believed.
 Keep a copy of that answer during the vote, and the check needs nothing from the site later. Exit code 0: in order; 2: not in
-order; 3: in order, but only practice. `--json` is for programs.
+order; 3: in order, but only practice; 1: it could not be checked. `--json` is for programs.
 
 What nobody can see from outside: whether the people whom the registrar has admitted are the right ones. The roll is on
 Ethereum as a list of numbers, so its length and every change are public.

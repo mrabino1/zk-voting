@@ -93,7 +93,15 @@ test('guardians and voters hold a vote with nothing but their browsers', { skip,
   }
   const { requests } = await admin.api('GET', `${election}/registration-requests`);
   assert.equal(requests.length, 5);
-  for (const r of requests) await admin.api('POST', `${election}/registration-requests/${r.id}/approve`, {});
+  // The office admits them on its own page, which then says the same everywhere.
+  const office = await personIn(browser, world.base, world.clock);
+  const [name, value] = admin.cookie.split('=');
+  await office.page.setCookie({ name, value, url: world.base });
+  await office.go(`/office/votes/${id}`);
+  await office.reads('Waiting for your approval: 5');
+  await office.click('#main button', 'Admit all 5');
+  assert.doesNotMatch(await office.reads('Admitted: 5.'), /Waiting for your approval/);
+  assert.deepEqual(office.problems, []);
 
   await world.later(7200 - 500);
   await until(async () => (await view()).rollSynced === 5, 'the roll on L1');

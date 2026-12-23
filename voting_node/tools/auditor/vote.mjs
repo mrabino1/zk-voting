@@ -68,13 +68,18 @@ export function voteAt(address) {
  */
 export async function auditVote({ page, rpc, contract = '', env = process.env }) {
   const { site, id } = voteAt(page);
-  const res = await fetch(`${site}/api/elections/${id}/rollup/papers`);
+  if (!URL.canParse(rpc)) throw new Error(`--rpc needs the address of an Ethereum server, and this is none: ${rpc}`);
+  // Only the name of the server is said: the rest of such an address is often a key.
+  const silent = (what) => (err) => {
+    throw new Error(`${what} does not answer as it should: ${err.details || err.cause?.code || err.shortMessage || err.message}`);
+  };
+  const res = await fetch(`${site}/api/elections/${id}/rollup/papers`).catch(silent(`The site ${site}`));
   const papers = await res.json().catch(() => null);
   if (!res.ok) throw new Error(papers?.error || `${site} answered ${res.status}`);
   if (papers.election == null) throw new Error('this vote is not on Ethereum yet');
   const { chainId, rollup, l2Id } = JSON.parse(papers.plan);
   const l1 = createL1V2({ rpcUrl: rpc, chainId, rollup, l2Id, env });
-  const on = Number(await l1.publicClient.getChainId());
+  const on = Number(await l1.publicClient.getChainId().catch(silent(`The Ethereum server ${new URL(rpc).host}`)));
   if (on !== Number(chainId)) throw new Error(`this vote is on chain ${chainId}, and that Ethereum server is on chain ${on}`);
   const [found, mock] = await Promise.all([l1.election(papers.election), l1.isMock()]);
   const election = found.status === 'none' ? null : found;

@@ -48,7 +48,7 @@ export function nextInOffice(view, election, now = Date.now() / 1000) {
   const urgent = (key, vars, action) => ({ tone: "urgent", text: text(`next.${key}`, vars), action });
   switch (view.stage) {
     case "draft":
-      if (left <= 0 || tooSoon) return urgent("moveStart");
+      if (left <= 0 || tooSoon) return urgent("moveStart", {}, "edit");
       if (n < 2) return act("invite");
       if (ready < n) return wait("waitKeys", { ready, total: n });
       return act("fix", { total: n }, "publish");
@@ -369,6 +369,7 @@ export function mountCivicOffice(host, { request, id, election, onChange = () =>
         view.enabled ? null : el("p", { class: "notice notice-warn" }, text("notConnected")),
         strip(),
         el("p", { class: `notice ${{ urgent: "notice-error", action: "notice-warn" }[next.tone] || ""}`.trim(), role: "status", "data-next": next.tone }, next.text),
+        next.action === "edit" ? el("div", { class: "actions" }, el("a", { class: "btn", href: `/office/votes/${encodeURIComponent(id)}/edit` }, t("officeVotes.desk.edit", "Change questions or dates"))) : null,
         said ? el("p", { class: `flash show ${said.ok ? "ok" : "err"}`, role: said.ok ? "status" : "alert" }, said.text) : null,
         view.stage === "draft" ? rules() : null,
         guardians(),
@@ -393,5 +394,5 @@ export function mountCivicOffice(host, { request, id, election, onChange = () =>
     const before = JSON.stringify(state.view);
     load().then(() => JSON.stringify(state.view) !== before && (paint(), onChange(state.view)), () => {});
   }, 10_000);
-  return { ready, stop: () => clearInterval(timer) };
+  return { ready, refresh: () => load().then(paint, () => {}), stop: () => clearInterval(timer) };
 }

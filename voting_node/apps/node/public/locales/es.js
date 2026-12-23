@@ -1474,7 +1474,7 @@ export default {
       result: "Resultado",
     },
     next: {
-      moveStart: "El inicio está demasiado cerca o ya pasó. Primero muévalo en las herramientas de secretaría.",
+      moveStart: "El inicio está demasiado cerca o ya pasó. Elija primero uno posterior.",
       invite: "Invite al menos a dos guardianes. Varios de ellos juntos abren el resultado; nadie puede hacerlo solo. Elija personas que no dependan todas de usted.",
       waitKeys: "Claves creadas: {ready} de {total}. Los guardianes que faltan tienen una invitación en su correo.",
       fix: "Los {total} guardianes ya tienen su clave. Revise una vez más las preguntas y los horarios; después fíjelos definitivamente y pida a los guardianes que firmen.",

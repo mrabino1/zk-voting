@@ -481,7 +481,8 @@ export async function renderVoteDesk(main, ctx, id) {
     } catch (err) {
       state.said = { ok: false, text: err.message };
     }
-    await load().catch((err) => (state.said = { ok: false, text: err.message }));
+    // The panel of a civic vote as well, so that the page does not say two things at once.
+    await Promise.all([load(), civic?.refresh()]).catch((err) => (state.said = { ok: false, text: err.message }));
     state.busy = false;
     paint();
     announce?.(state.said.text);

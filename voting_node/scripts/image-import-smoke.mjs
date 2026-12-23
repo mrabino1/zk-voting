@@ -15,6 +15,8 @@ import { pathToFileURL } from 'node:url';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const entry = path.join(repoRoot, 'apps/node/src/server.mjs');
+// Whoever runs the site can check a vote with it (docs/AUDITOR.md).
+const auditor = path.join(repoRoot, 'tools/auditor/cli.mjs');
 const lockPath = path.join(repoRoot, 'package-lock.json');
 
 // Boot imports that must show up in the static graph. The walk also
@@ -191,6 +193,7 @@ function productionNestedPackages(lock) {
 
 function collectEntrySpecifiers() {
   if (!fs.existsSync(entry)) fail(`missing app entry ${entry}`);
+  if (!fs.existsSync(auditor)) fail(`missing the auditor ${auditor}`);
   const specs = new Map();
   const seen = new Set();
 
@@ -222,6 +225,7 @@ function collectEntrySpecifiers() {
   }
 
   walk(entry);
+  walk(auditor);
   return specs;
 }
 

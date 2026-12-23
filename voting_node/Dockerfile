@@ -53,10 +53,9 @@ COPY --chown=node:node apps/node/site ./apps/node/site
 COPY --chown=node:node plugins ./plugins
 # Self-hosting guides served at /docs (read-only Markdown).
 COPY --chown=node:node docs/self-hosting ./docs/self-hosting
-# outcomes.mjs imports the offline auditor from the repo-root tools/ path.
-COPY --chown=node:node tools/auditor/verify.mjs ./tools/auditor/verify.mjs
-COPY --chown=node:node tools/auditor/rollup.mjs ./tools/auditor/rollup.mjs
-COPY --chown=node:node tools/auditor/vote.mjs ./tools/auditor/vote.mjs
+# The site checks its own votes with the tool that anybody can use from outside, and whoever runs
+# the site finds that tool here as well (docs/AUDITOR.md).
+COPY --chown=node:node tools/auditor/cli.mjs tools/auditor/export.mjs tools/auditor/rollup.mjs tools/auditor/verify.mjs tools/auditor/verifyPoll.mjs tools/auditor/vote.mjs ./tools/auditor/
 COPY --chown=node:node l2/rollup/pubdata.mjs ./l2/rollup/pubdata.mjs
 # The site puts elections on the v2 rollup, and its contracts on the built-in chain.
 COPY --chown=node:node l2/rollup/v2/l1.mjs l2/rollup/v2/deploy.mjs ./l2/rollup/v2/

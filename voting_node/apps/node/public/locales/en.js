@@ -1491,7 +1491,7 @@ export default {
       result: "Result",
     },
     next: {
-      moveStart: "The start is too soon or has passed. Move the start in the clerk tools first.",
+      moveStart: "The start is too soon or has passed. Choose a later one first.",
       invite: "Invite at least two guardians. Several of them together open the result; nobody can do it alone. Take people who do not all depend on you.",
       waitKeys: "{ready} of {total} guardians have made their key. The others have an invitation in their mail.",
       fix: "All {total} guardians have their key. Look at the questions and times once more, then fix them and let the guardians sign.",

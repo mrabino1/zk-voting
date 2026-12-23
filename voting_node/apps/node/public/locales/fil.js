@@ -1472,7 +1472,7 @@ export default {
       result: "Resulta",
     },
     next: {
-      moveStart: "Masyado nang malapit ang simula o lumipas na ito. Ilipat muna ang simula sa mga tool ng clerk.",
+      moveStart: "Masyado nang malapit ang simula o lumipas na ito. Pumili muna ng mas huling simula.",
       invite: "Mag-imbita ng hindi bababa sa dalawang tagapangalaga. Ilan sa kanila ang magkakasamang magbubukas ng resulta; walang makagagawa nito nang mag-isa. Pumili ng mga taong hindi lahat nakadepende sa iyo.",
       waitKeys: "{ready} sa {total} tagapangalaga ang nakagawa na ng susi. Nasa email na ng iba ang imbitasyon nila.",
       fix: "May susi na ang lahat ng {total} tagapangalaga. Tingnan ulit ang mga tanong at oras, saka gawing pinal ang mga ito at papirmahin ang mga tagapangalaga.",
