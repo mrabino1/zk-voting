@@ -76,10 +76,12 @@ import { createCeremonyService } from './ceremony/service.mjs';
 import { ceremonyCsp, ceremonyHtmlFile, snarkjsVendorRoute } from './ceremony/web.mjs';
 import { zkArtifactRoute } from './voteProof.mjs';
 import { layoutPublicRouter, siteAdminRouter } from './routes/siteAdmin.mjs';
+import { siteProofsRouter } from './routes/siteProofs.mjs';
 import { siteSettingsRouter } from './routes/siteSettings.mjs';
 import { siteTextsRouter } from './routes/siteTexts.mjs';
 import { filesRouter, publicFiles } from './routes/files.mjs';
 import { createOffice } from './office.mjs';
+import { createUpdates } from './updates.mjs';
 import { createSiteTally } from './siteTally.mjs';
 import { officeRouter } from './routes/office.mjs';
 import { siteTermsRouter } from './routes/siteTerms.mjs';
@@ -591,6 +593,7 @@ export async function createApp(overrides = {}) {
   });
   deps.siteTally = createSiteTally(config, { store });
   deps.office = createOffice(deps);
+  deps.updates = createUpdates({ config, store });
   const layoutService = await createLayoutService({ store, config, files });
   const plugins = await createPluginManager({ store, config, layout: layoutService });
   deps.layoutService = layoutService;
@@ -703,6 +706,7 @@ export async function createApp(overrides = {}) {
   app.use('/api', botDocsRouter());
   app.use('/api/site-admin/backup', backupRouter(deps));
   app.use('/api/site-admin/settings', siteSettingsRouter(deps));
+  app.use('/api/site-admin/proofs', siteProofsRouter(deps));
   app.use('/api/site-admin/texts', siteTextsRouter(deps));
   app.use('/api/site-admin/files', filesRouter(deps));
   app.use('/api/site-admin/terms', siteTermsRouter(deps));

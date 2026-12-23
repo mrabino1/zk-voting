@@ -651,6 +651,8 @@ export function getConfig(overrides = {}, env = process.env) {
     // holders (ERC-20 holders over a threshold; the site owner only moderates), or both.
     pollProposals: pollProposalConfig(overrides.pollProposals || {}, env),
     // Tally a closed poll by itself once its close block is finalized (docs/POLLS.md#tally).
+    // Whether Site admin asks GitHub for newer versions (updates.mjs).
+    lookForUpdates: overrides.lookForUpdates !== undefined ? Boolean(overrides.lookForUpdates) : envFlag(env.LOOK_FOR_UPDATES, true),
     pollAutoTally:
       overrides.pollAutoTally !== undefined
         ? Boolean(overrides.pollAutoTally)
@@ -866,6 +868,15 @@ function applySiteAdminConfig(config, overrides, env) {
     pick(overrides, 'customFooterFile', env.CUSTOM_FOOTER_FILE) || path.join(PKG_ROOT, 'site', 'footer.html'),
   );
   config.appVersion = String(pick(overrides, 'appVersion', '') || readPackageVersion());
+  // Which state of the source this is (updates.mjs). setup.sh and update.sh put it into the image;
+  // Coolify tells every container.
+  const known = (key, names, looksRight) => {
+    const value = String([pick(overrides, key, ''), ...names.map((n) => env[n])].find((v) => String(v || '').trim()) || '').trim();
+    return looksRight.test(value) ? value : null;
+  };
+  config.commit = known('commit', ['SITE_COMMIT', 'SOURCE_COMMIT'], /^[0-9a-f]{7,64}$/);
+  config.commitDate = known('commitDate', ['SITE_COMMIT_DATE'], /^\d{4}-\d\d-\d\d$/);
+  config.branch = known('branch', ['SITE_BRANCH', 'COOLIFY_BRANCH'], /^(?!HEAD$)[A-Za-z0-9][\w./-]{0,200}$/);
 }
 
 let packageVersion = '';

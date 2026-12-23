@@ -7,6 +7,7 @@ import { applyLayout, fetchLayout, renderSlot } from '/plugin-runtime.js';
 import { brandName } from '/brand.js';
 import { identityForm, siteSetupSteps } from '/setup-site.js';
 import { renderCustomizeView, renderLandingView } from '/site-admin-landing.js';
+import { renderProofsView } from '/site-proofs.js';
 import { fileField, renderFilesView, uploadFont, uploadIcon, uploadPicture } from '/site-files.js';
 import { todoList } from '/site-overview.js';
 import { renderSettingsView } from '/site-settings.js';
@@ -78,6 +79,11 @@ function confirmDialog(title, bodyNodes, okLabel = 'Confirm') {
 }
 
 // ------------------------------------------------- overview, settings, steps of /setup
+function versionText(v) {
+  const day = v?.date ? ` of ${new Date(`${v.date}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}` : '';
+  return `Version ${v?.number || 'unknown'}${day}${v?.commit ? ` (${v.commit.slice(0, 7)})` : ''}. To update: ./update.sh on the server, or Redeploy in Coolify.`;
+}
+
 async function renderOverview() {
   titleEl.textContent = 'Overview';
   const data = await call('GET', '/api/site-admin/overview');
@@ -94,7 +100,7 @@ async function renderOverview() {
     data.alerts
       ? h('section', { class: 'sa-card' }, h('h2', { text: 'Something needs attention' }), h('p', {}, `${data.alerts} open alert${data.alerts === 1 ? '' : 's'}. `, h('a', { href: '/admin', text: 'Look at them' })))
       : null,
-    h('p', { class: 'sa-hint', text: `Version ${data.version || 'unknown'}. Updates: run ./update.sh on the server, or press Redeploy in Coolify.` }),
+    h('p', { class: 'sa-hint', text: versionText(data.version) }),
   ));
 }
 
@@ -946,6 +952,7 @@ const VIEWS = {
   // For the super admin alone, like /setup.
   identity: { cap: 'manage_settings', owner: true, render: () => renderStep('Who runs this site', (ctx) => card(identityForm(ctx.h, ctx))) },
   network: { cap: 'manage_settings', owner: true, render: () => renderStep('Civic votes', siteSetupSteps.votes) },
+  proofs: { cap: 'manage_settings', owner: true, render: () => renderWords('Civic votes: proofs', renderProofsView) },
   token: { cap: 'manage_settings', owner: true, render: () => renderStep('Token polls', siteSetupSteps.tokens) },
   email: { cap: 'manage_settings', owner: true, render: () => renderStep('Mail service', siteSetupSteps.mail) },
   texts: { cap: 'edit_texts', render: () => renderWords('Texts', renderTextsView) },

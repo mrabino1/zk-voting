@@ -52,6 +52,9 @@ const FILES = Object.freeze({
   nextVoting: 'voting-next.json',
   nodeKey: 'node.key',
   operatorKey: 'operator.key',
+  // Who makes the proofs of civic votes: whether this machine does, and which others may
+  // (Site admin > Proofs; l2/rollup/v2/machines.mjs).
+  provers: 'provers.json',
   // Node only (the l2 never reads them): token polls and outgoing email, saved on /setup.
   polls: 'polls.json',
   mail: 'mail.json',
@@ -147,10 +150,20 @@ function writeJsonFile(dir, name, value) {
   return out;
 }
 
-/** Fingerprint of what decides where civic votes are, so a running container can notice a change. */
+/** @returns {{ here: boolean, machines: { id: string, name: string, hash: string, at?: string }[] }} */
+function readProvers(dir) {
+  const saved = readJsonFile(dir, FILES.provers);
+  return { here: saved?.here !== false, machines: Array.isArray(saved?.machines) ? saved.machines.filter((m) => m && m.id && m.hash) : [] };
+}
+
+/**
+ * Fingerprint of what decides where civic votes are, and whether proofs are made here, so a running
+ * container can notice a change.
+ */
 function votingConfigStamp(dir) {
   if (!dir) return '';
   const raw = [FILES.voting, FILES.localRollup].map((name) => readText(path.join(dir, name)));
+  if (!readProvers(dir).here) raw.push('no proofs here');
   return raw.some(Boolean) ? crypto.createHash('sha256').update(raw.join('\0')).digest('hex') : '';
 }
 
@@ -332,6 +345,7 @@ module.exports = {
   readVotingConfig,
   readJsonFile,
   writeJsonFile,
+  readProvers,
   votingConfigStamp,
   writeVotingConfig,
   ensureKey,

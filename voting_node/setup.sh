@@ -156,6 +156,7 @@ fi
 # --------------------------------------------------------------------- start
 say ""
 say "Building and starting. The first time takes 5 to 20 minutes, mostly for the program that proves the count."
+note_version
 docker compose up -d --build --remove-orphans || fail "That did not work. What went wrong stands above. Most often the machine has too little memory or disk
 space (docker system df), or no connection to the internet. Run ./setup.sh again to go on."
 

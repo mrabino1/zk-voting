@@ -22,6 +22,7 @@ The same pages are served by every running Node at `/docs`, so operators can rea
 | [Tailscale sidecar](./tailscale.md) | You want private operator access, automatic HTTPS on a `*.ts.net` name, or an optional public Funnel. |
 | [Configuration reference](./configuration.md) | You need to know what an environment variable does. |
 | [First launch](./first-launch.md) | The containers are up and you need the first administrator. |
+| [A machine for proofs](./prover.md) | Civic votes on Ethereum need more computing than your server has: which Linux machine to take, and the one line that adds it. |
 | [Health checks](./health-checks.md) | You wire probes into a proxy, PaaS, or monitor. |
 
 ## Upgrade

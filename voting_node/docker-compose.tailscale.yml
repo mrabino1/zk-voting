@@ -24,6 +24,11 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        # ./setup.sh and ./update.sh say which state of the source this is.
+        SITE_COMMIT: ${SITE_COMMIT:-}
+        SITE_COMMIT_DATE: ${SITE_COMMIT_DATE:-}
+        SITE_BRANCH: ${SITE_BRANCH:-}
     image: zk-voting-node:${ZK_VOTING_IMAGE_TAG:-local}
     container_name: zk-voting-node
     restart: unless-stopped

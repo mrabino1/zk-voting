@@ -2,22 +2,24 @@
 //!
 //! zkv_prover serve --chain-id 1 --rollup 0x... --l2-id 7 --data DIR
 //!                  [--workers "zkv_prover worker; ssh prover-2 zkv_prover worker"]
-//!                  [--batch-ballots 5100] [--no-proofs]
+//!                  [--join SOCKET] [--batch-ballots 5100] [--no-proofs]
 //!     The operator's service (`service.rs`): lines of JSON on stdin and stdout. Without
-//!     --workers it starts one worker on this machine.
+//!     --workers it starts one worker on this machine; `--workers none`: none. --join: more
+//!     workers may come while it runs, each as a connection to this Unix socket.
 //!
 //! zkv_prover worker
 //!     Proves what it is given on stdin (`pipeline.rs`). Keeps nothing.
 //!
 //! Logs go to stderr. Neither ever sees who a voter is or what they chose.
 
-use std::io::{BufRead, Write};
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixListener;
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
-use zk_voting_prover::pipeline::{work, Circuits, Pool};
+use zk_voting_prover::pipeline::{work, Circuits, Door, Line, Pool};
 use zk_voting_prover::service::{Options, Service};
 use zk_voting_prover::voter::VoterCircuit;
 use zk_voting_prover::wire::unhex;
@@ -52,6 +54,21 @@ fn answer(service: &Service, line: &str) -> Value {
     }
 }
 
+/// Workers on other machines. The operator (`l2/rollup/v2/machines.mjs`) knows who may; for each it
+/// opens a connection here.
+fn let_in(socket: &str, door: Door) -> Result<()> {
+    let _ = std::fs::remove_file(socket);
+    let listener = UnixListener::bind(socket).with_context(|| format!("--join {socket}"))?;
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            if let Ok(input) = stream.try_clone() {
+                door.enter(Box::new(Line { input, output: BufReader::new(stream) }));
+            }
+        }
+    });
+    Ok(())
+}
+
 fn serve(args: &[String]) -> Result<()> {
     let arg = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
     let need = |name: &str| arg(name).ok_or_else(|| anyhow!("{name} is required"));
@@ -66,11 +83,15 @@ fn serve(args: &[String]) -> Result<()> {
         None
     } else {
         let commands: Vec<String> = match arg("--workers") {
+            Some(none) if none.trim() == "none" => vec![],
             Some(list) => list.split(';').map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect(),
             None => vec![format!("'{}' worker", std::env::current_exe()?.display())],
         };
         Some(Pool::processes(commands))
     };
+    if let (Some(socket), Some(pool)) = (arg("--join"), &pool) {
+        let_in(&socket, pool.door())?;
+    }
     let out = Arc::new(Mutex::new(std::io::stdout()));
     let say = move |v: Value| {
         let mut out = out.lock().unwrap_or_else(|e| e.into_inner());

@@ -1,6 +1,6 @@
 // NOT FOR PROFIT — civic public good, not a commercial product.
-// HTTP API of a v2 operator. Everything it says can be checked against L1, and nothing that
-// comes in needs a password: ballots and guardians' parts carry their own proofs.
+// HTTP API of a v2 operator. Everything it says can be checked against L1, and no voter or
+// guardian needs a password: ballots and guardians' parts carry their own proofs.
 //
 //   GET  /v2/status
 //   GET  /v2/batches?limit=50
@@ -13,6 +13,8 @@
 //   POST /v2/elections/:id/shares            a guardian's part of the result
 //   POST /v2/ballots                         a ballot: 640 bytes and its proof (application/octet-stream)
 //   POST /v2/boxes                           {boxes: [base64]}: sealed ballots, from a relay
+//   POST /v2/work/...                        for machines that make proofs (machines.mjs): with a token
+//   GET  /v2/work                            the site asks how they are doing
 //
 // Pages on other sites may use it: it knows no cookies. It keeps no record of who asked what.
 
@@ -117,11 +119,24 @@ export async function handleV2(op, req, res) {
           busy -= 1;
         }
       }
+      case 'GET work':
+        return send(200, { machines: op.machines?.list() ?? null, proofs: op.proofs, waiting: op.l2 ? op.l2.committed - op.l2.finalized : null });
+      case 'POST work/:id': {
+        if (!op.machines) return send(404, { error: 'this L2 is not set up for other machines (INSTALL_DIR)' });
+        const answer = await op.machines.answer(req, id, url.searchParams.get('line'), async () => (await read(req, op.machines.maxAnswer)).toString('utf8'));
+        if (answer === null) {
+          res.writeHead(204, headers('application/json; charset=utf-8'));
+          return res.end();
+        }
+        if (typeof answer !== 'string') return send(200, answer);
+        res.writeHead(200, headers('application/json; charset=utf-8'));
+        return res.end(answer);
+      }
       default:
         return send(404, { error: 'not found' });
     }
   } catch (err) {
     const status = err.status || 500;
-    return send(status, { error: status === 500 ? 'internal error' : redactL1RpcAuth(err.message) });
+    return send(status, { error: status === 500 ? 'internal error' : redactL1RpcAuth(err.message), ...(err.code && status !== 500 ? { code: err.code } : {}) });
   }
 }

@@ -74,6 +74,7 @@ if [[ "${tag:-local}" == local ]]; then
 fi
 if [[ "$tag" == previous ]]; then put ZK_VOTING_IMAGE_TAG ""; fi
 say "Building. The site goes on in the meantime."
+note_version
 docker compose build || fail "The new version could not be built. The site goes on as before."
 
 # ------------------------------------------------------------------ backup

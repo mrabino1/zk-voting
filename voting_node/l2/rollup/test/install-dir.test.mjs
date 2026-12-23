@@ -47,7 +47,7 @@ test('unconfigured operator stands by, shares the token, and restarts when setup
     install.writeVotingConfig(installDir, { mode: 'polls' });
     const code = await Promise.race([exited, new Promise((r) => setTimeout(() => r('timeout'), 9000))]);
     assert.equal(code, 0, `expected a clean exit to restart, got ${code}\n${out}`);
-    assert.match(out, /voting mode changed on \/setup; restarting/);
+    assert.match(out, /changed in the browser; restarting/);
   } finally {
     child.kill();
     rmSync(installDir, { recursive: true, force: true });

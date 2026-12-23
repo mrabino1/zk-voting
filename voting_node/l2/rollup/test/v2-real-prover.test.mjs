@@ -3,17 +3,31 @@
 // Anvil, in two parts of 83 KB for each proof: requests, ordinary ballots, one ballot that its
 // voter brings to L1 without the operator, the end, and the result.
 //
+// And a second one, where the operator makes no proofs and another machine makes them all.
+//
 //   npm run prover:build && npm run ballot:build
 //   ZKV_E2E_REAL_PROVER=1 node --test l2/rollup/test/v2-real-prover.test.mjs
 //
 // About 5 minutes on 4 cores. Needs 10 GB of memory.
 
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { after, test } from 'node:test';
+
+import express from 'express';
 
 import { openBooth } from '../../../packages/ballot/booth.js';
 import { nodeBallotMaker } from '../../../packages/ballot/node.js';
+import { operatorDoor } from '../../../apps/node/src/routes/l2.mjs';
+import { startWorker, versionOf, workFor } from '../../../prover/box/box.mjs';
+import { DEFAULT_BINARY } from '../prover.mjs';
+import { hashOf } from '../v2/machines.mjs';
 import { skipV2, startWorld, until } from './helpers/v2.mjs';
+
+const install = createRequire(import.meta.url)('../../../packages/chain-client/install.js');
 
 const skip = process.env.ZKV_E2E_REAL_PROVER !== '1' ? 'opt-in: set ZKV_E2E_REAL_PROVER=1 (slow)' : skipV2;
 
@@ -82,4 +96,39 @@ test('an election with real proofs', { skip, timeout: 3_600_000 }, async () => {
   assert.deepEqual(a.op.elections.get(e.id).result.totals, [1, 3, 2, 3, 3]);
   assert.equal(a.op.elections.get(e.id).result.ballots, 6);
   for (const line of world.lines.filter((l) => /batch|failed/.test(l))) console.log(line);
+});
+
+test('proofs from another machine only', { skip, timeout: 3_600_000 }, async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'zkv-install-'));
+  const token = 'a-code-that-somebody-has-pasted';
+  install.writeJsonFile(dir, install.INSTALL_FILES.provers, { here: false, machines: [{ id: 'box', name: 'box', hash: hashOf(token) }] });
+  const w = await startWorld({ verifier: 'fri', env: { INSTALL_DIR: dir } });
+  const a = await w.operator();
+  // The site is in between, as in real life.
+  const app = express().use('/l2', operatorDoor({ l2Url: a.url }));
+  const site = await new Promise((r) => {
+    const s = app.listen(0, '127.0.0.1', () => r(s));
+  });
+  const stop = new AbortController();
+  const binary = process.env.ZKV_PROVER_BIN || DEFAULT_BINARY;
+  const worker = startWorker(binary, (why) => assert.ok(stop.signal.aborted, why));
+  t.after(async () => {
+    stop.abort();
+    worker.stop();
+    site.closeAllConnections();
+    site.close();
+    await w.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  await (await w.election(a, { voters: 7, startsIn: 7200 })).create();
+  const sealed = await until(async () => (await a.op.prover.request('status')).batches, { what: 'a batch' });
+  await a.op.tick();
+  assert.equal(a.op.machines.list()[0].state, 'never', 'it waits for a machine');
+  assert.ok(a.op.l2.finalized < sealed);
+  await worker.started;
+  const work = workFor({ site: `http://127.0.0.1:${site.address().port}`, token, version: versionOf(binary), worker, signal: stop.signal });
+  work.catch(() => {});
+  await until(async () => (await a.op.tick(), a.op.l2.finalized >= sealed), { tries: 2000, ms: 500, what: 'its proof on L1' });
+  assert.deepEqual(a.op.status().troubles, {});
+  assert.ok(a.op.machines.list()[0].jobs >= 3);
 });

@@ -15,14 +15,21 @@
 //                            the difference between two should not be one person's ballot
 //   ZKV_PROVER_BIN           the prover (default voting_node/prover/target/release/zkv_prover)
 //   ZKV_PROVER_WORKERS       commands that start provers, separated by ";", for several machines:
-//                            "zkv_prover worker; ssh prover-2 zkv_prover worker"
+//                            "zkv_prover worker; ssh prover-2 zkv_prover worker". "none": not here.
+//                            Empty: what Site admin > Proofs says, INSTALL_DIR/provers.json. The
+//                            machines that are added there come by themselves (machines.mjs)
 
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import os from 'node:os';
 import path from 'node:path';
 
-import { DEFAULT_BINARY, startProver } from '../prover.mjs';
+import { DEFAULT_BINARY, proverVersion, startProver } from '../prover.mjs';
 import { createL1V2 } from './l1.mjs';
+import { createMachines } from './machines.mjs';
 import { OperatorV2 } from './operator.mjs';
+
+const install = createRequire(import.meta.url)('../../../packages/chain-client/install.js');
 
 function whole(env, name, otherwise) {
   const raw = String(env[name] ?? '').trim();
@@ -74,15 +81,26 @@ export async function startV2({ env, chainId, privateKey, deployment = null, log
   const fromBlock = whole(env, 'ROLLUP_DEPLOY_BLOCK', deployment?.deployBlock ?? 0);
   const dataDir = await dataDirOf(l1, env.L2_DATA_DIR || './data', fromBlock);
   const batchBallots = whole(env, 'L2_BATCH_BALLOTS', 5_100);
+  const binary = String(env.ZKV_PROVER_BIN || '').trim() || DEFAULT_BINARY;
+  const installDir = install.installDir(env);
+  const workers = String(env.ZKV_PROVER_WORKERS || '').trim() || (install.readProvers(installDir).here ? '' : 'none');
+  // Other machines may come and make proofs. The name of a socket is at most 107 bytes long.
+  let join = '';
+  if (!mock && installDir) {
+    join = path.resolve(dataDir, 'join.sock');
+    if (join.length > 100) join = path.join(os.tmpdir(), `zkv-join-${process.pid}.sock`);
+    mkdirSync(path.dirname(join), { recursive: true });
+  }
   const prover = await (deps.startProver || startProver)({
     chainId: Number(chainId),
     rollup: l1.address,
     l2Id,
     dataDir: path.join(dataDir, 'prover'),
-    workers: String(env.ZKV_PROVER_WORKERS || '').trim(),
+    workers,
+    join,
     batchBallots,
     proofs: !mock,
-    binary: String(env.ZKV_PROVER_BIN || '').trim() || DEFAULT_BINARY,
+    binary,
     log,
     // Without its prover this process can only refuse ballots. End it: the container's restart
     // policy brings both back, and the operator goes on from its files.
@@ -108,6 +126,10 @@ export async function startV2({ env, chainId, privateKey, deployment = null, log
   } catch (err) {
     await prover.stop?.();
     throw err;
+  }
+  if (installDir) {
+    if (join && workers === 'none') log('this machine makes no proofs: they come from the machines in Site admin > Proofs');
+    operator.machines = createMachines({ socket: join, known: () => install.readProvers(installDir).machines, version: proverVersion(binary), log });
   }
   log(`operator of L2 ${l2Id} on ${l1.address}; the key for sealed ballots is ${operator.sealKeys.publicKey}`);
   return { l1, operator };

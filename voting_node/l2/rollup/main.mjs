@@ -64,7 +64,7 @@ if (installed.filled.length) {
         return;
       }
       if (now !== bootStamp) {
-        console.log('l2: the voting mode changed on /setup; restarting to apply it');
+        console.log('l2: its settings were changed in the browser; restarting to apply them');
         process.exit(0);
       }
     }, 5_000);

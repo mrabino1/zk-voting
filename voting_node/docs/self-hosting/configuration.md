@@ -116,6 +116,7 @@ Everything here is under Site admin > Settings as well.
 
 | Setting | Variable | Default | Values | What it does |
 | --- | --- | --- | --- | --- |
+| Look for newer versions of this software | `LOOK_FOR_UPDATES` | yes | `1` or `0` | At most once a day, when an administrator opens Site admin, the site asks GitHub how many changes there are after its own version. GitHub sees the address of this server, and nothing about your site or its votes. |
 | Other sites that may show these pages inside their own | `FRAME_ANCESTORS` | none | https addresses, with commas | Addresses such as https://www.example.org, one per line. Each of them could lay something over a ballot, so name only sites that you run yourself. Stays as it is while people vote. Super admin only, shortly after signing in. |
 | Other sites that may act for somebody who is signed in here | `CORS_ALLOWED_ORIGINS` | none | https addresses, with commas | For a front end of your own on another address. A page there can do everything that its visitor may do here. Super admin only, shortly after signing in. |
 | Look for updates of plugins every | `PLUGIN_UPDATE_INTERVAL_MS` | 12 hours | 0 to 604800000 milliseconds | 0: never. |

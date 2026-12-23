@@ -23,6 +23,15 @@ export function proverFor(dir, cpuinfo = existsSync('/proc/cpuinfo') ? readFileS
 }
 export const DEFAULT_BINARY = proverFor(path.resolve(here, '../../prover/target/release'));
 
+/** What prover/build.sh has written next to a prover: the same version has the same circuits. */
+export function proverVersion(binary) {
+  try {
+    return readFileSync(path.join(path.dirname(binary), 'version'), 'utf8').trim();
+  } catch {
+    return 'unknown';
+  }
+}
+
 /**
  * Starts the service. Resolves when it is ready.
  * @param {object} opts
@@ -31,7 +40,9 @@ export const DEFAULT_BINARY = proverFor(path.resolve(here, '../../prover/target/
  * @param {number} opts.l2Id
  * @param {string} opts.dataDir where it keeps the state and the ballots that are not settled
  * @param {string} [opts.workers] commands that start provers, separated by ";"; one of them for
- *   each machine, e.g. "zkv_prover worker; ssh prover-2 zkv_prover worker". Default: one here
+ *   each machine, e.g. "zkv_prover worker; ssh prover-2 zkv_prover worker". Default: one here;
+ *   "none": no one until somebody comes through `join`
+ * @param {string} [opts.join] a Unix socket through which more workers may come (v2/machines.mjs)
  * @param {number} [opts.batchBallots] ballots in one batch at most
  * @param {boolean} [opts.proofs] false: proves nothing (for a rollup with a mock verifier)
  * @param {string} [opts.binary]
@@ -45,6 +56,7 @@ export async function startProver({
   l2Id,
   dataDir,
   workers = '',
+  join = '',
   batchBallots = null,
   proofs = true,
   binary = DEFAULT_BINARY,
@@ -57,6 +69,7 @@ export async function startProver({
   }
   const args = ['serve', '--chain-id', String(chainId), '--rollup', rollup, '--l2-id', String(l2Id), '--data', dataDir];
   if (workers) args.push('--workers', workers);
+  if (join) args.push('--join', join);
   if (batchBallots) args.push('--batch-ballots', String(batchBallots));
   if (!proofs) args.push('--no-proofs');
   const child = spawn(binary, args, { stdio: ['pipe', 'pipe', 'pipe'] });

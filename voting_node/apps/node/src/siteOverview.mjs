@@ -52,8 +52,13 @@ export function siteOverview(deps) {
   else if (voting.mode === 'environment') todo.push(line('voting', null, 'Civic votes: the settings are in the server\u2019s environment.', '/site-admin/network'));
   else todo.push(line('voting', null, 'Civic votes are off: this site holds polls only.', '/site-admin/network'));
 
+  const { version, found } = deps.updates?.view() || {};
+  if (found?.changes) {
+    todo.push(line('update', false, `There is a newer version of the software, with ${found.changes} change${found.changes === 1 ? '' : 's'}. On the server: ./update.sh \u2014 in Coolify: Redeploy. What is new is on GitHub.`, found.url));
+  } else if (found?.changes === 0) todo.push(line('update', true, 'This is the newest version of the software.'));
+
   return {
-    version: config.appVersion || null,
+    version: version || null,
     todo,
     civicVotes: Boolean(rollup?.enabled),
     alerts: typeof alerts?.visible === 'function' ? alerts.visible().filter((a) => !a.resolvedAt).length : 0,

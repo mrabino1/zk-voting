@@ -12,6 +12,10 @@
 
 The production image boots with a 384 MB memory cap in CI. Leave headroom for the L2 operator and, on the local stack, Anvil.
 
+Civic votes on a contract that checks proofs need somebody who makes them: 4 processors with AVX2 and
+16 GB of memory for about 10,000 ballots an hour. That can be this server or another machine
+([A machine for proofs](./prover.md)). Polls and the practice chain need none.
+
 ## Software
 
 - Linux host with **Docker Engine 24+** and the **Compose v2** plugin (`docker compose`, not `docker-compose`).

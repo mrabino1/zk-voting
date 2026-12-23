@@ -1,7 +1,8 @@
 // NOT FOR PROFIT — civic public good, not a commercial product.
 // What a voter's or guardian's device talks to besides the pages (docs/L2.md):
 //
-//   /l2/v2/...            the operator of this site's L2, for browsers and for a relay
+//   /l2/v2/...            the operator of this site's L2, for browsers and for a relay, and under
+//                         /l2/v2/work for machines that make proofs (Site admin > Proofs)
 //   POST /l1              Ethereum, where this site has its own practice chain; a public network
 //                         has public servers, and browsers ask those
 //   /packages/ballot/...  the program that makes ballots and guardians' keys, on their device
@@ -31,6 +32,9 @@ const SEND = [
   [/^\/v2\/boxes$/, 8 * MB],
   [/^\/v2\/elections\/\d{1,10}\/shares$/, 64 * 1024],
 ];
+/** Machines that make proofs. The operator looks at their code before it reads anything. */
+const WORK = /^\/v2\/work\/(hello|next|done|alive)$/;
+const WORK_BYTES = 8 * MB;
 /** Answers are kept this long: many devices ask the same when a vote opens. */
 const keepMs = (where) => (/\/(roll|ballots)$/.test(where) ? 5_000 : 1_000);
 const KEEP_BYTES = 64 * MB;
@@ -63,6 +67,7 @@ function perMinute(limit) {
 export function operatorDoor({ l2Url, fetchImpl = globalThis.fetch, asks = 600, sends = 120 } = {}) {
   const mayAsk = perMinute(asks);
   const maySend = perMinute(sends);
+  const mayWork = perMinute(1_200);
   const kept = new Map();
   const forward = async (where, init) => {
     const res = await fetchImpl(new URL(where, l2Url), { ...init, signal: AbortSignal.timeout(60_000) });
@@ -94,6 +99,19 @@ export function operatorDoor({ l2Url, fetchImpl = globalThis.fetch, asks = 600, 
       return res.status(204).end();
     }
     if (!l2Url) return say(503, 'this site has no L2');
+    if (req.method === 'POST' && WORK.test(req.path)) {
+      if (!mayWork(req)) return say(429, 'too much from this address at once; try again in a minute');
+      if (!/^Bearer [A-Za-z0-9_-]{20,}$/.test(String(req.headers.authorization || ''))) return say(401, 'a code from Site admin > Proofs is needed');
+      try {
+        const body = await read(req, WORK_BYTES);
+        if (!body) return say(413, 'too large');
+        const line = /^[a-z]$/.test(String(req.query?.line || '')) ? `?line=${req.query.line}` : '';
+        const answer = await forward(`${req.path}${line}`, { method: 'POST', body, headers: { authorization: req.headers.authorization, 'content-type': 'application/json' } });
+        return answer.status === 204 ? res.status(204).end() : res.status(answer.status).type(JSON_TYPE).send(answer.body);
+      } catch {
+        return say(502, 'the L2 operator does not answer; try again in a minute');
+      }
+    }
     const sending = req.method === 'POST' ? SEND.find(([p]) => p.test(req.path)) : null;
     if (!sending && !(req.method === 'GET' && ASK.test(req.path))) return say(404, 'not found');
     if (!(sending ? maySend(req) : mayAsk(req))) return say(429, 'too much from this address at once; try again in a minute');

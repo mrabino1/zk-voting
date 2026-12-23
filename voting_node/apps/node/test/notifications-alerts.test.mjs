@@ -218,7 +218,7 @@ describe('notifications and operator alerts', () => {
     }
     await created.lifecycle.scan(nowSec);
     const [digest] = noticesFor(registrar, 'registrationDigest');
-    assert.equal(digest.body, '3 registration requests for Digest vote are waiting for a registrar or clerk.');
+    assert.equal(digest.body, '3 people have asked to take part in Digest vote. Look at their requests.');
     await created.lifecycle.scan(nowSec + HOUR);
     assert.equal(noticesFor(registrar, 'registrationDigest').length, 1, 'once per digest window');
     // Nothing new after a day: still no second digest.
@@ -260,7 +260,7 @@ describe('notifications and operator alerts', () => {
     const emit = () => created.events.emit('rollup.threshold_not_met', { electionId: election.id, posted: 1, threshold: 2 });
     await emit();
     const [first] = noticesFor(guardianUser, 'guardianDecrypt');
-    assert.match(first.body, /1 of the 2 guardians needed/);
+    assert.match(first.body, /1 of the 2 guardians who are needed/);
     assert.equal(noticesFor(clerk, 'guardianDecrypt').length, 0, 'stage 0 goes to guardians');
     assert.ok(store.data.notifyQueue.some((e) => e.to === 'g2@example.org'), 'guardian without an account is emailed');
     await emit();
@@ -339,7 +339,7 @@ describe('notifications and operator alerts', () => {
     assert.equal(webhookCalls.length, 1);
     assert.equal(webhookCalls[0].url, 'https://hooks.example.org/zk');
     assert.equal(webhookCalls[0].body.event, 'alert.raised');
-    assert.equal(webhookCalls[0].body.alert.message, 'The L2 operator is not healthy (degraded).');
+    assert.equal(webhookCalls[0].body.alert.message, 'The part of the site that brings ballots to Ethereum does not work (degraded).');
     assert.equal(webhookCalls[0].body.nfp, true);
 
     await created.alerts.raise('test_alert', { severity: 'critical', source: 'test', messageKey: 'l2Unhealthy', vars: { status: 'unreachable' } });
@@ -597,7 +597,7 @@ describe('notifications and operator alerts', () => {
     const banner = await api('GET', '/api/ops/alerts', { jar: adminJar });
     assert.equal(banner.status, 200);
     const shown = banner.json.alerts.find((x) => x.key === 'http_alert');
-    assert.equal(shown.message, 'The L1 RPC cannot be reached.');
+    assert.equal(shown.message, 'The site cannot reach Ethereum.');
     assert.equal(banner.json.canResolve, true);
     assert.equal(banner.json.settings.webhookUrl, '');
 

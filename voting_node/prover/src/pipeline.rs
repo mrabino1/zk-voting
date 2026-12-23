@@ -5,8 +5,9 @@
 //!
 //! A worker (`zkv_prover worker`) is a process that takes one `Job` after another and keeps
 //! nothing. It can run on this machine or on another one: it is started by a command, so
-//! `ssh prover-2 zkv_prover worker` is a worker as well. All jobs of a level run at the same
-//! time, so twice the machines prove twice the ballots.
+//! `ssh prover-2 zkv_prover worker` is a worker as well. Others come by themselves while the
+//! service runs, and go when they like (`Door`). All jobs of a level run at the same time, so
+//! twice the machines prove twice the ballots.
 //!
 //! What a job says is checked by the next one, and the last proof is checked before it is
 //! handed out. A broken worker can cost time; it cannot make a wrong batch.
@@ -14,7 +15,7 @@
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
@@ -227,10 +228,28 @@ impl Worker for Arc<Circuits> {
     }
 }
 
-/// A worker process. Jobs and results are lines of JSON.
+/// A worker at the other end of a line. Jobs and results are lines of JSON.
+pub struct Line<R, W> {
+    pub input: W,
+    pub output: R,
+}
+
+impl<R: BufRead + Send, W: Write + Send> Worker for Line<R, W> {
+    fn run(&mut self, job: &Job) -> Result<Result<Done, String>> {
+        let mut line = serde_json::to_vec(job)?;
+        line.push(b'\n');
+        self.input.write_all(&line)?;
+        self.input.flush()?;
+        let mut answer = String::new();
+        ensure!(self.output.read_line(&mut answer)? > 0, "the worker stopped");
+        Ok(serde_json::from_str(&answer)?)
+    }
+}
+
+/// A worker process.
 pub struct Process {
     child: Child,
-    out: BufReader<std::process::ChildStdout>,
+    line: Line<BufReader<ChildStdout>, ChildStdin>,
 }
 
 impl Process {
@@ -242,8 +261,8 @@ impl Process {
             .stdout(Stdio::piped())
             .spawn()
             .with_context(|| format!("starting the worker: {command}"))?;
-        let out = BufReader::new(child.stdout.take().unwrap());
-        Ok(Self { child, out })
+        let line = Line { input: child.stdin.take().unwrap(), output: BufReader::new(child.stdout.take().unwrap()) };
+        Ok(Self { child, line })
     }
 }
 
@@ -256,14 +275,7 @@ impl Drop for Process {
 
 impl Worker for Process {
     fn run(&mut self, job: &Job) -> Result<Result<Done, String>> {
-        let input = self.child.stdin.as_mut().ok_or_else(|| anyhow!("the worker is gone"))?;
-        let mut line = serde_json::to_vec(job)?;
-        line.push(b'\n');
-        input.write_all(&line)?;
-        input.flush()?;
-        let mut answer = String::new();
-        ensure!(self.out.read_line(&mut answer)? > 0, "the worker stopped");
-        Ok(serde_json::from_str(&answer)?)
+        self.line.run(job)
     }
 }
 
@@ -281,35 +293,46 @@ pub fn work(circuits: &Circuits, input: impl BufRead, mut output: impl Write) ->
     Ok(())
 }
 
-type Task = (Job, Sender<Result<Done>>);
+struct Task {
+    job: Job,
+    answer: Sender<Result<Done>>,
+    /// How many of those who came by themselves have tried it.
+    tries: usize,
+}
 
 #[derive(Default)]
 struct Queue {
     /// By (rank, arrival): older batches first.
     tasks: BTreeMap<(u64, u64), Task>,
     arrivals: u64,
+    workers: usize,
     closed: bool,
 }
 
+type Shared = Arc<(Mutex<Queue>, Condvar)>;
+
 /// Runs jobs on several workers. Dropping it lets them finish the job they are at.
 pub struct Pool {
-    shared: Arc<(Mutex<Queue>, Condvar)>,
-    room: usize,
+    shared: Shared,
 }
+
+/// Lets workers in while the pool is running.
+#[derive(Clone)]
+pub struct Door(Shared);
 
 /// How often a job is given to a new worker after its worker died.
 const TRIES: usize = 3;
 
 impl Pool {
-    /// One worker for each of `start`; each is started again when it dies.
+    /// One worker for each of `start`; each is started again when it dies. There may be none: then
+    /// jobs wait for one that comes through the `door`.
     pub fn new(start: Vec<Box<dyn Fn() -> Result<Box<dyn Worker>> + Send>>) -> Self {
-        let shared = Arc::new((Mutex::new(Queue::default()), Condvar::new()));
-        let room = 2 * start.len();
+        let shared: Shared = Arc::new((Mutex::new(Queue { workers: start.len(), ..Queue::default() }), Condvar::new()));
         for make in start {
             let shared = shared.clone();
             std::thread::spawn(move || {
                 let mut worker: Option<Box<dyn Worker>> = None;
-                while let Some((job, answer)) = Self::next(&shared) {
+                while let Some((_, Task { job, answer, .. })) = next(&shared) {
                     let mut result = Err(anyhow!("no worker"));
                     for _ in 0..TRIES {
                         let attempt = match &mut worker {
@@ -334,7 +357,11 @@ impl Pool {
                 }
             });
         }
-        Self { shared, room }
+        Self { shared }
+    }
+
+    pub fn door(&self) -> Door {
+        Door(self.shared.clone())
     }
 
     /// Workers in other processes, each started by its own command.
@@ -347,31 +374,17 @@ impl Pool {
         )
     }
 
-    fn next(shared: &(Mutex<Queue>, Condvar)) -> Option<Task> {
-        let mut q = shared.0.lock().unwrap();
-        loop {
-            if let Some((_, task)) = q.tasks.pop_first() {
-                shared.1.notify_all();
-                return Some(task);
-            }
-            if q.closed {
-                return None;
-            }
-            q = shared.1.wait(q).unwrap();
-        }
-    }
-
     /// Queues a job; waits while the queue is long, so that jobs do not pile up in memory.
     /// Jobs of a lower rank go first.
     pub fn submit(&self, rank: u64, job: Job) -> Receiver<Result<Done>> {
         let (tx, rx) = channel();
         let mut q = self.shared.0.lock().unwrap();
-        while q.tasks.range((rank, 0)..(rank + 1, 0)).count() >= self.room && !q.closed {
+        while q.tasks.range((rank, 0)..(rank + 1, 0)).count() >= 2 * q.workers.max(1) && !q.closed {
             q = self.shared.1.wait(q).unwrap();
         }
         q.arrivals += 1;
         let at = q.arrivals;
-        q.tasks.insert((rank, at), (job, tx));
+        q.tasks.insert((rank, at), Task { job, answer: tx, tries: 0 });
         self.shared.1.notify_all();
         rx
     }
@@ -415,6 +428,60 @@ impl Pool {
             Done::L1(_, proof) => Ok(proof),
             _ => bail!("not a proof for L1"),
         }
+    }
+}
+
+impl Door {
+    /// One more worker, for as long as it answers. A job that it does not finish goes to another
+    /// one, and so does one that it says has no proof: nobody here has seen this machine work.
+    pub fn enter(&self, mut worker: Box<dyn Worker>) {
+        let shared = self.0.clone();
+        shared.0.lock().unwrap().workers += 1;
+        std::thread::spawn(move || {
+            let mut failures = 0;
+            while let Some((at, mut task)) = next(&shared) {
+                let (gone, why) = match worker.run(&task.job) {
+                    Ok(Ok(done)) => {
+                        failures = 0;
+                        let _ = task.answer.send(Ok(done));
+                        continue;
+                    }
+                    Ok(Err(why)) => (false, anyhow!(why)),
+                    Err(e) => (true, e),
+                };
+                eprintln!("[zkv_prover] a machine that came by itself failed: {why:#}");
+                failures += 1;
+                task.tries += 1;
+                if task.tries < TRIES {
+                    shared.0.lock().unwrap().tasks.insert(at, task);
+                    shared.1.notify_all();
+                } else {
+                    let _ = task.answer.send(Err(why));
+                }
+                if gone || failures >= TRIES {
+                    break;
+                }
+                // Another one may take it.
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            }
+            shared.0.lock().unwrap().workers -= 1;
+            shared.1.notify_all();
+        });
+    }
+}
+
+/// The next job, and its place in the queue. None when the pool is closed.
+fn next(shared: &(Mutex<Queue>, Condvar)) -> Option<((u64, u64), Task)> {
+    let mut q = shared.0.lock().unwrap();
+    loop {
+        if let Some(first) = q.tasks.pop_first() {
+            shared.1.notify_all();
+            return Some(first);
+        }
+        if q.closed {
+            return None;
+        }
+        q = shared.1.wait(q).unwrap();
     }
 }
 

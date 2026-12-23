@@ -11,12 +11,10 @@ FROM rust:1-bookworm AS prover-build
 # "native": for the processor of this machine, which is the fastest there is. An image that is
 # built on one machine and runs on another needs a name that fits both, such as x86-64-v3.
 ARG PROVER_CPU=native
-COPY prover/ /src/prover/
 WORKDIR /src/prover
-RUN set -eu; mkdir -p /out/prover; \
-    RUSTFLAGS="-C target-cpu=${PROVER_CPU}" cargo build --release --locked --bin zkv_prover; \
-    cp target/release/zkv_prover /out/prover/; \
-    rm -rf target
+COPY prover/Cargo.toml prover/Cargo.lock prover/rust-toolchain.toml prover/build.sh ./
+COPY prover/src/ src/
+RUN PROVER_CPU="${PROVER_CPU}" sh build.sh /out/prover && rm -rf target
 
 FROM node:24.24.0-bookworm-slim AS prover-none
 RUN mkdir -p /out/prover

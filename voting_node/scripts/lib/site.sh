@@ -1,5 +1,5 @@
 # NOT FOR PROFIT — civic public good, not a commercial product.
-# What ./setup.sh and ./update.sh share. Source it with DIR set to voting_node.
+# What ./setup.sh, ./update.sh and ./prover.sh share. Source it with DIR set to voting_node.
 
 ENV_FILE="$DIR/.env"
 
@@ -27,11 +27,21 @@ put() {
   mv "$tmp" "$ENV_FILE"
 }
 
+# need_docker alone: without Compose.
 need_docker() {
   command -v docker >/dev/null 2>&1 || fail "Docker is not installed. On Linux:   curl -fsSL https://get.docker.com | sh
 On a Mac or Windows: https://docs.docker.com/desktop/ . Then run this again."
   docker info >/dev/null 2>&1 || fail "Docker does not answer. Is it running, and may you use it? (On Linux: sudo $0)"
-  docker compose version >/dev/null 2>&1 || fail "Docker Compose is missing: https://docs.docker.com/compose/install/"
+  [[ "${1:-}" == alone ]] || docker compose version >/dev/null 2>&1 || fail "Docker Compose is missing: https://docs.docker.com/compose/install/"
+}
+
+# Which state of the source is built here: the image remembers it, and Site admin shows it.
+note_version() {
+  git -C "$DIR" rev-parse HEAD >/dev/null 2>&1 || return 0
+  SITE_COMMIT="$(git -C "$DIR" rev-parse HEAD)"
+  SITE_COMMIT_DATE="$(git -C "$DIR" log -1 --format=%cs)"
+  SITE_BRANCH="$(git -C "$DIR" rev-parse --abbrev-ref HEAD)"
+  export SITE_COMMIT SITE_COMMIT_DATE SITE_BRANCH
 }
 
 # Waits up to six minutes for the site to answer. Dots, so that nobody thinks it hangs.

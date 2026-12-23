@@ -271,6 +271,15 @@ export const SETTINGS = Object.freeze(
       help: 'Off: somebody presses a button for each.',
     },
     {
+      name: 'LOOK_FOR_UPDATES',
+      group: 'security',
+      key: 'lookForUpdates',
+      type: 'boolean',
+      default: true,
+      title: 'Look for newer versions of this software',
+      help: 'At most once a day, when an administrator opens Site admin, the site asks GitHub how many changes there are after its own version. GitHub sees the address of this server, and nothing about your site or its votes.',
+    },
+    {
       name: 'SIGN_IN_METHODS',
       group: 'accounts',
       key: 'signInMethods',

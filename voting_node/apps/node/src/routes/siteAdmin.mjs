@@ -169,10 +169,12 @@ export function siteAdminRouter(deps) {
   });
 
   // ---- overview -----------------------------------------------------------
-  router.get('/overview', cap('manage_settings'), (_req, res) => {
+  router.get('/overview', cap('manage_settings'), asyncHandler(async (_req, res) => {
     res.set('Cache-Control', 'no-store');
+    // GitHub may be slow. Then the answer is there the next time.
+    await Promise.race([deps.updates?.check(), new Promise((resolve) => setTimeout(resolve, 2_500))]);
     res.json({ ...siteOverview(deps), nfp: true });
-  });
+  }));
 
   // ---- roles & users ------------------------------------------------------
   router.get('/roles', cap('access_site_admin'), (_req, res) => {

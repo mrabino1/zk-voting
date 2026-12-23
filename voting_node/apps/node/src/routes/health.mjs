@@ -15,6 +15,7 @@ import { listAggregators } from '../guardians/aggregate.mjs';
 import { pingDatabase } from '../db.mjs';
 import { pollsHealth } from '../pollMonitor.mjs';
 import { offeredWays } from '../signInWays.mjs';
+import { versionOf } from '../updates.mjs';
 
 async function l2Probe(deps) {
   const rollup = deps.rollup;
@@ -34,6 +35,10 @@ async function l2Probe(deps) {
 
 export function healthRouter(deps) {
   const router = Router();
+  // Which state of the source this is. prover.sh takes the same one.
+  router.get('/api/version', (_req, res) => {
+    res.set('Cache-Control', 'no-store').json({ ...versionOf(deps.config), nfp: true });
+  });
   router.get(['/health', '/api/health'], asyncHandler(async (req, res) => {
     const [db, l2, polls] = await Promise.all([
       pingDatabase(deps.config),
