@@ -2608,6 +2608,7 @@ export class Store {
         pdfSha256,
         pdfProtected: true,
         pdfIntegrity: vote.pdfIntegrity ? String(vote.pdfIntegrity) : null,
+        ...(vote.pdfName ? { pdfName: String(vote.pdfName) } : {}),
       });
     }
     if (envelope) {
@@ -2758,6 +2759,7 @@ export class Store {
         pdfSha256,
         pdfProtected: true,
         pdfIntegrity: vote.pdfIntegrity ? String(vote.pdfIntegrity) : null,
+        ...(vote.pdfName ? { pdfName: String(vote.pdfName) } : {}),
       });
     }
     await this.persist();

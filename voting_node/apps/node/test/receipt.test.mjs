@@ -8,6 +8,7 @@ import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 
 import { recastFields } from './recast-fixture.mjs';
+import { brandName, setBrandingProvider } from '../src/branding.mjs';
 import { createApp } from '../src/server.mjs';
 import {
   RECEIPT_SCHEMA,
@@ -362,6 +363,20 @@ describe('email receipt, PDF, and verify portal', () => {
     const enc = readPdfEncryption(pdfBuf);
     assert.ok(enc);
     assert.equal(pdfAllowsModify(enc.permissions), false);
+
+    // The site gets another name: the PDF stays the one of the day of the vote, byte for byte.
+    const old = brandName();
+    setBrandingProvider(() => ({ name: 'Elmwood votes' }));
+    const later = await api('POST', '/api/receipts/pdf', { body: { token: receipt.token } });
+    assert.equal(later.status, 200, later.text);
+    assert.equal(later.res.headers.get('x-pdf-sha256'), receipt.pdfSha256);
+    // One from before names were kept with receipts, from a site that had its first name then.
+    const { pdfName } = row;
+    assert.equal(pdfName, old);
+    delete row.pdfName;
+    assert.equal((await api('POST', '/api/receipts/pdf', { body: { token: receipt.token } })).res.headers.get('x-pdf-sha256'), receipt.pdfSha256);
+    row.pdfName = pdfName;
+    setBrandingProvider(null);
 
     const byPdf = await api('POST', '/api/receipts/verify', {
       body: { pdf: pdfBuf.toString('base64') },

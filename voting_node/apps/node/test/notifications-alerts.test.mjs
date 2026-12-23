@@ -543,7 +543,7 @@ describe('notifications and operator alerts', () => {
     assert.equal(out.sent, 1);
     assert.equal(sent[0].subject, translate('en', 'notify.digestSubject', { count: 3 }));
     assert.match(sent[0].text, /one[\s\S]*two[\s\S]*three/);
-    assert.match(sent[0].text, /https:\/\/vote\.example\.org\/back-office#notices/);
+    assert.match(sent[0].text, /https:\/\/vote\.example\.org\/me#messages/);
 
     add('a', 'four');
     out = await notifier.flush();
@@ -639,6 +639,6 @@ describe('notifications and operator alerts', () => {
       }
     }
     assert.equal(translate('ko', 'notify.msg.l1Unreachable'), 'L1 RPC에 연결할 수 없습니다.');
-    assert.equal(translate('xx', 'notify.alertsHeading'), 'Node alerts');
+    assert.equal(translate('xx', 'notify.alertsHeading'), 'Trouble with the site');
   });
 });

@@ -166,9 +166,9 @@ export function mainNav(audience, extraNav = [], options = {}) {
   if (audience === "public") {
     return [
       ...polls,
-      { href: "/elections", label: t("chrome.navResults") },
+      { href: "/elections", label: t("chrome.navVotes", "Votes") },
+      { href: "/outcomes", label: t("chrome.navResults") },
       { href: "/receipt", label: t("chrome.navReceipt") },
-      { href: "/outcomes", label: t("chrome.navOutcomes") },
       ...extra,
       { href: "/signin", label: t("chrome.navSignIn") },
       { href: "/register", label: t("chrome.navRegister") },
@@ -177,13 +177,11 @@ export function mainNav(audience, extraNav = [], options = {}) {
   }
   const items = [
     { href: "/me", label: t("chrome.navDesk") },
-    { href: "/profile", label: t("chrome.navProfile") },
-    { href: "/verify", label: t("chrome.navVerify") },
-    { href: "/register", label: t("chrome.navRegister") },
-    { href: "/elections", label: t("chrome.navResults") },
+    { href: "/elections", label: t("chrome.navVotes", "Votes") },
     ...polls,
+    { href: "/outcomes", label: t("chrome.navResults") },
     { href: "/receipt", label: t("chrome.navReceipt") },
-    { href: "/outcomes", label: t("chrome.navOutcomes") },
+    { href: "/profile", label: t("chrome.navProfile") },
     mainSite,
   ].filter(Boolean);
   if (audience === "officer") {

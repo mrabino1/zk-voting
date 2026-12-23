@@ -363,10 +363,11 @@ describe('role-promotion mail API', () => {
     assert.equal(granted.json.mail.reason, 'no_user');
   });
 
-  test('admin SPA includes the promotion-mail panel', async () => {
+  test('the back office says where the words of the emails are', async () => {
     const page = await api('GET', '/admin', { jar: superJar });
     assert.equal(page.status, 200);
-    assert.match(page.text, /Role-promotion emails/);
-    assert.match(page.text, /mail-template/);
+    assert.match(page.text, /href="\/site-admin\/mails"/);
+    const { json } = await api('GET', '/api/site-admin/texts?language=en', { jar: superJar });
+    assert.ok(json.texts.some((t) => t.kind === 'mail' && t.key === 'mail.role.subject'), 'the email to somebody with a new role can be reworded');
   });
 });

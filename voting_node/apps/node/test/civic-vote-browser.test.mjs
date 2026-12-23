@@ -186,7 +186,7 @@ test('guardians and voters hold a civic vote with nothing but a browser', { skip
   await visitor.go(`/elections/${id}/results`);
   // Headlines are shown in capitals.
   await visitor.reads('ADA LIND WINS');
-  await visitor.reads('Certified on L1');
+  await visitor.reads('Checked by Ethereum');
   const { result } = await api('GET', rollup);
   assert.deepEqual(result.counts, ['3', '1', '1']);
   for (const person of [...guardians, ...voters]) assert.deepEqual(person.problems, []);

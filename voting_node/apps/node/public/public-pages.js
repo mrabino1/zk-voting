@@ -198,7 +198,7 @@ export function votingSteps(h, ctx) {
       title: t("home.steps.tally", "See the result"),
       text: t("home.care.tally", "When a civic vote has ended, its guardians open only the total, and Ethereum checks it. Everybody can check it again."),
       href: "/outcomes",
-      cta: t("chrome.navOutcomes"),
+      cta: t("chrome.navResults"),
     },
   ];
   return h(

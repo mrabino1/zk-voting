@@ -2896,6 +2896,11 @@ tbody tr:hover > td {
   font-size: 0.9375rem;
 }
 
+/* A box has its own space at the top. */
+.app-shell .site-main .panel > :is(h2, h3):first-child {
+  margin-top: 0;
+}
+
 .app-shell .site-main > section > p,
 .app-shell .field-hint {
   color: var(--muted);

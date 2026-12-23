@@ -155,9 +155,9 @@ describe('audience helpers and FAQ', () => {
 
   test('nav items differ by audience', () => {
     const pub = mainNav('public').map((i) => i.label);
-    assert.deepEqual(pub, ['Results', 'Receipt', 'Outcomes', 'Sign in', 'Register', 'About']);
+    assert.deepEqual(pub, ['Votes', 'Results', 'Receipt', 'Sign in', 'Register', 'About']);
     const voter = mainNav('registered').map((i) => i.label);
-    assert.deepEqual(voter, ['My desk', 'Profile', 'Verify email', 'Register', 'Results', 'Receipt', 'Outcomes', 'About']);
+    assert.deepEqual(voter, ['My desk', 'Votes', 'Results', 'Receipt', 'Profile', 'About']);
     const officer = mainNav('officer').map((i) => i.label);
     assert.ok(officer.includes('Admin'));
     assert.ok(!pub.includes('Admin'));
@@ -169,7 +169,7 @@ describe('audience helpers and FAQ', () => {
     const clientOfficer = mainNav('officer', [], { clientHost: true }).map((i) => i.label);
     assert.ok(clientOfficer.includes('Admin'));
     assert.equal(clientOfficer.at(-1), 'Admin');
-    assert.deepEqual(pub, ['Results', 'Receipt', 'Outcomes', 'Sign in', 'Register', 'About']);
+    assert.deepEqual(pub, ['Votes', 'Results', 'Receipt', 'Sign in', 'Register', 'About']);
   });
 
   test('officer detection matches Node roles helper', () => {

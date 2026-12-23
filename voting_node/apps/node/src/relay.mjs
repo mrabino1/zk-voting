@@ -12,6 +12,7 @@ import { keccak256, toHex } from 'viem';
 
 import proofHelpers from '@zk-voting/proof-helpers';
 
+import { brandName } from './branding.mjs';
 import { HttpError, sanitizeVoteBody, stripBallotPii } from './http.mjs';
 import { isUnsafeObjectKey } from './safeKeys.mjs';
 import { localElectionIdOf, electionMatchesRef } from './electionIds.mjs';
@@ -383,6 +384,7 @@ export async function relayVote({ store, explorer, electionId, body, now, interv
     spentPassHash,
     pdfSha256: artifact.pdfSha256,
     pdfIntegrity: artifact.integrity,
+    pdfName: brandName(),
     recastTag: isRecastTag(envelope.recastTag) ? envelope.recastTag.toLowerCase() : null,
   };
   const storedEnvelope = { encryptedBallot: parsed.encryptedBallot, ...(sealedRanking || {}) };

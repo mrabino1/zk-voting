@@ -4,7 +4,7 @@
 // still wait for hourly disclosure; the holder token can confirm a count
 // before that hour closes without listing pending turnout.
 
-import { brandName } from './branding.mjs';
+import { LEGACY_DEFAULT_NAMES, brandName } from './branding.mjs';
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -337,7 +337,8 @@ export function buildReceiptPdf(input) {
   const lines = receiptLines({ ...input, integrity });
   const ownerPassword = input.ownerPassword || receiptPdfOwnerPassword(secret, tokenHash);
   const pdf = buildDeterministicPdf({
-    title: `${brandName()} vote receipt`,
+    title: `${input.name || brandName()} vote receipt`,
+    author: input.name || brandName(),
     lines,
     created: pdfCreatedDay(acceptedAt),
     protect: {
@@ -364,18 +365,27 @@ export function buildReceiptPdf(input) {
 
 export async function issueAndStoreReceiptPdf(deps, { election, vote, receiptRow, token }) {
   const secret = deps.config.receiptPdfSecret;
-  const artifact = buildReceiptPdf({
-    election,
-    vote: {
-      ...vote,
-      ballotHash: receiptRow?.ballotHash || vote?.ballotHash,
-      acceptedAt: receiptRow?.acceptedAt ?? vote?.acceptedAt,
-      userOpHash: receiptRow?.userOpHash || vote?.userOpHash,
-    },
-    receipt: receiptRow,
-    token,
-    hmacSecret: secret,
-  });
+  const make = (name) =>
+    buildReceiptPdf({
+      election,
+      vote: {
+        ...vote,
+        ballotHash: receiptRow?.ballotHash || vote?.ballotHash,
+        acceptedAt: receiptRow?.acceptedAt ?? vote?.acceptedAt,
+        userOpHash: receiptRow?.userOpHash || vote?.userOpHash,
+      },
+      receipt: receiptRow,
+      token,
+      hmacSecret: secret,
+      name,
+    });
+  // Byte for byte the PDF of the day of the vote, also when the site has another name now. Older
+  // receipts did not keep the name; they are from this one or from the name a site starts with.
+  let artifact = make(receiptRow?.pdfName);
+  const asIssued = String(receiptRow?.pdfSha256 || '').toLowerCase();
+  if (asIssued && !receiptRow.pdfName && artifact.pdfSha256 !== asIssued) {
+    artifact = LEGACY_DEFAULT_NAMES.map(make).find((a) => a.pdfSha256 === asIssued) || artifact;
+  }
   if (receiptRow?.id && typeof deps.store.markReceiptPdfIssued === 'function') {
     await deps.store.markReceiptPdfIssued(receiptRow.id, {
       pdfSha256: artifact.pdfSha256,

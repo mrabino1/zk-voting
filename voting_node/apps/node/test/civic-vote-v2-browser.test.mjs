@@ -122,7 +122,7 @@ test('guardians and voters hold a vote with nothing but their browsers', { skip,
   await ben.go('/receipt');
   await ben.page.$eval('#receipt-proof', (e) => (e.value = ''));
   await ben.page.type('#receipt-proof', receipt);
-  await ben.click('#main button', 'Check this proof');
+  await ben.click('#main button', 'Check it');
   await ben.reads('This ballot is on Ethereum and counts.');
   // Nothing of it went through an account: the site's record of ballots is empty.
   assert.equal(world.created.store.data.votes.length, 0);
@@ -138,7 +138,8 @@ test('guardians and voters hold a vote with nothing but their browsers', { skip,
   }
   await ana.go(`/elections/${id}/results`);
   await ana.reads('ADA LIND WINS');
-  await ana.reads('Ethereum has checked a proof');
+  // The contract of this test believes everybody, and the page says so.
+  await ana.reads('believed it without a proof');
   assert.deepEqual((await view()).result.counts, [3, 1, 1]);
   const outcome = await admin.api('GET', `/api/outcomes/${id}`);
   assert.equal(outcome.verification.l1.ok, true, JSON.stringify(outcome.verification.l1));
