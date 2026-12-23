@@ -750,7 +750,7 @@ export async function renderRegister(main, ctx) {
               },
             },
             ...elections.map((election) => {
-              const st = electionStateInfo(election.state);
+              const st = electionStateInfo(election.state, election.cancelled);
               const opt = h("option", {
                 value: election.id,
                 text: t("register.electionOption", { title: election.title, state: st.label, cutoff: formatTime(election.cutoffTime) }),

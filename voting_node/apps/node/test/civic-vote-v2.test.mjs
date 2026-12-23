@@ -274,4 +274,6 @@ test('called off before the start: on Ethereum first, then everybody hears of it
   await admin.api('POST', `${election}/cancel`, { reason: 'The town hall is not for sale any more.' });
   assert.equal(await there(), 'cancelled');
   assert.equal((await view()).stage, 'cancelled');
+  // Everybody reads it, with the reason, and not that the vote is "in preparation".
+  assert.match((await admin.api('GET', election.replace('/elections/', '/outcomes/'))).cancelled.reason, /not for sale/);
 });

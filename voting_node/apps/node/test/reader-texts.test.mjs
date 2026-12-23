@@ -2,8 +2,10 @@
 // What the server refuses and what came out of a vote, as a page says it in the reader's language.
 
 import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
 import { describe, test } from 'node:test';
 
+import { electionStateInfo } from '../public/app.js';
 import { errorText, noAnswer, programError, serverError } from '../public/errors.js';
 import { setLocale } from '../public/i18n.js';
 import { outcomeText } from '../public/outcome-text.js';
@@ -80,4 +82,15 @@ describe('outcomes', () => {
       assert.equal(said(question(), [2, 2, 0]), 'Empate entre North y South, con 2 votos cada uno.');
     });
   });
+});
+
+test('a vote that was called off says so wherever its state stands', () => {
+  assert.equal(electionStateInfo(0).label, 'In preparation');
+  assert.equal(electionStateInfo(0, { at: '2026-12-01T00:00:00Z', reason: 'The date was wrong.' }).label, 'Called off');
+  // Every page hands it over.
+  const pages = new URL('../public/', import.meta.url);
+  for (const file of readdirSync(pages).filter((f) => f.endsWith('.js') && f !== 'app.js')) {
+    const code = readFileSync(new URL(file, pages), 'utf8');
+    for (const [call] of code.matchAll(/electionStateInfo\([^)]*\)/g)) assert.match(call, /, \w+\.cancelled\)$/, `${file}: ${call}`);
+  }
 });

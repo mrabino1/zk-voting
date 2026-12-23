@@ -633,7 +633,7 @@ export async function renderVoteDesk(main, ctx, id) {
           h("p", { class: "office-vote-meta" }, h("span", { class: "office-kind", text: kindOf(v) }), ` ${t("officeVotes.fromTo", "{start} to {end}", { start: when(v.startTime), end: when(v.cutoffTime) })}`),
           v2 && v.practice ? h("p", { class: "field-hint", text: t("officeVotes.form.practice", "This site counts on a practice chain now: good for trying it out, not for a vote that matters.") }) : null
         ),
-        said ? h("p", { class: `notice ${said.ok ? "notice-ok" : "notice-error"}`, role: said.ok ? "status" : "alert", text: said.text }) : null,
+        said && said.text !== next.text ? h("p", { class: `notice ${said.ok ? "notice-ok" : "notice-error"}`, role: said.ok ? "status" : "alert", text: said.text }) : null,
         v2 && !v.cancelled ? null : h("div", { class: NOTICE[next.tone], id: "od-next" }, h("p", { text: next.text }), doIt && v.may.change ? h("div", { class: "actions" }, doIt()) : null),
         v2 && !v.cancelled ? civicHost : null,
         v.counted ? h("p", {}, h("a", { class: "btn", href: `/elections/${encodeURIComponent(v.id)}/results`, "data-nav": "", text: t("civicOffice.toResult") })) : null,

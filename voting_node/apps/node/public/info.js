@@ -99,7 +99,7 @@ function crumb(h, election, extra) {
 }
 
 function header(h, election, formatTime, electionStateInfo, source, lede) {
-  const st = electionStateInfo(election.state);
+  const st = electionStateInfo(election.state, election.cancelled);
   return h(
     "div",
     { class: "contest-page" },

@@ -148,7 +148,7 @@ export async function renderRollupResults(main, ctx, election) {
     error = err.message || t("results.care.unreadable", "This site could not ask Ethereum about this vote.");
   }
   const m = rollupResultsModel(view, election);
-  const st = electionStateInfo(election.state);
+  const st = electionStateInfo(election.state, election.cancelled);
   const row = (label, value, hex) =>
     value == null || value === "" ? null : h("li", {}, h("span", { class: "lbl", text: label }), h("span", { class: hex ? "hex" : "", text: String(value) }));
 

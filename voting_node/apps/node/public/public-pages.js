@@ -114,7 +114,7 @@ export function publicCalendar(h, ctx, elections, source) {
         )
       : null,
     ...elections.map((election) => {
-      const st = electionStateInfo(election.state);
+      const st = electionStateInfo(election.state, election.cancelled);
       return civicContestCard(h, election, {
         formatTime,
         state: st,

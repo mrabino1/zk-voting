@@ -168,8 +168,10 @@ function asList(data) {
   return [];
 }
 
-export function electionStateInfo(state) {
+/** `cancelled`: what the vote says about being called off; it then stays in the state that it was in. */
+export function electionStateInfo(state, cancelled = null) {
   const n = Number(state);
+  if (cancelled) return { code: Number.isFinite(n) ? n : 0, label: t("results.device.cancelled"), className: "status-created" };
   return {
     code: Number.isFinite(n) ? n : 0,
     label: STATE_KEYS[n] ? t(STATE_KEYS[n]) : t("status.election.state", { state }),
@@ -662,7 +664,7 @@ function ctx() {
 }
 
 function electionCard(election, me, store) {
-  const st = electionStateInfo(election.state);
+  const st = electionStateInfo(election.state, election.cancelled);
   const vs = voterStatusForElection(election, me, store);
   const canVote = election.state === 2 && vs.key !== "disqualified" && vs.key !== "recorded";
   // A poll's roll is closed once frozen. A civic vote's roll lives on L1, which accepts

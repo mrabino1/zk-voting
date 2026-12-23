@@ -89,7 +89,7 @@ function chainPill(mode, h) {
 
 function outcomeCard(row, ctx) {
   const { h, formatTime, electionStateInfo } = ctx;
-  const st = electionStateInfo(row.state);
+  const st = electionStateInfo(row.state, row.cancelled);
   return h(
     "article",
     { class: "election-card outcomes-card", role: "listitem" },
@@ -353,7 +353,7 @@ export async function renderOutcomesDetail(main, ctx) {
   }
 
   setTitle(t("outcomes.titleOf", "{title}: result", { title: detail.title }));
-  const st = electionStateInfo(detail.state);
+  const st = electionStateInfo(detail.state, detail.cancelled);
   const v = detail.verification || {};
   const chain = detail.chain || {};
   const freeze = detail.freeze || {};

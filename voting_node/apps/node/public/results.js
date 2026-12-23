@@ -238,7 +238,7 @@ export async function renderResults(main, ctx) {
     }
     source = loaded.source;
     const election = loaded.election;
-    const st = electionStateInfo(election.state);
+    const st = electionStateInfo(election.state, election.cancelled);
     const status =
       election.state === 4 ? "tallied" : election.state === 3 ? "awaiting_tally" : election.state === 2 ? "open" : election.state === 1 ? "roll_frozen" : "created";
     payload = {
@@ -276,7 +276,7 @@ export async function renderResults(main, ctx) {
     return;
   }
   const results = payload.results || {};
-  const st = electionStateInfo(election.state);
+  const st = electionStateInfo(election.state, election.cancelled);
   const sealed = resultsAreSealed(election) || resultsAreSealed(results);
   if (sealed) {
     const endText = sealedUntilLabel(election.sealedUntil ? election : { ...election, sealedUntil: election.cutoffTime }, formatTime);
@@ -542,7 +542,7 @@ export async function renderResultsIndex(main, ctx) {
           "div",
           { class: "contest-grid", role: "list" },
           ...elections.map((election) => {
-            const st = electionStateInfo(election.state);
+            const st = electionStateInfo(election.state, election.cancelled);
             return civicContestCard(h, election, {
               formatTime,
               state: st,

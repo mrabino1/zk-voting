@@ -217,7 +217,7 @@ export async function renderVote(main, ctx) {
   }
   const store = readVoterStore();
   const prior = store.votes[receiptKey];
-  const st = electionStateInfo(election.state);
+  const st = electionStateInfo(election.state, election.cancelled);
   const state = {
     busy: false,
     error: "",
