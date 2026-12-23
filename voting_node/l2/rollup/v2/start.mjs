@@ -17,6 +17,7 @@
 //   ZKV_PROVER_WORKERS       commands that start provers, separated by ";", for several machines:
 //                            "zkv_prover worker; ssh prover-2 zkv_prover worker"
 
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 
 import { DEFAULT_BINARY, startProver } from '../prover.mjs';
@@ -28,6 +29,22 @@ function whole(env, name, otherwise) {
   if (!raw) return otherwise;
   if (!/^\d+$/.test(raw)) throw new Error(`${name} is not a whole number`);
   return Number(raw);
+}
+
+/**
+ * Where this L2's files are: a folder of its own under L2_DATA_DIR, because a site can move to
+ * another network, and its practice chain can be started anew. Then the contract may have the
+ * same address again, but the block that it came with is another one.
+ */
+export async function dataDirOf(l1, base, deployBlock) {
+  // Releases before the site's own pages for these votes had them in the base folder.
+  if (existsSync(path.join(base, 'operator.json'))) return base;
+  let mark = '';
+  if (l1.chainId === 31337) {
+    const { hash } = await l1.publicClient.getBlock({ blockNumber: BigInt(deployBlock || 0) });
+    mark = `-${hash.slice(2, 10)}`;
+  }
+  return path.join(base, `v2-${l1.chainId}-${l1.address.slice(2, 10).toLowerCase()}-${l1.l2Id}${mark}`);
 }
 
 /**
@@ -54,7 +71,8 @@ export async function startV2({ env, chainId, privateKey, deployment = null, log
   const mock = await l1.isMock();
   if (mock) log('this rollup believes every proof (mock verifiers): TRUSTED settlement, never a binding election');
 
-  const dataDir = env.L2_DATA_DIR || './data';
+  const fromBlock = whole(env, 'ROLLUP_DEPLOY_BLOCK', deployment?.deployBlock ?? 0);
+  const dataDir = await dataDirOf(l1, env.L2_DATA_DIR || './data', fromBlock);
   const batchBallots = whole(env, 'L2_BATCH_BALLOTS', 5_100);
   const prover = await (deps.startProver || startProver)({
     chainId: Number(chainId),
@@ -77,7 +95,7 @@ export async function startV2({ env, chainId, privateKey, deployment = null, log
     l1,
     prover,
     dataDir,
-    fromBlock: whole(env, 'ROLLUP_DEPLOY_BLOCK', deployment?.deployBlock ?? 0),
+    fromBlock,
     confirmations: whole(env, 'L1_CONFIRMATIONS', local ? 0 : 5),
     maxWaitSeconds: whole(env, 'L2_BATCH_MAX_WAIT_SECONDS', local ? 0 : 600),
     batchBallots,

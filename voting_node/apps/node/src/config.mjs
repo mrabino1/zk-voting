@@ -374,23 +374,33 @@ export function resolveRequestWebAuthn(config, req = {}) {
 }
 
 const { assertKeyAllowedOnChain, readDeployment, rollupVersionOf } = createRequire(import.meta.url)('@zk-voting/chain-client');
+const install = createRequire(import.meta.url)('@zk-voting/chain-client/install');
 
-/** Addresses of servers that voters' browsers may ask: https, separated by commas or spaces. */
-function httpsList(value, name) {
-  return String(value || '')
+/** Inside one's own network a server may do without https: an Ethereum node next to this one. */
+const NEARBY = /^(localhost|127(\.\d+){3}|\[::1\]|10(\.\d+){3}|192\.168(\.\d+){2}|172\.(1[6-9]|2\d|3[01])(\.\d+){2}|[a-z0-9-]+|.+\.(local|internal|lan))$/;
+
+/** The address of a server as somebody has typed it, or null: https, and no password in it. */
+export function serverUrl(raw) {
+  const text = String(raw || '').trim();
+  let url;
+  try {
+    url = new URL(text);
+  } catch {
+    return null;
+  }
+  if (url.username || url.password) return null;
+  return url.protocol === 'https:' || (url.protocol === 'http:' && NEARBY.test(url.hostname)) ? text : null;
+}
+
+/** Several of them, separated by commas or spaces. */
+const serverList = (value, name) =>
+  String(value || '')
     .split(/[\s,]+/)
     .filter(Boolean)
     .map((text) => {
-      let url = null;
-      try {
-        url = new URL(text);
-      } catch {
-        /* told below */
-      }
-      if (url?.protocol !== 'https:' || url.username || url.password) throw new Error(`${name} has something that is not an https address: ${text}`);
-      return url.href;
+      if (!serverUrl(text)) throw new Error(`${name} has something that is not an https address: ${text}`);
+      return new URL(text).href;
     });
-}
 
 /**
  * The node's rollup connection. Explicit env wins; ROLLUP_DEPLOYMENT_FILE (the record that
@@ -421,9 +431,9 @@ export function resolveRollupConfig(env = process.env) {
     // How long before the start of a vote its roll closes (default 1 hour; 2 minutes on 31337).
     rollLeadSeconds: lead ? Number(lead) : null,
     // Ethereum servers that voters' browsers ask, best run by different people.
-    browserRpcs: httpsList(env.L1_BROWSER_RPCS, 'L1_BROWSER_RPCS'),
+    browserRpcs: serverList(env.L1_BROWSER_RPCS, 'L1_BROWSER_RPCS'),
     // A relay that somebody else runs: ballots go through it (l2/relay).
-    relay: httpsList(env.L2_RELAY_URL, 'L2_RELAY_URL')[0] ?? null,
+    relay: serverList(env.L2_RELAY_URL, 'L2_RELAY_URL')[0] ?? null,
   };
   assertKeyAllowedOnChain(cfg.privateKey, cfg.chainId, 'ROLLUP_PRIVATE_KEY');
   return cfg;
@@ -434,10 +444,12 @@ export function resolveRollupConfig(env = process.env) {
  * it are counted there. Null when there is none.
  */
 export function resolveOlderRollupConfig(env = process.env) {
-  const deployment = readDeployment(String(env.ROLLUP_V1_DEPLOYMENT_FILE || '').trim());
+  const file = String(env.ROLLUP_V1_DEPLOYMENT_FILE || '').trim();
+  const deployment = readDeployment(file);
   if (!deployment || deployment.rollupVersion !== 1) return null;
-  const { ROLLUP_DEPLOYMENT_FILE: _file, ROLLUP_ADDRESS: _address, ROLLUP_VERSION: _version, ROLLUP_JURISDICTION_ID: _jurisdiction, ...rest } = env;
-  const cfg = resolveRollupConfig({ ...rest, ROLLUP_DEPLOYMENT_FILE: env.ROLLUP_V1_DEPLOYMENT_FILE });
+  const { l1Rpc, privateKey } = install.olderRollup(env, deployment);
+  const { L1_CHAIN_ID: _chain, ROLLUP_ADDRESS: _address, ROLLUP_VERSION: _version, ROLLUP_JURISDICTION_ID: _jurisdiction, ...rest } = env;
+  const cfg = resolveRollupConfig({ ...rest, L1_RPC: l1Rpc, ROLLUP_PRIVATE_KEY: privateKey, ROLLUP_DEPLOYMENT_FILE: file });
   return cfg.l1Rpc ? cfg : null;
 }
 

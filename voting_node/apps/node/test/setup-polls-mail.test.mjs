@@ -12,14 +12,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, describe, test } from 'node:test';
 
-import { encodeFunctionResult, parseAbi, toFunctionSelector } from 'viem';
-import { privateKeyToAccount } from 'viem/accounts';
 
 import { createApp } from '../src/server.mjs';
 import { mailSetupStatus, parseMailSettings, saveMailSetup, sendSetupTestMail } from '../src/mailSetup.mjs';
 import { createMailer, mailTransport, smtpTransportOptions } from '../src/mailer.mjs';
 import { checkTokenSetup, findTokenStartBlock, pollsSetupStatus, savePollsSetup } from '../src/pollsSetup.mjs';
-import { approvalStatus, CLERK_SET_TOPIC } from '../src/votingSetup.mjs';
 
 const install = createRequire(import.meta.url)('@zk-voting/chain-client/install');
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -307,84 +304,6 @@ describe('email step', () => {
   });
 });
 
-describe('shared network: waiting for the governor', () => {
-  const abi = parseAbi([
-    'function isOperator(address) view returns (bool)',
-    'function isClerk(bytes32, address) view returns (bool)',
-  ]);
-  const JID = `0x${'ab'.repeat(32)}`;
-
-  function fakeL1({ operator = false, clerk = false, capRange = true } = {}) {
-    const calls = [];
-    const fetchImpl = async (_url, init) => {
-      const { method, params } = JSON.parse(init.body);
-      calls.push(method);
-      let result;
-      if (method === 'eth_blockNumber') result = '0x7a120'; // 500,000
-      else if (method === 'eth_getLogs') {
-        const { fromBlock, toBlock, topics } = params[0];
-        if (capRange && BigInt(toBlock) - BigInt(fromBlock) > 10_000n) {
-          return { ok: true, json: async () => ({ jsonrpc: '2.0', id: 1, error: { code: -32005, message: 'block range too large' } }) };
-        }
-        const inRange = BigInt(fromBlock) <= 495_000n && 495_000n <= BigInt(toBlock);
-        result = clerk && topics[0] === CLERK_SET_TOPIC && inRange ? [{ topics: [CLERK_SET_TOPIC, JID, topics[2]] }] : [];
-      } else if (method === 'eth_call') {
-        const sel = params[0].data.slice(0, 10);
-        const isOp = sel === toFunctionSelector('isOperator(address)');
-        result = encodeFunctionResult({ abi, functionName: isOp ? 'isOperator' : 'isClerk', result: isOp ? operator : clerk });
-      }
-      return { ok: true, json: async () => ({ jsonrpc: '2.0', id: 1, result }) };
-    };
-    return { fetchImpl, calls };
-  }
-
-  function sharedInstall(sub) {
-    const d = path.join(dir, sub);
-    install.writeVotingConfig(d, {
-      mode: 'shared',
-      network: 'sepolia',
-      chainId: 11155111,
-      l1Rpc: 'https://sepolia.example/rpc',
-      rollupAddress: '0x5FbDB2315678afecb367f032d93F642f64180aa3',
-      watchFromBlock: 450_000,
-    });
-    return d;
-  }
-
-  test('waits, then saves the jurisdiction id by itself once the node account is a clerk', async () => {
-    const d = sharedInstall('gov');
-    let s = await approvalStatus({ installDir: d }, { env: {}, fetchImpl: fakeL1().fetchImpl });
-    assert.equal(s.applies, true);
-    assert.equal(s.ready, false);
-    assert.equal(s.operatorApproved, false);
-    assert.equal(s.nodeIsClerk, false);
-    assert.equal(s.saved, false);
-    assert.equal(install.readVotingConfig(d).jurisdictionId, undefined);
-
-    const l1 = fakeL1({ operator: true, clerk: true });
-    s = await approvalStatus({ installDir: d }, { env: {}, fetchImpl: l1.fetchImpl });
-    assert.equal(s.ready, true, JSON.stringify(s));
-    assert.equal(s.jurisdictionId, JID);
-    assert.equal(s.saved, true);
-    // The provider capped the range, so the search walked back in chunks.
-    assert.ok(l1.calls.filter((m) => m === 'eth_getLogs').length > 1);
-    const node = privateKeyToAccount((await readFile(path.join(d, 'node.key'), 'utf8')).trim()).address;
-    assert.equal(s.nodeAddress, node);
-    assert.equal(install.readVotingConfig(d).jurisdictionId, JID);
-    assert.equal(install.installEnv({ INSTALL_DIR: d }, { role: 'node' }).env.ROLLUP_JURISDICTION_ID, JID);
-    // Next check reads isClerk for the saved id and does not save again.
-    s = await approvalStatus({ installDir: d }, { env: {}, fetchImpl: fakeL1({ operator: true, clerk: true }).fetchImpl });
-    assert.equal(s.ready, true);
-    assert.equal(s.saved, false);
-  });
-
-  test('does not apply outside a shared network', async () => {
-    const d = path.join(dir, 'gov-polls');
-    install.writeVotingConfig(d, { mode: 'polls' });
-    assert.deepEqual(await approvalStatus({ installDir: d }, { env: {} }), { applies: false });
-  });
-});
-
 describe('setup API and page', () => {
   test('the new steps are super-admin only and wired into the page', async () => {
     const tmp = await mkdtemp(path.join(os.tmpdir(), 'zkv-setup-api-'));
@@ -395,7 +314,7 @@ describe('setup API and page', () => {
       });
       try {
         const base = `http://127.0.0.1:${server.address().port}`;
-        for (const [method, url] of [['GET', '/api/setup/polls'], ['GET', '/api/setup/mail'], ['PUT', '/api/setup/mail'], ['POST', '/api/setup/polls/check'], ['GET', '/api/setup/voting/approval']]) {
+        for (const [method, url] of [['GET', '/api/setup/polls'], ['GET', '/api/setup/mail'], ['PUT', '/api/setup/mail'], ['POST', '/api/setup/polls/check'], ['GET', '/api/setup/voting'], ['PUT', '/api/setup/voting'], ['GET', '/api/setup/voting/next'], ['POST', '/api/setup/voting/next/start'], ['DELETE', '/api/setup/voting/next']]) {
           const res = await fetch(base + url, { method, headers: { 'content-type': 'application/json' }, body: method === 'GET' ? undefined : '{}' });
           assert.equal(res.status, 401, `${method} ${url}`);
         }
@@ -406,10 +325,9 @@ describe('setup API and page', () => {
       await rm(tmp, { recursive: true, force: true });
     }
     const page = await readFile(path.join(here, '../public/setup-site.js'), 'utf8');
-    assert.match(page, /export const siteSetupSteps = \[siteStep, rollupStep, pollsStep, mailStep\]/);
+    assert.match(page, /export const siteSetupSteps = \[siteStep, votingStep, pollsStep, mailStep\]/);
     assert.match(page, /\/api\/setup\/polls\/start-block/);
     assert.match(page, /\/api\/setup\/mail\/test/);
-    assert.match(page, /\/api\/setup\/voting\/approval/);
     // Token polls do need Ethereum: the page must not say otherwise.
     assert.doesNotMatch(page, /Good for organisations, surveys and token polls/);
     assert.doesNotMatch(page, /Polls only: no Ethereum connection is needed/);

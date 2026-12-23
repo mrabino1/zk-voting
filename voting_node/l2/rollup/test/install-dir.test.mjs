@@ -40,7 +40,7 @@ test('unconfigured operator stands by, shares the token, and restarts when setup
       health = await fetch(`http://127.0.0.1:${port}/health`).then((r) => r.json()).catch(() => null);
     }
     assert.equal(health?.status, 'standby', out);
-    assert.match(out, /Choose how civic votes are counted on the \/setup page/);
+    assert.match(out, /Choose where civic votes are counted on the \/setup page/);
     const token = readFileSync(path.join(installDir, install.INSTALL_FILES.ballotToken), 'utf8').trim();
     assert.match(token, /^[0-9a-f]{64}$/);
 

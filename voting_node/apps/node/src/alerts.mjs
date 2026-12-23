@@ -19,7 +19,6 @@ import { brandName } from './branding.mjs';
 import { EVENTS } from './events.mjs';
 import { notificationPrefs, superAdmins, translate } from './notify.mjs';
 import { isPlatformOperator } from './roles.mjs';
-import { rollupFundingLevel } from './routes/setup.mjs';
 
 export const SEVERITIES = Object.freeze(['info', 'warning', 'critical']);
 const RANK = { info: 0, warning: 1, critical: 2 };
@@ -316,21 +315,26 @@ export function createAlerts({
   // ---------------------------------------------------------------- checks
 
   async function checkBalance() {
-    const client = rollup?.client;
-    if (!client || typeof client.accountBalance !== 'function') return;
-    let bal;
+    if (typeof rollup?.funding !== 'function' || !rollup.client) return;
+    let funding;
     try {
-      bal = await client.accountBalance();
-    } catch (err) {
+      funding = await rollup.funding();
+    } catch {
       lastStatus.balance = null;
       await raise('l1_rpc', { severity: 'critical', source: 'l1', messageKey: 'l1Unreachable', vars: {} });
       return;
     }
     await resolve('l1_rpc');
-    if (!bal) return;
-    const funding = rollupFundingLevel(bal);
+    if (!funding) return;
     const eth = formatEth(funding.balanceWei);
-    lastStatus.balance = { ...funding, eth, account: client.account || null };
+    lastStatus.balance = {
+      level: funding.level,
+      balanceWei: funding.balanceWei,
+      gasPriceWei: funding.gasPriceWei,
+      electionsLeft: funding.electionsLeft,
+      eth,
+      account: funding.account || null,
+    };
     let minWei = null;
     try {
       minWei = parseEth(settingsRow().minBalanceEth);

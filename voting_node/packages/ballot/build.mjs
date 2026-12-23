@@ -5,10 +5,11 @@
 //
 // On Linux everybody who builds the same source gets the same file, byte for byte. Its hash is in
 // integrity.js, and browsers run no other file: so whoever trusts the source can check what a site
-// serves. After a change to the source: `npm run ballot:build -- --record`.
+// serves. The file is in the repository, so that an install needs no Rust for it. After a change to
+// the source: `npm run ballot:build -- --record`.
 //
 // For that it is built in one fixed place, because Cargo mixes the place of the source into its
-// output. The image does the same (l2/Dockerfile).
+// output.
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';

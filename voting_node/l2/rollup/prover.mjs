@@ -12,8 +12,8 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 /**
- * The prover to run here. The image has a second one, 1.5 times as fast, for processors with
- * AVX-512 (`l2/Dockerfile`).
+ * The prover to run here. There can be a second one, 1.5 times as fast, for processors with
+ * AVX-512: for a build that has to run on several machines.
  */
 export function proverFor(dir, cpuinfo = existsSync('/proc/cpuinfo') ? readFileSync('/proc/cpuinfo', 'utf8') : '') {
   const flags = new Set(/^flags\s*:(.*)$/m.exec(cpuinfo)?.[1].trim().split(' '));
@@ -53,7 +53,7 @@ export async function startProver({
   onExit = null,
 }) {
   if (!existsSync(binary)) {
-    throw new Error(`prover binary not found at ${binary}: build it with npm run prover:build, or the image with PROVER=build`);
+    throw new Error(`prover binary not found at ${binary}: build it with npm run prover:build, or the image without PROVER=none (L2_PROVER)`);
   }
   const args = ['serve', '--chain-id', String(chainId), '--rollup', rollup, '--l2-id', String(l2Id), '--data', dataDir];
   if (workers) args.push('--workers', workers);
@@ -72,8 +72,12 @@ export async function startProver({
     ready = { resolve, reject };
   });
   const exited = new Promise((resolve) => child.on('exit', resolve));
-  child.on('exit', (code) => {
-    gone = Object.assign(new Error(`prover exited with code ${code}`), { status: 503, proverGone: true });
+  child.on('exit', (code, signal) => {
+    const why =
+      signal === 'SIGILL'
+        ? 'the prover was built for another processor: build the image on this machine, or with PROVER_CPU=x86-64 (L2_PROVER_CPU)'
+        : `prover exited with ${signal ? `signal ${signal}` : `code ${code}`}`;
+    gone = Object.assign(new Error(why), { status: 503, proverGone: true });
     ready.reject(gone);
     for (const { reject } of waiting.values()) reject(gone);
     waiting.clear();

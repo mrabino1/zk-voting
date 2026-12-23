@@ -10,7 +10,7 @@ import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 
 import { insecurePublicUrl, platformEnv } from '../src/platformEnv.mjs';
-import { networksForSetup, redactRpc, saveVotingMode, votingSetupStatus } from '../src/votingSetup.mjs';
+import { envLockedRollupSettings, forgetNext, networksForSetup, redactRpc, saveVotingMode, votingSetupStatus } from '../src/votingSetup.mjs';
 
 const install = createRequire(import.meta.url)('@zk-voting/chain-client/install');
 
@@ -75,7 +75,7 @@ describe('install volume', () => {
     const { env } = install.installEnv({ INSTALL_DIR: dir });
     assert.equal(env.L1_RPC, 'http://l1:8545');
     assert.equal(env.L1_CHAIN_ID, '31337');
-    assert.equal(env.ROLLUP_DEPLOYMENT_FILE, '/deployments/local.json');
+    assert.equal(env.ROLLUP_DEPLOYMENT_FILE, path.join(dir, 'rollup-v2.json'));
     const { isAnvilDevKey } = createRequire(import.meta.url)('@zk-voting/chain-client');
     assert.ok(isAnvilDevKey(env.ROLLUP_PRIVATE_KEY));
     assert.ok(isAnvilDevKey(env.OPERATOR_PRIVATE_KEY));
@@ -83,8 +83,24 @@ describe('install volume', () => {
 
   test('shared mode generates private keys that are not test keys', async () => {
     const sub = path.join(dir, 'shared');
-    install.writeVotingConfig(sub, { mode: 'shared', network: 'sepolia', chainId: 11155111, l1Rpc: 'https://rpc.example', rollupAddress: '0x' + '1'.repeat(40) });
+    install.writeVotingConfig(sub, {
+      mode: 'shared',
+      network: 'sepolia',
+      chainId: 11155111,
+      l1Rpc: 'https://rpc.example',
+      rollupAddress: '0x' + '1'.repeat(40),
+      rollupVersion: 2,
+      l2Id: 7,
+      deployBlock: 12,
+      browserRpcs: ['https://a.example', 'https://b.example'],
+      relay: 'https://relay.example',
+    });
     const { env } = install.installEnv({ INSTALL_DIR: sub });
+    assert.equal(env.ROLLUP_VERSION, '2');
+    assert.equal(env.ROLLUP_L2_ID, '7');
+    assert.equal(env.ROLLUP_DEPLOY_BLOCK, '12');
+    assert.equal(env.L1_BROWSER_RPCS, 'https://a.example,https://b.example');
+    assert.equal(env.L2_RELAY_URL, 'https://relay.example');
     assert.match(env.ROLLUP_PRIVATE_KEY, /^0x[0-9a-f]{64}$/);
     assert.match(env.OPERATOR_PRIVATE_KEY, /^0x[0-9a-f]{64}$/);
     assert.notEqual(env.ROLLUP_PRIVATE_KEY, env.OPERATOR_PRIVATE_KEY);
@@ -101,78 +117,143 @@ describe('install volume', () => {
   });
 });
 
-describe('network registry', () => {
-  test('lists the built-in test chain, Sepolia and mainnet with their chain ids', () => {
-    const nets = networksForSetup();
-    assert.deepEqual(
-      nets.map((n) => [n.id, n.chainId]),
-      [
-        ['local-test', 31337],
-        ['sepolia', 11155111],
-        ['mainnet', 1],
-      ],
-    );
-    assert.equal(nets.find((n) => n.id === 'local-test').available, true);
+describe('settings from an older setup.sh', () => {
+  // What it wrote into .env for the built-in chain; nobody typed it.
+  const older = () => ({
+    L1_RPC: 'http://l1:8545',
+    ROLLUP_DEPLOYMENT_FILE: '/deployments/local.json',
+    ROLLUP_PRIVATE_KEY: install.LOCAL_TEST_CHAIN.nodeKey,
+    OPERATOR_PRIVATE_KEY_SET: '1',
+    ZK_VOTING_ALLOW_MOCK_PROOFS: '1',
   });
 
-  test('a public network without a deployed contract is not offered as available', () => {
-    for (const n of networksForSetup().filter((x) => !x.builtIn)) {
-      const raw = install.findNetwork(n.id);
-      assert.equal(n.available, Boolean(raw.rollup.address && raw.civicVotes.available));
+  test('bring the site to the second rollup, and /setup may change them', async () => {
+    const { recordFilled } = await import('../src/platformEnv.mjs');
+    const sub = path.join(dir, 'older');
+    const env = { INSTALL_DIR: sub, ...older() };
+    const r = install.applyInstallEnv(env, { role: 'node' });
+    assert.equal(r.mode, 'local-test');
+    assert.equal(install.readVotingConfig(sub).mode, 'local-test');
+    assert.equal(env.ROLLUP_DEPLOYMENT_FILE, path.join(sub, 'rollup-v2.json'));
+    assert.equal(env.ZK_VOTING_ALLOW_MOCK_PROOFS, '');
+    recordFilled(r.filled, 'setup');
+    try {
+      assert.deepEqual(envLockedRollupSettings(env), []);
+    } finally {
+      recordFilled(r.filled, undefined);
+    }
+    // The same in the l2 container, with its own key.
+    const l2 = install.installEnv({ INSTALL_DIR: sub, ...older(), OPERATOR_PRIVATE_KEY: install.LOCAL_TEST_CHAIN.operatorKey }).env;
+    assert.equal(l2.ROLLUP_DEPLOYMENT_FILE, path.join(sub, 'rollup-v2.json'));
+  });
+
+  test('but what somebody has typed stays', () => {
+    const own = { INSTALL_DIR: path.join(dir, 'typed'), ROLLUP_ADDRESS: '0x' + '2'.repeat(40), ROLLUP_PRIVATE_KEY: install.LOCAL_TEST_CHAIN.nodeKey };
+    const { env, mode } = install.installEnv(own, { role: 'node' });
+    assert.equal(mode, null);
+    assert.equal(env.ROLLUP_ADDRESS, own.ROLLUP_ADDRESS);
+    assert.equal(env.L1_RPC, 'http://l1:8545', 'compose used to say this');
+  });
+});
+
+describe('network registry', () => {
+  test('lists the practice chain, the test networks and mainnet', () => {
+    const nets = networksForSetup();
+    assert.deepEqual(
+      nets.map((n) => [n.id, n.chainId, n.available, n.ownContract]),
+      [
+        ['local-test', 31337, true, false],
+        ['sepolia', 11155111, true, true],
+        ['hoodi', 560048, true, true],
+        ['mainnet', 1, false, false],
+      ],
+    );
+    for (const n of nets.filter((x) => !x.builtIn)) {
+      assert.ok(n.browserRpcs.length >= 2 && n.browserRpcs.every((url) => url.startsWith('https://')), n.id);
       if (!n.available) assert.ok(n.availabilityNote.length > 20, `${n.id} explains why it is unavailable`);
     }
   });
 });
 
-describe('saveVotingMode', () => {
+describe('where civic votes are counted', () => {
   const store = (elections = []) => ({ listElections: () => elections });
   const okRpc = (chainId) => async () => ({ ok: true, json: async () => ({ result: `0x${chainId.toString(16)}` }) });
 
   test('polls only needs nothing', async () => {
     const sub = path.join(dir, 'polls');
     const saved = await saveVotingMode({ installDir: sub, store: store() }, { mode: 'polls' }, { env: {} });
-    assert.equal(saved.mode, 'polls');
+    assert.deepEqual(saved, { applied: true, mode: 'polls', network: null });
     assert.equal(votingSetupStatus({ installDir: sub, store: store() }, {}).mode, 'polls');
   });
 
-  test('the test chain must actually be running', async () => {
+  test('the practice chain must actually be running', async () => {
     const sub = path.join(dir, 'lt');
     await assert.rejects(
       saveVotingMode({ installDir: sub, store: store() }, { mode: 'local-test' }, { env: {}, fetchImpl: async () => { throw new Error('ECONNREFUSED'); } }),
       (err) => err.extra.code === 'SETUP_TEST_CHAIN_DOWN',
     );
     const saved = await saveVotingMode({ installDir: sub, store: store() }, { mode: 'local-test' }, { env: {}, fetchImpl: okRpc(31337) });
-    assert.equal(saved.mode, 'local-test');
+    assert.equal(saved.applied, true);
   });
 
-  test('a public network with no deployed contract is refused with its reason', async () => {
-    await assert.rejects(
-      saveVotingMode({ installDir: path.join(dir, 's'), store: store() }, { mode: 'shared', network: 'mainnet', l1Rpc: 'https://x' }, { env: {}, fetchImpl: okRpc(1) }),
-      (err) => err.extra.code === 'SETUP_NETWORK_UNAVAILABLE' && /not deployed/i.test(err.message),
-    );
+  test('a public network is only prepared; what is in use stays', async () => {
+    const sub = path.join(dir, 'prepared');
+    const deps = { installDir: sub, store: store() };
+    install.writeVotingConfig(sub, { mode: 'local-test' });
+    const good = { mode: 'shared', network: 'sepolia', l1Rpc: 'https://rpc.example/v2/SECRETKEY123456' };
+    const saved = await saveVotingMode(deps, good, { env: {}, fetchImpl: okRpc(11155111) });
+    assert.deepEqual(saved, { applied: false, mode: 'shared', network: 'sepolia' });
+    const status = votingSetupStatus(deps, {});
+    assert.equal(status.mode, 'local-test');
+    assert.deepEqual(status.next, { network: 'sepolia', practice: true });
+    assert.doesNotMatch(JSON.stringify(status), /SECRETKEY/);
+    const next = install.readJsonFile(sub, 'voting-next.json');
+    assert.equal(next.browserRpcs.length, 2);
+    assert.equal((await stat(path.join(sub, 'voting-next.json'))).mode & 0o777, 0o600);
+    // An empty address means the one that is saved.
+    await saveVotingMode(deps, { ...good, l1Rpc: '', practice: false }, { env: {}, fetchImpl: okRpc(11155111) });
+    assert.equal(install.readJsonFile(sub, 'voting-next.json').l1Rpc, good.l1Rpc);
+    assert.equal(votingSetupStatus(deps, {}).next.practice, false);
+    forgetNext(deps);
+    assert.equal(votingSetupStatus(deps, {}).next, null);
+  });
+
+  test('what is not right is said in words', async () => {
+    const save = (body, chainId = 11155111) => saveVotingMode({ installDir: path.join(dir, 'w'), store: store() }, { mode: 'shared', network: 'sepolia', l1Rpc: 'https://x', ...body }, { env: {}, fetchImpl: okRpc(chainId) });
+    const refused = (code) => (err) => err.extra.code === code;
+    await assert.rejects(save({ network: 'mainnet' }, 1), (err) => err.extra.code === 'SETUP_NETWORK_UNAVAILABLE' && /audited/i.test(err.message));
+    await assert.rejects(save({ network: 'nowhere' }), refused('SETUP_BAD_NETWORK'));
+    await assert.rejects(save({}, 1), refused('SETUP_RPC_WRONG_CHAIN'));
+    await assert.rejects(save({ l1Rpc: '' }), refused('SETUP_BAD_RPC'));
+    await assert.rejects(save({ l1Rpc: 'http://rpc.example.org' }), refused('SETUP_BAD_RPC'));
+    await assert.rejects(save({ browserRpcs: ' ' }), refused('SETUP_BAD_BROWSER_RPC'));
+    await assert.rejects(save({ relay: 'ftp://relay' }), refused('SETUP_BAD_RELAY'));
+    await assert.rejects(saveVotingMode({ installDir: '', store: store() }, { mode: 'polls' }, { env: {} }), refused('SETUP_NO_INSTALL_DIR'));
+    // A node of one's own, next door.
+    for (const url of ['http://10.0.0.5:8545', 'http://geth:8545', 'http://192.168.1.4:8545']) await save({ l1Rpc: url });
   });
 
   test('settings fixed in the environment are left alone', async () => {
-    const { recordFilled } = await import('../src/platformEnv.mjs');
-    recordFilled([], 'setup');
     await assert.rejects(
       saveVotingMode({ installDir: path.join(dir, 'e'), store: store() }, { mode: 'polls' }, { env: { ROLLUP_ADDRESS: '0xabc' } }),
       (err) => err.extra.code === 'SETUP_ROLLUP_FIXED_BY_ENV' && err.extra.locked.includes('ROLLUP_ADDRESS'),
     );
   });
 
-  test('the mode cannot change once a civic vote is on the current chain', async () => {
+  test('nothing moves away from a vote that is going on; counted ones do not hold it', async () => {
     const sub = path.join(dir, 'pub');
     install.writeVotingConfig(sub, { mode: 'local-test' });
-    const published = store([{ id: 'e1', title: 'Charter', rollup: { electionId: 3 } }]);
-    await assert.rejects(
-      saveVotingMode({ installDir: sub, store: published }, { mode: 'polls' }, { env: {} }),
-      (err) => err.extra.code === 'SETUP_CIVIC_VOTES_PUBLISHED',
-    );
-  });
-
-  test('without an install volume, setup says what to do instead', async () => {
-    await assert.rejects(saveVotingMode({ installDir: '', store: store() }, { mode: 'polls' }, { env: {} }), (err) => err.extra.code === 'SETUP_NO_INSTALL_DIR');
+    const vote = { id: 'e1', title: 'Charter', rollup: { version: 2, plan: '{}', electionId: 3 } };
+    const change = (elections) => saveVotingMode({ installDir: sub, store: store(elections) }, { mode: 'polls' }, { env: {} });
+    await assert.rejects(change([vote]), (err) => err.extra.code === 'SETUP_CIVIC_VOTES_UNFINISHED' && /Charter/.test(err.message));
+    await change([
+      { ...vote, rollup: { ...vote.rollup, result: { status: 'counted' } } },
+      { ...vote, cancelled: true },
+      // On the first rollup, which stays where it is; and a draft, which goes along.
+      { id: 'e2', title: 'Old', rollup: { electionId: 1 } },
+      { id: 'e3', title: 'Draft', rollup: { version: 2, room: '0x00' } },
+    ]);
+    assert.equal(install.readVotingConfig(sub).mode, 'polls');
   });
 
   test('RPC URLs are shown without provider credentials', () => {
@@ -193,11 +274,10 @@ describe('review fixes', () => {
     assert.equal(platformEnv({ COOLIFY_FQDN: 'https://vote.example.org:443/x' }).env.VOTE_FQDN, 'vote.example.org');
   });
 
-  test('the test chain never waives poll eligibility proofs on the node', () => {
+  test('the practice chain never waives the eligibility proofs of polls', () => {
     const sub = path.join(dir, 'roles');
     install.writeVotingConfig(sub, { mode: 'local-test' });
-    assert.equal(install.installEnv({ INSTALL_DIR: sub }, { role: 'node' }).env.ZK_VOTING_ALLOW_MOCK_PROOFS, undefined);
-    assert.equal(install.installEnv({ INSTALL_DIR: sub }, { role: 'l2' }).env.ZK_VOTING_ALLOW_MOCK_PROOFS, '1');
+    for (const role of ['node', 'l2']) assert.equal(install.installEnv({ INSTALL_DIR: sub }, { role }).env.ZK_VOTING_ALLOW_MOCK_PROOFS, undefined);
   });
 
   test('an operator key set for l2 locks the rollup choice', async () => {

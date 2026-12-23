@@ -26,6 +26,16 @@ test("abi/ matches the Foundry build", { skip }, () => {
   }
 });
 
+test("contracts/v2.json is the code of the Foundry build", { skip }, () => {
+  const { code, compiler } = require("../contracts/v2.json");
+  for (const [name, have] of Object.entries(code)) {
+    const want = JSON.parse(readFileSync(artifact(`${name}.sol`, name), "utf8"));
+    assert.equal(have, want.bytecode.object, `${name} is stale: node scripts/export-rollup-abi.mjs`);
+    assert.equal(compiler, want.metadata.compiler.version);
+  }
+  assert.equal(Object.keys(code).length, 5);
+});
+
 test("the ABI has the lifecycle the node and operator call", () => {
   const names = new Set(ROLLUP_ABI.filter((i) => i.type === "function").map((i) => i.name));
   for (const fn of [

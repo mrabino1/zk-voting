@@ -1,0 +1,16 @@
+# NOT FOR PROFIT — civic public good, not a commercial product.
+# HTTPS for the site (Compose profile "https"). Caddy gets the certificate for VOTE_FQDN by itself
+# and renews it; http:// goes on to https://.
+{
+	# Who visits or votes is nobody's business. Caddy keeps no access log; its error log would have
+	# visitors' addresses in it.
+	log default {
+		exclude http.log.error http.handlers.reverse_proxy
+	}
+}
+
+{$VOTE_FQDN} {
+	@files path *.js *.css *.wasm *.svg *.json
+	encode @files zstd gzip
+	reverse_proxy node:3000
+}

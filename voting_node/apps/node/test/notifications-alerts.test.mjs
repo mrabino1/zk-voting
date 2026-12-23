@@ -12,6 +12,7 @@ import { after, before, beforeEach, describe, test } from 'node:test';
 import { createAlerts, formatEth, normalizeWebhookUrl, parseEth } from '../src/alerts.mjs';
 import { createEventBus } from '../src/events.mjs';
 import { createNotifier, translate } from '../src/notify.mjs';
+import { lasts } from '../src/rollup/purse.mjs';
 import { RollupService } from '../src/rollup/service.mjs';
 import { createApp } from '../src/server.mjs';
 
@@ -382,17 +383,15 @@ describe('notifications and operator alerts', () => {
   });
 
   test('proactive checks: low and empty balance, RPC down, L2 unhealthy, lost writer lease', async () => {
-    let balance = { balanceWei: 10n ** 15n, gasPriceWei: 10n ** 9n };
+    let balance = { balanceWei: 5n * 10n ** 16n, gasPriceWei: 10n ** 9n };
     let rpcDown = false;
     let l2 = { status: 'degraded', reason: 'prover_behind' };
     const rollup = {
       enabled: true,
-      client: {
-        account: '0x00000000000000000000000000000000000000aa',
-        async accountBalance() {
-          if (rpcDown) throw new Error('fetch failed');
-          return balance;
-        },
+      client: {},
+      async funding() {
+        if (rpcDown) throw new Error('fetch failed');
+        return { account: '0x00000000000000000000000000000000000000aa', ...lasts(balance) };
       },
       async l2Health() {
         return l2;
@@ -410,7 +409,7 @@ describe('notifications and operator alerts', () => {
     });
     const status = await alerts.check();
     const open = (key) => store.data.opsAlerts.find((x) => x.key === key && !x.resolvedAt);
-    assert.equal(status.balance.eth, '0.0010');
+    assert.equal(status.balance.eth, '0.0500');
     assert.equal(status.balance.level, 'low');
     assert.equal(open('l1_balance').severity, 'warning');
     assert.equal(open('l2_health').severity, 'warning');
@@ -432,7 +431,7 @@ describe('notifications and operator alerts', () => {
     await alerts.check();
     for (const key of ['l1_rpc', 'l1_balance', 'l2_health', 'writer_lease']) assert.equal(open(key), undefined, key);
 
-    // An operator-chosen minimum overrides the ~20-transaction default.
+    // A minimum that the operator has chosen wins over the default, one more election.
     store.data.runtime.alerts = { minBalanceEth: '2' };
     await alerts.check();
     assert.equal(open('l1_balance').messageKey, 'l1BalanceLow');

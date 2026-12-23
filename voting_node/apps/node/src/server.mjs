@@ -14,6 +14,7 @@ import { corsOptionsDelegate } from './corsPolicy.mjs';
 import { installConsoleCapture, recordLog, setLogLevel, watchSecrets } from './superAdmin/logs.mjs';
 import { superAdminRouter } from './routes/superAdmin.mjs';
 import { createRollups } from './rollup/index.mjs';
+import { ensureLocalRollup } from './rollup/localChain.mjs';
 import { createEventBus, EVENTS } from './events.mjs';
 import { createNotifier } from './notify.mjs';
 import { createLifecycle } from './lifecycle.mjs';
@@ -802,6 +803,17 @@ if (isMain) {
   recordFilled(Object.keys(fromPlatform), 'platform');
   const fromSetup = applyInstallEnv(process.env, { role: 'node' });
   recordFilled(fromSetup.filled, 'setup');
+  if (fromSetup.mode === 'local-test') {
+    // The site itself puts the voting contract on the built-in chain, with the first start and
+    // after an update that brings a new one.
+    const place = (waitMs) => ensureLocalRollup({ dir: process.env.INSTALL_DIR, waitMs, log: (line) => console.log(line) });
+    await place(10_000).catch((err) => {
+      console.warn(`civic votes wait: ${err.message}`);
+      // The chain came later than the site: then the site starts anew with it.
+      const timer = setInterval(() => place(0).then(() => process.kill(process.pid, 'SIGTERM'), () => {}), 15_000);
+      timer.unref();
+    });
+  }
   const filled = [...Object.keys(fromPlatform), ...fromSetup.filled];
   if (filled.length) console.log(`settings filled automatically (env still wins): ${filled.sort().join(', ')}`);
   startServer()

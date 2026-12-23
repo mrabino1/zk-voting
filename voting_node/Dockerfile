@@ -57,6 +57,8 @@ COPY --chown=node:node docs/self-hosting ./docs/self-hosting
 COPY --chown=node:node tools/auditor/verify.mjs ./tools/auditor/verify.mjs
 COPY --chown=node:node tools/auditor/rollup.mjs ./tools/auditor/rollup.mjs
 COPY --chown=node:node l2/rollup/pubdata.mjs ./l2/rollup/pubdata.mjs
+# The site puts elections on the v2 rollup, and its contracts on the built-in chain.
+COPY --chown=node:node l2/rollup/v2/l1.mjs l2/rollup/v2/deploy.mjs ./l2/rollup/v2/
 # Fails the image build when a runtime import is missing from this stage.
 COPY --chown=node:node scripts/image-import-smoke.mjs ./scripts/image-import-smoke.mjs
 # The writer lease (src/writerMode.mjs) and the optional L1 RPC bearer helper.

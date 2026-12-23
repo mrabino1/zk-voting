@@ -6,6 +6,7 @@
 import { createRollupClient } from './client.mjs';
 import { createRollupClientV2 } from './clientV2.mjs';
 import { CivicVotes, isV2 } from './civicVote.mjs';
+import { lastsOnFirst } from './purse.mjs';
 import { RollupService } from './service.mjs';
 
 /** What is asked about one vote goes to the service that has it. */
@@ -71,6 +72,12 @@ export class Rollups {
   }
   l2Health() {
     return this.current.l2Health();
+  }
+  /** What this site has for its steps on L1, and how many votes that lasts; null without an account. */
+  async funding() {
+    if (this.current === this.second) return this.second.purse?.look() ?? null;
+    const bal = await this.first.client?.accountBalance();
+    return bal ? { account: this.first.client.account, ...lastsOnFirst(bal) } : null;
   }
   rollSummary(election) {
     return this.of(election).rollSummary(election);

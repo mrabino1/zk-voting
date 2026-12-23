@@ -31,11 +31,14 @@ const path = require('node:path');
 
 const LOCAL_CHAIN_ID = 31337;
 
-/** Anvil's public test accounts used by script/DeployLocal.s.sol (Compose service l1-deploy). */
+/** The built-in chain (Compose service l1), with Anvil's public test accounts. */
 const LOCAL_TEST_CHAIN = Object.freeze({
   l1Rpc: 'http://l1:8545',
-  deploymentFile: '/deployments/local.json',
-  // Account 2 is the clerk DeployLocal.s.sol registers; account 1 is the operator.
+  // Where releases before December 2026 put the record of the first rollup contract. Votes that
+  // are on it are counted there.
+  olderFile: '/deployments/local.json',
+  // Account 2 is the site's: it puts the contracts there and runs elections. Account 1 is the
+  // operator's.
   nodeKey: '0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a',
   operatorKey: '0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d',
 });
@@ -45,11 +48,16 @@ const MODES = Object.freeze(['polls', 'local-test', 'shared']);
 const FILES = Object.freeze({
   ballotToken: 'l2-ballot-token',
   voting: 'voting.json',
+  // A public network that is chosen on /setup, until this site's L2 is there.
+  nextVoting: 'voting-next.json',
   nodeKey: 'node.key',
   operatorKey: 'operator.key',
   // Node only (the l2 never reads them): token polls and outgoing email, saved on /setup.
   polls: 'polls.json',
   mail: 'mail.json',
+  // The record of ZkVotingRollupV2 on the built-in chain, and of this site's L2 on it. The node
+  // writes it (apps/node/src/rollup/localChain.mjs).
+  localRollup: 'rollup-v2.json',
 });
 
 function installDir(env = process.env) {
@@ -139,11 +147,37 @@ function writeJsonFile(dir, name, value) {
   return out;
 }
 
-/** Fingerprint of voting.json, so a running container can notice setup changed it. */
+/** Fingerprint of what decides where civic votes are, so a running container can notice a change. */
 function votingConfigStamp(dir) {
   if (!dir) return '';
-  const raw = readText(path.join(dir, FILES.voting));
-  return raw ? crypto.createHash('sha256').update(raw).digest('hex') : '';
+  const raw = [FILES.voting, FILES.localRollup].map((name) => readText(path.join(dir, name)));
+  return raw.some(Boolean) ? crypto.createHash('sha256').update(raw.join('\0')).digest('hex') : '';
+}
+
+/**
+ * Settings that setup.sh wrote into .env before December 2026, for the built-in chain. Nobody
+ * typed them, and they name the first rollup contract. A site that has them is treated like one
+ * that chose the built-in chain on /setup, so an update brings it to the second rollup.
+ */
+function isOlderLocalSetup(env) {
+  const is = (name, value) => String(env[name] ?? '').trim().toLowerCase() === value.toLowerCase();
+  const key = is('ROLLUP_PRIVATE_KEY', LOCAL_TEST_CHAIN.nodeKey) || is('OPERATOR_PRIVATE_KEY', LOCAL_TEST_CHAIN.operatorKey);
+  return key && is('ROLLUP_DEPLOYMENT_FILE', LOCAL_TEST_CHAIN.olderFile) && !String(env.ROLLUP_ADDRESS || '').trim();
+}
+
+/**
+ * How to reach the first rollup, for the votes that are still on it. It is on the built-in chain,
+ * also when new votes are on another network.
+ * @param {object} deployment its record (readDeployment)
+ * @param {'node' | 'operator'} [who]
+ */
+function olderRollup(env, deployment, who = 'node') {
+  const here = !String(env.L1_CHAIN_ID || '').trim() || Number(env.L1_CHAIN_ID) === Number(deployment.chainId ?? LOCAL_CHAIN_ID);
+  const own = who === 'node' ? env.ROLLUP_PRIVATE_KEY : env.OPERATOR_PRIVATE_KEY;
+  return {
+    l1Rpc: String(env.ROLLUP_V1_L1_RPC || '').trim() || (here && env.L1_RPC) || LOCAL_TEST_CHAIN.l1Rpc,
+    privateKey: (here && own) || LOCAL_TEST_CHAIN[who === 'node' ? 'nodeKey' : 'operatorKey'],
+  };
 }
 
 function isHex32(value) {
@@ -170,16 +204,16 @@ function ensureKey(dir, role) {
 
 /**
  * Save the voting mode chosen on /setup. `settings` for mode "shared":
- *   { network, chainId, l1Rpc, rollupAddress, jurisdictionId?, deployBlock?, watchFromBlock? }
- * watchFromBlock is the L1 block when the keys were made: setup looks for the governor's
- * approval (ClerkSet for the node account) from there on.
+ *   { network, chainId, l1Rpc, rollupAddress, rollupVersion, l2Id?, deployBlock?, practice?,
+ *     browserRpcs?, relay?, jurisdictionId? }
+ * `practice`: the contract's verifiers believe everybody. `jurisdictionId`: first rollup only.
  */
 function writeVotingConfig(dir, settings) {
   if (!dir) throw new Error('INSTALL_DIR is not set; setup cannot save the voting mode');
   if (!MODES.includes(settings?.mode)) throw new Error(`mode must be one of ${MODES.join(', ')}`);
   const out = { version: 1, mode: settings.mode, savedAt: new Date().toISOString() };
   if (settings.mode === 'shared') {
-    for (const key of ['network', 'chainId', 'l1Rpc', 'rollupAddress', 'rollupVersion', 'jurisdictionId', 'deployBlock', 'watchFromBlock']) {
+    for (const key of ['network', 'chainId', 'l1Rpc', 'rollupAddress', 'rollupVersion', 'l2Id', 'practice', 'browserRpcs', 'relay', 'jurisdictionId', 'deployBlock']) {
       if (settings[key] !== undefined && settings[key] !== null && settings[key] !== '') out[key] = settings[key];
     }
     ensureKey(dir, 'node');
@@ -209,27 +243,41 @@ function installEnv(env = process.env, { role = 'l2' } = {}) {
 
   fill('L2_BALLOT_TOKEN', sharedSecret(dir, FILES.ballotToken));
 
-  const voting = readVotingConfig(dir);
+  let voting = readVotingConfig(dir);
+  if (!voting && isOlderLocalSetup(env)) voting = { mode: 'local-test' };
+  if (voting?.mode === 'local-test' && isOlderLocalSetup(env)) {
+    for (const name of ['L1_RPC', 'L1_CHAIN_ID', 'ROLLUP_DEPLOYMENT_FILE', 'ROLLUP_VERSION', 'ROLLUP_JURISDICTION_ID', 'ROLLUP_PRIVATE_KEY', 'OPERATOR_PRIVATE_KEY', 'OPERATOR_PRIVATE_KEY_SET', 'ZK_VOTING_ALLOW_MOCK_PROOFS']) {
+      if (String(out[name] ?? '').trim()) sources[name] = 'setup';
+      out[name] = '';
+    }
+  }
   if (voting?.mode === 'local-test') {
     fill('L1_RPC', LOCAL_TEST_CHAIN.l1Rpc);
     fill('L1_CHAIN_ID', LOCAL_CHAIN_ID);
-    fill('ROLLUP_DEPLOYMENT_FILE', LOCAL_TEST_CHAIN.deploymentFile);
+    // Not there before the node has put the contracts on the chain.
+    fill('ROLLUP_DEPLOYMENT_FILE', path.join(dir, FILES.localRollup));
     fill('ROLLUP_PRIVATE_KEY', LOCAL_TEST_CHAIN.nodeKey);
     fill('OPERATOR_PRIVATE_KEY', LOCAL_TEST_CHAIN.operatorKey);
-    // The batch validity circuit is not built; the l2 accepts the mock path on 31337 only.
-    // The node does not get it: there it would also waive the eligibility proof of polls.
-    if (role === 'l2') fill('ZK_VOTING_ALLOW_MOCK_PROOFS', '1');
   } else if (voting?.mode === 'shared') {
     fill('L1_RPC', voting.l1Rpc);
     fill('L1_CHAIN_ID', voting.chainId);
     fill('ROLLUP_ADDRESS', voting.rollupAddress);
     fill('ROLLUP_VERSION', voting.rollupVersion);
+    fill('ROLLUP_L2_ID', voting.l2Id);
     fill('ROLLUP_JURISDICTION_ID', voting.jurisdictionId);
     fill('ROLLUP_DEPLOY_BLOCK', voting.deployBlock);
+    fill('L1_BROWSER_RPCS', (voting.browserRpcs || []).join(','));
+    fill('L2_RELAY_URL', voting.relay);
     const nodeKey = readText(path.join(dir, FILES.nodeKey));
     const operatorKey = readText(path.join(dir, FILES.operatorKey));
     if (isHex32(nodeKey)) fill('ROLLUP_PRIVATE_KEY', nodeKey);
     if (isHex32(operatorKey)) fill('OPERATOR_PRIVATE_KEY', operatorKey);
+  }
+  // Compose used to say this for a contract that somebody has put on the built-in chain by hand.
+  if (String(out.ROLLUP_ADDRESS || out.ROLLUP_DEPLOYMENT_FILE || '').trim()) fill('L1_RPC', LOCAL_TEST_CHAIN.l1Rpc);
+  // Votes on the first rollup are on the built-in chain, whatever new ones are on.
+  if (readJsonFile(path.dirname(LOCAL_TEST_CHAIN.olderFile), path.basename(LOCAL_TEST_CHAIN.olderFile))?.rollup) {
+    fill('ROLLUP_V1_DEPLOYMENT_FILE', LOCAL_TEST_CHAIN.olderFile);
   }
   if (role === 'node') {
     const polls = readJsonFile(dir, FILES.polls);
@@ -263,6 +311,9 @@ function installEnv(env = process.env, { role = 'l2' } = {}) {
 
 /** Fill process.env in place (start-up only). Returns the names it filled. */
 function applyInstallEnv(target = process.env, opts = {}) {
+  const dir = installDir(target);
+  // From now on /setup shows and changes what an older setup.sh had written into .env.
+  if (dir && opts.role === 'node' && !readVotingConfig(dir) && isOlderLocalSetup(target)) writeVotingConfig(dir, { mode: 'local-test' });
   const { env, sources, mode } = installEnv(target, opts);
   for (const name of Object.keys(sources)) target[name] = env[name];
   return { filled: Object.keys(sources), mode };
@@ -270,6 +321,8 @@ function applyInstallEnv(target = process.env, opts = {}) {
 
 module.exports = {
   INSTALL_FILES: FILES,
+  isOlderLocalSetup,
+  olderRollup,
   VOTING_MODES: MODES,
   LOCAL_TEST_CHAIN,
   installDir,

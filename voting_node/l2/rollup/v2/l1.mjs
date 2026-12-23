@@ -121,6 +121,15 @@ export function createL1V2({ rpcUrl, chainId, rollup, l2Id, privateKey, env = pr
       return Number(said[0].args.l2Id);
     },
 
+    /** Sends ETH from this account. */
+    async pay(to, wei) {
+      if (!wallet) throw new Error('there is no key to pay with');
+      const hash = await wallet.sendTransaction({ to: getAddress(to), value: BigInt(wei) });
+      const receipt = await publicClient.waitForTransactionReceipt({ hash, timeout: 10 * 60_000 });
+      if (receipt.status !== 'success') throw new Error(`the payment reverted in ${hash}`);
+      return hash;
+    },
+
     /** Puts an election on L1 that every guardian has signed; gives its id. */
     async createElection(election, signatures) {
       const { logs } = await send('createElection', [id, forAbi(election), signatures]);

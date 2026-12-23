@@ -28,6 +28,7 @@ import { assertExternalClearance } from '../voteGate.mjs';
 import { RollupError } from './client.mjs';
 import { countsOf } from './clientV2.mjs';
 import { audit, remindGuardians } from './guardianInvites.mjs';
+import { Purse } from './purse.mjs';
 import { actorOf, GuardianRoster } from './roster.mjs';
 
 export const isV2 = (election) => election?.rollup?.version === 2;
@@ -79,6 +80,7 @@ export class CivicVotes extends GuardianRoster {
     this.awaited = [];
     /** election id → the election that the papers make, with their ceremony id. */
     this.made = new Map();
+    this.purse = l1 ? new Purse({ client: l1, nowFn: () => this.now(), log }) : null;
   }
 
   /** Votes can be made here: a contract, an L2 of this site on it, and an account to pay with. */
@@ -565,6 +567,8 @@ export class CivicVotes extends GuardianRoster {
     const stage = this._stage(election, seen);
     const opened = new Set(seen?.opened || []);
     const plan = r.plan ? JSON.parse(r.plan) : null;
+    // Where it is, or was: a site can move to another network after its votes are counted.
+    const place = plan ? { chainId: plan.chainId, rollup: plan.rollup, l2Id: plan.l2Id } : null;
     const over = r.result ?? (OVER.includes(stage) ? seen : null);
     return {
       enabled: this.enabled,
@@ -595,7 +599,7 @@ export class CivicVotes extends GuardianRoster {
       roll: this.rollSummary(election),
       l1: r.electionId
         ? {
-            ...this.client?.place,
+            ...place,
             electionId: r.electionId,
             status: STATUS[stage],
             startTime: plan.start,
@@ -607,7 +611,7 @@ export class CivicVotes extends GuardianRoster {
             questionSizes: JSON.parse(r.manifest).questions.map((q) => q.options.length),
           }
         : r.plan
-          ? { ...this.client?.place, electionId: null, status: 'keygen', startTime: plan.start, cutoffTime: plan.end, threshold: r.threshold }
+          ? { ...place, electionId: null, status: 'keygen', startTime: plan.start, cutoffTime: plan.end, threshold: r.threshold }
           : null,
       result: over?.counts ? { counts: over.counts, resultHash: over.tx || null, tx: over.tx || null } : null,
     };
@@ -661,6 +665,7 @@ export class CivicVotes extends GuardianRoster {
   async tick() {
     if (!this.enabled) return;
     await this.client.keepTime(this.awaited).catch((err) => this.log(`the test chain's clock: ${this._text(err)}`));
+    await this.purse.share().catch((err) => this.log(`the operator's account: ${this._text(err)}`));
     await this.remindGuardians().catch((err) => this.log(`guardian reminders: ${err.message}`));
     const awaited = [];
     for (const election of this.store.listElections()) {

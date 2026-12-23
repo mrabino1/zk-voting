@@ -91,6 +91,12 @@ export function createRollupClientV2(cfg, { fetchImpl = globalThis.fetch } = {})
       const [balanceWei, gasPriceWei] = await Promise.all([l1.publicClient.getBalance({ address: l1.account }), l1.publicClient.getGasPrice()]);
       return { balanceWei, gasPriceWei };
     },
+    async balances(addresses) {
+      const [gasPriceWei, ...balances] = await Promise.all([l1.publicClient.getGasPrice(), ...addresses.map((address) => l1.publicClient.getBalance({ address }))]);
+      return { gasPriceWei, balances };
+    },
+    isOperator: onL1((address) => l1.read('isOperator', [l1.l2Id, address])),
+    pay: byClerk((to, wei) => l1.pay(to, wei)),
     /** Do this L2's verifiers believe everybody? Then nothing on it is a real vote. */
     isMock: onL1(() => l1.isMock()),
     now: async () => Number((await l1.publicClient.getBlock({ blockTag: 'latest' })).timestamp),

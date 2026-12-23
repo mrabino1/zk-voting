@@ -77,8 +77,11 @@ function safeReason(reason) {
  *        behalf of voters it has authenticated). Without a token it is refused, unless
  *        `openBallots()` says this is a local test setup.
  *        `gate` serves /health before rollup init and answers other routes with 503 while degraded.
+ *        `older`: the operator of the first rollup next to one of the second, for the votes that
+ *        are still on it. It answers /v1. `waitsFor`: why it is alone; then /health says standby,
+ *        because new votes have to wait.
  */
-export function createApi(operator, { ballotToken, openBallots = () => false, gate } = {}) {
+export function createApi(operator, { ballotToken, openBallots = () => false, gate, older = null, waitsFor = null } = {}) {
   const live = () => {
     if (!gate) return operator;
     const current = gate.operator();
@@ -93,6 +96,9 @@ export function createApi(operator, { ballotToken, openBallots = () => false, ga
     return current;
   };
 
+  /** Whoever answers /v1. */
+  const first = () => older ?? live();
+
   return createServer(async (req, res) => {
     try {
       const url = new URL(req.url, 'http://l2');
@@ -103,22 +109,24 @@ export function createApi(operator, { ballotToken, openBallots = () => false, ga
         const status = current?.status() || {};
         if (status.prover === 'stopped') return send(res, 503, { ok: false, status: 'degraded', reason: 'prover_unavailable' });
         if (gate) return send(res, 200, gate.health());
+        if (waitsFor) return send(res, 200, { status: 'standby', ready: false, reason: waitsFor });
         return send(res, 200, { ok: true, status: 'ok', ...status });
       }
       // A v2 rollup has its own API (v2/api.mjs).
       const v2 = (gate ? gate.operator() : operator)?.version === 2;
+      if (parts[0] === 'v2' && waitsFor) return send(res, 503, { error: `the L2 operator is in standby: ${waitsFor}`, status: 'standby', reason: waitsFor });
       if (parts[0] === 'v2' && (v2 || (gate && !gate.operator()))) return await handleV2(live(), req, res);
-      if (v2) return send(res, 404, { error: 'this L2 is on a v2 rollup: its API is /v2' });
+      if (v2 && !older) return send(res, 404, { error: 'this L2 is on a v2 rollup: its API is /v2' });
       if (req.method === 'GET' && url.pathname === '/v1/status') {
-        return send(res, 200, live().status());
+        return send(res, 200, first().status());
       }
       if (req.method === 'GET' && url.pathname === '/v1/batches') {
         const limit = Math.min(Math.max(Number(url.searchParams.get('limit')) || 50, 1), 500);
-        const batches = live().batches.slice(-limit).reverse().map(({ included, ...b }) => b);
+        const batches = first().batches.slice(-limit).reverse().map(({ included, ...b }) => b);
         return send(res, 200, { batches });
       }
       if (req.method === 'GET' && parts[0] === 'v1' && parts[1] === 'elections' && parts[2]) {
-        const current = live();
+        const current = first();
         const id = Number(parts[2]);
         if (parts.length === 3) {
           const view = current.state.publicView(id);
@@ -134,7 +142,7 @@ export function createApi(operator, { ballotToken, openBallots = () => false, ga
         }
       }
       if (req.method === 'GET' && parts[0] === 'v1' && parts[1] === 'receipts' && parts[3]) {
-        const r = live().receipt(Number(parts[2]), BigInt(parts[3]));
+        const r = first().receipt(Number(parts[2]), BigInt(parts[3]));
         return r ? send(res, 200, r) : send(res, 404, { error: 'no ballot under this nullifier' });
       }
       if (req.method === 'POST' && url.pathname === '/v1/ballots') {
@@ -142,7 +150,7 @@ export function createApi(operator, { ballotToken, openBallots = () => false, ga
           return send(res, 503, { error: 'this operator has no L2_BALLOT_TOKEN, so it takes no ballots; set the same value for the node and the operator' });
         }
         if (ballotToken && !bearerOk(req, ballotToken)) return send(res, 401, { error: 'unauthorized' });
-        const current = live();
+        const current = first();
         const body = fromJSONSafe(await readJson(req));
         const receipt = await current.submitBallot({
           electionId: Number(body.electionId),
