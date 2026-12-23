@@ -11,7 +11,7 @@ import { jsonRpc } from 'viem/nonce';
 import { l1ViemHttp } from '../../l1RpcAuth.js';
 
 const require = createRequire(import.meta.url);
-const { ROLLUP_V2_ABI } = require('../../../packages/chain-client/index.js');
+const { ROLLUP_V2_ABI, keepTime } = require('../../../packages/chain-client/index.js');
 
 export { ROLLUP_V2_ABI };
 
@@ -102,6 +102,9 @@ export function createL1V2({ rpcUrl, chainId, rollup, l2Id, privateKey, env = pr
       ]);
       return { block: Number(block.number), time: Number(block.timestamp), overdue, operator, ...numbers(l2) };
     },
+
+    /** Lets time pass on the built-in test chain; `times` are the ones that elections wait for. */
+    keepTime: (times) => keepTime(publicClient, { chainId, times }),
 
     /** Batches that L1 will not take back: the chain itself has finalized them. */
     async settled() {

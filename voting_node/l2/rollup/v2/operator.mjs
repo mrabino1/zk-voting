@@ -133,6 +133,8 @@ export class OperatorV2 {
     this.busy = true;
     try {
       await this._step('blurring', () => this._blur());
+      const running = [...this.elections.values()].filter((e) => ['open', 'closing'].includes(e.status));
+      await this._step("the test chain's clock", () => this.l1.keepTime(running.flatMap((e) => [e.start, e.end])));
       if (!(await this._step('reading L1', () => this.follow()))) return;
       if ((await this.l1.ledger('batches')).broken) {
         this._trouble('verifier', new Error("this L2's verifiers are proven broken; its admin has to adopt a new version"));

@@ -30,7 +30,7 @@ function l1AuthEnv(cfg) {
 }
 
 const require = createRequire(import.meta.url);
-const { ROLLUP_ABI, OLDER_ROLLUP_ABI, ERRORS_ABI, decodeElectionInfo, isOlderRollup } = require('@zk-voting/chain-client');
+const { ROLLUP_ABI, OLDER_ROLLUP_ABI, ERRORS_ABI, decodeElectionInfo, isOlderRollup, keepTime } = require('@zk-voting/chain-client');
 
 const ABI = [...ROLLUP_ABI, ...OLDER_ROLLUP_ABI, ...ERRORS_ABI];
 const hex32 = (v) => `0x${BigInt(v).toString(16).padStart(64, '0')}`;
@@ -219,6 +219,8 @@ export function createRollupClient(cfg, { fetchImpl = globalThis.fetch } = {}) {
     async now() {
       return Number((await pub.getBlock({ blockTag: 'latest' })).timestamp);
     },
+    /** Lets time pass on the built-in test chain; `times` are the ones that votes wait for. */
+    keepTime: (times) => keepTime(pub, { chainId: cfg.chainId, times }),
 
     // ----------------------------------------------------------- L1 writes
     async createElection(config) {

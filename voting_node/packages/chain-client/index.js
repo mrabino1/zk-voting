@@ -143,6 +143,22 @@ const OLDER_ROLLUP_ABI = Object.freeze([
   },
 ]);
 
+/**
+ * The built-in test chain (31337) makes a block only when somebody sends a transaction. In between
+ * time stands still there, and no vote would ever start or end. Whoever runs votes calls this now
+ * and then with the times (in seconds) that they wait for: it makes a block when one of them has
+ * come since the last block, and otherwise one a minute. On other chains it does nothing.
+ * @param {{ getBlock: Function, request: Function }} client a viem public client
+ * @returns {Promise<boolean>} whether it has made one
+ */
+async function keepTime(client, { chainId, times, now = Date.now() / 1000 }) {
+  if (Number(chainId) !== LOCAL_CHAIN_ID || !times.length) return false;
+  const last = Number((await client.getBlock({ blockTag: "latest" })).timestamp);
+  if (now - last < 60 && !times.some((t) => last < Number(t) && Number(t) <= now)) return false;
+  await client.request({ method: "evm_mine", params: [] });
+  return true;
+}
+
 function mockSettlementAllowed(chainId) {
   return TRUSTED_SETTLEMENT_CHAIN_IDS.includes(Number(chainId));
 }
@@ -226,6 +242,7 @@ module.exports = {
   rollupVersionOf,
   OLDER_ROLLUP_ABI,
   isOlderRollup,
+  keepTime,
   GUARDIANS_ABI,
   ERRORS_ABI,
   ELECTION_STATUS,

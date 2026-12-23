@@ -65,6 +65,8 @@ export class RollupService {
     this.inFlight = new Set();
     this.turns = new Map();
     this.elsewhere = new Set();
+    /** Starts and ends of the votes that are not over, for `keepTime`. */
+    this.awaited = [];
   }
 
   /**
@@ -767,15 +769,23 @@ export class RollupService {
 
   // -------------------------------------------------------------- automation
 
+  /** What an error says, without the L1 server's token. */
+  _text(err) {
+    return redactL1RpcAuth(err.message, this.config?.rollup?.authToken || this.config?.l1RpcAuthToken || '');
+  }
+
   /** Background step: sync rolls, close after cutoff, finalize once shares are in. */
   async tick() {
     if (!this.client) return;
+    await this.client.keepTime?.(this.awaited).catch((err) => this.log(`the test chain's clock: ${this._text(err)}`));
+    const awaited = [];
     await this.remindGuardians().catch((err) => this.log(`guardian reminders: ${err.message}`));
     for (const election of this.store.listElections()) {
       if (!isRollupElection(election) || !election.rollup.electionId) continue;
       try {
         const info = await this._onL1(election.rollup);
         const now = await this.client.now();
+        if (['keygen', 'scheduled', 'closing'].includes(info.status)) awaited.push(info.startTime, info.cutoffTime);
         this.events?.emit('rollup.observed', { electionId: election.id, info });
         if (info.status === 'scheduled' && now < info.startTime) await this.syncRoll(election.id);
         // L1 takes no new voters from startTime on: freeze the node roll too, so nobody is
@@ -799,10 +809,11 @@ export class RollupService {
           this.elsewhere.add(election.id);
           continue;
         }
-        this.log(`rollup tick ${election.id}: ${redactL1RpcAuth(err.message, this.config?.rollup?.authToken || this.config?.l1RpcAuthToken || '')}`);
-        this.events?.emit('rollup.tick_failed', { electionId: election.id, message: redactL1RpcAuth(err.message, this.config?.rollup?.authToken || this.config?.l1RpcAuthToken || '') });
+        this.log(`rollup tick ${election.id}: ${this._text(err)}`);
+        this.events?.emit('rollup.tick_failed', { electionId: election.id, message: this._text(err) });
       }
     }
+    this.awaited = awaited;
   }
 
   /** Reminder trigger (in-app by default). `notify` lets the notifications service add email. */
