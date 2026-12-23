@@ -6,6 +6,7 @@
 import { applyLayout, fetchLayout, renderSlot } from '/plugin-runtime.js';
 import { brandName } from '/brand.js';
 import { renderCustomizeView, renderLandingView } from '/site-admin-landing.js';
+import { present } from '/nodes.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const view = $('#sa-view');
@@ -711,7 +712,7 @@ async function renderBackup() {
       button.disabled = false;
     }
   });
-  view.replaceChildren(
+  view.replaceChildren(...present(
     h('p', { text: 'Download one encrypted file with everything this node needs to start again: its database, the ceremony files and uploads in its data folder, and the voting settings chosen on /setup.' }),
     h('p', { class: 'sa-hint', text: `Database: ${info.backend === 'postgres' ? 'Postgres' : 'JSON file in the data folder'}. The file is encrypted with your passphrase (AES-256-GCM); nobody can recover it if the passphrase is lost. At most ${info.limit.count} backups per hour. Every download is written to the audit log.` }),
     h('p', { class: 'sa-hint', text: 'Not included: the L2 operator state (it can be rebuilt from the blockchain) and settings kept only in environment variables. To restore, see the Backups guide at /docs/backups.' }),
@@ -719,7 +720,7 @@ async function renderBackup() {
       ? h('p', { class: 'sa-warn', text: 'The install keys are the private keys of this node’s and its operator’s blockchain accounts and the L2 ballot token. Leave them out unless you have no other copy.' })
       : null,
     form,
-  );
+  ));
 }
 
 // ---------------------------------------------------------- plugin page

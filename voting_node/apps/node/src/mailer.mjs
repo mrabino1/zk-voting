@@ -245,6 +245,9 @@ export function createMailer(config = {}) {
   const sesReady = transport === 'ses';
   const smtpReady = transport === 'smtp';
   const captureCodes = config.includeOtpInCapture !== false && (config.captureEmail || !transport);
+  // Tests read what was sent, and so can whoever tries things out with ALLOW_CAPTURE_MAILER. A
+  // site keeps nothing: mails hold addresses and codes, and would fill the memory in time.
+  const capture = Boolean(config.captureEmail || config.allowCaptureMailer !== false);
 
   async function send(input = {}) {
     try {
@@ -276,9 +279,13 @@ export function createMailer(config = {}) {
       meta: captureCodes ? { ...meta } : { ...meta, code: undefined },
       at: Date.now(),
     };
+    if (!transport && !capture) {
+      // Whoever sees this must not wait for a mail that nobody sends.
+      throw new HttpError(503, 'this site does not send email yet; an administrator can set that up on /setup', { code: 'MAIL_NOT_CONFIGURED' });
+    }
     // Vote receipts hold a holder token; outside the test capture mailer, do
     // not keep them in process memory after delivery.
-    if (meta?.purpose !== 'vote-receipt' || config.captureEmail) sent.push(record);
+    if (capture && (meta?.purpose !== 'vote-receipt' || config.captureEmail)) sent.push(record);
 
     if (sesReady && !config.sesDryRun) {
       await sendViaSesv2(config, {
@@ -304,12 +311,6 @@ export function createMailer(config = {}) {
       return record;
     }
 
-    if (config.requireEmailMfa && !transport && config.allowCaptureMailer === false) {
-      throw new HttpError(
-        503,
-        'email MFA is not configured — set SES_FROM_ADDRESS and AWS_REGION (AWS SES), or SMTP_HOST and SMTP_FROM (SMTP), or choose on /setup',
-      );
-    }
     return record;
   }
 

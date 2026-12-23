@@ -91,7 +91,7 @@ export async function renderTerms(main, ctx) {
                     { class: "field-hint", text: `You accepted this hash${data.acceptance?.createdAt ? ` at ${data.acceptance.createdAt}` : ""}.` }
                   )
                 : signedIn
-                  ? h("p", { class: "field-hint", text: "Accepting records this PDF SHA-256 on your person and emails the PDF via AWS SES when configured." })
+                  ? h("p", { class: "field-hint", text: "Accepting records this PDF SHA-256 on your person. If this site sends email, you get the PDF by email." })
                   : h(
                       "p",
                       { class: "field-hint" },

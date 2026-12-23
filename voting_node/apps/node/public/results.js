@@ -11,6 +11,7 @@ import { cancelledNotice } from "./civic-roll.js";
 import { renderRollupResults } from "./rollup-results.js";
 import { isRollupVote } from "./rollup-vote.js";
 import { verifyTallyProof } from "./tally-proof.js";
+import { present } from "./nodes.js";
 
 /** The reader's own check, in this browser, that the counts are what the encrypted ballots add up to. */
 function tallyProofNote(h, election, electionId) {
@@ -469,7 +470,7 @@ export async function renderResults(main, ctx) {
     )
   );
 
-  main.replaceChildren(...children);
+  main.replaceChildren(...present(children));
   showCancelled();
 }
 

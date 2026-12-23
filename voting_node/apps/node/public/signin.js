@@ -1,7 +1,7 @@
 /**
  * NOT FOR PROFIT — ZK-Voting is a civic public good. Not a commercial product.
  * Sign in: email, Ethereum (signature), smart-card reader, driver’s license /
- * passport, passkey. Every path completes with email MFA (AWS SES).
+ * passport, passkey. Where the site sends email, every path completes with a code (MFA).
  */
 
 import "./i18n.js";
@@ -110,7 +110,7 @@ function panelOptions(root) {
     heading: root.getAttribute("data-heading") || "Sign in",
     lede:
       root.getAttribute("data-lede") ||
-      "Sign in with any bound email or passkey, a bound Ethereum wallet, a smart-card reader, or a driver’s license / passport. MFA codes go to your primary email by default (AWS SES). Signing in with a specific email sends the code to that inbox.",
+      "Sign in with any bound email or passkey, a bound Ethereum wallet, a smart-card reader, or a driver’s license / passport. If this site sends email, a one-time code goes to your primary address. Signing in with a specific email sends the code to that inbox.",
     devHandle: root.getAttribute("data-dev-handle") || "",
     devRole: root.getAttribute("data-dev-role") || "",
     compact: root.getAttribute("data-compact") === "true",
@@ -307,8 +307,8 @@ function renderMfa(state, statusEl) {
       class: "field-hint",
       text: needsEmail
         ? mfa.pinReset
-          ? "Enter the email that will receive your vote PIN reset code (AWS SES)."
-          : "This person has no email on file yet. Enter the address that will receive the sign-in code (AWS SES)."
+          ? "Enter the email that will receive your vote PIN reset code."
+          : "This person has no email on file yet. Enter the address that will receive the sign-in code."
         : mfa.pinReset
           ? `Enter the 6-digit code sent to ${mfa.emailHint || "your email"} to set a new vote PIN.`
           : `Enter the 6-digit code sent to ${mfa.emailHint || "your email"} (primary unless you signed in with a specific address).`,
@@ -844,7 +844,7 @@ async function runAction(state, statusEl, kind, fn) {
     setStatus(statusEl, "err", message);
   } finally {
     state.busy = false;
-    await state.reload();
+    await state.reload({ keepStatus: true });
   }
 }
 
@@ -885,13 +885,14 @@ export function mountSignInPanel(root, extra = {}) {
   }
   state.repaint = paint;
 
-  state.reload = async () => {
+  /** `keepStatus`: what was said last still stands, such as why somebody is not signed in. */
+  state.reload = async ({ keepStatus = false } = {}) => {
     const next = await loadAuthState();
     state.user = next.user;
     state.identity = next.identity;
     state.allowDevLogin = next.allowDevLogin;
     if (next.user) state.mfa = null;
-    if (!next.user && !state.mfa) setStatus(statusEl, "", "");
+    if (!next.user && !state.mfa && !keepStatus) setStatus(statusEl, "", "");
     paint();
     return next;
   };

@@ -7,6 +7,7 @@
 
 import { resultsAreSealed, sealedUntilLabel } from "./election-type-ui.js";
 import { t } from "./i18n.js";
+import { present } from "./nodes.js";
 
 const PHASE_ORDER = ["before", "during", "after"];
 
@@ -356,7 +357,7 @@ export async function renderOutcomesDetail(main, ctx) {
   const turnout = detail.turnout || {};
   const errors = Array.isArray(v.errors) ? v.errors : [];
 
-  main.replaceChildren(
+  main.replaceChildren(...present(
     h(
       "div",
       { class: "page-head" },
@@ -495,5 +496,5 @@ export async function renderOutcomesDetail(main, ctx) {
       h("a", { class: "btn btn-secondary", href: "/outcomes/verify", "data-nav": "", text: "Verify official PDF" }),
       h("a", { class: "btn btn-secondary", href: "/receipt", "data-nav": "", text: "Check a receipt" })
     )
-  );
+  ));
 }

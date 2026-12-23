@@ -22,7 +22,7 @@ import { FAQ_ENTRIES, faqAnswerText } from "./faq.js";
 import { logout, mountSignInPanel } from "./signin.js";
 
 const DEMO_NOTE =
-  `This Node is a working demo. Civic votes settle on ZkVotingRollup, but the circuit that proves each batch is not built yet, so they run only on a local test chain with a mock batch verifier. Eligibility is checked by this Node (a blind vote pass), not yet proven in zero knowledge. Poll keys are UNTRUSTED (no ceremony), and the poll guardian tally is NON-PRODUCTION. ${brandName()} is not claiming this deploy is court-ready.`;
+  `This Node is a working demo. Civic votes settle on the first version of the rollup contract. Nobody proves its batches, so they run only on a test chain. The second version proves them, but it has not been audited and this site does not use it yet. Eligibility is checked by this Node (a blind vote pass), not proven in zero knowledge. The poll guardian tally is NON-PRODUCTION. ${brandName()} is not claiming this deploy is court-ready.`;
 
 export function mount(node, ...children) {
   node.replaceChildren(...children.flat(Infinity).filter((c) => c != null && c !== false));
@@ -487,7 +487,7 @@ export async function renderSignIn(main, ctx) {
       h(
         "p",
         { class: "lede" },
-        "Use email, Ethereum (signature), a smart-card reader, or a driver’s license / passport. There is no password product and no token login. Every path completes with an email one-time code via AWS SES. If you have never identified yourself on this Node, register first."
+        "Use email, Ethereum (signature), a smart-card reader, or a driver’s license / passport. There is no password product and no token login. If this site sends email, every path also asks for a one-time code sent to you. If you have never identified yourself on this Node, register first."
       ),
       h(
         "div",

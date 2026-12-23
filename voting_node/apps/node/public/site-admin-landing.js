@@ -6,6 +6,7 @@
 // edit made meanwhile by someone else (or a bot) is never overwritten.
 
 import { t } from '/i18n.js';
+import { present } from '/nodes.js';
 
 const API = '/api/landing';
 
@@ -470,7 +471,7 @@ export async function renderLandingView(context) {
       h('div', { class: 'sa-field' }, h('label', { for: 'sa-add-type', text: t('landing.admin.addType') }), picker),
       h('div', { class: 'sa-field' }, h('button', { type: 'submit', class: 'btn btn-primary', text: t('landing.admin.addSection') })),
     );
-    env.view.replaceChildren(
+    env.view.replaceChildren(...present(
       h('p', { class: 'sa-hint', text: t('landing.admin.intro') }),
       draftBar(rerender),
       warningsBox(),
@@ -484,7 +485,7 @@ export async function renderLandingView(context) {
       ),
       editorHost,
       await historyCard(rerender),
-    );
+    ));
   }
   await paint();
 }

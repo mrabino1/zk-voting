@@ -87,7 +87,9 @@ export function errorHandler(err, req, res, _next) {
   const status = Number(err.status || err.statusCode || 500);
   if (status === 503) {
     res.set('Retry-After', String(err.extra?.retryAfter || 2));
-    res.set('x-zk-voting-mode', err.extra?.mode || 'standby');
+    // Browsers repeat a request by themselves when the answer says "standby" (standby-retry.js).
+    // That helps during a handover, which says so; a missing mail service does not pass by itself.
+    if (err.extra?.mode) res.set('x-zk-voting-mode', err.extra.mode);
   }
   const hideInternals = status >= 500 && !(err instanceof HttpError);
   if (status >= 500 && !req.app?.locals?.quiet) {

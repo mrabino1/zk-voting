@@ -13,7 +13,7 @@ export const FAQ_ENTRIES = [
     a: [
       `${brandName()} uses encryption and zero-knowledge proofs so ballots can be checked and counted without anyone reading one. In a civic vote your choice is encrypted on your device with proofs that it is exactly one valid choice; Ethereum adds up the encrypted ballots, and after the cutoff the guardians decrypt only the final sum, which Ethereum checks. A nullifier marks that you already voted, without naming you.`,
       "ZK does not mean nobody is in charge. A jurisdiction still maintains the legal roll. ZK means that once that roll and the disqualification list are committed, counting and eligibility checks are not meant to be a second, invisible trust sink.",
-      "The implementation is incomplete. The circuit that proves each batch of ballots (including that every voter is on the roll) is not built yet, so civic votes run only on a local test chain with a mock batch verifier, and this Node checks eligibility with a blind vote pass. Poll proofs use untrusted local keys; no trusted-setup ceremony has been run.",
+      "The implementation is incomplete. Civic votes here settle on the first version of the rollup contract. Nobody proves its batches, so they run only on a test chain, and this Node checks eligibility with a blind vote pass. The second version proves every batch, including that every voter is on the roll; it has not been audited, and this site does not use it yet. The proofs on ballots need no trusted setup.",
     ],
   },
   {
@@ -31,7 +31,7 @@ export const FAQ_ENTRIES = [
     q: "Do we deploy a new smart contract when we fork this Node?",
     a: [
       "No. Fork the Node UI for your jurisdiction’s clerk desk and public pages. Every jurisdiction settles civic votes on the one ZkVotingRollup contract on L1; the host sets its address with ROLLUP_ADDRESS. Do not deploy a new contract for each city.",
-      "The Node host (platform_admin) updates About, FAQ, home copy, and the site title. Clerks publish extra pages tagged to their own jurisdiction. A clerk of one body on a shared Node cannot rewrite the public record for every body. The rollup contract stays the shared deployment. This is still a demo: the batch validity circuit is not built, so only a mock batch verifier runs, on a local test chain.",
+      "The Node host (platform_admin) updates About, FAQ, home copy, and the site title. Clerks publish extra pages tagged to their own jurisdiction. A clerk of one body on a shared Node cannot rewrite the public record for every body. The rollup contract stays the shared deployment. This is still a demo: the contract that this site uses has no proof of its batches, so it runs only on a test chain.",
     ],
   },
   {
@@ -49,7 +49,7 @@ export const FAQ_ENTRIES = [
     q: "Should I use a passkey or a Web3 wallet?",
     a: [
       "A person is unique. You may verify email, a Web3 wallet, a smart-card reader, a driver’s license or passport, and a passkey. Several Ethereum addresses can be verified internally; only one is active. The vote Merkle leaf is an identity commitment, never the active wallet address, never a document number, and never a seed phrase.",
-      "Passkeys (WebAuthn, discoverable) remain available on the device you will vote from. Ethereum login is a SIWE-like personal_sign. Smart cards are a kiosk reader fingerprint in this build. License/passport login hashes the document; it is not commercial identity verification and it is not court-ready. Every path still sends a one-time code to email via AWS SES.",
+      "Passkeys (WebAuthn, discoverable) remain available on the device you will vote from. Ethereum login is a SIWE-like personal_sign. Smart cards are a kiosk reader fingerprint in this build. License/passport login hashes the document; it is not commercial identity verification and it is not court-ready. If this site sends email, every path also asks for a code sent to you.",
     ],
   },
   {
@@ -175,7 +175,7 @@ export const FAQ_ENTRIES = [
     topic: "security-limits",
     q: "What are the security limits on this branch? Is MockVerifier still used?",
     a: [
-      "Yes — be precise. Civic votes settle only against a mock batch verifier (MockBatchVerifier, on a local test chain) because the batch circuit is not built. Eligibility is enforced by this Node's blind vote pass, not yet by a proof. Poll proofs use untrusted local keys (MockVerifier in development), not a ceremony.",
+      "Yes — be precise. Civic votes on this site settle on the first version of the rollup contract, which believes its operator (MockBatchVerifier) and therefore runs only on test chains. Eligibility is enforced by this Node's blind vote pass, not by a proof. The second version checks a proof of every batch and of every ballot; it has not been audited, and this site does not use it yet.",
       "What is real: ballots are encrypted on the device with proofs that each is one valid choice, Ethereum checks the final sum against the guardians' decryption shares, and only the sum is ever decrypted. The poll guardian tally (Feldman t-of-n) is NON-PRODUCTION. This is not court-ready.",
     ],
   },
@@ -255,7 +255,7 @@ export const FAQ_ENTRIES = [
     topic: "maturity",
     q: "Is this ready for a binding public election?",
     a: [
-      "No. The batch validity circuit, a public ZkVotingRollup deployment, a trusted-setup ceremony and MACI-style coercion resistance are not done. Until the batch circuit exists, civic votes run only on a local test chain.",
+      "No. The rollup that proves its batches (version 2) has not been audited, this site does not use it yet, there is no public deployment, and nothing protects against vote buying (MACI-style coercion resistance). Until then civic votes run only on a test chain.",
       "Treat this Node as a working demo you can inspect, run locally, and improve. Do not tell a court, a clerk, or a voter that the current mock-verifier path is a finished, court-ready proving system.",
     ],
   },
@@ -297,10 +297,10 @@ export const FAQ_ENTRIES = [
   {
     id: "email-mfa",
     topic: "email-mfa",
-    q: "Why does every sign-in ask for an email code?",
+    q: "Why does sign-in ask for an email code?",
     a: [
-      `Email is the username and the second factor. After email, Ethereum signature, smart-card reader, or license/passport, ${brandName()} sends a 6-digit code through AWS SES. Dev login on a local host can skip that; a production desk should not.`,
-      "The Node does not invent a password product. The code expires in ten minutes. If SES is not configured, product MFA stays off except for the email-first path, which always uses a captured or sent OTP.",
+      `Because a site that sends email uses it as the second factor. After email, Ethereum signature, smart-card reader, or license/passport, ${brandName()} sends a 6-digit code to your primary address. Dev login on a local host can skip that; a production desk should not.`,
+      "The Node does not invent a password product. The code expires in ten minutes. A site without an email service asks for no codes: people sign in with a passkey there, and signing in by email does not work.",
     ],
   },
   {
@@ -326,7 +326,7 @@ export const FAQ_ENTRIES = [
     topic: "terms",
     q: "What is SHA-256 tracking on /terms?",
     a: [
-      "The public Terms of Use live at /terms. The canonical source is markdown in the Node package. The Node generates a deterministic PDF from that source and emails that PDF when you accept (AWS SES, same From address as MFA). The fingerprint stored on your person is SHA-256 of the exact PDF bytes — 64 hex characters. Markdown SHA-256 is published next to it so you can see both.",
+      "The public Terms of Use live at /terms. The canonical source is markdown in the Node package. The Node generates a deterministic PDF from that source and emails that PDF when you accept, if this site sends email. The fingerprint stored on your person is SHA-256 of the exact PDF bytes — 64 hex characters. Markdown SHA-256 is published next to it so you can see both.",
       "Accepting at register, or the accept control while signed in, writes who, when, which version, both hashes, and whether the PDF was emailed (termsAcceptances in zk-voting.json). Viewing /terms while signed in records a view of the current hash for that session. Changing the markdown changes both hashes.",
     ],
   },

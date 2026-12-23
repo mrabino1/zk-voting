@@ -70,7 +70,7 @@ export async function renderRegister(main, ctx) {
     id: "sign-in-root",
     dataset: {
       heading: "Already registered? Sign in",
-      lede: "Use email, a bound Ethereum wallet, a smart-card reader, a driver’s license / passport, or a passkey. First-time registration is below. Every path still uses an email one-time code.",
+      lede: "Use email, a bound Ethereum wallet, a smart-card reader, a driver’s license / passport, or a passkey. First-time registration is below. If this site sends email, every path also asks for a one-time code sent to you.",
     },
   });
   const root = h("div", { class: "register-page" });
@@ -192,7 +192,7 @@ export async function renderRegister(main, ctx) {
         h(
           "p",
           {
-            text: "First-time registration records the SHA-256 of the current Terms PDF on your person and emails you that PDF through AWS SES when configured.",
+            text: "First-time registration records the SHA-256 of the current Terms PDF on your person. If this site sends email, you get that PDF by email.",
           }
         ),
         h(
@@ -224,7 +224,7 @@ export async function renderRegister(main, ctx) {
             h("h2", { id: "reg-mfa-heading", text: "Email verification code" }),
             h("p", {
               text: state.mfa.needsEmail
-                ? "Enter the email that will receive your sign-in code (AWS SES)."
+                ? "Enter the email that will receive your sign-in code."
                 : `Enter the 6-digit code sent to ${state.mfa.emailHint || "your email"}.`,
             }),
             state.mfa.needsEmail

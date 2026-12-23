@@ -122,6 +122,8 @@ async function audit(page, url, { cookie, scheme = 'light' } = {}) {
   await page.setBypassCSP(true);
   await page.goto(url, { waitUntil: 'networkidle0', timeout: 30000 });
   await settle(page);
+  const stray = await page.evaluate(() => document.body.innerText.split('\n').map((line) => line.trim()).filter((line) => /^(null|undefined|NaN|\[object \w+\])$/.test(line)));
+  assert.deepEqual(stray, [], `${url} shows a value that is not there`);
   await page.addScriptTag({ path: axePath });
   const violations = await page.evaluate(async (tags) => {
     const out = await window.axe.run(document, {

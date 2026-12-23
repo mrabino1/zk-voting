@@ -11,6 +11,7 @@
 import { localeTag, onLocaleChange, t } from "./i18n.js";
 import * as bc from "./ballot-crypto.js";
 import * as core from "./guardian-core.js";
+import { present } from "./nodes.js";
 
 const root = document.getElementById("g-root");
 const flashEl = document.getElementById("g-flash");
@@ -412,13 +413,13 @@ function render() {
     root.replaceChildren(el("p", { class: "notice notice-warn" }, t("guardian.notGuardian")));
     return;
   }
-  root.replaceChildren(
+  root.replaceChildren(...present(
     el("h2", {}, t("guardian.seat", { index: slot.index, label: slot.label })),
     state.seat.electionTitle ? el("p", { class: "field-hint" }, state.seat.electionTitle) : null,
     statusPanel(slot),
     keyPanel(slot),
     deadlinesPanel(),
-  );
+  ));
 }
 
 async function main() {

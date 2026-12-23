@@ -11,6 +11,7 @@
  */
 
 import { contestPhaseStrip } from "./contests.js";
+import { present } from "./nodes.js";
 
 /** Rows, winners and headline of one question's slice of the certified counts. */
 function questionModel(question, counts) {
@@ -135,7 +136,7 @@ export async function renderRollupResults(main, ctx, election) {
   const row = (label, value, hex) =>
     value == null || value === "" ? null : h("li", {}, h("span", { class: "lbl", text: label }), h("span", { class: hex ? "hex" : "", text: String(value) }));
 
-  main.replaceChildren(
+  main.replaceChildren(...present(
     h(
       "div",
       { class: "page-head" },
@@ -200,5 +201,5 @@ export async function renderRollupResults(main, ctx, election) {
       h("a", { class: "btn btn-secondary", href: "/", "data-nav": "", text: "Elections" }),
       h("a", { class: "btn btn-secondary", href: `/vote/${encodeURIComponent(election.id)}`, "data-nav": "", text: "Ballot" })
     )
-  );
+  ));
 }

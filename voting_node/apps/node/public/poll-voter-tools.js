@@ -29,6 +29,7 @@ import {
   walletDeepLinks,
   walletTypedData,
 } from "./poll-wallet.js";
+import { present } from "./nodes.js";
 
 function errorNote(h, err) {
   return h("p", { class: "notice notice-error", role: "alert", text: err?.message || String(err) });
@@ -486,7 +487,7 @@ export function otherDevicePanel(h, ctx, poll, { getChoices, session, onCast }) 
     });
     prepared = { voter, picked, typed, digest: typed.digest, sigInput };
     const json = typedDataJson(typed.typedData);
-    out.replaceChildren(
+    out.replaceChildren(...present(
       h("p", { text: t("polls.otherStep2") }),
       contestFacts(h, [
         { label: t("polls.address"), value: voter },
@@ -535,7 +536,7 @@ export function otherDevicePanel(h, ctx, poll, { getChoices, session, onCast }) 
         },
       }),
       status
-    );
+    ));
   }
 
   return h(
