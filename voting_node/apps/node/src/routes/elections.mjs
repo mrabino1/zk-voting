@@ -1116,9 +1116,11 @@ export function electionsRouter(deps) {
       const bucket = store.guardianMaterial(election.id);
       const encryptedShares = {};
       const commitmentsByDealer = {};
+      const proofsByDealer = {};
       for (const deal of bucket?.deals || []) {
         if (deal.encryptedShares?.[String(index)]) encryptedShares[String(deal.index)] = deal.encryptedShares[String(index)];
         commitmentsByDealer[String(deal.index)] = deal.commitments;
+        proofsByDealer[String(deal.index)] = deal.proof || null;
       }
       res.json({
         electionId: String(election.id),
@@ -1130,6 +1132,7 @@ export function electionsRouter(deps) {
         transportPublicKey: member.transportPublicKey,
         encryptedShares,
         commitmentsByDealer,
+        proofsByDealer,
         nfp: true,
       });
     }),

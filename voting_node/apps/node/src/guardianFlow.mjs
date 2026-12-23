@@ -8,7 +8,7 @@ import { isVoteElection } from './electionType.mjs';
 import { blockAggregateId, productForChoiceBlock, serverChoicePlan } from './pollChoiceBlocks.mjs';
 import { ciphertextForTally, withoutExcludedEnvelopes } from './tallyOpen.mjs';
 import { isTallyEnvelope } from './tallyCrypto.mjs';
-import { expectedVerificationKey, jointPublicKey, pointToHex } from './guardians/index.mjs';
+import { expectedVerificationKey, jointPublicKey, pointToHex, verifyDealProof } from './guardians/index.mjs';
 import { pointFromHex, pointXBytes } from './guardians/p256.mjs';
 import { verifyPartial } from './guardians/threshold.mjs';
 import { electionHasRanked } from './ballot.mjs';
@@ -44,6 +44,10 @@ export async function acceptDeal(store, electionId, body) {
     fail(400, `commitments must be ${ceremony.threshold} P-256 points`, 'BAD_SHARE');
   }
   const commitments = body.commitments.map((point) => normalizePoint(point));
+  const proof = { A: String(body?.proof?.A || ''), z: String(body?.proof?.z || '') };
+  if (!verifyDealProof({ index, commitments, proof })) {
+    fail(400, 'the deal does not prove that its guardian knows their part of the key; make it again with the current guardian tool', 'BAD_DEAL_PROOF');
+  }
   const roster = ceremony.roster || [];
   const incoming = body?.encryptedShares;
   if (!incoming || typeof incoming !== 'object') fail(400, 'encryptedShares required', 'BAD_SHARE');
@@ -55,9 +59,9 @@ export async function acceptDeal(store, electionId, body) {
     }
     encryptedShares[String(member.index)] = ct;
   }
-  await store.saveGuardianDeal(electionId, { index, commitments, encryptedShares });
+  await store.saveGuardianDeal(electionId, { index, commitments, proof, encryptedShares });
   const bucket = store.guardianMaterial(electionId);
-  if (bucket.deals.length === ceremony.guardians) {
+  if (bucket.deals.length === ceremony.guardians && bucket.deals.every(verifyDealProof)) {
     let joint;
     try {
       joint = jointPublicKey(bucket.deals);

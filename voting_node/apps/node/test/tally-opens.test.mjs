@@ -119,6 +119,10 @@ async function establishGuardians(electionId, { guardians = 3, threshold = 2 } =
   for (const secret of secrets) {
     const deal = await createSealedDeal({ index: secret.index, threshold, roster });
     deals.push(deal);
+    const { proof: _proof, ...unproved } = deal;
+    const refused = await api('POST', `/api/elections/${electionId}/guardians/deals`, { jar: adminJar, body: unproved });
+    assert.equal(refused.status, 400, 'a deal must prove that its guardian knows their part of the key');
+    assert.equal(refused.json.code, 'BAD_DEAL_PROOF');
     const posted = await api('POST', `/api/elections/${electionId}/guardians/deals`, {
       jar: adminJar,
       body: deal,

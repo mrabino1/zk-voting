@@ -3,6 +3,8 @@
 // Each guardian deals a degree-(t-1) polynomial, publishes C_k = a_k·G, and
 // sends f(j) encrypted to guardian j. There is no trusted dealer.
 
+import { createHash } from 'node:crypto';
+
 import { encryptToTallyPub, decryptTallyEnvelope } from '../tallyCrypto.mjs';
 import {
   BASE,
@@ -16,8 +18,40 @@ import {
   randomScalar,
   scalarToBytes,
   bytesToScalar,
+  hexToScalar,
   scalarToHex,
 } from './p256.mjs';
+
+/**
+ * Challenge of a dealer's proof that they know a_0, the secret half of C_0. Without that proof
+ * the last guardian to deal could publish C_0 = secret·G - (everyone else's C_0). When all n
+ * guardians are needed the shares they owe the others still work out, and the joint key would
+ * be a key they made alone.
+ */
+function dealChallenge({ index, commitments, A }) {
+  const hash = createHash('sha256').update('zk-voting.guardian.deal-proof.v1');
+  for (const part of [String(index), ...commitments.map((c) => pointToHex(pointFromHex(c))), pointToHex(A)]) {
+    hash.update('\0').update(part);
+  }
+  return mod(BigInt(`0x${hash.digest('hex')}`), ORDER);
+}
+
+function proveDeal({ index, commitments, secret }) {
+  const w = randomScalar();
+  const A = BASE.multiply(w);
+  return { A: pointToHex(A), z: scalarToHex(mod(w + dealChallenge({ index, commitments, A }) * secret)) };
+}
+
+/** Whether the dealer knows the secret half of their first commitment. */
+export function verifyDealProof({ index, commitments, proof }) {
+  try {
+    const A = pointFromHex(proof.A);
+    const e = dealChallenge({ index: Number(index), commitments, A });
+    return BASE.multiply(hexToScalar(proof.z)).equals(A.add(pointFromHex(commitments[0]).multiply(e)));
+  } catch {
+    return false;
+  }
+}
 
 export function verifyFeldmanShare({ index, share, commitments }) {
   const x = BigInt(index);
@@ -81,7 +115,8 @@ export async function createSealedDeal({ index, threshold, roster, encryptShare 
     const sealed = await encryptShare(peer.transportPublicKey, scalarToBytes(share));
     encryptedShares[String(peerIndex)] = sealed;
   }
-  return { index: Number(index), commitments, encryptedShares };
+  const proof = proveDeal({ index: Number(index), commitments, secret: coeffs[0] });
+  return { index: Number(index), commitments, proof, encryptedShares };
 }
 
 export async function finalizeShare({
@@ -113,6 +148,15 @@ export async function finalizeShare({
     }
     if (!verifyFeldmanShare({ index: myIndex, share, commitments: deal.commitments })) {
       throw Object.assign(new Error(`Feldman check failed for dealer ${deal.index}`), { code: 'BAD_SHARE' });
+    }
+    if (!verifyDealProof(deal)) {
+      throw Object.assign(
+        new Error(
+          `guardian ${deal.index} has not proved that they know their part of the key, so the key could be theirs alone. ` +
+            'Do not use it: ask them to deal again with the current guardian tool',
+        ),
+        { code: 'BAD_DEAL_PROOF' },
+      );
     }
     secret = mod(secret + share);
   }

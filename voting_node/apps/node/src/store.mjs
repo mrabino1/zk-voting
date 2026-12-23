@@ -3458,14 +3458,19 @@ export class Store {
     const index = Number(deal.index);
     const member = (ceremony.roster || []).find((g) => g.index === index);
     if (!member) throw new HttpError(400, 'unknown guardian index', { code: 'UNKNOWN_GUARDIAN' });
-    if ((bucket.deals || []).some((row) => row.index === index)) {
+    const earlier = (bucket.deals || []).find((row) => row.index === index);
+    // A deal from before deals carried a proof has to be made again.
+    if (earlier && (earlier.proof || ceremony.status === 'ready')) {
       throw new HttpError(409, 'guardian already dealt', { code: 'DUPLICATE_DEAL' });
     }
     member.commitments = deal.commitments;
+    member.dealProof = deal.proof;
+    bucket.deals = (bucket.deals || []).filter((row) => row !== earlier);
     bucket.deals.push({
       index,
       guardianId: member.guardianId,
       commitments: deal.commitments,
+      proof: deal.proof,
       encryptedShares: deal.encryptedShares,
     });
     await this.persist();

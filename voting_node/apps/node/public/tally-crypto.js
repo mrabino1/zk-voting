@@ -138,6 +138,8 @@ function publicRosterEntry(entry) {
     label: entry.label || "",
     transportPublicKey: entry.transportPublicKey || null,
     commitments: Array.isArray(entry.commitments) ? entry.commitments : null,
+    // Shows that this guardian knows their part of the key (src/guardians/dkg.mjs).
+    dealProof: entry.dealProof || null,
   };
 }
 

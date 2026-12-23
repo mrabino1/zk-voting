@@ -3,7 +3,7 @@
 NOT FOR PROFIT.
 
 This page has two parts. **Civic votes on the rollup** (below, first) are what a civic deployment
-uses. **Poll guardians (`opens_ballots`)** after it are the older P-256 ceremony for polls on the Node.
+uses. **Poll guardians (`opens_ballots`)** after it are the P-256 ceremony for polls on the Node.
 
 ## Civic votes on the rollup
 
@@ -94,29 +94,19 @@ id used is stored on the vote at publish and shown in the back office.
 
 This ceremony is **NON-PRODUCTION**. It is not a Groth16 tally, not a binding-election key, and not an audit.
 
-`opens_ballots` used to generate one P-256 operator key and store the private JWK on the Node. That threshold-1 key is gone. An election now takes a Feldman **t-of-n** guardian set. The Node never stores a tally private scalar.
+A poll with guardians has no key on the Node: a Feldman **t-of-n** set of guardians holds it together. (A poll without guardians, `site_key`, uses the same scheme with one guardian, the Node itself. Its operator could open a single ballot, but the ballot does not say whose it is.)
 
-### What is decided
+### How it works
 
 - **Key generation** is distributed. Each guardian deals a polynomial of degree `t - 1` and publishes Feldman commitments `C_k = a_k·G` on P-256. There is no trusted dealer.
-- **Shares** travel encrypted to each guardian’s transport public key (`RTv1` ECIES). The Node stores those ciphertexts and the commitments. A guardian finalizes only after every received share matches its commitments.
-- **Ballots** stay hybrid: `RTv1 || ephemeral P-256 point || AES-GCM`, encrypted to the joint public key `Y = Σ C_{i,0}`.
-- **Decryption** is threshold. Guardian `i` publishes `P_i = x_i·R` and a Chaum-Pedersen proof that `log_G(Y_i) = log_R(P_i)`, where `Y_i` is the Feldman verification key for index `i`. Lagrange combination of `t` partials recovers the ECDH x-coordinate. The joint scalar is not reconstructed in the tally API.
-- **t - 1** partials do not open an envelope. A partial whose proof fails is rejected (`BAD_PARTIAL`), including when other partials would have been enough.
+- **Every deal proves that its guardian knows their own part** of the key (a Schnorr proof for `C_0`, bound to the seat and to all commitments). Without it, in an n-of-n set, the last guardian to deal could choose numbers that cancel the others' and keep the whole key alone. The Node refuses a deal without the proof (`BAD_DEAL_PROOF`), and `finalize` checks everyone's again, so no guardian has to take the Node's word. A deal made by an older tool has to be made again.
+- **Shares** travel encrypted to each guardian's transport public key (`RTv1` ECIES). The Node stores those ciphertexts and the commitments. A guardian finalizes only after every received share matches its commitments.
+- **Ballots** are one ElGamal ciphertext per option (`AG` envelope), encrypted to the joint public key `Y = Σ C_{i,0}`, with proofs that each option is 0 or 1 and that every question stays within its limit.
+- **Only the sum is opened.** The Node adds the ciphertexts up, option by option. Guardian `i` publishes `P_i = x_i·R` for each sum and a Chaum-Pedersen proof that `log_G(Y_i) = log_R(P_i)`, where `Y_i` is the Feldman verification key for index `i`. Lagrange combination of `t` partials gives the totals. The joint scalar is never put together. The CLI and the Node refuse a partial for a single ballot (`PER_BALLOT_OPEN_DISABLED`).
+- **Ranked questions are the exception.** Rankings cannot be added up, so guardians open each sealed ranking, listed under a random id. See "Ballot unlinkability" in [`OPERATOR.md`](./OPERATOR.md).
+- **t - 1** partials open nothing. A partial whose proof fails is rejected (`BAD_PARTIAL`), including when other partials would have been enough.
 
-### What is not decided
-
-Whether ballots are **aggregated homomorphically** or passed through a **mixnet** is an open product decision. Do not treat either as the design.
-
-Both strategies are named in `apps/node/src/guardians/aggregate.mjs` and both refuse to run (`AGGREGATION_UNDECIDED`). The tally calls `getAggregator(election.tallyCeremony.aggregation)`. The only adapter that runs is `undecided`:
-
-- it returns each ciphertext as its own decryption unit
-- it does not multiply ciphertexts
-- it does not shuffle them
-
-That pass-through is what lets the Node publish a histogram of opened choices. It is not a vote for a mixnet and not a vote for homomorphic tally. A later change can `registerAggregator` with `status: 'selected'`. Until then, creating an election with `aggregation` set to anything other than `undecided` fails.
-
-The current envelope is hybrid ECIES. A homomorphic tally would need a plaintext encoding whose product is the result (for example exponential ElGamal of a one-hot vector). A mixnet would need a verifiable shuffle in front of the same threshold decryption. Neither encoding nor shuffle ships here.
+The public ceremony record still says `"aggregation": "undecided"`, a value kept from before the sum was chosen. The result itself says `"homomorphic"`.
 
 ### Admin flow
 
@@ -152,7 +142,8 @@ node apps/node/scripts/guardian.mjs verify --partial partials.json --ceremony ce
 ### Honest limits
 
 - The group is NIST P-256 via `@noble/curves`, with WebCrypto for the hybrid envelope and for transport encryption. This is not a formal proof of the implementation.
-- `t` guardians can still read every opened ballot. Threshold decryption removes the single operator key. It does not hide the tally from a quorum.
+- `t` guardians who work together outside this software can open any single ballot they are given; the Node and the tally operator have them all. Threshold decryption removes the single operator key. It does not protect against a quorum. The ballot still does not say who cast it.
+- The admin enters the roster. Guardians should compare the transport keys and the joint key with each other before the poll opens (`finalize` prints the joint key; `GET /api/elections/:id/tally-key` shows the one voters encrypt to).
 - `sum_only` (an operator types the counts in) exists for the test suite only (`NODE_ENV=test`). Everywhere else the node refuses it.
 - MockVerifier and the missing Groth16 ceremony are unchanged.
 - English UI copy matches this ceremony. Other locale catalogs may still describe the old threshold-1 demo key until they are translated.
