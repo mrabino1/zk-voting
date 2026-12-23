@@ -9,6 +9,8 @@
  *   with a disjunctive Chaum-Pedersen proof that each encrypts 0 or 1 and, for every question,
  *   a proof that its options sum to exactly 1 (one choice per question; a question a voter may
  *   skip carries an explicit "Abstain" option). Neither proof needs the voter's secrets.
+ * - The proofs are bound to the ballot's nullifier. Copied ciphertexts do not verify under
+ *   another nullifier, so nobody can repeat a voter's ballot to read their choice off the sum.
  * - Ballot layout (as smart-contracts/src/libraries/BallotLayout.sol): `questionSizes`, the
  *   options per question in order, or `(optionCount, questionStarts)` with bit i of
  *   `questionStarts` set when option i opens a question. At most 8 options and 4 questions.
@@ -191,9 +193,10 @@ export const DOMAINS = Object.freeze({
   auth: domain("zk-voting.guardian.auth.v1"),
   share: domain("zk-voting.guardian.share.v1"),
   decrypt: domain("zk-voting.guardian.decrypt.v1"),
-  bit: domain("zk-voting.ballot.bit.v1"),
-  // v2: one sum proof per question, bound to the question and the ballot layout.
-  sum: domain("zk-voting.ballot.sum.v2"),
+  // bit.v2 and sum.v3: bound to the ballot's nullifier. sum.v2 added one proof per question,
+  // bound to the question and the ballot layout.
+  bit: domain("zk-voting.ballot.bit.v2"),
+  sum: domain("zk-voting.ballot.sum.v3"),
 });
 
 /** Where challenges are bound: the chain and the rollup contract. */
@@ -289,18 +292,18 @@ export function subCiphertexts(acc, cts) {
   return acc.map(([a1, a2], i) => [sub(a1, cts[i][0]), sub(a2, cts[i][1])]);
 }
 
-function bitChallenge(ctx, electionId, option, pk, c1, c2, a0, b0, a1, b1) {
+function bitChallenge(ctx, electionId, nullifier, option, pk, c1, c2, a0, b0, a1, b1) {
   return challenge([
-    DOMAINS.bit, ctx.chainId, ctx.rollup, electionId, option,
+    DOMAINS.bit, ctx.chainId, ctx.rollup, electionId, nullifier, option,
     ...pk, ...c1, ...c2, ...a0, ...b0, ...a1, ...b1,
   ]);
 }
 
 // Question `question`'s options sum to exactly 1. The challenge binds the whole layout and the
 // question, so a proof for one question or layout says nothing about another.
-function sumChallenge(ctx, electionId, layout, question, pk, c1, c2m, a, b) {
+function sumChallenge(ctx, electionId, nullifier, layout, question, pk, c1, c2m, a, b) {
   return challenge([
-    DOMAINS.sum, ctx.chainId, ctx.rollup, electionId, layout.optionCount, layout.questionStarts, question,
+    DOMAINS.sum, ctx.chainId, ctx.rollup, electionId, nullifier, layout.optionCount, layout.questionStarts, question,
     ...pk, ...c1, ...c2m, ...a, ...b,
   ]);
 }
@@ -309,10 +312,14 @@ function sumChallenge(ctx, electionId, layout, question, pk, c1, c2m, a, b) {
  * Encrypt a ballot under `jointKey`: one choice per question, with its validity proof.
  * `questionSizes` is the layout and `choices[q]` the option chosen in question q, counted from
  * the question's first option. (A one-question ballot may pass `optionCount` and `choice`.)
+ * `nullifier` is the one the ballot is cast under; the proofs hold for no other.
  * Returns `{ ciphertexts: [[c1, c2], …], proof: { bits, sums } }`, one ciphertext per option in
  * ballot order and one sum proof per question. The randomness is discarded.
  */
-export function encryptBallot({ ctx, electionId, jointKey, questionSizes, optionCount, choices, choice }) {
+export function encryptBallot({ ctx, electionId, nullifier, jointKey, questionSizes, optionCount, choices, choice }) {
+  if (nullifier == null) throw new Error("a ballot is proved for its nullifier");
+  if (!inSubgroup(jointKey)) throw new Error("the election key is not a valid key");
+  const nul = toBig(nullifier);
   const layout = ballotLayout({ questionSizes, optionCount });
   const picks = choices != null ? Array.from(choices, Number) : [Number(choice)];
   if (picks.length !== layout.questionSizes.length) throw new Error("one choice per question");
@@ -331,13 +338,13 @@ export function encryptBallot({ ctx, electionId, jointKey, questionSizes, option
       const c1 = mulBase(r);
       const c2 = add(mulBase(m), mul(jointKey, r));
       ciphertexts.push([c1, c2]);
-      bits.push(proveBit(ctx, id, o, jointKey, c1, c2, m, r));
+      bits.push(proveBit(ctx, id, nul, o, jointKey, c1, c2, m, r));
     }
     const total = sumOf(ciphertexts.slice(first, end));
     const w = randomScalar();
     const a = mulBase(w);
     const b = mul(jointKey, w);
-    const e = sumChallenge(ctx, id, layout, q, jointKey, total[0], sub(total[1], G), a, b);
+    const e = sumChallenge(ctx, id, nul, layout, q, jointKey, total[0], sub(total[1], G), a, b);
     sums.push({ a, b, z: mod(w + e * rSum, ORDER) });
   });
   return { ciphertexts, proof: { bits, sums } };
@@ -347,7 +354,7 @@ function sumOf(cts) {
   return cts.reduce(([s1, s2], [c1, c2]) => [add(s1, c1), add(s2, c2)], [IDENTITY, IDENTITY]);
 }
 
-function proveBit(ctx, electionId, option, pk, c1, c2, m, r) {
+function proveBit(ctx, electionId, nullifier, option, pk, c1, c2, m, r) {
   const real = Number(m);
   const fake = 1 - real;
   const target = (j) => (j === 0 ? c2 : sub(c2, G));
@@ -359,7 +366,7 @@ function proveBit(ctx, electionId, option, pk, c1, c2, m, r) {
   const aReal = mulBase(w);
   const bReal = mul(pk, w);
   const [a0, b0, a1, b1] = real === 0 ? [aReal, bReal, aFake, bFake] : [aFake, bFake, aReal, bReal];
-  const e = bitChallenge(ctx, electionId, option, pk, c1, c2, a0, b0, a1, b1);
+  const e = bitChallenge(ctx, electionId, nullifier, option, pk, c1, c2, a0, b0, a1, b1);
   const eReal = mod(e - eFake, ORDER);
   const zReal = mod(w + eReal * r, ORDER);
   return real === 0
@@ -369,10 +376,13 @@ function proveBit(ctx, electionId, option, pk, c1, c2, m, r) {
 
 /**
  * True when every option encrypts 0 or 1 and, in every question of the layout, they add up to
- * exactly 1. Pass the election's layout: `questionSizes` (or `optionCount` for one question).
+ * exactly 1, for this nullifier. Pass the election's layout: `questionSizes` (or `optionCount`
+ * for one question).
  */
-export function verifyBallot({ ctx, electionId, jointKey, questionSizes, optionCount, ciphertexts, proof }) {
+export function verifyBallot({ ctx, electionId, nullifier, jointKey, questionSizes, optionCount, ciphertexts, proof }) {
   try {
+    if (nullifier == null) return false;
+    const nul = toBig(nullifier);
     const layout = ballotLayout({ questionSizes, optionCount });
     const n = layout.optionCount;
     if (!Array.isArray(ciphertexts) || ciphertexts.length !== n || proof?.bits?.length !== n) return false;
@@ -380,9 +390,11 @@ export function verifyBallot({ ctx, electionId, jointKey, questionSizes, optionC
     const id = toBig(electionId);
     for (let o = 0; o < n; o += 1) {
       const [c1, c2] = ciphertexts[o];
-      if (!inSubgroup(c1) || !onCurve(c2)) return false;
+      // Both points, not only c1: a small-order point hidden in one c2 would survive into the
+      // final sum, which then opens to no count and could never be certified on L1.
+      if (!inSubgroup(c1) || !inSubgroup(c2)) return false;
       const p = proof.bits[o];
-      const e = bitChallenge(ctx, id, o, jointKey, c1, c2, p.a0, p.b0, p.a1, p.b1);
+      const e = bitChallenge(ctx, id, nul, o, jointKey, c1, c2, p.a0, p.b0, p.a1, p.b1);
       if (mod(toBig(p.e0) + toBig(p.e1), ORDER) !== e) return false;
       for (const [j, aj, bj, ej, zj] of [[0, p.a0, p.b0, p.e0, p.z0], [1, p.a1, p.b1, p.e1, p.z1]]) {
         const target = j === 0 ? c2 : sub(c2, G);
@@ -394,7 +406,7 @@ export function verifyBallot({ ctx, electionId, jointKey, questionSizes, optionC
       const [s1, s2] = sumOf(ciphertexts.slice(first, end));
       const s2m = sub(s2, G);
       const { a, b, z } = proof.sums[q];
-      const e = sumChallenge(ctx, id, layout, q, jointKey, s1, s2m, a, b);
+      const e = sumChallenge(ctx, id, nul, layout, q, jointKey, s1, s2m, a, b);
       return eq(mulBase(z), add(a, mul(s1, e))) && eq(mul(jointKey, z), add(b, mul(s2m, e)));
     });
   } catch {

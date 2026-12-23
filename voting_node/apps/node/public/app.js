@@ -424,9 +424,28 @@ export function recordVoteReceipt(electionId, payload) {
     published: payload.published,
     nextPublishAt: payload.nextPublishAt,
     choiceOmitted: true,
+    // What this browser needs to check or replace its ballot after a reload. None of it says
+    // how the ballot voted; `recastSecret` never leaves here except to replace that ballot.
+    ...Object.fromEntries(RECEIPT_EXTRAS.filter((k) => payload[k] != null).map((k) => [k, payload[k]])),
   };
   writeVoterStore(store);
 }
+
+const RECEIPT_EXTRAS = [
+  "rollup",
+  "l1ElectionId",
+  "rollupAddress",
+  "chainId",
+  "commitment",
+  "status",
+  "batchNumber",
+  "l1Tx",
+  "reason",
+  "mismatch",
+  "passKeyHash",
+  "votePass",
+  "recastSecret",
+];
 
 export function announce(message) {
   const live = document.getElementById("live");

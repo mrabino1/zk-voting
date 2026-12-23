@@ -21,8 +21,20 @@
  * in the voter SPA.
  */
 
+/**
+ * How a poll is counted.
+ * - site_key (default): this site holds the tally key. Only the sum of the ballots is opened,
+ *   with a proof anyone can check. The site operator could open a single ballot, but not say
+ *   whose it is.
+ * - opens_ballots: t-of-n guardians hold the key; the site cannot open anything alone.
+ * - sum_only: ballots are not counted at all, an operator types the result in. Only with mock
+ *   proofs on (tests and the local dev chain).
+ * - l1: a civic vote; the rollup counts it.
+ */
+export const TALLY_SCHEME_SITE_KEY = "site_key";
 export const TALLY_SCHEME_SUM_ONLY = "sum_only";
 export const TALLY_SCHEME_OPENS_BALLOTS = "opens_ballots";
+export const TALLY_SCHEME_L1 = "l1";
 
 export const TALLY_CRYPTO_SCHEME = "p256-ecies-aesgcm-v1";
 export const TALLY_ENVELOPE_MAGIC = new Uint8Array([0x52, 0x54, 0x76, 0x31]); // RTv1
@@ -33,6 +45,10 @@ export const DEMO_KEY_WARNING =
   "NON-PRODUCTION single P-256 key used only to exercise this envelope format. Election tallies do not use it. A binding election needs the Feldman guardian ceremony, and even that ceremony is not a production Groth16 tally.";
 
 export const GUARDIAN_SCHEME = "p256-feldman-dkg-v1";
+export const SITE_KEY_SCHEME = "p256-site-key-v1";
+
+export const SITE_KEY_NOTICE =
+  "This site holds the tally key. Only the sum of the ballots is opened, with a proof anyone can check. The site operator could open a single ballot, but the ballot does not say whose it is.";
 
 export const GUARDIAN_WARNING =
   "NON-PRODUCTION Feldman t-of-n guardian key. Decrypting a ballot takes t verified partial decryptions. The Node does not hold a tally private key. Homomorphic aggregation and a mixnet are an open product decision; neither is selected. Not safe for a binding election.";
@@ -136,6 +152,7 @@ export function publicCeremonyView(guardian) {
     guardians: guardian.guardians ?? 1,
     production: false,
     status: guardian.status || null,
+    ...(guardian.siteHeld ? { siteHeld: true } : {}),
     aggregation: guardian.aggregation || null,
     warning: guardian.warning || DEMO_KEY_WARNING,
     publicKey: guardian.publicKeyRaw || guardian.publicKey || null,
@@ -311,15 +328,14 @@ export function countsEqual(a, b) {
   return true;
 }
 
-export function normalizeTallyScheme(value, { opensBallots } = {}) {
+export function normalizeTallyScheme(value, { opensBallots, fallback = TALLY_SCHEME_SUM_ONLY } = {}) {
   if (opensBallots === true || value === true) return TALLY_SCHEME_OPENS_BALLOTS;
-  if (value == null || value === "") {
-    return TALLY_SCHEME_SUM_ONLY;
-  }
+  if (value == null || value === "") return fallback;
   const s = String(value).trim().toLowerCase();
-  if (s === "1" || s === "opens_ballots" || s === "opens-ballots" || s === "open") {
+  if (s === "1" || s === "opens_ballots" || s === "opens-ballots" || s === "open" || s === "guardians") {
     return TALLY_SCHEME_OPENS_BALLOTS;
   }
+  if (s === "site_key" || s === "site-key" || s === "site") return TALLY_SCHEME_SITE_KEY;
   if (s === "0" || s === "sum_only" || s === "sum-only" || s === "legacy") {
     return TALLY_SCHEME_SUM_ONLY;
   }

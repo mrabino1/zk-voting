@@ -7,7 +7,7 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
@@ -195,7 +195,8 @@ describe('landing page builder in the browser', () => {
     assert.deepEqual(info.stats, ['Open elections', 'All elections']);
     assert.deepEqual(errors, []);
 
-    await page.addScriptTag({ path: axePath });
+    // The page's policy refuses injected scripts, so evaluate axe instead of adding a tag.
+    await page.evaluate(await readFile(axePath, 'utf8'));
     const violations = await page.evaluate(async () => {
       const out = await window.axe.run(document, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'] }, resultTypes: ['violations'] });
       return out.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).slice(0, 3).join(', ')}`);

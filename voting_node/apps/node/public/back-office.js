@@ -1544,7 +1544,7 @@
       treeDepth: Number($("e-depth").value),
       questions,
       jurisdictionId: $("e-jurisdiction").value,
-      tallyScheme: $("e-tally-scheme") ? $("e-tally-scheme").value : "sum_only",
+      tallyScheme: $("e-tally-scheme") ? $("e-tally-scheme").value : "site_key",
       ballotMethod: $("e-method") ? $("e-method").value || "plurality" : "plurality",
       electionType: selectedElectionType(),
     };
@@ -1839,7 +1839,7 @@
       const source = pick(data, ["tally.source", "election.tally.source"]);
       let msg = "Tally posted. Each plurality question is counted on its own options.";
       if (source === "opens_ballots") {
-        msg = "Tally posted from guardian partial decryptions (Feldman t-of-n, NON-PRODUCTION). Aggregation is undecided.";
+        msg = "Tally posted. The total was opened from the encrypted ballots, and its proof is on the results page (NON-PRODUCTION).";
       }
       const winner = pick(data, ["election.tally.questions.0.winnerLabel"]) || pick(data, ["election.tally.questions.0.winner"]);
       const method = pick(data, ["election.tally.ballotMethod"]);
@@ -1898,6 +1898,14 @@
       host.innerHTML = '<p class="field-hint">This election has no published questions.</p>';
       return;
     }
+    // Counted from the encrypted ballots: there is nothing to type in, and the node would refuse it.
+    const counted = Boolean(election.tallyCeremony);
+    $("t-counts").value = "";
+    $("t-counts").closest(".field").hidden = counted;
+    if (counted) {
+      host.innerHTML = '<p class="field-hint">The counts come from the encrypted ballots. There is nothing to type in.</p>';
+      return;
+    }
     host.innerHTML = questions
       .map((q, i) => {
         if (isRankedType(q.type)) {
@@ -1929,7 +1937,11 @@
     const host = $("guardian-status");
     if (!host) return;
     if (!ceremony) {
-      host.textContent = "This election has no guardian ceremony (sum_only).";
+      host.textContent = "This election has no guardian ceremony.";
+      return;
+    }
+    if (ceremony.siteHeld) {
+      host.textContent = "This site holds the key of this poll. There are no guardians to enroll.";
       return;
     }
     const roster = ceremony.roster || [];

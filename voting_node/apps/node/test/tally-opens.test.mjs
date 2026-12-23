@@ -385,7 +385,7 @@ describe('tally opens ballots (guardian threshold)', () => {
   test('GET /api/config advertises both tally schemes and an undecided aggregator', async () => {
     const { status, json } = await api('GET', '/api/config');
     assert.equal(status, 200);
-    assert.deepEqual(json.tally.schemes, ['sum_only', 'opens_ballots']);
+    assert.deepEqual(json.tally.schemes, ['sum_only', 'site_key', 'opens_ballots']);
     assert.equal(json.tally.production, false);
     assert.equal(json.tally.aggregation, 'undecided');
     assert.equal(json.tally.guardians, 'p256-feldman-dkg-v1');

@@ -18,7 +18,7 @@ import {
 import { copyText, rememberProof } from "./receipt.js";
 import { renderPinPad, STANDARD_PAD } from "./pin-pad.js";
 import { verifyVotePin } from "./identity-methods.js";
-import { obtainVotePass } from "./vote-pass.js";
+import { castSlot, obtainVotePass } from "./vote-pass.js";
 import { contestFacts, contestPhaseStrip, contestPlace, contestTags } from "./contests.js";
 import { electionTypeLabel, electionTypeNameOf, resultsAreSealed, sealedUntilLabel } from "./election-type-ui.js";
 import { freshChoiceRandomness } from "./aggregate-ballot.js";
@@ -28,8 +28,10 @@ import {
   fetchRollupReceipt,
   isRollupVote,
   loadBallotContext,
+  rollupBallotCommitment,
   rollupChoices,
 } from "./rollup-vote.js";
+import { encryptPollBallot } from "./poll-ballot.js";
 
 import { ballotPath, voteBlockers, voteSteps } from "./vote-flow.js";
 import { canRecast, cancelledNotice, rejectedReceiptText, rollErrorText } from "./civic-roll.js";
@@ -51,6 +53,7 @@ import { SEALED_RANKED_DISCLOSURE_KEY } from "./sealed-ranked-disclosure.js";
 
 function tallyEncryptionBlurb(election) {
   const ceremony = election.tallyCeremony;
+  if (ceremony?.siteHeld) return "P-256 aggregate ElGamal to a key this site holds. Only the summed totals are opened, with a proof anyone can check.";
   const t = ceremony?.threshold;
   const n = ceremony?.guardians;
   if (t > 1 && n >= t) {
@@ -122,6 +125,8 @@ export function buildVoteRequestBody({
   encryptedRanking,
   votePass,
   proof,
+  recastTag,
+  recastSecret,
 }) {
   const body = {
     electionId: electionId == null || electionId === "" ? undefined : String(electionId),
@@ -131,6 +136,8 @@ export function buildVoteRequestBody({
     proof,
   };
   if (encryptedRanking) body.encryptedRanking = encryptedRanking;
+  if (recastTag) body.recastTag = recastTag;
+  if (recastSecret) body.recastSecret = recastSecret;
   if (votePass?.token && votePass?.signature) {
     body.votePass = { token: votePass.token, signature: votePass.signature };
   }
@@ -222,6 +229,9 @@ export async function renderVote(main, ctx) {
     emailBusy: false,
     downloadBusy: false,
   };
+  // The pass and ballot in progress, kept in this browser until there is a receipt.
+  const slot = await castSlot(receiptKey, me?.user?.id || "");
+  if (!prior && slot.read().sent) state.info = t("vote.noAnswer");
 
   const root = h("div", { class: "ballot-page" });
   main.replaceChildren(root);
@@ -284,7 +294,8 @@ export async function renderVote(main, ctx) {
       { class: "how-counted" },
       h("summary", { text: "How this is counted" }),
       path.kind === "sample" ? null : h("p", {}, h("strong", { text: path.title }), ` ${path.body}`),
-      h("p", { text: election.tallyPubKey ? voteCopy("vote.envelopeHelpTally") : voteCopy("vote.envelopeHelp") }),
+      h("p", { text: election.tallyPubKey && !election.tallyCeremony?.siteHeld ? voteCopy("vote.envelopeHelpTally") : voteCopy("vote.envelopeHelp") }),
+      election.tallyCeremony?.siteHeld ? h("p", { "data-site-key": "", text: t("vote.siteKeyNote") }) : null,
       resultsAreSealed(election) ? h("p", { text: t("results.sealedBody") }) : null,
       facts
     );
@@ -682,7 +693,7 @@ export async function renderVote(main, ctx) {
       children.push(
         state.receipt.rollup
           ? renderRollupReceipt(state, { h, api, announce, election, paint, recordVoteReceipt })
-          : renderReceipt(state, { h, api, announce, election, paint, voteCopy, formatTime })
+          : renderReceipt(state, { h, api, announce, election, paint, voteCopy, formatTime, allowRevote })
       );
       children.push(
         h(
@@ -831,6 +842,37 @@ export async function renderVote(main, ctx) {
   }
 
   /**
+   * Send a ballot, without cookies: the pass is its only credential. When the node does not
+   * answer, nobody can tell whether the ballot arrived. The page then says so and keeps the
+   * pass and the receipt (see castSlot), so sending again is safe, also after a reload. If the
+   * node now calls the pass or the nullifier used, the first attempt did arrive, and its
+   * receipt is the one to show.
+   */
+  async function sendBallot(body, draft) {
+    const earlier = slot.read().sent;
+    // Written first: a page that closes while waiting still knows what it sent.
+    slot.update({ sent: earlier || draft });
+    try {
+      const res = await api(`/api/elections/${encodeURIComponent(election.id)}/vote`, { method: "POST", body, credentials: "omit" });
+      slot.clear();
+      return { res };
+    } catch (err) {
+      const code = err.data?.code;
+      if (earlier && ["VOTE_PASS_SPENT", "NULLIFIER_USED"].includes(code)) {
+        slot.clear();
+        return { earlier: { ...earlier, message: t("vote.firstArrived") } };
+      }
+      // A 4xx is an answer: this attempt was refused, so only an earlier one can be out there.
+      if (err.status >= 400 && err.status < 500) {
+        if (!earlier) slot.update({ sent: null });
+        if (["VOTE_PASS_SPENT", "VOTE_PASS_INVALID"].includes(code)) state.votePass = null;
+        throw err;
+      }
+      throw err.status ? err : new Error(t("vote.noAnswer"));
+    }
+  }
+
+  /**
    * Civic vote on the rollup: encrypt in this browser under the guardians' joint key and
    * hand the ciphertexts to the node with the vote pass, without cookies. The node relays
    * to the L2 operator and keeps only a receipt; nobody decrypts a single ballot.
@@ -846,45 +888,45 @@ export async function renderVote(main, ctx) {
       const choices = rollupChoices(answers, context);
       const { nullifier } = await wallet.rollupNullifier(context.electionId);
       const ballot = encryptRollupBallot({ context, choices, nullifier });
-      const recast = await newRecastSecret();
+      const commitment = rollupBallotCommitment(ballot);
+      const recast = await recastSecret();
       if (!state.votePass || state.votePass.electionId !== String(election.id)) {
-        const pass = await obtainVotePass(api, election.id, { pinToken: state.pinToken || undefined });
+        const pass = await obtainVotePass(api, election.id, { pinToken: state.pinToken || undefined, slot });
         state.votePass = { electionId: String(election.id), ...pass };
       }
-      let res;
-      try {
-        res = await api(`/api/elections/${encodeURIComponent(election.id)}/vote`, {
-          method: "POST",
-          body: {
-            ...ballot,
-            votePass: { token: state.votePass.token, signature: state.votePass.signature },
-            // Proves on a re-cast that this browser cast the rejected ballot (see canRecast).
-            recastTag: recast.tag,
-            ...(state.recastSecret ? { recastSecret: state.recastSecret } : {}),
-          },
-          // No session cookie on the ballot request: the pass is the only credential.
-          credentials: "omit",
-        });
-      } catch (err) {
-        if (["VOTE_PASS_SPENT", "VOTE_PASS_INVALID"].includes(err.data?.code)) state.votePass = null;
-        throw err;
-      }
-      const r = res?.receipt || {};
-      const receipt = {
+      const draft = {
         rollup: true,
         at: new Date().toISOString(),
         l1ElectionId: String(context.electionId),
         rollupAddress: context.rollup,
         chainId: String(context.chainId),
         nullifier,
-        commitment: r.commitment || null,
-        status: r.status || "pending",
+        // Computed here from the ballot this browser encrypted; it is what L1 must show.
+        commitment,
+        passKeyHash: state.votePass.keyHash || null,
+        status: "pending",
         accepted: true,
-        message: res?.message || "",
         receiptsProveChoice: false,
         // Spent and unlinked; kept only so a ballot the batch rejects can be cast again.
         votePass: { token: state.votePass.token, signature: state.votePass.signature },
         recastSecret: recast.secret,
+      };
+      const { res, earlier } = await sendBallot(
+        {
+          ...ballot,
+          votePass: draft.votePass,
+          // Proves on a re-cast that this browser cast the rejected ballot (see canRecast).
+          recastTag: recast.tag,
+          ...(state.recastSecret ? { recastSecret: state.recastSecret } : {}),
+        },
+        draft
+      );
+      const r = res?.receipt || {};
+      const receipt = earlier || {
+        ...draft,
+        mismatch: r.commitment != null && String(r.commitment) !== commitment,
+        status: r.status || "pending",
+        message: res?.message || "",
       };
       state.recastSecret = null;
       acceptReceipt(receipt, "Ballot cast. The receipt does not include your choice.");
@@ -914,65 +956,61 @@ export async function renderVote(main, ctx) {
       questions.some((q) => isRankedQuestion(q, election.ballotMethod)) &&
       (!isVote || election.sealedRankedChoice === true);
     let sealedRanking = null;
-    const choiceIndex = openingIndexFromAnswers(answers, questions);
     const tallyPubKey = election.tallyPubKey || election.tallyCeremony?.publicKey || null;
-    const nOptions = expectedCountLength(questions);
 
     try {
       const localId = localElectionIdOf ? localElectionIdOf(election) : String(election.localElectionId ?? election.id);
+      if (source !== "sample" && !tallyPubKey) throw new Error(t("vote.noTallyKey"));
       // Sealed ranked-choice: encrypt the ranking first (with the first-choice
-      // index and tag randomness inside), then bind its hash into the proven
-      // AG tag, so the ranking cannot be swapped after the ballot is cast.
-      let choiceRandomness;
+      // index and tag randomness inside), then bind its hash into the ballot,
+      // so the ranking cannot be swapped after the ballot is cast.
+      let ranking;
       if (hasRanked) {
-        choiceRandomness = freshChoiceRandomness();
+        const randomness = freshChoiceRandomness();
+        const index = openingIndexFromAnswers(answers, questions);
         sealedRanking = await encryptRankingEnvelope({
-          jointPublicKey: election.tallyCeremony?.publicKey || tallyPubKey,
+          jointPublicKey: tallyPubKey,
           electionId: election.id,
           answers: answers.filter((a) => Array.isArray(a.ranking)),
           questions,
-          first: { index: choiceIndex, r: choiceRandomness.toString() },
+          first: { index, r: randomness.toString() },
         });
+        ranking = { index, randomness, bindHash: sealedRanking.rankingHash };
       }
-      const auth = await wallet.authorizeBallot({
-        electionId: election.id,
-        localElectionId: localId,
+      let auth;
+      if (source === "sample") {
+        // Practice: a passkey prompt and a local receipt. Nothing is counted.
+        auth = await wallet.authorizeBallot({
+          electionId: election.id,
+          localElectionId: localId,
+          choiceIndex: openingIndexFromAnswers(answers, questions),
+          nOptions: expectedCountLength(questions),
+        });
+      } else {
         // A proxy ballot needs its own nullifier, apart from the proxy's own ballot.
-        ...(onBehalfOf ? { nullifierScope: await proxyNullifierScope(localId, onBehalfOf) } : {}),
-        tallyPubKey,
-        choiceIndex,
-        nOptions,
-        ...(sealedRanking ? { choiceRandomness, rankingHash: sealedRanking.rankingHash } : {}),
-      });
-      const publicInputs = mockVotePublicInputs({
-        eligibleRoot: election.eligibleRoot,
-        disqRoot: election.disqualificationRoot,
-        nullifier: auth.nullifier,
-        ballotHash: auth.ballotHash,
-        electionId: localId,
-      });
-      // Blind-signed, one-per-voter pass. The issuance request does not send
-      // the identity commitment. The ballot request below does not send the
-      // account address, the credential id, or a userOp hash.
-      if (!state.votePass || state.votePass.electionId !== String(election.id)) {
-        if (source === "sample") {
-          state.votePass = null;
-        } else {
-          const pass = await obtainVotePass(api, election.id, {
-            pinToken: state.pinToken || undefined,
-            onBehalfOf: onBehalfOf || undefined,
-          });
-          state.votePass = { electionId: String(election.id), ...pass };
-        }
+        const nullifier = await wallet.pollNullifier(onBehalfOf ? await proxyNullifierScope(localId, onBehalfOf) : localId);
+        auth = {
+          nullifier,
+          ...encryptPollBallot({ jointPublicKey: tallyPubKey, electionId: String(election.id), nullifier, questions: election.questions, answers, ranking }),
+        };
       }
-      let chainId = 31337;
-      try {
-        const health = await api("/api/health");
-        if (health?.chainId != null) chainId = Number(health.chainId);
-      } catch {
-        chainId = source === "sample" ? 31337 : chainId;
+      // Blind-signed, one-per-voter pass: the only credential on the ballot. The issuance
+      // request does not send the identity commitment. The ballot request below does not send
+      // the account address, the credential id, or a userOp hash.
+      if (source === "sample") {
+        state.votePass = null;
+      } else if (!state.votePass || state.votePass.electionId !== String(election.id)) {
+        const pass = await obtainVotePass(api, election.id, {
+          pinToken: state.pinToken || undefined,
+          onBehalfOf: onBehalfOf || undefined,
+          slot,
+        });
+        state.votePass = { electionId: String(election.id), ...pass };
       }
-      const proof = await proveVote({ publicInputs, chainId });
+      // A replacement keeps the secret of the ballot it replaces, so it also works when an
+      // earlier attempt may or may not have arrived.
+      const kept = state.recastSecret || slot.read().sent?.recastSecret;
+      const recast = allowRevote ? await recastSecret(kept) : null;
       const body = buildVoteRequestBody({
         encryptedRanking: sealedRanking?.rankingEnvelope,
         electionId: String(election.id),
@@ -980,53 +1018,54 @@ export async function renderVote(main, ctx) {
         ballotHash: auth.ballotHash,
         encryptedBallot: auth.encryptedBallot,
         votePass: state.votePass,
-        proof: { ...proof, publicInputs },
+        recastTag: recast?.tag,
+        recastSecret: (recast && kept) || undefined,
+        ...(source === "sample" ? { proof: await proveVote({ chainId: 31337 }) } : {}),
       });
 
-      let accepted = false;
-      let message = "";
-      let res = null;
-      try {
-        res = await api(`/api/elections/${encodeURIComponent(election.id)}/vote`, {
-          method: "POST",
-          body,
-          // No session cookie on the ballot request (see buildVoteRequestBody).
-          credentials: "omit",
-        });
-        accepted = res?.accepted !== false;
-        message = res?.message || "The Node accepted the ballot for relay.";
-      } catch (err) {
-        if (["VOTE_PASS_SPENT", "VOTE_PASS_INVALID"].includes(err.data?.code)) state.votePass = null;
-        if (source === "sample" && err.status >= 400) {
-          accepted = true;
-          message = `Passkey signature stored locally. The Node has no matching live election (${err.message}). This receipt does not list your choices.`;
-        } else if (err.status >= 400) {
-          throw err;
-        } else {
-          accepted = true;
-          message =
-            "Passkey signature stored. The Node /api/elections/:id/vote endpoint did not respond; this device kept a local receipt without listing your choices.";
-        }
-      }
-
-      const serverReceipt = res?.receipt && typeof res.receipt === "object" ? res.receipt : {};
-      const receipt = {
-        at: serverReceipt.acceptedAtIso || new Date().toISOString(),
-        ballotHash: serverReceipt.ballotHash || auth.ballotHash,
-        nullifier: serverReceipt.nullifier || auth.nullifier,
-        token: serverReceipt.token || null,
-        proofText: serverReceipt.proofText || null,
-        published: serverReceipt.published,
-        nextPublishAt: serverReceipt.nextPublishAt,
-        pdfSha256: serverReceipt.pdfSha256 || null,
-        pdfProtected: serverReceipt.pdfProtected !== false,
+      const draft = {
+        at: new Date().toISOString(),
+        // This browser's own hash of the ballot it encrypted, not the node's word for it.
+        ballotHash: auth.ballotHash,
+        nullifier: auth.nullifier,
+        passKeyHash: state.votePass?.keyHash || null,
+        // Kept only where a ballot may be replaced: the spent pass and the proof it is ours.
+        ...(recast && state.votePass
+          ? { votePass: { token: state.votePass.token, signature: state.votePass.signature }, recastSecret: recast.secret }
+          : {}),
+        token: null,
+        proofText: null,
+        pdfProtected: true,
         pdfModify: false,
-        integrity: serverReceipt.integrity || null,
-        accepted,
-        message,
+        accepted: true,
         receiptsProveChoice: false,
       };
+      let receipt;
+      if (source === "sample") {
+        const answer = await api(`/api/elections/${encodeURIComponent(election.id)}/vote`, { method: "POST", body, credentials: "omit" }).catch((err) => ({ message: err.message }));
+        receipt = {
+          ...draft,
+          message: `Passkey signature stored locally. The Node has no matching live election (${answer?.message || "sample"}). This receipt does not list your choices.`,
+        };
+      } else {
+        const { res, earlier } = await sendBallot(body, draft);
+        const fromNode = res?.receipt && typeof res.receipt === "object" ? res.receipt : {};
+        receipt = earlier || {
+          ...draft,
+          at: fromNode.acceptedAtIso || draft.at,
+          mismatch: fromNode.ballotHash != null && BigInt(fromNode.ballotHash) !== BigInt(auth.ballotHash),
+          token: fromNode.token || null,
+          proofText: fromNode.proofText || null,
+          published: fromNode.published,
+          nextPublishAt: fromNode.nextPublishAt,
+          pdfSha256: fromNode.pdfSha256 || null,
+          pdfProtected: fromNode.pdfProtected !== false,
+          integrity: fromNode.integrity || null,
+          message: res?.message || "The Node accepted the ballot for relay.",
+        };
+      }
       if (receipt.proofText) rememberProof(receipt.proofText);
+      state.recastSecret = null;
       acceptReceipt(receipt, "Ballot submitted. Receipt does not include your choices.");
     } catch (err) {
       state.error = onBehalfOf ? proxyErrorText(err) : err.message || "The relay rejected this ballot.";
@@ -1050,6 +1089,7 @@ function renderRollupReceipt(state, { h, api, announce, election, paint, recordV
     `rollup: ${receipt.rollupAddress} (chain ${receipt.chainId})`,
     `nullifier: ${receipt.nullifier}`,
     receipt.commitment ? `ballotCommitment: ${receipt.commitment}` : null,
+    receipt.passKeyHash ? `votePassKey: ${receipt.passKeyHash}` : null,
     "-----END ZK-VOTING ROLLUP BALLOT RECEIPT-----",
   ]
     .filter(Boolean)
@@ -1062,6 +1102,7 @@ function renderRollupReceipt(state, { h, api, announce, election, paint, recordV
     try {
       const r = await fetchRollupReceipt(api, election.id, receipt.nullifier);
       receipt.status = r?.status || receipt.status;
+      if (r?.commitment != null) receipt.mismatch = String(r.commitment) !== String(receipt.commitment);
       receipt.batchNumber = r?.batchNumber ?? receipt.batchNumber;
       receipt.l1Tx = r?.l1Tx ?? receipt.l1Tx;
       receipt.reason = r?.reason ?? receipt.reason;
@@ -1086,6 +1127,7 @@ function renderRollupReceipt(state, { h, api, announce, election, paint, recordV
     h("p", {
       text: "Your ballot was encrypted in this browser and sent to the rollup. Only the final sum of all ballots is ever decrypted, by the guardians together. This receipt shows that your ballot is in that sum. It cannot show how you voted.",
     }),
+    receipt.mismatch ? h("div", { class: "notice notice-error", role: "alert" }, h("p", { text: t("vote.receiptMismatch") })) : null,
     h("p", { class: "notice", role: "status", text: canRecast(receipt) ? rejectedReceiptText(receipt) : describeRollupReceipt(receipt) }),
     canRecast(receipt)
       ? h("button", {
@@ -1112,6 +1154,7 @@ function renderRollupReceipt(state, { h, api, announce, election, paint, recordV
       row("L1 election", receipt.l1ElectionId),
       row("Nullifier", receipt.nullifier, true),
       row("Ballot commitment", receipt.commitment, true),
+      receipt.passKeyHash ? row("Vote pass key", receipt.passKeyHash, true) : null,
       receipt.batchNumber != null ? row("Batch", String(receipt.batchNumber)) : null,
       receipt.l1Tx ? row("L1 transaction", receipt.l1Tx, true) : null
     ),
@@ -1132,7 +1175,7 @@ function renderRollupReceipt(state, { h, api, announce, election, paint, recordV
   );
 }
 
-function renderReceipt(state, { h, api, announce, election, paint, voteCopy, formatTime }) {
+function renderReceipt(state, { h, api, announce, election, paint, voteCopy, formatTime, allowRevote }) {
   const receipt = state.receipt || {};
   const proof =
     receipt.proofText ||
@@ -1197,7 +1240,8 @@ function renderReceipt(state, { h, api, announce, election, paint, voteCopy, for
     try {
       const res = await fetch("/api/receipts/pdf", {
         method: "POST",
-        credentials: "same-origin",
+        // Cookie-less: the token and nullifier next to a session would say whose ballot this is.
+        credentials: "omit",
         headers: { Accept: "application/pdf", "Content-Type": "application/json" },
         body: JSON.stringify({ token: receipt.token, proof }),
       });
@@ -1248,6 +1292,25 @@ function renderReceipt(state, { h, api, announce, election, paint, voteCopy, for
       text: "The PDF is encrypted and locked against modification. Printing and copying are allowed; editing is not. A changed file will not match the SHA-256 the Node recorded.",
     }),
     receipt.message ? h("p", { text: receipt.message }) : null,
+    receipt.mismatch ? h("div", { class: "notice notice-error", role: "alert" }, h("p", { text: t("vote.receiptMismatch") })) : null,
+    allowRevote && election.state === 2 && receipt.recastSecret && receipt.votePass
+      ? h("button", {
+          class: "btn btn-secondary",
+          type: "button",
+          "data-change-vote": "",
+          text: t("vote.changeVote"),
+          onClick: () => {
+            // Same nullifier (it comes from this passkey), and the pass already spent on it.
+            state.votePass = { electionId: String(election.id), ...receipt.votePass };
+            state.recastSecret = receipt.recastSecret;
+            state.receipt = null;
+            state.step = "ballot";
+            state.error = "";
+            state.info = t("vote.changeVoteInfo");
+            paint?.();
+          },
+        })
+      : null,
     h(
       "ul",
       { class: "meta-list" },
@@ -1257,6 +1320,9 @@ function renderReceipt(state, { h, api, announce, election, paint, voteCopy, for
       h("li", {}, h("span", { class: "lbl", text: "PDF" }), h("span", { text: "Locked against modification" })),
       receipt.pdfSha256
         ? h("li", {}, h("span", { class: "lbl", text: "PDF SHA-256" }), h("span", { class: "hex", text: receipt.pdfSha256 }))
+        : null,
+      receipt.passKeyHash
+        ? h("li", {}, h("span", { class: "lbl", text: "Vote pass key" }), h("span", { class: "hex", text: receipt.passKeyHash }))
         : null,
       resultsAreSealed(election)
         ? h("li", {}, h("span", { text: sealedUntilLabel(election, formatTime) }))
@@ -1353,9 +1419,9 @@ function renderReceipt(state, { h, api, announce, election, paint, voteCopy, for
   );
 }
 
-/** A random secret kept in the receipt, and its SHA-256 sent with the ballot. */
-async function newRecastSecret() {
-  const bytes = crypto.getRandomValues(new Uint8Array(32));
+/** A random secret kept in the receipt (or the one given), and its SHA-256 to send with the ballot. */
+async function recastSecret(secret) {
+  const bytes = secret ? Uint8Array.from(secret.match(/../g), (b) => parseInt(b, 16)) : crypto.getRandomValues(new Uint8Array(32));
   const hex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
   return { secret: hex(bytes), tag: hex(digest) };

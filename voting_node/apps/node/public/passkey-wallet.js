@@ -1164,6 +1164,16 @@ async function registerPasskeyAfterGesture(
   return { ...publicRecord, finishError, finishResult };
 }
 
+/**
+ * Extension results without any PRF output. Those outputs are the voter's secrets: browsers
+ * hand them over as ArrayBuffers, which JSON drops, but a password manager's or polyfill's
+ * strings and byte arrays would be sent.
+ */
+export function extensionResultsForServer(credential) {
+  const { prf, ...rest } = credential.getClientExtensionResults?.() || {};
+  return prf ? { ...rest, prf: { enabled: Boolean(prf.enabled ?? prf.results) } } : rest;
+}
+
 function serializeAttestation(credential, publicRecord) {
   const att = credential.response;
   return {
@@ -1171,7 +1181,7 @@ function serializeAttestation(credential, publicRecord) {
     rawId: bytesToBase64url(credential.rawId),
     type: credential.type,
     authenticatorAttachment: credential.authenticatorAttachment || null,
-    clientExtensionResults: credential.getClientExtensionResults?.() || {},
+    clientExtensionResults: extensionResultsForServer(credential),
     response: {
       clientDataJSON: bytesToBase64url(att.clientDataJSON),
       attestationObject: bytesToBase64url(att.attestationObject),
@@ -1188,7 +1198,7 @@ export function serializeAssertion(credential) {
     rawId: bytesToBase64url(credential.rawId),
     type: credential.type,
     authenticatorAttachment: credential.authenticatorAttachment || null,
-    clientExtensionResults: credential.getClientExtensionResults?.() || {},
+    clientExtensionResults: extensionResultsForServer(credential),
     response: {
       clientDataJSON: bytesToBase64url(res.clientDataJSON),
       authenticatorData: bytesToBase64url(res.authenticatorData),
@@ -1407,6 +1417,25 @@ export async function rollupNullifier(l1ElectionId) {
     }
     const nullifier = BigInt(electionNullifierHex(identity.nullifierSecret, String(l1ElectionId))).toString();
     return { nullifier, identityCommitment: identity.commitment };
+  } finally {
+    zeroFill(seed);
+    zeroFill(identity?.trapdoor);
+    zeroFill(identity?.nullifierSecret);
+  }
+}
+
+/**
+ * A poll ballot's nullifier, Poseidon(nullifierSecret, scope), as 0x hex. `scope` is the
+ * poll's local id, or a proxy ballot's own scope. Nothing else leaves this function.
+ */
+export async function pollNullifier(scope) {
+  if (scope == null || !/^\d+$/.test(String(scope))) throw new Error("pollNullifier needs the poll's numeric id.");
+  const { seed, identity } = await unwrapWalletMaterial({ needIdentity: true });
+  try {
+    if (!identity?.nullifierSecret) {
+      throw new Error("IDENTITY_PRF_REQUIRED. Refusing to vote without an identity-domain PRF output.");
+    }
+    return electionNullifierHex(identity.nullifierSecret, String(scope));
   } finally {
     zeroFill(seed);
     zeroFill(identity?.trapdoor);

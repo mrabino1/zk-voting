@@ -302,8 +302,9 @@ export function buildResults(election, extra = {}) {
       : EMPTY_RESULT_MESSAGES[status] || EMPTY_RESULT_MESSAGES.awaiting_tally,
     questions,
     tallyPostedAt: election?.tally?.postedAt || null,
+    // Ballots in the count. Adding up the options only gives that when each voter picks one.
     certifiedBallots: available
-      ? election.tally.counts.reduce((n, c) => n + (Number(c) || 0), 0)
+      ? election.tally.proof?.ballots ?? election.tally.counts.reduce((n, c) => n + (Number(c) || 0), 0)
       : null,
     publishedAcceptedBallots:
       typeof publishedAcceptedBallots === 'number' ? publishedAcceptedBallots : null,

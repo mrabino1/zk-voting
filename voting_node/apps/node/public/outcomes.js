@@ -48,6 +48,9 @@ function checkEntries(verification) {
   for (const [name, ok] of Object.entries(chain)) {
     rows.push({ group: "Chain status", name, ok: Boolean(ok), result: ok ? "Pass" : "Fail" });
   }
+  for (const [name, ok] of Object.entries(verification?.tally?.checks || {})) {
+    rows.push({ group: "Tally", name, ok: Boolean(ok), result: ok ? "Pass" : "Fail" });
+  }
   // Civic votes: the same checks as `verify-rollup`, read from L1.
   const l1 = verification?.l1;
   if (l1?.checks) {

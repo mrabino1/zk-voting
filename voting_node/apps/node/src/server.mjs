@@ -9,7 +9,7 @@ import { createRequire } from 'node:module';
 import cors from 'cors';
 import express from 'express';
 
-import { attachAuth, enforceApiKeyAccess, isBallotRequest } from './auth.mjs';
+import { attachAuth, enforceApiKeyAccess, isUnloggedRequest } from './auth.mjs';
 import { corsOptionsDelegate } from './corsPolicy.mjs';
 import { installConsoleCapture, recordLog, setLogLevel, watchSecrets } from './superAdmin/logs.mjs';
 import { superAdminRouter } from './routes/superAdmin.mjs';
@@ -124,9 +124,43 @@ function htmlCandidate(config, pathname) {
 const OFFICE_PAGE_RE = /^\/(admin|back-office|office|site-admin)(\/|$)/i;
 
 /**
+ * CSP for every page: scripts only from this origin, never inline and no eval, so markup that
+ * slips past a sanitizer cannot run. Styles, images and fonts may come from any https host,
+ * because custom CSS and landing sections may use them. No other site may frame a page (a
+ * framed ballot can be click-jacked) unless FRAME_ANCESTORS names it.
+ */
+export function pageCsp(config = {}) {
+  return [
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self' 'unsafe-inline' https:",
+    "img-src 'self' https: data: blob:",
+    "font-src 'self' https: data:",
+    "media-src 'self' https:",
+    "connect-src 'self'",
+    "worker-src 'self' blob:",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'self'",
+    `frame-ancestors ${config.frameAncestors?.length ? `'self' ${config.frameAncestors.join(' ')}` : "'none'"}`,
+  ].join('; ');
+}
+
+/** Headers every page gets. The ceremony and site-admin pages set a CSP of their own first. */
+function setPageSecurityHeaders(req, res, config) {
+  const office = NO_CUSTOM_CSS_RE.test(req.path || '');
+  if (!res.getHeader('Content-Security-Policy')) {
+    res.setHeader('Content-Security-Policy', pageCsp(office ? {} : config));
+  }
+  // X-Frame-Options cannot name an allowed site, so it is left out where one is allowed.
+  if (office || !config.frameAncestors?.length) res.setHeader('X-Frame-Options', 'DENY');
+  // The address of a receipt or ballot page is nobody else's business.
+  res.setHeader('Referrer-Policy', 'same-origin');
+}
+
+/**
  * Strict CSP for the site-admin page and plugin pages: external scripts and
- * styles from this origin only, no inline script, no eval. (Other pages have
- * no CSP today; see docs/plugins/README.md "Open decisions".)
+ * styles from this origin only, no inline script, no eval.
  */
 export const SITE_ADMIN_CSP = [
   "default-src 'self'",
@@ -311,6 +345,7 @@ function spaFallback(config, layoutService, store, landingService = null) {
     } catch {
       /* keep the default */
     }
+    setPageSecurityHeaders(req, res, config);
     for (const file of htmlCandidate(config, req.path)) {
       if (fs.existsSync(file)) {
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
@@ -490,6 +525,10 @@ export async function createApp(overrides = {}) {
   const app = express();
   app.locals.quiet = Boolean(config.quiet);
   app.disable('x-powered-by');
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    next();
+  });
   if (config.trustProxy) app.set('trust proxy', config.trustProxy);
 
   app.use(cors(corsOptionsDelegate(config)));
@@ -519,9 +558,9 @@ export async function createApp(overrides = {}) {
 
   if (!config.quiet) {
     app.use((req, res, next) => {
-      // Ballot unlinkability: never log the ballot POST (no line, no timestamp),
+      // Ballot unlinkability: no line and no timestamp for a request about one ballot,
       // so access logs cannot be lined up with vote-pass issuance or sessions.
-      if (isBallotRequest(req)) return next();
+      if (isUnloggedRequest(req)) return next();
       const t = Date.now();
       res.on('finish', () => {
         const line = `[zk-voting] ${req.method} ${req.originalUrl} ${res.statusCode} ${Date.now() - t}ms`;

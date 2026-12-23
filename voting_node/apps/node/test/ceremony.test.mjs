@@ -216,8 +216,10 @@ describe('ceremony auth gating', () => {
     assert.equal(vendor.res.headers.get('content-security-policy'), CEREMONY_WORKER_CSP);
     assert.match(CEREMONY_WORKER_CSP, /'wasm-unsafe-eval'/);
     assert.doesNotMatch(CEREMONY_WORKER_CSP, /'unsafe-eval'|'unsafe-inline'/);
+    // The voter pages have their own policy; the ceremony's WebAssembly allowance stays here.
     const home = await call('GET', '/');
-    assert.equal(home.res.headers.get('content-security-policy'), null, 'no global CSP added');
+    assert.match(home.res.headers.get('content-security-policy'), /script-src 'self';/);
+    assert.doesNotMatch(home.res.headers.get('content-security-policy'), /wasm-unsafe-eval/);
   });
 });
 

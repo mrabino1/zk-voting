@@ -1,6 +1,10 @@
 // NOT FOR PROFIT — civic public good, not a commercial product.
 // Offline verification of a ZK-Voting auditor bundle. No Node private DB.
 
+import { aggregateCiphertexts, hexToBytes, provenBallotHash } from '../../apps/node/public/aggregate-ballot.js';
+import { pollBallotProblem } from '../../apps/node/public/poll-ballot.js';
+import { ballotSetHash, verifyTallyProof } from '../../apps/node/public/tally-proof.js';
+
 export const AUDITOR_SCHEMA = 'zk-voting.auditor.v1';
 
 const BANNED_FIELDS = ['choice', 'optionId', 'option_id', 'userId', 'passkeyUserId', 'plaintext', 'voteFor'];
@@ -194,4 +198,79 @@ export function verifyAuditorBundle(bundle) {
       tallied: Boolean(bundle.tally && Array.isArray(bundle.tally.counts)),
     },
   };
+}
+
+/**
+ * Are the published counts what the encrypted ballots add up to? `ok` is null when there is
+ * nothing to check here: no tally yet, or a civic vote (see verify-rollup).
+ *
+ * @returns {Promise<{ ok: boolean|null, checks: Record<string, boolean>, errors: string[] }>}
+ */
+export async function verifyTally(bundle) {
+  const result = { ok: null, checks: {}, errors: [] };
+  const check = (name, cond, message) => {
+    result.checks[name] = Boolean(cond);
+    if (!cond) result.errors.push(message);
+    result.ok = result.errors.length === 0;
+  };
+  const { tally } = bundle || {};
+  if (!tally || bundle.rollup?.electionId) return result;
+  if (!tally.proof) {
+    check('tallyProof', false, 'the counts carry no proof: someone typed them in, and nobody can check them against the ballots');
+    return result;
+  }
+  const opened = await verifyTallyProof({
+    electionId: String(bundle.electionId),
+    tallyPubKey: bundle.tallyPubKey,
+    counts: tally.counts,
+    proof: tally.proof,
+  });
+  check('tallyProof', opened.ok, opened.error);
+  const counted = Number(tally.proof.ballots);
+  const disclosed = (bundle.disclosedBallots || []).map((row) => row.ballotHash);
+  // A replaced ballot stays listed under its first hash, and an excluded one stays listed.
+  if (counted && !bundle.coercion?.allowRevote && !bundle.excluded?.count) {
+    check(
+      'countedBallots',
+      disclosed.length === counted && (await ballotSetHash(disclosed)) === tally.proof.ballotSetHash,
+      `the ${counted} counted ballots are not the ${disclosed.length} published ones`,
+    );
+  } else {
+    check('countedBallots', counted <= Number(bundle.acceptedBallots), 'more ballots were counted than accepted');
+  }
+  return result;
+}
+
+/**
+ * The whole poll again from its encrypted ballots (GET /api/elections/:id/envelopes, which the
+ * tally operator can hand to an auditor): every ballot proves that it is one valid vote, and
+ * together they add up to the sum the published proof opens.
+ */
+export async function verifyPollBallots({ bundle, envelopes }) {
+  const tally = await verifyTally(bundle);
+  const errors = [...tally.errors];
+  const live = (envelopes || []).filter((env) => env && env.excluded !== true && env.is_deleted !== true);
+  const valid = [];
+  for (const env of live) {
+    const encryptedBallot = env.tallyEncryptedBallot || env.encryptedBallot;
+    const problem = pollBallotProblem({
+      encryptedBallot,
+      jointPublicKey: bundle.tallyPubKey,
+      electionId: String(bundle.electionId),
+      nullifier: env.nullifier,
+      questions: bundle.questions,
+    });
+    if (problem) errors.push(`ballot ${env.nullifier}: ${problem}`);
+    else valid.push(encryptedBallot);
+  }
+  const proof = bundle.tally?.proof;
+  if (proof && live.length !== Number(proof.ballots)) errors.push(`${proof.ballots} ballots were counted, but ${live.length} were given`);
+  if (proof && valid.length) {
+    const sum = aggregateCiphertexts(valid).options;
+    if (sum.some((o, j) => o.c1Hex !== proof.sum?.[j]?.c1 || o.c2Hex !== proof.sum?.[j]?.c2)) {
+      errors.push('the ballots do not add up to the published encrypted sum');
+    }
+    if ((await ballotSetHash(valid.map((b) => provenBallotHash(hexToBytes(b))))) !== proof.ballotSetHash) errors.push('the published proof counts another set of ballots');
+  }
+  return { ok: Boolean(proof) && errors.length === 0, ballots: live.length, errors, checks: tally.checks };
 }

@@ -52,10 +52,11 @@ const secretShare = (j) =>
 
 let accumulator = bc.emptyAccumulator(optionCount);
 const ballots = choices.map((choice, i) => {
-  const ballot = bc.encryptBallot({ ctx, electionId, jointKey, questionSizes, choices: choice });
-  if (!bc.verifyBallot({ ctx, electionId, jointKey, questionSizes, ...ballot })) throw new Error('ballot proof');
+  const nullifier = bc.nullifierOf(1000n + BigInt(i), electionId);
+  const ballot = bc.encryptBallot({ ctx, electionId, nullifier, jointKey, questionSizes, choices: choice });
+  if (!bc.verifyBallot({ ctx, electionId, nullifier, jointKey, questionSizes, ...ballot })) throw new Error('ballot proof');
   accumulator = bc.addCiphertexts(accumulator, ballot.ciphertexts);
-  return { nullifier: bc.nullifierOf(1000n + BigInt(i), electionId), commitment: bc.ballotCommitment(ballot.ciphertexts) };
+  return { nullifier, commitment: bc.ballotCommitment(ballot.ciphertexts) };
 });
 
 const subset = [1, 3];

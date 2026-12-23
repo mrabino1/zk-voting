@@ -94,6 +94,10 @@ import {
   GUARDIAN_SCHEME,
   GUARDIAN_WARNING,
   TALLY_SCHEME_OPENS_BALLOTS,
+  SITE_KEY_NOTICE,
+  SITE_KEY_SCHEME,
+  TALLY_SCHEME_L1,
+  TALLY_SCHEME_SITE_KEY,
   TALLY_SCHEME_SUM_ONLY,
   normalizeTallyScheme,
 } from './tallyCrypto.mjs';
@@ -322,6 +326,16 @@ export function scrubBallotLinkage(data) {
   for (const v of data.votes || []) {
     if (v && typeof v === 'object' && v.acceptedAt != null) v.acceptedAt = hour(v.acceptedAt);
   }
+  // Older builds kept the second each civic ballot was cast, in arrival order.
+  for (const e of data.elections || []) {
+    const receipts = e?.rollup?.receipts;
+    if (!plainObject(receipts) || !Object.values(receipts).some((r) => r?.at != null)) continue;
+    e.rollup.receipts = Object.fromEntries(
+      Object.entries(receipts)
+        .map(([nullifier, { at, ...rest }]) => [nullifier, rest])
+        .sort(([a], [b]) => (a < b ? -1 : 1)),
+    );
+  }
   // Older builds subscribed the voter at the moment of the ballot; those rows'
   // timestamps were a per-user vote clock. Keep the choice, drop the clock.
   const day = (iso) => {
@@ -537,6 +551,8 @@ export class Store {
     store.writerActive = config.writerActive !== false;
     if (typeof config.nowFn === 'function') store.nowFn = config.nowFn;
     store.allowRevote = config.allowRevote === true;
+    // Tests and the local dev chain only: counts typed in by an operator (`sum_only`).
+    store.mockProofs = config.allowMockProofs === true;
     store.lease = config.writerLeaseHandle || null;
     store.resultsMinVotes = Number(config.resultsMinVotes) || 0;
     store.disclosureIntervalSeconds = Number(config.disclosureIntervalSeconds) || 0;
@@ -866,6 +882,10 @@ export class Store {
   createUser({ handle, role = 'voter', email = null }) {
     const trimmed = String(handle || '').trim();
     if (!trimmed) throw new HttpError(400, 'handle required');
+    // Looks like a wallet address, or hides characters: it would pass for someone else.
+    if (/^0x[0-9a-f]{40}$/i.test(trimmed) || /[\p{Cc}\p{Cf}]/u.test(trimmed) || trimmed.length > 128) {
+      throw new HttpError(400, 'choose another handle', { code: 'HANDLE_NOT_ALLOWED' });
+    }
     if (!isRole(role)) throw new HttpError(400, 'invalid role');
     if (this.getUserByHandle(trimmed)) throw new HttpError(409, 'handle taken');
     const user = ensurePersonFields({
@@ -1351,21 +1371,23 @@ export class Store {
     if (address) {
       const byEth = this.findUserByEthAddress(address);
       if (byEth) return byEth;
-      const byHandle = this.getUserByHandle(address);
-      if (byHandle) return byHandle;
     }
     return null;
   }
 
+  /**
+   * Whether an officer grant is this person's. A grant bound to an account is that account's
+   * alone. Otherwise it matches by handle, or by an Ethereum address the person has proved is
+   * theirs. A handle is text anyone may pick, so it is never compared with an address.
+   */
   officerMatchesUser(grant, user) {
     if (!grant || !user) return false;
-    if (grant.userId && grant.userId === user.id) return true;
+    if (grant.userId) return grant.userId === user.id;
     const grantHandle = String(grant.handle || '').trim().toLowerCase();
     const userHandle = String(user.handle || '').trim().toLowerCase();
     if (grantHandle && grantHandle === userHandle) return true;
     const grantAddr = String(grant.address || '').trim();
     if (!grantAddr) return false;
-    if (grantAddr.toLowerCase() === userHandle) return true;
     if (sameEthAddress(user.activeEthAddress, grantAddr)) return true;
     return (user.ethAccounts || []).some((a) => sameEthAddress(a.address, grantAddr));
   }
@@ -1524,15 +1546,58 @@ export class Store {
     const dq = disqualificationTree(params.treeDepth, []);
     let tallyScheme;
     try {
-      tallyScheme = normalizeTallyScheme(params.tallyScheme, { opensBallots: params.opensBallots });
+      tallyScheme = normalizeTallyScheme(params.tallyScheme, {
+        opensBallots: params.opensBallots,
+        fallback: this.mockProofs ? TALLY_SCHEME_SUM_ONLY : TALLY_SCHEME_SITE_KEY,
+      });
     } catch (err) {
       throw new HttpError(400, err.message);
     }
+    if (tallyScheme === TALLY_SCHEME_SUM_ONLY && !this.mockProofs) {
+      throw new HttpError(
+        400,
+        'sum_only does not count ballots: an operator types the result in. Use site_key, or opens_ballots with guardians.',
+        { code: 'TALLY_SCHEME_UNVERIFIABLE' },
+      );
+    }
+    // A civic vote on a node with the rollup is counted on L1; it needs no tally key here.
+    if (params.settlesOnL1 && !this.mockProofs) tallyScheme = TALLY_SCHEME_L1;
+    const siteHeld = tallyScheme === TALLY_SCHEME_SITE_KEY;
     let tallyPubKey = params.tallyPubKey || null;
     let tallyPubKeyX = params.tallyPubKeyX || null;
     let tallyPubKeyY = params.tallyPubKeyY || null;
     let tallyCeremony = null;
-    if (tallyScheme === TALLY_SCHEME_OPENS_BALLOTS) {
+    if (siteHeld) {
+      // One guardian, this node (src/siteTally.mjs). The caller makes the key next.
+      tallyCeremony = {
+        scheme: SITE_KEY_SCHEME,
+        siteHeld: true,
+        threshold: 1,
+        guardians: 1,
+        aggregation: 'homomorphic',
+        production: false,
+        status: 'awaiting_key',
+        warning: SITE_KEY_NOTICE,
+        publicKey: null,
+        publicKeyX: null,
+        publicKeyY: null,
+        verificationKeys: null,
+        roster: [],
+      };
+      tallyPubKey = null;
+      tallyPubKeyX = null;
+      tallyPubKeyY = null;
+      if (!this.data.tallyGuardians) this.data.tallyGuardians = [];
+      this.data.tallyGuardians.push({
+        electionId: String(id),
+        scheme: SITE_KEY_SCHEME,
+        deals: [],
+        partials: [],
+        createdAt: new Date().toISOString(),
+      });
+      // Counted exactly like a guardian poll.
+      tallyScheme = TALLY_SCHEME_OPENS_BALLOTS;
+    } else if (tallyScheme === TALLY_SCHEME_OPENS_BALLOTS) {
       if (params.aggregation && params.aggregation !== AGGREGATION_UNDECIDED) {
         throw new HttpError(
           400,
@@ -2497,6 +2562,8 @@ export class Store {
       electionId: String(vote.electionId),
       relayer: vote.relayer || 'node',
       acceptedAt,
+      // SHA-256 of a secret only the voter's browser holds; see recast.mjs. Never public.
+      ...(vote.recastTag ? { recastTag: vote.recastTag } : {}),
     };
     // Each collection gets its own random insert position, so array order (and
     // the zkv_rows `pos` column) is not arrival order and the three rows of
@@ -2591,7 +2658,8 @@ export class Store {
    * hash, accept hour, and block ciphertext stay as first stored.
    * acceptedBallots stays a unique-nullifier count.
    * The presented pass must already be in the unlinked spent set. This
-   * stores nothing that ties that pass to this nullifier.
+   * stores nothing that ties that pass to this nullifier. relayVote has already
+   * checked the recast secret, which is what shows the ballot is the sender's.
    */
   async replaceVote(vote, envelope) {
     this.refuseIfStandby();
@@ -2609,6 +2677,7 @@ export class Store {
     const electionId = String(existing.electionId);
     const nullifier = existing.nullifier;
     if (!existing.publishedBallotHash) existing.publishedBallotHash = existing.ballotHash;
+    if (vote.recastTag) existing.recastTag = vote.recastTag;
     const sameBallot = (row) =>
       row && String(row.electionId) === electionId && toBytes32(row.nullifier) === toBytes32(nullifier);
     let env = null;
@@ -2719,6 +2788,28 @@ export class Store {
     await this.persist();
   }
 
+  /** Give a pass back: the operator refused the ballot it was spent on. */
+  async unspendVotePass(electionId, passHash) {
+    const key = String(electionId);
+    const hash = String(passHash).toLowerCase();
+    this.data.votePassSpent[key] = (this.data.votePassSpent[key] || []).filter((item) => item !== hash);
+    await this.persist();
+  }
+
+  /**
+   * Put the election's vote-pass key fingerprint on its public record, once. Returns the
+   * published fingerprint, which the caller compares with the key it is about to serve.
+   */
+  async publishVotePassKeyHash(electionId, keyHash) {
+    const election = this.requireElection(electionId);
+    if (!election.votePassKeyHash) {
+      this.refuseIfStandby();
+      election.votePassKeyHash = String(keyHash);
+      await this.persist();
+    }
+    return election.votePassKeyHash;
+  }
+
   /** Whether this poll-book key (see votePass.issueKey) already took a pass in the election. */
   votePassIssued(electionId, issueKey) {
     const list = this.data.votePassIssued?.[String(electionId)];
@@ -2726,24 +2817,25 @@ export class Store {
   }
 
   /**
-   * Record that a voter took a vote pass, so a restart cannot issue a second one.
-   * The check and the write happen before any await, so concurrent requests
-   * cannot both pass. The entry is rolled back when the save fails.
+   * Record that a voter took a vote pass, so a restart cannot issue a second one. `retryKey`
+   * marks the request that took it, which may be answered again. The check and the write
+   * happen before any await, so concurrent requests cannot both pass. The entries are rolled
+   * back when the save fails.
    */
-  async recordVotePassIssue(electionId, issueKey) {
-    const hash = String(issueKey || '').toLowerCase();
-    if (!/^[0-9a-f]{64}$/.test(hash)) throw new Error('vote pass issue key must be a sha256 hex digest');
+  async recordVotePassIssue(electionId, issueKey, retryKey) {
+    const hashes = [issueKey, retryKey].map((h) => String(h || '').toLowerCase());
+    if (!hashes.every((h) => /^[0-9a-f]{64}$/.test(h))) throw new Error('vote pass issue keys must be sha256 hex digests');
     const key = String(electionId);
     if (!plainObject(this.data.votePassIssued)) this.data.votePassIssued = {};
     const list = Array.isArray(this.data.votePassIssued[key]) ? this.data.votePassIssued[key] : [];
-    if (list.includes(hash)) return false;
-    list.push(hash);
+    if (list.includes(hashes[0])) return false;
+    list.push(...hashes);
     list.sort();
     this.data.votePassIssued[key] = list;
     try {
       await this.persist();
     } catch (err) {
-      this.data.votePassIssued[key] = (this.data.votePassIssued[key] || []).filter((item) => item !== hash);
+      this.data.votePassIssued[key] = (this.data.votePassIssued[key] || []).filter((item) => !hashes.includes(item));
       throw err;
     }
     return true;
@@ -3453,6 +3545,8 @@ export class Store {
       election.tally.questions = extras.questions;
     }
     if (extras.ranked && typeof extras.ranked === 'object') election.tally.ranked = { ...extras.ranked };
+    // The opened sum and its decryption proofs (public): see tallyProof.mjs.
+    if (extras.proof) election.tally.proof = extras.proof;
     await this.persist();
     return election;
   }

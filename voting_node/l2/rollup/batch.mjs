@@ -79,7 +79,12 @@ export function buildBatch({ state, requests, ballots, timestamp, verifyForced }
 
   const included = [];
   const rejected = [];
-  for (const b of ballots) {
+  // By nullifier, not by arrival: pubdata is public for good, and arrival order next to a log
+  // of who asked for a vote pass when would tell whose ballot is whose.
+  const ordered = [...ballots].sort((a, b) =>
+    a.electionId - b.electionId || (BigInt(a.nullifier) < BigInt(b.nullifier) ? -1 : 1),
+  );
+  for (const b of ordered) {
     const reason = state.ballotError(b.electionId, timestamp);
     if (reason) {
       rejected.push({ ...b, reason });

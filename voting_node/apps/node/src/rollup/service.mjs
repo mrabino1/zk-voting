@@ -9,13 +9,13 @@
 // The node stores no ciphertext and opens nothing: the totals are computed from the
 // on-chain sum and the guardians' on-chain shares, and L1 checks them.
 
-import { createHash, timingSafeEqual } from 'node:crypto';
 import * as bc from '../../public/ballot-crypto.js';
 import { rollupBallotProblems, rollupQuestionSizes } from '../../public/rollup-vote.js';
 import { ELECTION_TYPE_VOTE, electionTypeOf } from '../electionType.mjs';
 import { HttpError } from '../http.mjs';
 import { redactL1RpcAuth } from '../../../../l2/l1RpcAuth.js';
 import { RollupError } from './client.mjs';
+import { isRecastTag, recastTagMatches } from '../recast.mjs';
 import { audit, newInvite, normalizeGuardianEmail, parseSchedule, remindGuardians, sha256Hex } from './guardianInvites.mjs';
 import { ROLL_CLOSE_WARNING_SECONDS } from '../civicRoll.mjs';
 
@@ -503,50 +503,80 @@ export class RollupService {
    * Hand an encrypted ballot to the L2. The caller has already checked the voter's vote
    * pass. The node keeps only the receipt (nullifier, commitment, status), never the vector.
    */
-  async castBallot(electionId, body) {
-    const { r } = this._published(electionId);
+  /**
+   * Cast one ballot with one vote pass (`passHash`, from votePass.verify). The pass is the only
+   * thing that keeps one voter to one ballot, so it and the nullifier are reserved before the
+   * first await, and the pass is on disk as spent before the ballot leaves this node: neither
+   * parallel requests nor a crash can turn one pass into two ballots.
+   *
+   * When the operator's answer is lost, `attempts` lets the same pass send the same nullifier
+   * again (the operator keeps one ballot per nullifier) and nothing else.
+   */
+  async castBallot(electionId, body, { passHash } = {}) {
+    const { election, r } = this._published(electionId);
+    if (!passHash) throw new HttpError(403, 'a vote pass is required', { code: 'VOTE_PASS_REQUIRED' });
     const ballot = bc.fromJSONSafe(body || {});
     if (ballot.nullifier == null || !Array.isArray(ballot.ciphertexts) || !ballot.proof) {
       throw new HttpError(400, 'nullifier, ciphertexts and proof are required', { code: 'BAD_BALLOT' });
     }
-    // One ballot per nullifier: nothing proves yet that the sender owns it, and the
-    // operator would replace the earlier vector. Reserved before the await so two
-    // concurrent submissions cannot both pass.
-    let key;
+    let receiptKey;
     try {
-      key = `${r.electionId}:${BigInt(ballot.nullifier)}`;
+      receiptKey = String(BigInt(ballot.nullifier));
     } catch {
       throw new HttpError(400, 'nullifier must be an integer', { code: 'BAD_BALLOT' });
     }
-    const receiptKey = String(BigInt(ballot.nullifier));
+    // One ballot per nullifier: nothing proves yet that the sender owns it, and the
+    // operator would replace the earlier vector.
     const used = () => new HttpError(409, 'a ballot under this nullifier was already cast', { code: 'NULLIFIER_USED' });
-    if (this.inFlight.has(key)) throw used();
-    this.inFlight.add(key);
+    const spent = () => new HttpError(409, 'vote pass already used', { code: 'VOTE_PASS_SPENT' });
+    const keys = [`${r.electionId}:${receiptKey}`, `pass:${passHash}`];
+    if (this.inFlight.has(keys[1])) throw spent();
+    if (this.inFlight.has(keys[0])) throw used();
+    for (const k of keys) this.inFlight.add(k);
     try {
+      const wasSpent = this.store.votePassSpent(election.id, passHash);
+      if (wasSpent && r.attempts?.[receiptKey] !== passHash && !(await this.canRecast(election.id, ballot.nullifier, body?.recastSecret))) {
+        throw spent();
+      }
       if (r.receipts[receiptKey]) {
         // Only a ballot the batch rejected may be cast again under the same nullifier.
         const earlier = await this.client.receipt(r.electionId, ballot.nullifier).catch(asHttp);
         if (earlier?.status !== 'rejected') throw used();
       }
-      const receipt = await this.client
-        .submitBallot({
+      r.attempts = { ...r.attempts, [receiptKey]: passHash };
+      await this.store.spendVotePass(election.id, passHash);
+      let receipt;
+      try {
+        receipt = await this.client.submitBallot({
           electionId: r.electionId,
           nullifier: ballot.nullifier,
           ciphertexts: ballot.ciphertexts,
           proof: ballot.proof,
           eligibility: ballot.eligibility ?? { kind: 'node-vote-pass' },
-        })
-        .catch(asHttp);
+        });
+        if (!receipt) throw new HttpError(409, 'the operator does not know this election yet', { code: 'L2_REJECTED' });
+      } catch (err) {
+        // The operator said no: the pass is free again. No clear answer: it may hold the ballot.
+        if (err.status < 500 || ['L2_DEGRADED', 'NO_L2'].includes(err.code)) {
+          delete r.attempts[receiptKey];
+          if (!wasSpent) await this.store.unspendVotePass(election.id, passHash);
+          else await this.store.persist();
+        }
+        asHttp(err);
+      }
+      delete r.attempts[receiptKey];
       r.receipts[receiptKey] = {
         commitment: receipt.commitment,
-        at: this.now(),
         // SHA-256 of a secret only the voter's browser keeps; see canRecast.
         ...(isRecastTag(body?.recastTag) ? { recastTag: body.recastTag.toLowerCase() } : {}),
       };
+      // No time, and no trace of the order ballots came in: either could be lined up with who
+      // asked for a vote pass when.
+      r.receipts = Object.fromEntries(Object.entries(r.receipts).sort(([a], [b]) => (a < b ? -1 : 1)));
       await this.store.persist();
       return receipt;
     } finally {
-      this.inFlight.delete(key);
+      for (const k of keys) this.inFlight.delete(k);
     }
   }
 
@@ -735,15 +765,4 @@ export class RollupService {
   }
 }
 
-const HEX64 = /^[0-9a-fA-F]{64}$/;
-
-function isRecastTag(tag) {
-  return typeof tag === 'string' && HEX64.test(tag);
-}
-
-/** True when sha256(hex secret) equals the stored hex tag. */
-export function recastTagMatches(tag, secret) {
-  if (!isRecastTag(tag) || typeof secret !== 'string' || !HEX64.test(secret)) return false;
-  const got = createHash('sha256').update(Buffer.from(secret, 'hex')).digest();
-  return timingSafeEqual(got, Buffer.from(tag, 'hex'));
-}
+export { recastTagMatches };

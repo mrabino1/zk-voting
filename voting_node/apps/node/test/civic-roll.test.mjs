@@ -459,7 +459,7 @@ describe('civic roll over HTTP', () => {
       assert.equal(issued.status, 201, issued.text);
       const pass = await unblindVotePass(key.json, id, pending, issued.json.blindSignature);
       const ctx = bc.contextOf({ chainId: 31337, rollup: '0x00000000000000000000000000000000000000aa' });
-      const ballot = () => bc.toJSONSafe({ nullifier: 777n, ...bc.encryptBallot({ ctx, electionId: 7, jointKey: bc.mulBase(5n), optionCount: 2, choice: 1 }) });
+      const ballot = () => bc.toJSONSafe({ nullifier: 777n, ...bc.encryptBallot({ ctx, electionId: 7, nullifier: 777n, jointKey: bc.mulBase(5n), optionCount: 2, choice: 1 }) });
       const secret = 'ab'.repeat(32);
       const recastTag = createHash('sha256').update(Buffer.from(secret, 'hex')).digest('hex');
       const first = await api('POST', `/api/elections/${id}/vote`, { body: { ...ballot(), votePass: pass, recastTag } });

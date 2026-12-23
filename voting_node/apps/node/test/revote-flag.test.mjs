@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, test } from 'node:test';
 
+import { recastFields } from './recast-fixture.mjs';
 import { encryptAggregateBallot } from '../src/aggregateBallot.mjs';
 import { getConfig } from '../src/config.mjs';
 import { createSealedDeal, finalizeShare, initGuardian } from '../src/guardians/index.mjs';
@@ -149,6 +150,7 @@ describe('ALLOW_REVOTE', () => {
         body: {
           proof: { accept: true },
           publicInputs: { nullifier: '0xabc', electionId: id },
+          ...recastFields('0xabc'),
           encryptedBallot: '0x01',
           identityCommitment: '0xca11',
           votePass: pass,
@@ -163,6 +165,7 @@ describe('ALLOW_REVOTE', () => {
         body: {
           proof: { accept: true },
           publicInputs: { nullifier: '0xabc', electionId: id },
+          ...recastFields('0xabc'),
           encryptedBallot: '0x02',
           identityCommitment: '0xca11',
           votePass: pass,
@@ -284,13 +287,13 @@ describe('ALLOW_REVOTE', () => {
       assert.equal((await api('POST', `/api/elections/${id}/freeze`, { jar: adminJar })).status, 200);
       const pass = await created.votePass.mintForTest(id);
       const first = await api('POST', `/api/elections/${id}/vote`, {
-        body: { proof: { accept: true }, publicInputs: { nullifier: '0xabc', electionId: id }, encryptedBallot: '0x01', identityCommitment: '0xca11', votePass: pass },
+        body: { proof: { accept: true }, publicInputs: { nullifier: '0xabc', electionId: id }, ...recastFields('0xabc'), encryptedBallot: '0x01', identityCommitment: '0xca11', votePass: pass },
       });
       assert.equal(first.status, 201, first.text);
       const sealed = created.explorer.chain.sealed.length;
       now += 3600;
       const second = await api('POST', `/api/elections/${id}/vote`, {
-        body: { proof: { accept: true }, publicInputs: { nullifier: '0xabc', electionId: id }, encryptedBallot: '0x02', identityCommitment: '0xca11', votePass: pass },
+        body: { proof: { accept: true }, publicInputs: { nullifier: '0xabc', electionId: id }, ...recastFields('0xabc'), encryptedBallot: '0x02', identityCommitment: '0xca11', votePass: pass },
       });
       assert.equal(second.status, 201, second.text);
       assert.equal(second.json.receipt.acceptedAt, first.json.receipt.acceptedAt + 3600);
@@ -356,26 +359,31 @@ describe('ALLOW_REVOTE', () => {
       const pass = await created.votePass.mintForTest(id);
       const other = await created.votePass.mintForTest(id);
       const first = await api('POST', `/api/elections/${id}/vote`, {
-        body: { proof: { accept: true }, publicInputs: { nullifier: '0xabc', electionId: id }, encryptedBallot: '0x01', identityCommitment: '0xca11', votePass: pass },
+        body: { proof: { accept: true }, publicInputs: { nullifier: '0xabc', electionId: id }, ...recastFields('0xabc'), encryptedBallot: '0x01', identityCommitment: '0xca11', votePass: pass },
       });
       assert.equal(first.status, 201, first.text);
       const again = await api('POST', `/api/elections/${id}/vote`, {
-        body: { proof: { accept: true }, publicInputs: { nullifier: '0xabc', electionId: id }, encryptedBallot: '0x02', identityCommitment: '0xca11', votePass: pass },
+        body: { proof: { accept: true }, publicInputs: { nullifier: '0xabc', electionId: id }, ...recastFields('0xabc'), encryptedBallot: '0x02', identityCommitment: '0xca11', votePass: pass },
       });
       assert.equal(again.status, 201, again.text);
       const stolen = await api('POST', `/api/elections/${id}/vote`, {
-        body: { proof: { accept: true }, publicInputs: { nullifier: '0xdef', electionId: id }, encryptedBallot: '0x03', identityCommitment: '0xca12', votePass: pass },
+        body: { proof: { accept: true }, publicInputs: { nullifier: '0xdef', electionId: id }, ...recastFields('0xdef'), encryptedBallot: '0x03', identityCommitment: '0xca12', votePass: pass },
       });
       assert.equal(stolen.status, 409, stolen.text);
       assert.equal(stolen.json.code, 'VOTE_PASS_SPENT');
       const secondVoter = await api('POST', `/api/elections/${id}/vote`, {
-        body: { proof: { accept: true }, publicInputs: { nullifier: '0xdef', electionId: id }, encryptedBallot: '0x04', identityCommitment: '0xca12', votePass: other },
+        body: { proof: { accept: true }, publicInputs: { nullifier: '0xdef', electionId: id }, ...recastFields('0xdef'), encryptedBallot: '0x04', identityCommitment: '0xca12', votePass: other },
       });
       assert.equal(secondVoter.status, 201, secondVoter.text);
-      const cross = await api('POST', `/api/elections/${id}/vote`, {
-        body: { proof: { accept: true }, publicInputs: { nullifier: '0xabc', electionId: id }, encryptedBallot: '0x05', identityCommitment: '0xca11', votePass: other },
-      });
-      assert.equal(cross.status, 201, cross.text);
+      // Nullifiers are public. Another voter's pass, spent or not, cannot take this ballot over.
+      for (const proof of [recastFields('0xdef'), {}, { recastTag: recastFields('0xabc').recastTag }]) {
+        const cross = await api('POST', `/api/elections/${id}/vote`, {
+          body: { proof: { accept: true }, publicInputs: { nullifier: '0xabc', electionId: id }, ...proof, encryptedBallot: '0x05', votePass: other },
+        });
+        assert.equal(cross.status, 403, cross.text);
+        assert.equal(cross.json.code, 'NOT_YOUR_BALLOT');
+      }
+      assert.equal(created.store.listEnvelopes(id).find((e) => BigInt(e.nullifier) === 0xabcn).tallyEncryptedBallot, '0x02');
       const hashes = created.store.data.votePassSpent[id];
       assert.equal(created.store.data.votePassTags, undefined);
       const linked = JSON.stringify({
@@ -393,12 +401,12 @@ describe('ALLOW_REVOTE', () => {
       assert.equal(created.store.data.votePassTags, undefined);
       assert.equal(Object.hasOwn(created.store.data.votes[0], 'spentPassHash'), false);
       const badProof = await api('POST', `/api/elections/${id}/vote`, {
-        body: { proof: { accept: false }, publicInputs: { nullifier: '0xabc', electionId: id }, encryptedBallot: '0x06', identityCommitment: '0xca11', votePass: pass },
+        body: { proof: { accept: false }, publicInputs: { nullifier: '0x123', electionId: id }, encryptedBallot: '0x06', identityCommitment: '0xca11' },
       });
       assert.notEqual(badProof.status, 201, badProof.text);
       assert.equal(badProof.json.code === 'PROOF_INVALID' || badProof.json.code === 'VOTE_VK_MISSING', true);
       const badPass = await api('POST', `/api/elections/${id}/vote`, {
-        body: { proof: { accept: true }, publicInputs: { nullifier: '0xabc', electionId: id }, encryptedBallot: '0x07', identityCommitment: '0xca11', votePass: { token: 'zz', signature: '1' } },
+        body: { proof: { accept: true }, publicInputs: { nullifier: '0xabc', electionId: id }, ...recastFields('0xabc'), encryptedBallot: '0x07', identityCommitment: '0xca11', votePass: { token: 'zz', signature: '1' } },
       });
       assert.equal(badPass.status, 400, badPass.text);
       assert.equal(badPass.json.code, 'VOTE_PASS_BAD');
@@ -483,7 +491,7 @@ describe('ALLOW_REVOTE', () => {
         await new Promise((resolve) => setImmediate(resolve));
         return origAccept(...args);
       };
-      const body = { proof: { accept: true }, publicInputs: { nullifier: '0xabc', electionId: id }, encryptedBallot: '0x01', identityCommitment: '0xca11' };
+      const body = { proof: { accept: true }, publicInputs: { nullifier: '0xabc', electionId: id }, ...recastFields('0xabc'), encryptedBallot: '0x01', identityCommitment: '0xca11' };
       const [a, b] = await Promise.all([
         api('POST', `/api/elections/${id}/vote`, { body }),
         api('POST', `/api/elections/${id}/vote`, { body }),
@@ -582,11 +590,11 @@ describe('ALLOW_REVOTE', () => {
       const no = encryptAggregateBallot({ jointPublicKey: pub, choice: 1, choiceRandomness: 11n, nOptions: 2 });
       const yes = encryptAggregateBallot({ jointPublicKey: pub, choice: 0, choiceRandomness: 12n, nOptions: 2 });
       const first = await api('POST', `/api/elections/${id}/vote`, {
-        body: { proof: { accept: true }, publicInputs: { nullifier: '0xabc', electionId: id }, encryptedBallot: no.encryptedBallot, identityCommitment: '0xca11', votePass: pass },
+        body: { proof: { accept: true }, publicInputs: { nullifier: '0xabc', electionId: id }, ...recastFields('0xabc'), encryptedBallot: no.encryptedBallot, identityCommitment: '0xca11', votePass: pass },
       });
       assert.equal(first.status, 201, first.text);
       const second = await api('POST', `/api/elections/${id}/vote`, {
-        body: { proof: { accept: true }, publicInputs: { nullifier: '0xabc', electionId: id }, encryptedBallot: yes.encryptedBallot, identityCommitment: '0xca11', votePass: pass },
+        body: { proof: { accept: true }, publicInputs: { nullifier: '0xabc', electionId: id }, ...recastFields('0xabc'), encryptedBallot: yes.encryptedBallot, identityCommitment: '0xca11', votePass: pass },
       });
       assert.equal(second.status, 201, second.text);
       const stored = created.store.requireElection(id);
@@ -670,11 +678,11 @@ describe('ALLOW_REVOTE', () => {
       assert.equal((await api('POST', `/api/elections/${id}/freeze`, { jar: adminJar })).status, 200);
       const pass = await created.votePass.mintForTest(id);
       const first = await api('POST', `/api/elections/${id}/vote`, {
-        body: { proof: { accept: true }, publicInputs: { nullifier: '0xabc', electionId: id }, encryptedBallot: '0x01', identityCommitment: '0xca11', votePass: pass },
+        body: { proof: { accept: true }, publicInputs: { nullifier: '0xabc', electionId: id }, ...recastFields('0xabc'), encryptedBallot: '0x01', identityCommitment: '0xca11', votePass: pass },
       });
       assert.equal(first.status, 201, first.text);
       const again = await api('POST', `/api/elections/${id}/vote`, {
-        body: { proof: { accept: true }, publicInputs: { nullifier: '0xabc', electionId: id }, encryptedBallot: '0x02', identityCommitment: '0xca11', votePass: pass },
+        body: { proof: { accept: true }, publicInputs: { nullifier: '0xabc', electionId: id }, ...recastFields('0xabc'), encryptedBallot: '0x02', identityCommitment: '0xca11', votePass: pass },
       });
       assert.equal(again.status, 409, again.text);
       assert.equal(again.json.code, 'VOTE_PASS_SPENT');

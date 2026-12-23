@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 
+import { recastFields } from './recast-fixture.mjs';
 import { createApp } from '../src/server.mjs';
 import {
   RECEIPT_SCHEMA,
@@ -591,6 +592,7 @@ describe('re-vote receipt lookup', () => {
       body: {
         proof: { accept: true },
         publicInputs: { nullifier: '0xabc', electionId: id },
+        ...recastFields('0xabc'),
         encryptedBallot: '0x01',
         identityCommitment: '0xca11',
         votePass: pass,
@@ -601,6 +603,7 @@ describe('re-vote receipt lookup', () => {
       body: {
         proof: { accept: true },
         publicInputs: { nullifier: '0xabc', electionId: id },
+        ...recastFields('0xabc'),
         encryptedBallot: '0x02',
         identityCommitment: '0xca11',
         votePass: pass,
@@ -750,6 +753,7 @@ describe('re-vote receipt lookup', () => {
       body: {
         proof: { accept: true },
         publicInputs: { nullifier: '0xcee', electionId: id },
+        ...recastFields('0xcee'),
         encryptedBallot: '0x01',
         identityCommitment: '0xca33',
         votePass: pass,
@@ -760,6 +764,7 @@ describe('re-vote receipt lookup', () => {
       body: {
         proof: { accept: true },
         publicInputs: { nullifier: '0xcee', electionId: id },
+        ...recastFields('0xcee'),
         encryptedBallot: '0x02',
         identityCommitment: '0xca33',
         votePass: pass,
@@ -892,6 +897,7 @@ describe('re-vote receipt uses its own hour', () => {
       body: {
         proof: { accept: true },
         publicInputs: { nullifier: '0xabc', electionId: id },
+        ...recastFields('0xabc'),
         encryptedBallot: '0x01',
         identityCommitment: '0xca11',
         votePass: pass,
@@ -903,6 +909,7 @@ describe('re-vote receipt uses its own hour', () => {
       body: {
         proof: { accept: true },
         publicInputs: { nullifier: '0xabc', electionId: id },
+        ...recastFields('0xabc'),
         encryptedBallot: '0x02',
         identityCommitment: '0xca11',
         votePass: pass,
@@ -1025,6 +1032,7 @@ describe('re-vote receipt uses its own hour', () => {
       body: {
         proof: { accept: true },
         publicInputs: { nullifier: '0xbee', electionId: id },
+        ...recastFields('0xbee'),
         encryptedBallot: '0x01',
         identityCommitment: '0xca22',
         votePass: pass,
@@ -1036,6 +1044,7 @@ describe('re-vote receipt uses its own hour', () => {
       body: {
         proof: { accept: true },
         publicInputs: { nullifier: '0xbee', electionId: id },
+        ...recastFields('0xbee'),
         encryptedBallot: '0x02',
         identityCommitment: '0xca22',
         votePass: pass,
@@ -1158,6 +1167,7 @@ describe('first-ballot receipts keep the disclosure gates', () => {
       body: {
         proof: { accept: true },
         publicInputs: { nullifier: '0xabc', electionId: id },
+        ...recastFields('0xabc'),
         encryptedBallot: '0x01',
         identityCommitment: '0xca11',
       },

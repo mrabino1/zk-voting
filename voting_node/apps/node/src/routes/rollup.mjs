@@ -55,7 +55,17 @@ export function rollupRouter({ store, rollup, mailer, config }) {
   // Public: what a browser needs to encrypt a ballot.
   router.get('/ballot-context', asyncHandler(async (req, res) => ok(res, await rollup.ballotContext(req.params.id))));
 
-  // Public: a voter checks their own ballot by nullifier.
+  // Public: a voter checks their own ballot by nullifier. The voter page posts it without
+  // cookies, so the request does not say whose ballot it is; GET is for scripts and auditors.
+  router.post(
+    '/receipts',
+    asyncHandler(async (req, res) => {
+      const nullifier = String(req.body?.nullifier ?? '');
+      if (!/^(0x[0-9a-fA-F]{1,64}|\d{1,78})$/.test(nullifier)) throw new HttpError(400, 'nullifier required', { code: 'BAD_NULLIFIER' });
+      const receipt = await rollup.receipt(req.params.id, nullifier);
+      return receipt ? ok(res, receipt) : res.status(404).json({ error: 'no ballot under this nullifier', nfp: true });
+    }),
+  );
   router.get(
     '/receipts/:nullifier',
     asyncHandler(async (req, res) => {

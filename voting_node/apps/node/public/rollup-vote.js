@@ -10,7 +10,7 @@
  *      question; a voter skips a question by choosing its "Abstain" option, if the ballot has one).
  *      Only the final sums are ever decrypted.
  *   4. POST /vote with the vote pass and no cookies; the node relays to the L2 operator.
- *   5. GET /rollup/receipts/:nullifier: pending → committed (batch, L1 tx) → executed.
+ *   5. POST /rollup/receipts, also without cookies: pending → committed (batch, L1 tx) → executed.
  * Nothing here returns or stores the choice.
  */
 
@@ -114,6 +114,7 @@ export function encryptRollupBallot({ context, choices, nullifier }) {
   const ballot = bc.encryptBallot({
     ctx,
     electionId: BigInt(context.electionId),
+    nullifier: BigInt(nullifier),
     jointKey: bc.fromJSONSafe(context.jointKey),
     questionSizes: context.questionSizes.map(Number),
     choices,
@@ -121,9 +122,20 @@ export function encryptRollupBallot({ context, choices, nullifier }) {
   return bc.toJSONSafe({ nullifier: BigInt(nullifier), ciphertexts: ballot.ciphertexts, proof: ballot.proof });
 }
 
+/** What L1 will record for this ballot. Computed here, so the receipt does not depend on the node. */
+export const rollupBallotCommitment = (ballot) => bc.ballotCommitment(bc.fromJSONSafe(ballot.ciphertexts)).toString();
+
+/**
+ * Look a ballot up by its nullifier. Without cookies, and with the nullifier in the body rather
+ * than the address: a request that carried both would tell the node who cast that ballot.
+ */
 export async function fetchRollupReceipt(api, electionId, nullifier) {
   try {
-    return await api(`/api/elections/${encodeURIComponent(electionId)}/rollup/receipts/${encodeURIComponent(nullifier)}`);
+    return await api(`/api/elections/${encodeURIComponent(electionId)}/rollup/receipts`, {
+      method: "POST",
+      credentials: "omit",
+      body: { nullifier: String(nullifier) },
+    });
   } catch (err) {
     if (err?.status === 404) return null;
     throw err;

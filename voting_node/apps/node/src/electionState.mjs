@@ -105,6 +105,8 @@ export function publicElection(election, now = Math.floor(Date.now() / 1000), di
           guardians: election.tallyCeremony.guardians,
           production: false,
           status: election.tallyCeremony.status || null,
+          // This site holds the only key (src/siteTally.mjs); otherwise guardians do.
+          siteHeld: election.tallyCeremony.siteHeld === true,
           aggregation: election.tallyCeremony.aggregation || null,
           warning: election.tallyCeremony.warning,
           publicKey: election.tallyCeremony.publicKey || election.tallyPubKey || null,
@@ -133,6 +135,8 @@ export function publicElection(election, now = Math.floor(Date.now() / 1000), di
     cancelled: publicCancellation(election),
     archived: Boolean(election.archivedAt),
     archivedAt: election.archivedAt || null,
+    // Fingerprint of this election's vote-pass key (src/votePass.mjs). Everyone must see the same.
+    votePassKeyHash: election.votePassKeyHash || null,
     rollFrozen: election.rollFrozen,
     frozenAt: election.frozenAt,
     frozenEligibleRoot: election.frozenEligibleRoot || null,
@@ -156,6 +160,7 @@ export function publicElection(election, now = Math.floor(Date.now() / 1000), di
             production: false,
             aggregation: election.tally.aggregation || null,
             openedBallots: election.tally.openedBallots ?? null,
+            proof: election.tally.proof || null,
           }
         : null,
     createdAt: election.createdAt,

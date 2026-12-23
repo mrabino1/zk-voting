@@ -196,14 +196,14 @@ export function configRouter(deps) {
           note: 'A person may verify email, Web3 wallet, smart-card reader, driver’s license or passport, and passkey. Up to 5 passkeys, 5 emails, 5 smart cards, and 5 licenses/passports; exactly one email is primary. Extra Ethereum addresses must be signature-verified. Only one Ethereum address is active. Profile setup includes a 4–8 digit vote PIN, entered on a scrambled phone keypad at ballot submit (no keyboard). A voter requests election registration; a registrar or clerk of that election’s jurisdiction approves. Civil officers may revoke an expired card or license. Document images and full ID numbers are not stored.',
         },
         tally: {
-          schemes: ['sum_only', 'opens_ballots'],
-          defaultScheme: 'sum_only',
+          schemes: deps.config.allowMockProofs ? ['sum_only', 'site_key', 'opens_ballots'] : ['site_key', 'opens_ballots'],
+          defaultScheme: deps.config.allowMockProofs ? 'sum_only' : 'site_key',
           demoEncryption: 'p256-ecies-aesgcm-v1',
           guardians: 'p256-feldman-dkg-v1',
           aggregation: 'undecided',
           aggregators: listAggregators(),
           production: false,
-          note: 'opens_ballots encrypts to a Feldman t-of-n guardian public key (NON-PRODUCTION). Decrypting takes t verified partials; the Node does not hold a tally private key. Homomorphic aggregation and a mixnet are an open product decision and neither is selected. sum_only still accepts any counts that sum to acceptedBallots. Circuit public signals (tally.circom) are versioned separately from Tally.sol mock inputs.',
+          note: 'Ballots are encrypted in the browser with a proof that each one is a valid vote. Only their sum is opened, with a proof anyone can check (tally.proof). site_key: this node holds the key, so its operator could open a single ballot, but not say whose it is. opens_ballots: t of n guardians hold the key together and the node does not have it (NON-PRODUCTION).',
         },
         proving: {
           path: 'in-progress',

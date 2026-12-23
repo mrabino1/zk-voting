@@ -11,6 +11,14 @@ import { publicUser } from './roles.mjs';
 
 const OTP_TTL_MS = 10 * 60 * 1000;
 const RESEND_MS = 30 * 1000;
+/**
+ * Codes sent within an hour: to one address, and to one address at one requester's asking.
+ * Each code allows a few guesses, so this is also what bounds guessing. The per-requester
+ * limit is the lower one, so a stranger cannot use up the owner's.
+ */
+const SEND_WINDOW_MS = 60 * 60 * 1000;
+const MAX_SENDS_PER_EMAIL = 40;
+const MAX_SENDS_PER_REQUESTER = 8;
 const MAX_ATTEMPTS = 5;
 
 function hashOtp(nonce, code) {
@@ -123,7 +131,7 @@ export function createMfaService({ config, store, mailer, terms }) {
     return get(req.mfaNonce);
   }
 
-  async function dispatchOtp(rec) {
+  async function dispatchOtp(rec, res) {
     if (!rec.email) {
       throw new HttpError(400, 'email required for MFA');
     }
@@ -134,6 +142,7 @@ export function createMfaService({ config, store, mailer, terms }) {
     if (rec.sentAt && now - rec.sentAt < RESEND_MS) {
       throw new HttpError(429, 'wait before requesting another code', { code: 'OTP_COOLDOWN' });
     }
+    spendSend(rec.email, res?.req?.ip || 'unknown');
     const code = mintCode();
     rec.codeHash = hashOtp(rec.nonce, code);
     rec.sentAt = now;
@@ -147,6 +156,21 @@ export function createMfaService({ config, store, mailer, terms }) {
       factor: rec.factor,
     });
     return rec;
+  }
+
+  const sends = new Map();
+  /** Count one code about to be sent, or refuse it. `requester` is the client's IP address. */
+  function spendSend(email, requester) {
+    const now = Date.now();
+    if (sends.size > 50_000) for (const [k, times] of sends) if (times.at(-1) <= now - SEND_WINDOW_MS) sends.delete(k);
+    const recent = (key) => (sends.get(key) || []).filter((t) => t > now - SEND_WINDOW_MS);
+    const all = recent(`to:${email}`);
+    const mine = recent(`to:${email} from:${requester}`);
+    if (mine.length >= MAX_SENDS_PER_REQUESTER || all.length >= MAX_SENDS_PER_EMAIL) {
+      throw new HttpError(429, 'too many codes requested; wait an hour and try again', { code: 'OTP_TOO_MANY' });
+    }
+    sends.set(`to:${email}`, [...all, now]);
+    sends.set(`to:${email} from:${requester}`, [...mine, now]);
   }
 
   function newRecord({ user, factor, email, bindEmail, handle, purpose, acceptedTerms }) {
@@ -195,7 +219,7 @@ export function createMfaService({ config, store, mailer, terms }) {
       return mfaPayload(rec);
     }
     put(rec);
-    await dispatchOtp(rec);
+    await dispatchOtp(rec, res);
     setMfaCookie(res, config, rec.nonce);
     return mfaPayload(rec);
   }
@@ -252,7 +276,7 @@ export function createMfaService({ config, store, mailer, terms }) {
     rec.bindEmail = true;
     rec.needsEmail = false;
     put(rec);
-    await dispatchOtp(rec);
+    await dispatchOtp(rec, res);
     setMfaCookie(res, config, rec.nonce);
     return mfaPayload(rec);
   }
@@ -263,7 +287,7 @@ export function createMfaService({ config, store, mailer, terms }) {
     if (!rec.email) {
       throw new HttpError(400, 'email required for MFA', { code: 'NEEDS_EMAIL' });
     }
-    await dispatchOtp(rec);
+    await dispatchOtp(rec, res);
     setMfaCookie(res, config, rec.nonce);
     return mfaPayload(rec);
   }

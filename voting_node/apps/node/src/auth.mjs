@@ -74,6 +74,17 @@ export function isBallotRequest(req) {
   return /^\/api\/elections\/[^/]+\/vote\/?$/.test(p);
 }
 
+/**
+ * Requests that name one ballot: casting it, or looking it or its receipt up. The access log
+ * keeps none of them, because a line with a time (or a nullifier) could be lined up with the
+ * vote pass someone asked for a moment earlier.
+ */
+export function isUnloggedRequest(req) {
+  if (isBallotRequest(req)) return true;
+  const p = String(req.originalUrl || req.url || '').split('?')[0];
+  return /^\/api\/elections\/[^/]+\/rollup\/receipts(\/|$)/.test(p) || /^\/api\/receipts\/(verify|pdf|email)\/?$/.test(p);
+}
+
 const API_KEY_ERROR = Object.freeze({
   invalid: 'invalid api key',
   revoked: 'api key revoked',

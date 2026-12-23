@@ -325,8 +325,10 @@ describe('outcomes monitor HTTP', () => {
     assert.equal(afterTally.json.state, 4);
     assert.equal(afterTally.json.certified.available, true);
     assert.equal(afterTally.json.certified.questions[0].options[0].count, 1);
-    assert.equal(afterTally.json.verification.ok, true, afterTally.json.verification.errors?.join('; '));
     assert.equal(afterTally.json.verification.auditor.ok, true);
+    // These counts were typed in (test mode only), so the page says that nobody can check them.
+    assert.equal(afterTally.json.verification.ok, false);
+    assert.match(afterTally.json.verification.errors.join(), /carry no proof/);
     assert.match(afterTally.json.certified.questions[0].outcome.note, /Yes wins/i);
     assert.deepEqual(leakChoice(afterTally.json), []);
   });

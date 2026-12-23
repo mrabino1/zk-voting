@@ -10,6 +10,23 @@ import { t } from "./i18n.js";
 import { cancelledNotice } from "./civic-roll.js";
 import { renderRollupResults } from "./rollup-results.js";
 import { isRollupVote } from "./rollup-vote.js";
+import { verifyTallyProof } from "./tally-proof.js";
+
+/** The reader's own check, in this browser, that the counts are what the encrypted ballots add up to. */
+function tallyProofNote(h, election, electionId) {
+  const { tally } = election;
+  const note = h("p", { class: "notice", role: "status", "data-tally-proof": "", text: t("results.proofChecking") });
+  verifyTallyProof({ electionId, tallyPubKey: election.tallyPubKey, counts: tally?.counts, proof: tally?.proof }).then((check) => {
+    note.className = check.ok ? "notice" : "notice notice-error";
+    note.dataset.tallyProof = check.ok ? "ok" : "failed";
+    note.textContent = check.ok
+      ? t("results.proofOk", { ballots: String(tally.proof.ballots) })
+      : tally?.proof
+        ? t("results.proofBad", { error: check.error })
+        : t("results.proofNone");
+  });
+  return note;
+}
 
 function percent(share) {
   if (share == null || !Number.isFinite(Number(share))) return "—";
@@ -394,6 +411,7 @@ export async function renderResults(main, ctx) {
     );
   } else {
     children.push(h("p", { class: "lede", text: results.message }));
+    children.push(tallyProofNote(h, election, String(election.electionId || election.id)));
   }
 
   if (payload.choiceBlocks) {

@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 
+import { recastFields } from './recast-fixture.mjs';
 import { aggregateCiphertexts, encryptAggregateBallot } from '../src/aggregateBallot.mjs';
 import { planChoiceBlocks, presentPollChoiceBlocks } from '../src/pollChoiceBlocks.mjs';
 import { publicVoteRecord } from '../src/store.mjs';
@@ -445,6 +446,7 @@ describe('poll choice sums and last ballot', () => {
       body: {
         proof: { accept: true },
         publicInputs: { nullifier: String(nullifier), electionId: id },
+        ...recastFields(String(nullifier)),
         encryptedBallot: env.encryptedBallot,
         identityCommitment: '0xabc1',
         ...(votePass ? { votePass } : {}),
@@ -645,6 +647,7 @@ describe('poll choice sums and last ballot', () => {
       body: {
         proof: { accept: true },
         publicInputs: { nullifier: '11', electionId: id },
+        ...recastFields('11'),
         encryptedBallot: '0x11',
         identityCommitment: '0xabc1',
       },
@@ -654,6 +657,7 @@ describe('poll choice sums and last ballot', () => {
       body: {
         proof: { accept: true },
         publicInputs: { nullifier: '11', electionId: id },
+        ...recastFields('11'),
         encryptedBallot: '0x22',
         identityCommitment: '0xabc1',
       },

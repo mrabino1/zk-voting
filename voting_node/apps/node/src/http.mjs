@@ -40,6 +40,11 @@ export function parseCookies(header) {
   return out;
 }
 
+/** `Secure` on an https site, so the cookie never travels in the clear. Off for http://localhost. */
+function secureFlag(res, config) {
+  return /^https:/i.test(String(config?.publicBaseUrl || '')) || res.req?.secure === true ? ['Secure'] : [];
+}
+
 export function setSessionCookie(res, config, sessionId) {
   const maxAge = Math.floor(config.sessionTtlMs / 1000);
   const parts = [
@@ -47,16 +52,15 @@ export function setSessionCookie(res, config, sessionId) {
     'HttpOnly',
     'Path=/',
     'SameSite=Lax',
+    ...secureFlag(res, config),
     `Max-Age=${maxAge}`,
   ];
   res.append('Set-Cookie', parts.join('; '));
 }
 
 export function clearSessionCookie(res, config) {
-  res.append(
-    'Set-Cookie',
-    `${config.sessionCookie}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0`,
-  );
+  const parts = [`${config.sessionCookie}=`, 'HttpOnly', 'Path=/', 'SameSite=Lax', ...secureFlag(res, config), 'Max-Age=0'];
+  res.append('Set-Cookie', parts.join('; '));
 }
 
 export function setMfaCookie(res, config, nonce) {
@@ -67,6 +71,7 @@ export function setMfaCookie(res, config, nonce) {
     'HttpOnly',
     'Path=/',
     'SameSite=Lax',
+    ...secureFlag(res, config),
     `Max-Age=${maxAge}`,
   ];
   res.append('Set-Cookie', parts.join('; '));
@@ -74,7 +79,8 @@ export function setMfaCookie(res, config, nonce) {
 
 export function clearMfaCookie(res, config) {
   const name = config.mfaCookie || 'zk-voting.mfa';
-  res.append('Set-Cookie', `${name}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0`);
+  const parts = [`${name}=`, 'HttpOnly', 'Path=/', 'SameSite=Lax', ...secureFlag(res, config), 'Max-Age=0'];
+  res.append('Set-Cookie', parts.join('; '));
 }
 
 export function errorHandler(err, req, res, _next) {

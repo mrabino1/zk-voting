@@ -120,6 +120,27 @@ export function normalizeVoteFqdn(value) {
   return host;
 }
 
+/**
+ * FRAME_ANCESTORS: https origins that may show the public pages in a frame (a forum that embeds
+ * a poll, say), separated by spaces or commas. Empty: no site may. Office pages never may.
+ */
+export function resolveFrameAncestors(value) {
+  const out = [];
+  for (const item of String(value || '').split(/[\s,]+/).filter(Boolean)) {
+    let url;
+    try {
+      url = new URL(item);
+    } catch {
+      url = null;
+    }
+    if (!url || url.protocol !== 'https:' || url.origin !== item.replace(/\/$/, '')) {
+      throw new Error(`FRAME_ANCESTORS takes https origins such as https://forum.example.org; received ${JSON.stringify(item)}`);
+    }
+    if (!out.includes(url.origin)) out.push(url.origin);
+  }
+  return out;
+}
+
 /** Hop count for Express `trust proxy`, or false when the TCP peer is the client. */
 export function resolveTrustProxy(value) {
   if (value === undefined || value === null || value === '') return false;
@@ -460,6 +481,7 @@ export function getConfig(overrides = {}) {
     rpID: authority.rpID,
     voteFqdn: authority.voteFqdn,
     origins: authority.origins,
+    frameAncestors: resolveFrameAncestors(overrides.frameAncestors ?? process.env.FRAME_ANCESTORS),
     adminHandle: process.env.ADMIN_HANDLE || 'admin',
     // Optional bearer token for an L1 RPC that requires auth. Blank sends no
     // Authorization header. Tests never inherit an operator token.
