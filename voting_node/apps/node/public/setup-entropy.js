@@ -64,7 +64,7 @@ function ceremonyStep(ctx) {
     { class: `panel setup-step${done ? " is-done" : ""}`, "aria-labelledby": "setup-ceremony-h" },
     head,
     h("p", {
-      text: "A public entropy ceremony lets many people add randomness before you run the trusted setup, so no one person controls it. It runs as its own small service (zk-entropy/ceremony). You can also skip it and use entropy from this browser.",
+      text: "Optional, and nothing uses it at the moment: ballots, keys and vote passes draw their own random numbers, and the trusted setup this was made for rests on a curve that is no longer considered safe (BN254). You can skip this step and the next. A public entropy ceremony lets many people add randomness, so no one person controls it. It runs as its own small service (zk-entropy/ceremony).",
     }),
     c.url ? h("p", {}, "Current: ", h("a", { href: c.url, target: "_blank", rel: "noopener", text: c.url })) : null,
     locked
@@ -225,7 +225,7 @@ function entropyStep(ctx) {
     "section",
     { class: `panel setup-step${done ? " is-done" : ""}`, "aria-labelledby": "setup-entropy-h" },
     head,
-    h("p", { text: "This randomness seeds your contribution to the trusted setup. It is mixed with fresh randomness again when you contribute, so it never weakens it." }),
+    h("p", { text: "This randomness would seed your contribution to a trusted setup, mixed with fresh randomness. No part of voting uses it at the moment." }),
     current,
     h(
       "form",
