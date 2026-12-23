@@ -14,8 +14,9 @@
  *   ...
  *   await booth.counted(vote.nullifier);                  // later: is it on Ethereum?
  *
- * With a `relay` (`l2/relay`) the ballot goes there, sealed to the operator. Then nobody sees
- * both the voter's network address and the ballot, unless relay and operator work together.
+ * With a `relay` (`l2/relay`) the ballot goes there, sealed to the operator, and so do all
+ * questions to the operator. Then nobody sees both the voter's network address and the ballot,
+ * unless relay and operator work together.
  */
 
 import { createBallotMaker } from './ballot.js';
@@ -86,13 +87,14 @@ const sha256 = async (bytes) => toHex(new Uint8Array(await crypto.subtle.digest(
  * @param {{ chainId: number, rollup: string, l2Id: number }} what.place from the page itself, never
  *   from a server that it asks
  * @param {string | string[]} what.rpc Ethereum servers, best run by different people
- * @param {string} what.operator address of the L2's operator
+ * @param {string} [what.operator] address of the L2's operator; not needed with a relay
  * @param {string | null} [what.relay] address of a relay that somebody else runs
  * @param {number} what.election
  * @param {ReturnType<typeof createBallotMaker>} [what.maker] one can serve several elections
  */
 export async function openBooth({ place, rpc, operator, relay = null, election, maker = createBallotMaker() }) {
-  const at = (path) => new URL(`v2/elections/${Number(election)}${path}`, `${operator.replace(/\/$/, '')}/`).href;
+  const under = (path) => new URL(path, `${(relay ?? operator).replace(/\/$/, '')}/`).href;
+  const at = (path) => under(`v2/elections/${Number(election)}${path}`);
   const said = await (await get(at(''))).json();
   if (!said.evidence) throw new Error('this election is not on Ethereum yet; try again later');
   if (!said.manifest) throw new Error('this operator does not have the questions of the election');
@@ -115,7 +117,7 @@ export async function openBooth({ place, rpc, operator, relay = null, election, 
     const bytes = new Uint8Array([...fromHex(ballot), ...fromHex(proof)]);
     const post = (url, body) => fetch(url, { ...plain, method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body });
     if (!relay) {
-      const res = await post(new URL('v2/ballots', `${operator.replace(/\/$/, '')}/`), bytes);
+      const res = await post(under('v2/ballots'), bytes);
       if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || `the operator answered ${res.status}`);
       return;
     }
@@ -125,7 +127,7 @@ export async function openBooth({ place, rpc, operator, relay = null, election, 
     const { id, error } = await res.json();
     if (!res.ok) throw new Error(error || `the relay answered ${res.status}`);
     for (;;) {
-      const now = await (await get(new URL(id, `${relay.replace(/\/$/, '')}/`))).json();
+      const now = await (await get(under(id))).json();
       if (now.state === 'accepted') return;
       if (now.state === 'refused') throw new Error(now.error);
       await sleep(3000);

@@ -18,6 +18,10 @@ import { newSealKeys, open } from '../../../packages/ballot/seal.js';
 const MAX_BATCH_AGE = 15 * 60;
 /** Of that, kept for the transaction to get into a block. */
 const COMMIT_ALLOWANCE = 3 * 60;
+/** `RESULT_TIME`: after this an election without a result can be given up. */
+const RESULT_TIME = 90 * 24 * 60 * 60;
+/** How often the files of waiting ballots lose their times (see `blur` in prover/src/service.rs). */
+const BLUR_MS = 60_000;
 /** Voters' devices check the election in a final batch, so it must be in one by the start. */
 const READY_BEFORE_START = 30 * 60;
 const BALLOT_BYTES = 640;
@@ -68,6 +72,7 @@ export class OperatorV2 {
     this.settledTo = 0;
     /** When the first ballot came that is in no batch. In memory only. */
     this.firstBallotAt = null;
+    this.blurredAt = 0;
     this.troubles = new Map();
     this.sealKeys = null;
     this.busy = false;
@@ -127,7 +132,8 @@ export class OperatorV2 {
     if (this.busy) return;
     this.busy = true;
     try {
-      await this.follow();
+      await this._step('blurring', () => this._blur());
+      if (!(await this._step('reading L1', () => this.follow()))) return;
       if ((await this.l1.ledger('batches')).broken) {
         this._trouble('verifier', new Error("this L2's verifiers are proven broken; its admin has to adopt a new version"));
         return;
@@ -148,10 +154,18 @@ export class OperatorV2 {
     try {
       await f();
       this.troubles.delete(name);
+      return true;
     } catch (err) {
       if (err.proverGone) throw err;
       this._trouble(name, err);
+      return false;
     }
+  }
+
+  async _blur() {
+    if (this.now() - this.blurredAt < BLUR_MS) return;
+    await this.prover.request('blur');
+    this.blurredAt = this.now();
   }
 
   _trouble(name, err) {
@@ -270,6 +284,14 @@ export class OperatorV2 {
       }
       last = n;
     }
+    if (last === this.l2.finalized && last < this.l2.committed && this.l2.overdue && (await this._imported(last + 1))) {
+      // Whoever sent the next batch has not proved it, and a request has waited for days. Back
+      // to the last batch that is final; then anybody can go on.
+      await this.l1.send('revertBatches', [this.l1.l2Id, BigInt(last)]);
+      this.log(`batches after ${last} are taken back: nobody has proved them`);
+      this.l2 = await this.l1.now();
+      return;
+    }
     if (last === this.l2.finalized || !this.l1.account) return;
     const receipt = await this.l1.send('finalizeBatches', [this.l1.l2Id, BigInt(last)]);
     for (let n = this.l2.finalized + 1; n <= last; n += 1) this.batches.get(n) && (this.batches.get(n).final = receipt.transactionHash);
@@ -280,18 +302,28 @@ export class OperatorV2 {
 
   /** The proof of batch n to L1, if it is there. */
   async _bring(n, claim) {
-    if (!this.proofs) return (await this.l1.bring('batches', claim, null)).length > 0;
     const p = await this.prover.request('proof', { number: n });
+    // A batch taken over from L1: whoever made it has to prove it.
+    if (p.stage === 'proved' && p.proof === '0x') return false;
+    if (!this.proofs) {
+      await this.l1.bring('batches', claim, null);
+      return true;
+    }
     if (p.stage === 'failed') {
       this.log(`batch ${n} was not proved (${p.reason}); trying again`);
       await this.prover.request('prove', { number: n });
     }
-    // A batch taken over from L1 has an empty one: whoever made it has to prove it.
-    if (p.stage !== 'proved' || p.proof === '0x') return false;
+    if (p.stage !== 'proved') return false;
     const txs = await this.l1.bring('batches', claim, p.proof);
     const b = this.batches.get(n);
     if (b && txs.length) b.proof = txs;
     return true;
+  }
+
+  /** Whether the prover has batch n only from L1: then its proof is somebody else's to make. */
+  async _imported(n) {
+    const p = await this.prover.request('proof', { number: n });
+    return p.stage === 'proved' && p.proof === '0x';
   }
 
   /** Sends sealed batches that L1 does not have. */
@@ -299,6 +331,8 @@ export class OperatorV2 {
     const { batches } = await this.prover.request('status');
     if (!this.l1.account) return;
     for (let n = this.l2.committed + 1; n <= batches; n += 1) {
+      // L1 has taken back another operator's batch. It is not ours to send again.
+      if (await this._imported(n)) return void (await this.prover.request('unseal', { number: n }));
       const b = await this.prover.request('batch', { number: n });
       const late = b.records.length > 0 && (this.l2.overdue || b.time + MAX_BATCH_AGE < this.time() + 12);
       if (late) {
@@ -379,6 +413,10 @@ export class OperatorV2 {
     if (e.status === 'open') {
       if (this.l2.time < e.end) return;
       await this.l1.send('closeElection', [this.l1.l2Id, e.election]);
+      return;
+    }
+    if (this.l2.time >= e.end + RESULT_TIME) {
+      await this.l1.send('giveUp', [this.l1.l2Id, e.election]);
       return;
     }
     const now = await this._evidence(e.election);

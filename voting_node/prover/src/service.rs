@@ -16,6 +16,7 @@
 //!   proof    number                 a batch's proof, when there is one
 //!   prove    number                 tries again to prove a batch that failed
 //!   settled  number                 L1 has accepted batches up to here: forget their ballots
+//!   blur                            the ballots since the last time get files with new, equal times
 //!   unseal   number                 L1 will not take this batch: undo it and those after it
 //!   import   time, requests, records   a batch that somebody else committed, from L1's data
 //!   election election               its state; `roll election page` a page of its roll
@@ -105,6 +106,8 @@ struct Inner {
     views: HashMap<u32, View>,
     /// Ballots that wait for a batch: the roll they were made for.
     waiting: BTreeMap<(u32, u64), Digest>,
+    /// Those of them that came since the last `blur`.
+    fresh: Vec<(u32, u64)>,
     batches: Vec<Batch>,
     serial: u64,
 }
@@ -194,6 +197,7 @@ impl Inner {
             next_request: 0,
             views: HashMap::new(),
             waiting: BTreeMap::new(),
+            fresh: vec![],
             batches: vec![],
             serial: 0,
         }
@@ -489,6 +493,23 @@ impl Service {
         Ok(answer)
     }
 
+    /// Writes the files of new ballots once more, in the order of their nullifiers. The disk
+    /// keeps the time when a file was made, whatever we do; so it is this moment's for all of
+    /// them, and not the one when a voter was online.
+    fn blur(&self) -> Result<Value> {
+        let mut fresh = std::mem::take(&mut self.lock().fresh);
+        fresh.sort_unstable();
+        for at in fresh {
+            // Nobody deletes the file meanwhile.
+            let _held = self.lock();
+            let path = self.ballot_file(at);
+            if let Ok(content) = fs::read(&path) {
+                write_private(&path, &content)?;
+            }
+        }
+        Ok(json!({}))
+    }
+
     /// Goes back to the state after batch `keep`.
     fn rewind(&self, inner: &mut Inner, keep: u64) -> Result<()> {
         let old = std::mem::take(&mut inner.batches);
@@ -572,6 +593,7 @@ impl Service {
         check(&inner)?;
         write_private(&self.ballot_file(at), &[ballot_bytes(&ballot), raw].concat())?;
         inner.waiting.insert(at, claim.roll);
+        inner.fresh.push(at);
         Ok(json!({ "election": at.0, "nullifier": nullifier_hex(at.1) }))
     }
 
@@ -777,6 +799,7 @@ impl Service {
                 }
                 Ok(json!({}))
             }
+            "blur" => self.blur(),
             "unseal" => {
                 let number = number(v, "number")?;
                 let mut inner = self.lock();

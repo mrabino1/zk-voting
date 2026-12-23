@@ -197,9 +197,12 @@ test('a ballot of the last second counts, and the result needs its guardians', {
   await e.guardian(1, 'open', e.dir);
   // A part that somebody altered, or made up, does not get in the way.
   const [good] = a.op.elections.get(e.id).shares;
-  for (const bad of [{ ...good, guardian: 1 }, { ...good, guardian: 3, z: good.z.replace(/.$/, (c) => (c === '0' ? '1' : '0')) }]) {
-    await assert.rejects(a.op.addShare(e.id, bad), /another key/);
-  }
+  const others = [1, 2, 3].filter((i) => i !== good.guardian);
+  for (const guardian of others) await assert.rejects(a.op.addShare(e.id, { ...good, guardian }), /another key/);
+  a.op.elections.get(e.id).shares.length = 0;
+  const z = good.z.replace(/.$/, (c) => (c === '0' ? '1' : '0'));
+  await assert.rejects(a.op.addShare(e.id, { ...good, z }), /not proved/);
+  await a.op.addShare(e.id, good);
   await e.guardian(2, 'open', e.dir);
   await until(async () => (await a.op.tick(), a.op.elections.get(e.id).status === 'counted'), { what: 'the result' });
   assert.deepEqual(a.op.elections.get(e.id).result.totals, [1, 3, 1, 3, 2]);
@@ -215,6 +218,14 @@ test('when the operator is gone, anybody can go on', { skip, timeout: 120_000 },
   const next = await world.election(a, { voters: 1, startsIn: 5 * 86_400 });
   for (const step of ['join', 'deal', 'sign']) for (let i = 0; i < 3; i += 1) await next.guardian(i, step, next.dir);
   const before = a.op.l2.finalized;
+  // Its last act: a batch without the proof.
+  const other = await world.election(a, { voters: 1, startsIn: 5 * 86_400 });
+  for (const step of ['join', 'deal', 'sign']) for (let i = 0; i < 3; i += 1) await other.guardian(i, step, other.dir);
+  await other.clerk('create', other.dir);
+  await a.op.follow();
+  await a.op.seal();
+  await a.op.commit();
+  assert.equal((await a.l1.now()).committed, before + 1);
   await a.stop();
   await next.clerk('create', next.dir);
   const key = generatePrivateKey();
@@ -222,10 +233,12 @@ test('when the operator is gone, anybody can go on', { skip, timeout: 120_000 },
   await world.anvil.rpc('anvil_setBalance', [address, '0x56bc75e2d63100000']);
   const helper = await world.operator({ key, name: 'helper' });
   await helper.op.tick();
-  assert.equal((await helper.op.prover.request('status')).batches, before, 'nothing is overdue: it only watches');
+  assert.equal((await helper.op.prover.request('status')).batches, before + 1, 'nothing is overdue: it only watches');
+  assert.equal((await helper.l1.now()).finalized, before);
   await world.anvil.warp(3 * 86_400 + 60);
   await until(async () => (await helper.op.tick(), helper.op.l2.finalized === before + 1), { what: 'help' });
   assert.equal(helper.op.l2.overdue, false);
+  assert.ok(world.lines.some((l) => l.includes('nobody has proved them')));
   // The operator comes back and goes on from there.
   a = await world.operator({ name: 'a' });
   assert.equal(a.op.l2.finalized, before + 1);

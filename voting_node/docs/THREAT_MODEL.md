@@ -70,7 +70,7 @@ pages. How it works: [`ROLLUP-V2.md`](../../docs/proposals/ROLLUP-V2.md).
 | Learning who cast a ballot from the ballot | A zero-knowledge proof made on the voter's device. The nullifier points to nobody and differs from election to election. |
 | Recognising a voter by a roll, key or question sheet made for them | The device checks all of it against the state root that it reads from L1 itself, and refuses a roll older than the last one written. |
 | Reading ballots with a key of one's own | The same check; and `createElection` needs the signature of every guardian, made after their own program checked the ceremony. |
-| Learning who voted from addresses and times | A relay run by somebody else sees addresses and closed boxes; the operator sees ballots and the relay. Times are not written down, ballots are sorted, five at least go together. |
+| Learning who voted from addresses and times | A relay run by somebody else sees addresses and closed boxes; the operator sees ballots and the relay, which also asks for the roll on the voter's behalf. Times are not written down, not even by the disk; ballots are sorted, five at least go together. |
 | An operator who refuses a ballot | `forceBallot`: L1 checks its proof, and the operator must count it or prove that it does not count. |
 | Stopping an L2 with crafted input | Every request that L1 takes has a proof, as counted or as void. |
 | An operator who disappears | After three days with a request waiting anybody settles requests. All that is needed to rebuild the L2 is on L1. |

@@ -46,7 +46,8 @@ test('an election from the keys to the result', { skip, timeout: 300_000 }, asyn
   const first = await at.vote({ secret: e.people[0].secret, choices: [1, 0] });
   const relay = createRelay({ target: a.url, holdSeconds: 1 });
   await new Promise((r) => relay.server.listen(0, '127.0.0.1', r));
-  const sealed = await booth({ relay: `http://127.0.0.1:${relay.server.address().port}/` });
+  // Such a voter's device talks to the relay and to L1, never to the operator.
+  const sealed = await booth({ operator: undefined, relay: `http://127.0.0.1:${relay.server.address().port}/` });
   for (const [i, choices] of [[1, 0], [2, 0], [1, 1], [0, 1]].entries()) await sealed.vote({ secret: e.people[i + 1].secret, choices });
   // One person, one vote; and nobody votes who is not on the roll.
   await assert.rejects((await booth()).vote({ secret: e.people[0].secret, choices: [2, 1] }), /has voted/);

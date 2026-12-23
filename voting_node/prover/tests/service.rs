@@ -1,6 +1,7 @@
 //! NOT FOR PROFIT - civic public good, not a commercial product.
 //! The operator's service: what it takes, what it refuses, and that nothing gets lost.
 
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
@@ -130,7 +131,16 @@ fn nothing_is_lost_and_nobody_votes_twice() {
 
     // The end comes while a ballot waits and a voter goes past the operator.
     ask(&s, ballot(&made[2])).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
     ask(&s, ballot(&made[3])).unwrap();
+    // The disk does not say which of the two came first.
+    let file = |i: usize| data.join("ballots").join(format!("3-{:016x}", made[i].0.nullifier));
+    let made_at = |i: usize| std::fs::metadata(file(i)).unwrap().ctime();
+    let content = std::fs::read(file(2)).unwrap();
+    assert_ne!(made_at(2), made_at(3));
+    ask(&s, json!({ "op": "blur" })).unwrap();
+    assert!((made_at(2) - made_at(3)).abs() <= 1);
+    assert_eq!(std::fs::read(file(2)).unwrap(), content);
     ask(&s, request(2, &e.forced(&made[3].0))).unwrap();
     ask(&s, request(3, &Request::Close { election: 3 })).unwrap();
     let last = ask(&s, json!({ "op": "seal", "time": 1999 })).unwrap();

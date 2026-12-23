@@ -13,9 +13,11 @@
 //
 //   POST /        a box (application/octet-stream) → 202 {id, wait}
 //   GET  /<id>    {state: waiting | accepted | refused, error?}
+//   GET  /v2/elections/<n>[/roll | /ballots]    asked of the operator, for anybody: a device that
+//                 asked the operator itself a minute before its ballot would give itself away
 //
 // It writes nothing down: no boxes, no addresses, no times. A restart sends what it holds
-// first. It needs no file but this one.
+// first. It needs no file but this one. Behind a reverse proxy, turn the proxy's log off too.
 
 import { createHash, randomInt } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -27,6 +29,10 @@ const REMEMBER_MS = 60 * 60_000;
 /** An operator that is away this long will not count these ballots any more. */
 const GIVE_UP_MS = 24 * 60 * 60_000;
 const PER_REQUEST = 50;
+/** What the operator says about elections is kept this long, so many bytes of it at most. */
+const KEEP_MS = 15_000;
+const KEEP_BYTES = 64 * 1024 * 1024;
+const PUBLIC = /^\/v2\/elections\/\d{1,10}(\/(roll|ballots))?$/;
 
 /**
  * @param {{ target: string, holdSeconds?: number, maxWaiting?: number, perMinute?: number,
@@ -42,7 +48,10 @@ export function createRelay({
   now = Date.now,
   log = () => {},
 }) {
-  const url = new URL('v2/boxes', `${String(target).replace(/\/$/, '')}/`).href;
+  const at = (path) => new URL(path, `${String(target).replace(/\/$/, '')}/`).href;
+  const url = at('v2/boxes');
+  /** path → { until, answer }: one question to the operator for everybody who asks now. */
+  const kept = new Map();
   /** id → { state, box?, error?, until } */
   const boxes = new Map();
   /** Boxes from each address in this minute. Forgotten with it. */
@@ -63,6 +72,28 @@ export function createRelay({
     senders.set(sender, n);
     boxes.set(id, { state: 'waiting', box, until: now() + GIVE_UP_MS });
     return id;
+  }
+
+  /** Asks the operator, saying nothing about who wants to know. */
+  function ask(path) {
+    for (const [p, k] of kept) if (k.until < now()) kept.delete(p);
+    const known = kept.get(path);
+    if (known) return known.answer;
+    const answer = (async () => {
+      const res = await fetchImpl(at(path.slice(1)));
+      const body = Buffer.from(await res.arrayBuffer());
+      return { status: res.status, type: res.headers.get('content-type') || 'application/octet-stream', body };
+    })();
+    kept.set(path, { until: now() + KEEP_MS, answer });
+    answer.then(
+      ({ status, body }) => {
+        const all = [...kept.values()].reduce((n, k) => n + (k.bytes || 0), 0);
+        if (status !== 200 || all + body.length > KEEP_BYTES) kept.delete(path);
+        else if (kept.has(path)) kept.get(path).bytes = body.length;
+      },
+      () => kept.delete(path),
+    );
+    return answer;
   }
 
   /** Sends all that waits, in random order. */
@@ -127,6 +158,13 @@ export function createRelay({
         return send(202, { id: take(Buffer.concat(chunks), forwarded || req.socket.remoteAddress), wait: holdSeconds });
       }
       if (req.method === 'GET' && req.url === '/health') return send(200, { ok: true });
+      if (req.method === 'GET' && PUBLIC.test(req.url)) {
+        const { status, type, body } = await ask(req.url).catch(() => {
+          throw Object.assign(new Error('the operator does not answer'), { status: 502 });
+        });
+        res.writeHead(status, { 'content-type': type, 'cache-control': 'no-store', 'access-control-allow-origin': '*', 'x-content-type-options': 'nosniff' });
+        return res.end(body);
+      }
       const known = req.method === 'GET' && boxes.get(req.url.slice(1));
       if (known) return send(200, { state: known.state, ...(known.error ? { error: known.error } : {}) });
       return send(404, { error: 'unknown here' });

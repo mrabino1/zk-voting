@@ -16,6 +16,8 @@
 //   guardian   desk open FOLDER        after the end: their part of the result
 //   anybody    desk result FOLDER      what L1 says
 //   admin      desk register           starts an L2 for this account (once)
+//   operator   desk revert             takes back batches that another operator sent and does not
+//                                      prove. Ballots that only that operator had are lost
 //
 //   L1_RPC, ROLLUP_ADDRESS, ROLLUP_L2_ID     where; a guardian uses an RPC of their own choice
 //   L2_OPERATOR                               address of the operator, e.g. https://l2.example.org
@@ -201,7 +203,14 @@ export async function desk(argv, env = process.env, say = console.log) {
     }
     throw new Error('the L2 was not found');
   }
-  if (!dir) throw new Error('desk plan | join | deal | sign | create | roll | open | result FOLDER (or: desk register)');
+  if (command === 'revert') {
+    const l1 = l1For(await place(), need(env, 'OPERATOR_PRIVATE_KEY'));
+    const { committed, finalized } = await l1.now();
+    if (committed === finalized) return say('every batch is final');
+    await l1.send('revertBatches', [l1.l2Id, BigInt(finalized)]);
+    return say(`batches ${finalized + 1} to ${committed} are taken back`);
+  }
+  if (!dir) throw new Error('desk plan | join | deal | sign | create | roll | open | result FOLDER (or: desk register | revert)');
   const folder = new Folder(dir);
   const manifest = checkManifest(folder.manifest);
 

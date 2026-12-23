@@ -87,11 +87,13 @@ vote. Later it downloads all nullifiers and looks for its own.
 
 **The network.** Whoever receives a ballot sees an address. A relay (`l2/relay`) run by *somebody
 else* splits that knowledge: it gets boxes sealed to the operator (HPKE, RFC 9180), all of the
-same size, holds them for a minute, shuffles them and passes them on. The relay sees addresses and
-no ballots, the operator ballots and no addresses. The operator's key for this is in the signed
+same size, holds them for a minute, shuffles them and passes them on. It also asks the operator for the
+election and the roll, for everybody at once, so that a device talks only to the relay and to L1.
+The relay sees addresses and no ballots, the operator ballots and no addresses. The operator's key for this is in the signed
 questions, so it cannot be a different one for each voter. The relay keeps nothing on disk.
 
-**The disk.** The operator writes no times. Ballots of a batch are sorted by nullifier. L1 gets
+**The disk.** The operator writes no times, and rewrites the files of new ballots every minute, because
+a disk remembers when a file was made. Ballots of a batch are sorted by nullifier. L1 gets
 encrypted sums, not ballots, and the operator puts at least five ballots of an election into a
 batch (`L2_BATCH_LEAST_BALLOTS`; its last ones may be fewer), so that the difference between two
 sums is not one person's ballot. Encrypted ballots are deleted once their batch is final. So there
@@ -156,7 +158,7 @@ void.
 - A request must be in a final batch after 3 days, plus 10 seconds for each one that waits before
   it, so that a large roll does not run into its own deadline.
 - If one is overdue, **anybody** may take back unproved batches and settle batches of requests,
-  proof first. There is no freeze and no "desert mode": the L2 goes on, and its operator can come
+  proof first; an operator process with any funded key does it by itself. There is no freeze and no "desert mode": the L2 goes on, and its operator can come
   back at any time.
 - `forceBallot` takes a ballot past the operator. It needs a proof made for L1 (some 30 seconds on
   4 cores and 10 GB of memory); any helper can make it and learns no more than the operator would.
