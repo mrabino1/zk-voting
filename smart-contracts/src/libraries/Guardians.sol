@@ -18,21 +18,24 @@ import {BabyJub} from "./BabyJub.sol";
 ///      `C_{i,t} = a_{i,t} · G` with a proof of knowledge of `a_{i,0}`, and signs the set
 ///      under `ID_i`. It sends the share `f_i(j)` to guardian `j` off chain, signed under
 ///      `C_{i,0}`. A signed bad share excludes the dealer (`complain`). A recipient with no
-///      share signs a dispute, and the dealer must reveal a share that opens the commitments
-///      before `REVEAL_WINDOW` ends, or be excluded. The joint key is `Σ C_{i,0}` over dealers
+///      share signs a dispute, once for each dealer, and the dealer must reveal a share that
+///      opens the commitments before `REVEAL_WINDOW` ends, or be excluded. The joint key is
+///      `Σ C_{i,0}` over dealers
 ///      in good standing. Guardian `j`'s public share is `PK_j = Σ_i Σ_t j^t · C_{i,t}`.
 ///
 ///      Decryption: guardian `j` posts `D_{j,o} = s_j · c1_o` per option with a Chaum-Pedersen
 ///      proof against `PK_j`. For any `k` guardians, `c2_o − Σ λ_j D_{j,o} = m_o · G`.
 library Guardians {
-    uint8 internal constant MIN_GUARDIANS = 1;
     uint8 internal constant MAX_GUARDIANS = 16;
+    /// @notice No single guardian may be able to open a result.
+    uint8 internal constant MIN_THRESHOLD = 2;
 
     /// @notice Quiet period after the last commitment, for complaints and disputes.
     uint256 internal constant COMPLAINT_WINDOW = 1 hours;
     /// @notice Time a dealer has to reveal a disputed share.
     uint256 internal constant REVEAL_WINDOW = 1 hours;
-    /// @notice After this, the ceremony may finish without the guardians who never committed.
+    /// @notice After this, the ceremony may finish without the guardians who never committed, and
+    ///         a commitment is only taken while fewer than `k` are there.
     uint256 internal constant KEYGEN_TIMEOUT = 1 days;
 
     bytes32 internal constant POK_DOMAIN = keccak256("zk-voting.guardian.pok.v1");
@@ -45,11 +48,6 @@ library Guardians {
         uint256 rX;
         uint256 rY;
         uint256 z;
-    }
-
-    struct Dispute {
-        uint8 recipient;
-        uint64 openedAt;
     }
 
     struct Committee {
@@ -67,7 +65,12 @@ library Guardians {
         mapping(uint8 => uint256[2]) identity;
         mapping(uint8 => uint256[]) cx;
         mapping(uint8 => uint256[]) cy;
-        mapping(uint8 => Dispute) dispute;
+        /// @dev dealer → recipients who wait for an answer, bit `r` for recipient `r`.
+        mapping(uint8 => uint32) asking;
+        /// @dev dealer → recipients who have asked. Each may ask each dealer once.
+        mapping(uint8 => uint32) asked;
+        /// @dev dealer → recipient → when it asked.
+        mapping(uint8 => mapping(uint8 => uint64)) askedAt;
         mapping(uint8 => uint256[2]) pk;
         /// @dev guardian → option → `D`.
         mapping(uint8 => mapping(uint256 => uint256[2])) share;
@@ -93,8 +96,10 @@ library Guardians {
     error ComplaintUnfounded();
     error ShareDoesNotOpen();
     error DisputeOpen();
+    error AlreadyAsked();
     error NoDispute();
     error TooEarly();
+    error TooLate();
     error NotEnoughGuardians();
     error BadShares();
     error SharesAlreadyPosted();
@@ -104,7 +109,7 @@ library Guardians {
 
     function open(Committee storage c, uint256[2][] calldata identities, uint8 k) internal {
         uint256 n = identities.length;
-        if (n < MIN_GUARDIANS || n > MAX_GUARDIANS || k == 0 || k > n) revert BadCommittee();
+        if (n > MAX_GUARDIANS || k < MIN_THRESHOLD || k > n) revert BadCommittee();
         for (uint256 i; i < n; ++i) {
             uint256[2] calldata id = identities[i];
             if (!BabyJub.onCurve(id[0], id[1]) || BabyJub.isIdentity(id[0], id[1])) revert BadCommittee();
@@ -119,6 +124,7 @@ library Guardians {
     }
 
     /// @notice Post `C_0 … C_{k−1}` with a proof of knowledge of `a_0`, signed by guardian `index`.
+    /// @dev After the timeout enough guardians are enough: another one could only hold the others up.
     function commit(
         Committee storage c,
         uint32 electionId,
@@ -130,6 +136,7 @@ library Guardians {
     ) external {
         _requireLive(c, index);
         if (c.cx[index].length != 0) revert AlreadyCommitted();
+        if (_timedOut(c) && c.committed >= c.k) revert TooLate();
         if (cx.length != c.k || cy.length != c.k) revert BadCommitments();
         for (uint256 t; t < cx.length; ++t) {
             if (!BabyJub.inSubgroup(cx[t], cy[t])) revert BadPoint();
@@ -168,39 +175,40 @@ library Guardians {
         _requireLive(c, recipient);
         _requireCommittedDealer(c, dealer);
         _requireSigned(c, electionId, recipient, keccak256(abi.encode("dispute", dealer)), auth);
-        uint32 bit = uint32(1) << dealer;
-        if (c.disputed & bit != 0) revert DisputeOpen();
-        c.disputed |= bit;
-        c.dispute[dealer] = Dispute({recipient: recipient, openedAt: uint64(block.timestamp)});
+        uint32 bit = uint32(1) << recipient;
+        if (c.asked[dealer] & bit != 0) revert AlreadyAsked();
+        c.asked[dealer] |= bit;
+        c.asking[dealer] |= bit;
+        c.askedAt[dealer][recipient] = uint64(block.timestamp);
+        c.disputed |= uint32(1) << dealer;
     }
 
-    /// @notice Reveal the disputed share. Only a share that opens the commitments is accepted,
-    ///         so anyone may relay it.
-    function revealShare(Committee storage c, uint8 dealer, uint256 share) external {
-        uint32 bit = uint32(1) << dealer;
-        if (dealer == 0 || dealer > c.n || c.disputed & bit == 0) revert NoDispute();
-        if (!_opens(c, dealer, c.dispute[dealer].recipient, share)) revert ShareDoesNotOpen();
-        c.disputed &= ~bit;
+    /// @notice Reveal the share that `recipient` asked for. Only a share that opens the commitments
+    ///         is accepted, so anyone may relay it.
+    function revealShare(Committee storage c, uint8 dealer, uint8 recipient, uint256 share) external {
+        _requireAsking(c, dealer, recipient);
+        if (!_opens(c, dealer, recipient, share)) revert ShareDoesNotOpen();
+        c.asking[dealer] &= ~(uint32(1) << recipient);
+        if (c.asking[dealer] == 0) c.disputed &= ~(uint32(1) << dealer);
     }
 
     /// @notice Exclude a dealer who did not reveal in time.
-    function expireDispute(Committee storage c, uint8 dealer) external {
-        uint32 bit = uint32(1) << dealer;
-        if (dealer == 0 || dealer > c.n || c.disputed & bit == 0) revert NoDispute();
-        if (block.timestamp < uint256(c.dispute[dealer].openedAt) + REVEAL_WINDOW) revert TooEarly();
-        c.disputed &= ~bit;
+    function expireDispute(Committee storage c, uint8 dealer, uint8 recipient) external {
+        _requireAsking(c, dealer, recipient);
+        if (block.timestamp < uint256(c.askedAt[dealer][recipient]) + REVEAL_WINDOW) revert TooEarly();
         _exclude(c, dealer);
     }
 
     /// @notice Joint key from the dealers in good standing. Needs no open dispute, at least `k`
-    ///         dealers, and either everyone committed a complaint window ago or the timeout passed.
+    ///         dealers, a quiet complaint window since the last commitment, and either everyone's
+    ///         commitment or the timeout. The quiet time has no exception: a dealer who sent
+    ///         nobody a share could otherwise finish the ceremony before anyone can say so.
     function finalize(Committee storage c) external view returns (uint256 x, uint256 y) {
         if (c.disputed != 0) revert DisputeOpen();
         if (c.committed < c.k) revert NotEnoughGuardians();
         bool everyone = c.committed == _liveCount(c);
         bool quiet = block.timestamp >= uint256(c.lastCommitAt) + COMPLAINT_WINDOW;
-        bool timedOut = block.timestamp >= uint256(c.openedAt) + KEYGEN_TIMEOUT;
-        if (!(everyone && quiet) && !timedOut) revert TooEarly();
+        if (!quiet || !(everyone || _timedOut(c))) revert TooEarly();
         x = 0;
         y = 1;
         for (uint8 i = 1; i <= c.n; ++i) {
@@ -353,7 +361,8 @@ library Guardians {
         uint256 c1y,
         Share calldata s
     ) private view returns (bool) {
-        if (!BabyJub.onCurve(s.dX, s.dY) || !BabyJub.onCurve(s.aX, s.aY) || !BabyJub.onCurve(s.bX, s.bY)) {
+        // The proof does not see a part of small order in D, but every combination would have it.
+        if (!BabyJub.inSubgroup(s.dX, s.dY) || !BabyJub.onCurve(s.aX, s.aY) || !BabyJub.onCurve(s.bX, s.bY)) {
             return false;
         }
         uint256 e = decryptChallenge(
@@ -417,6 +426,14 @@ library Guardians {
         if (dealer == 0 || dealer > c.n || !_inGoodStanding(c, dealer)) revert NotMember();
     }
 
+    function _requireAsking(Committee storage c, uint8 dealer, uint8 recipient) private view {
+        if (recipient > c.n || c.asking[dealer] & (uint32(1) << recipient) == 0) revert NoDispute();
+    }
+
+    function _timedOut(Committee storage c) private view returns (bool) {
+        return block.timestamp >= uint256(c.openedAt) + KEYGEN_TIMEOUT;
+    }
+
     function _inGoodStanding(Committee storage c, uint8 i) private view returns (bool) {
         return c.excluded & (uint32(1) << i) == 0 && c.cx[i].length != 0;
     }
@@ -433,5 +450,6 @@ library Guardians {
         c.excluded |= bit;
         if (c.cx[dealer].length != 0) c.committed -= 1;
         c.disputed &= ~bit;
+        delete c.asking[dealer];
     }
 }

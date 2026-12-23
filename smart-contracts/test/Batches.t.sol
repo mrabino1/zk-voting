@@ -27,6 +27,8 @@ contract BatchesTest is RollupTest {
             uint256(
                 sha256(
                     abi.encodePacked(
+                        uint64(block.chainid),
+                        address(rollup),
                         prevRoot,
                         bytes32(uint256(77)),
                         uint64(1),

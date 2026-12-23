@@ -200,6 +200,7 @@ const sameAccumulator = (a, b) => JSON.stringify(bc.toJSONSafe(a)) === JSON.stri
  * be rebuilt to the root L1 holds (the report says why).
  */
 export async function replayFromL1(l1, { fromBlock = 0n, toBlock, step, ballotSources = { byCommitment: new Map(), queued: new Map() }, nodeReceipts = [], now = Date.now() } = {}) {
+  const chainId = await l1.publicClient.getChainId();
   const history = await readRollupHistory(l1, { fromBlock, toBlock, step });
   const report = {
     rollup: l1.address,
@@ -327,6 +328,8 @@ export async function replayFromL1(l1, { fromBlock = 0n, toBlock, step, ballotSo
       throw new Error(`batch ${number}: the replayed state root differs from the one L1 stored`);
     }
     const commitment = batchCommitment({
+      chainId,
+      rollup: l1.address,
       prevStateRoot: prevRoot,
       newStateRoot: ev.stateRoot,
       batchNumber: BigInt(number),

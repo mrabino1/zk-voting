@@ -74,6 +74,19 @@
   },
   {
     "type": "function",
+    "name": "MIN_BALLOTS",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint32",
+        "internalType": "uint32"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "PRIORITY_EXPIRATION",
     "inputs": [],
     "outputs": [
@@ -819,6 +832,11 @@
         "name": "dealer",
         "type": "uint8",
         "internalType": "uint8"
+      },
+      {
+        "name": "recipient",
+        "type": "uint8",
+        "internalType": "uint8"
       }
     ],
     "outputs": [],
@@ -1353,6 +1371,11 @@
       },
       {
         "name": "dealer",
+        "type": "uint8",
+        "internalType": "uint8"
+      },
+      {
+        "name": "recipient",
         "type": "uint8",
         "internalType": "uint8"
       },
@@ -2129,6 +2152,12 @@
       },
       {
         "name": "dealerIndex",
+        "type": "uint8",
+        "indexed": true,
+        "internalType": "uint8"
+      },
+      {
+        "name": "recipientIndex",
         "type": "uint8",
         "indexed": true,
         "internalType": "uint8"

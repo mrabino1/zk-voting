@@ -9,6 +9,15 @@ import {ISignalUnderlying, SignalVotes} from "../../src/token/SignalVotes.sol";
 import {SignalVotesToken} from "../../src/token/SignalVotesToken.sol";
 import {SignalVotesWrapper} from "../../src/token/SignalVotesWrapper.sol";
 
+contract MockERC20Base {
+    uint8 public decimals = 6;
+    mapping(address => uint256) public balanceOf;
+
+    function mint(address to, uint256 amount) external {
+        balanceOf[to] += amount;
+    }
+}
+
 contract MockERC20 is ISignalUnderlying {
     string public name = "Mock";
     string public symbol = "MCK";
@@ -39,6 +48,28 @@ contract MockERC20 is ISignalUnderlying {
         balanceOf[from] -= amount;
         balanceOf[to] += amount;
         return true;
+    }
+}
+
+/// @dev Keeps 1% of every transfer, and returns nothing, as some tokens do.
+contract OddERC20 is MockERC20Base {
+    function transfer(address to, uint256 amount) external {
+        _move(msg.sender, to, amount);
+    }
+
+    function transferFrom(address from, address to, uint256 amount) external {
+        _move(from, to, amount);
+    }
+
+    function _move(address from, address to, uint256 amount) internal {
+        balanceOf[from] -= amount;
+        balanceOf[to] += amount - amount / 100;
+    }
+}
+
+contract RefusingERC20 is MockERC20Base {
+    function transferFrom(address, address, uint256) external pure returns (bool) {
+        return false;
     }
 }
 
@@ -222,6 +253,41 @@ contract SignalVotesTokenTest is Test {
         vm.roll(7);
         assertEq(wrapped.getPastVotes(alice, 5), 80 ether);
         assertEq(wrapped.getPastTotalSupply(5), 80 ether);
+    }
+
+    function test_wrapperMintsWhatArrived() public {
+        OddERC20 odd = new OddERC20();
+        SignalVotesWrapper wrapped = new SignalVotesWrapper("Wrapped", "wODD", ISignalUnderlying(address(odd)));
+        assertEq(wrapped.decimals(), 6);
+        odd.mint(alice, 1000);
+        vm.startPrank(alice);
+        wrapped.depositFor(alice, 1000);
+        assertEq(wrapped.totalSupply(), 990);
+        assertEq(odd.balanceOf(address(wrapped)), 990);
+        wrapped.withdrawTo(alice, 990);
+        vm.stopPrank();
+        assertEq(odd.balanceOf(address(wrapped)), 0);
+    }
+
+    function test_wrapperRefusesWhatWouldBeLost() public {
+        MockERC20 underlying = new MockERC20();
+        SignalVotesWrapper wrapped = new SignalVotesWrapper("Wrapped", "wMCK", ISignalUnderlying(address(underlying)));
+        underlying.mint(alice, 10);
+        vm.startPrank(alice);
+        underlying.approve(address(wrapped), 10);
+        vm.expectRevert(SignalVotesWrapper.BadAccount.selector);
+        wrapped.depositFor(address(wrapped), 5);
+        wrapped.depositFor(alice, 5);
+        vm.expectRevert(SignalVotesWrapper.BadAccount.selector);
+        wrapped.withdrawTo(address(wrapped), 5);
+        vm.expectRevert(SignalVotes.ZeroAddress.selector);
+        wrapped.withdrawTo(address(0), 5);
+        vm.stopPrank();
+
+        RefusingERC20 refusing = new RefusingERC20();
+        wrapped = new SignalVotesWrapper("Wrapped", "wREF", ISignalUnderlying(address(refusing)));
+        vm.expectRevert(SignalVotes.TransferFailed.selector);
+        wrapped.depositFor(alice, 5);
     }
 
     function testFuzz_delegatedVotesMatchDelegatedBalances(uint96 sendRaw, uint8 mode) public {

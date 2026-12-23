@@ -172,7 +172,7 @@ describe('guardian roster before publish (service)', () => {
       store.jurisdictions.set('j1', { id: 'j1', ...(mapping ? { l1JurisdictionId: mapping } : {}) });
       const svc = new RollupService({ store, client, config: {} });
       store.add(vote());
-      await svc.enrollGuardian('e1', { identityKey: key() });
+      for (let i = 0; i < 2; i += 1) await svc.enrollGuardian('e1', { identityKey: key() });
       assert.equal((await svc.view('e1')).l1JurisdictionId, want);
       await svc.publish('e1');
       assert.equal(client.calls.find((c) => c[0] === 'createElection')[1].jurisdictionId, want);

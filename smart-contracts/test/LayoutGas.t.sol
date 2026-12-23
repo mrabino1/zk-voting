@@ -19,7 +19,7 @@ contract LayoutGasTest is RollupTest {
         uint256 finalize;
     }
 
-    /// @dev The first option of each question, and the totals of three ballots choosing them.
+    /// @dev The first option of each question, and the totals of five ballots choosing them.
     function _firsts(uint8[] memory sizes) internal pure returns (uint256[] memory firsts, uint256[] memory counts) {
         firsts = new uint256[](sizes.length);
         uint256 at;
@@ -29,7 +29,7 @@ contract LayoutGasTest is RollupTest {
         }
         counts = new uint256[](at);
         for (uint256 q; q < sizes.length; ++q) {
-            counts[firsts[q]] = 3;
+            counts[firsts[q]] = 5;
         }
     }
 
@@ -38,8 +38,10 @@ contract LayoutGasTest is RollupTest {
         c.questionSizes = sizes;
         uint256[] memory firsts;
         (firsts, counts) = _firsts(sizes);
-        uint256[][] memory ballots = new uint256[][](3);
-        (ballots[0], ballots[1], ballots[2]) = (firsts, firsts, firsts);
+        uint256[][] memory ballots = new uint256[][](5);
+        for (uint256 i; i < 5; ++i) {
+            ballots[i] = firsts;
+        }
         id = runElection(c, ballots);
     }
 

@@ -216,6 +216,8 @@ export class Operator {
     const built = buildBatch({ state: this.state, requests, ballots, timestamp, verifyForced: this.verifyForced });
     const number = BigInt(this.last.batchNumber) + 1n;
     const expected = batchCommitment({
+      chainId: this.ctx.chainId,
+      rollup: this.l1.address,
       prevStateRoot: prevRoot,
       newStateRoot: built.newStateRoot,
       batchNumber: number,

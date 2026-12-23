@@ -45,7 +45,7 @@ test('an election runs end to end and only its sum is decrypted', { skip, timeou
       cutoffTime: BigInt(now + 3 * 3600),
       // Two questions: options 0..2, then options 3..4.
       questionSizes: [3, 2],
-      minBallots: 3,
+      minBallots: 5,
       registrar: l1.account,
       officer: l1.account,
       guardians: guardians.map((g) => g.id.key),

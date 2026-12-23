@@ -18,6 +18,7 @@ pragma solidity 0.8.24;
 /// @notice Minimal ERC-20 surface the wrapper and the token both expose.
 interface ISignalUnderlying {
     function decimals() external view returns (uint8);
+    function balanceOf(address account) external view returns (uint256);
     function transfer(address to, uint256 amount) external returns (bool);
     function transferFrom(address from, address to, uint256 amount) external returns (bool);
 }

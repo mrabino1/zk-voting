@@ -25,8 +25,11 @@ const big = (bytes) => bytes.reduce((acc, x) => (acc << 8n) | BigInt(x), 0n);
 /** keccak256(abi.encode(prev, h)), the chain both op hashes use. */
 export const chain = (prev, h) => keccakWord(abiEncode([prev, h]));
 
-export function batchCommitment({ prevStateRoot, newStateRoot, batchNumber, timestamp, pubdata, priorityOpsHash, onchainOpsHash }) {
+/** `chainId` and `rollup` (an address): a proof is for one rollup on one chain. */
+export function batchCommitment({ chainId, rollup, prevStateRoot, newStateRoot, batchNumber, timestamp, pubdata, priorityOpsHash, onchainOpsHash }) {
   const preimage = concat([
+    u64(chainId),
+    word(rollup).subarray(12),
     word(prevStateRoot),
     word(newStateRoot),
     u64(batchNumber),

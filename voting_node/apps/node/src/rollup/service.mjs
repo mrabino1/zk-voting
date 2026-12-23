@@ -21,6 +21,8 @@ import { ROLL_CLOSE_WARNING_SECONDS } from '../civicRoll.mjs';
 
 /** L1 statuses after which closing is already done (or no longer possible). */
 const PAST_VOTING = new Set(['closing', 'closed', 'finalized', 'withheld', 'halted']);
+/** ZkVotingRollup.MIN_BALLOTS: totals of fewer ballots are never shown. */
+export const MIN_BALLOTS = 5;
 export const DEFAULT_MIN_BALLOTS = 5;
 const MAX_GUARDIANS = 16;
 const L1_JURISDICTION_RE = /^0x[0-9a-fA-F]{64}$/;
@@ -120,8 +122,8 @@ export class RollupService {
       synced: election.rollup?.synced || { commitments: [], disqualified: [] },
       receipts: election.rollup?.receipts || {},
     };
-    if (!Number.isInteger(election.rollup.minBallots) || election.rollup.minBallots < 1) {
-      throw new HttpError(400, 'minBallots must be at least 1', { code: 'BAD_MIN_BALLOTS' });
+    if (!Number.isInteger(election.rollup.minBallots) || election.rollup.minBallots < MIN_BALLOTS) {
+      throw new HttpError(400, `minBallots must be at least ${MIN_BALLOTS}`, { code: 'BAD_MIN_BALLOTS' });
     }
     await this.store.persist();
     return election.rollup;
@@ -365,6 +367,10 @@ export class RollupService {
     if (n < 1 || k < 1 || k > n) {
       throw new HttpError(409, 'enroll guardians and pick a threshold first', { code: 'NO_GUARDIANS' });
     }
+    // The contract asks for it too: nobody opens a result alone.
+    if (k < 2) {
+      throw new HttpError(409, 'at least two guardians must be needed to open a result; enroll another one', { code: 'ONE_GUARDIAN_ALONE' });
+    }
     if (r.guardians.some((g) => !g.identityKey)) {
       throw new HttpError(409, 'every invited guardian must make their key first (or be removed)', { code: 'GUARDIAN_KEY_MISSING' });
     }
@@ -430,8 +436,8 @@ export class RollupService {
     const call = {
       complain: () => this.client.complainShare(id, Number(b.dealer), Number(b.recipient), b.share, b.signature),
       open: () => this.client.openShareDispute(id, Number(b.dealer), Number(b.recipient), b.signature),
-      reveal: () => this.client.revealShare(id, Number(b.dealer), b.share),
-      expire: () => this.client.expireShareDispute(id, Number(b.dealer)),
+      reveal: () => this.client.revealShare(id, Number(b.dealer), Number(b.recipient), b.share),
+      expire: () => this.client.expireShareDispute(id, Number(b.dealer), Number(b.recipient)),
     }[action];
     if (!call) throw new HttpError(404, 'unknown dispute action');
     await call().catch(asHttp);

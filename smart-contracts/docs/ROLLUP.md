@@ -109,8 +109,8 @@ Batches go through the same steps as zkSync Lite and Lighter:
   pubdata match the queue in order. It records the on-chain operations hash and the batch commitment:
 
   ```
-  commitment = sha256(prevStateRoot ‖ newStateRoot ‖ batchNumber ‖ timestamp ‖ sha256(pubdata)
-                      ‖ priorityOpsHash ‖ onchainOpsHash) & (2²⁵³ − 1)
+  commitment = sha256(chainId·8 ‖ rollup·20 ‖ prevStateRoot ‖ newStateRoot ‖ batchNumber ‖ timestamp
+                      ‖ sha256(pubdata) ‖ priorityOpsHash ‖ onchainOpsHash) & (2²⁵³ − 1)
   ```
 
 - `verifyBatch(StoredBatchInfo batch, bytes proof)`, anyone. It runs the batch verifier
@@ -150,6 +150,21 @@ new requests. Elections that were already closed finish normally. Any other elec
 closed once with `desertClose`, which takes the election leaf and a Merkle path against
 `executedStateRoot` and checks them with `DesertVerifier`. Its result is flagged `viaDesert`. An election
 with no such proof stays `Halted`. Nobody can produce a result for it.
+
+## Key ceremony rules
+
+At least two guardians are needed to open a result (`k ≥ 2`, at most 16 guardians), and no election can
+show totals of fewer than `MIN_BALLOTS = 5` ballots.
+
+- A guardian commits with `commitGuardian` and sends each other guardian a share off chain.
+- After the last commitment there is always an hour (`COMPLAINT_WINDOW`) in which recipients can
+  complain, however late it is. `finalizeKey` works after that hour when everybody has committed, or
+  when a day has passed (`KEYGEN_TIMEOUT`) and at least `k` have.
+- After the timeout a commitment is taken only while fewer than `k` are there.
+- A recipient who got no share calls `openShareDispute`, once for each dealer. The dealer answers
+  with `revealShare(electionId, dealer, recipient, share)` within an hour, or anybody excludes them with
+  `expireShareDispute(electionId, dealer, recipient)`. An answered dispute cannot be opened again.
+- A recipient who got a wrong share shows it, with the dealer's signature (`complainShare`).
 
 ## Results: the sum, and only the sum
 

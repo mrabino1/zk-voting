@@ -24,6 +24,8 @@ test('empty state root, leaf hash and election-tree root match StateTree.sol', (
 
 test('batch commitment and op-hash chain match ZkVotingRollup.commitBatch', () => {
   const c = batchCommitment({
+    chainId: 31337,
+    rollup: '0x00000000000000000000000000000000000000Ab',
     prevStateRoot: 1n,
     newStateRoot: 2n,
     batchNumber: 3n,
@@ -32,7 +34,7 @@ test('batch commitment and op-hash chain match ZkVotingRollup.commitBatch', () =
     priorityOpsHash: 5n,
     onchainOpsHash: 6n,
   });
-  assert.equal(c, 0x14687ab94b3179a58e72e0fadab37f5609d6fe760b4b38a683c05899b90e4b07n);
+  assert.equal(c, 0x1dd971ba7fddef494f896042c51d1fab96a790528c4d631e4ce90a897b1812c1n);
   assert.equal(chain(7n, 8n), 0x24cd397636bedc6cf9b490d0edd57c769c19b367fb7d5c2344ae1ddc7d21c144n);
 });
 
