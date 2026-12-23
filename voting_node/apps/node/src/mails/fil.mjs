@@ -118,5 +118,5 @@ Ibinigay ito ni {grantedBy}.`,
   'mail.fixed.nobodyAsks': "Walang may karapatang magtanong sa iyo kung paano ka bumoto, at hindi iyon kailanman itinatanong ng site na ito.",
   'mail.fixed.guardianKey': "Ginagawa sa browser mo ang lihim mong susi at nananatili ito roon. Huwag itong ipadala kaninuman kailanman, at itago sa ligtas na lugar ang backup file nito.",
   'mail.fixed.notAReceipt': "Hindi resibo ng boto ang mensaheng ito. Hindi kailanman nakasaad sa isang email kung paano bumoto ang sinuman.",
-  'mail.fixed.nfp': "HINDI PARA SA TUBO — pampublikong kabutihang sibil. Hindi komersyal na produkto.",
+  'mail.fixed.nfp': "HINDI PARA SA TUBO — pampublikong kabutihang sibiko. Hindi komersyal na produkto.",
 };

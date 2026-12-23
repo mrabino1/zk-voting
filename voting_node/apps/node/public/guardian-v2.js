@@ -13,12 +13,14 @@ import { open as openResult, checkCode, deal, join, sign } from "../../../packag
 import { newAccount } from "../../../packages/ballot/ethereum.js";
 import { INTEGRITY } from "../../../packages/ballot/integrity.js";
 import { openClient } from "../../../packages/ballot/wasm.js";
+import { programError, serverError } from "./errors.js";
 import { lock, unlock } from "./locked-file.js";
-import { localeTag, onLocaleChange, t } from "./i18n.js";
+import { onLocaleChange, regionTag, t } from "./i18n.js";
 import { present } from "./nodes.js";
 
 const FORMAT = "zk-voting.guardian-key.v2";
 const text = (key, vars) => t(`guardian.v2.${key}`, vars);
+const inWords = (err) => Promise.reject(programError(err));
 
 let program = null;
 /** The program for the arithmetic; the browser refuses one with another hash. */
@@ -62,7 +64,7 @@ export async function mountGuardianV2({ root, flash, el, http, electionId, user 
   const base = `/api/elections/${encodeURIComponent(electionId)}/rollup`;
   const kept = `zkv-guardian2:${electionId}:${user.id}`;
   const state = { seat: null, title: "", schedule: {}, view: null, papers: null, secret: null, passphrase: "", busy: false, unsaved: false };
-  const when = (s) => new Intl.DateTimeFormat(localeTag(), { dateStyle: "medium", timeStyle: "short" }).format(new Date(Number(s) * 1000));
+  const when = (s) => new Intl.DateTimeFormat(regionTag(), { dateStyle: "medium", timeStyle: "short" }).format(new Date(Number(s) * 1000));
   const post = (path, body) => http(`${base}${path}`, { method: "POST", body });
 
   async function load() {
@@ -172,7 +174,7 @@ export async function mountGuardianV2({ root, flash, el, http, electionId, user 
   const steps = {
     deal: () =>
       act(async () => {
-        const { secret, file } = await deal(await client(), state.papers, state.secret, state.secret.account);
+        const { secret, file } = await deal(await client(), state.papers, state.secret, state.secret.account).catch(inWords);
         // First kept, then sent: a part that is out there must be known here.
         await keep(secret);
         await post(`/guardians/${state.seat.index}/dealing`, { ceremony: state.papers.ceremony, ...file });
@@ -196,14 +198,14 @@ export async function mountGuardianV2({ root, flash, el, http, electionId, user 
       act(async () => {
         const booth = await http(`${base}/booth`);
         const said = await (await fetch(`${booth.operator}/v2/elections/${booth.election}`, { credentials: "omit", cache: "no-store" })).json();
-        const part = await openResult(await client(), state.papers, state.secret, state.secret.account, { rpc: booth.rpc, election: booth.election, said });
+        const part = await openResult(await client(), state.papers, state.secret, state.secret.account, { rpc: booth.rpc, election: booth.election, said }).catch(inWords);
         const res = await fetch(`${booth.operator}/v2/elections/${booth.election}/shares`, {
           method: "POST",
           credentials: "omit",
           headers: { "content-type": "application/json" },
           body: JSON.stringify(part.share),
         });
-        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
+        if (!res.ok) throw serverError(res.status, await res.json().catch(() => null));
         state.opened = true;
         return text("opened", { count: part.ballots });
       }),

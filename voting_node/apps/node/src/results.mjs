@@ -393,6 +393,7 @@ export function presentResults(election, deps, opts = {}) {
       const gate = Number(policy.minVotes) || 0;
       if (!choiceBlocks.gateOpen) {
         results.message = `Option counts stay hidden until the results gate opens: ${gate} ballots, or the scheduled end, whichever comes first.`;
+        results.hiddenUntil = gate;
       } else if ((choiceBlocks.blocks || []).length) {
         results.message =
           'Almost-live per-choice sums for this poll. A published block stays as first published. The final tally at close counts the latest ballot.';

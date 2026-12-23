@@ -75,6 +75,7 @@ import {
   cancelledError,
   listEntryForUser,
   normalizeCancelReason,
+  rollIsFinal,
   RECOVERY_REASON_CODE,
   recoveryEvidenceHash,
   rollCloseTime,
@@ -505,6 +506,8 @@ export function publicExclusion(election) {
   };
 }
 
+
+const rollFinal = () => new HttpError(409, 'the roll of this vote is final on L1: it cannot change any more', { code: 'ROLL_FINAL' });
 
 export class Store {
   constructor(filePath, data) {
@@ -2416,9 +2419,7 @@ export class Store {
         code: 'ROLL_FROZEN',
       });
     }
-    if (election.rollup?.version === 2 && election.rollup.electionId && this.nowSeconds() >= Number(election.startTime)) {
-      throw new HttpError(409, 'the roll of this vote is final on L1: nobody can be taken off it any more', { code: 'ROLL_FINAL' });
-    }
+    if (rollIsFinal(election, this.nowSeconds())) throw rollFinal();
     if (!isValidReasonCode(reasonCode)) {
       throw new HttpError(400, 'invalid reasonCode');
     }
@@ -2447,6 +2448,7 @@ export class Store {
     if (election.rollFrozen && !election.lateUpdateAllowed) {
       throw new HttpError(409, 'roll frozen; late revoke not allowed', { code: 'ROLL_FROZEN' });
     }
+    if (rollIsFinal(election, this.nowSeconds())) throw rollFinal();
     const key = toBytes32(identityCommitment);
     const rec = this.data.disqualifications.find(
       (d) =>
@@ -3353,6 +3355,9 @@ export class Store {
   async cancelElection(id, { reason, by = null } = {}) {
     const election = this.requireElection(id);
     if (election.cancelled) throw new HttpError(409, 'already cancelled', { code: 'ALREADY_CANCELLED' });
+    if (election.rollup?.version === 2 && election.rollup.electionId && this.nowSeconds() >= Number(election.startTime)) {
+      throw new HttpError(409, 'this vote has started on L1: nobody can call it off any more', { code: 'STARTED_ON_L1' });
+    }
     if (election.tally) throw new HttpError(409, 'election already tallied', { code: 'TALLIED' });
     if (this.nowSeconds() >= Number(election.cutoffTime)) {
       throw new HttpError(409, 'voting has already ended; the result stands', { code: 'VOTING_ENDED' });

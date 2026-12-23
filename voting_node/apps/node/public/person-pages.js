@@ -3,7 +3,7 @@
  * /profile lists addresses with verification color. /verify is where the code is entered.
  */
 
-import { parts, t } from "./i18n.js";
+import { parts, regionTag, t } from "./i18n.js";
 import { mountSignInPanel } from "./signin.js";
 import {
   provideMfaEmail,
@@ -18,7 +18,7 @@ import { emailVerificationStatus } from "./email-verify-status.js";
 function formatWhen(ms) {
   if (!ms) return "";
   try {
-    return new Date(ms).toLocaleString();
+    return new Date(ms).toLocaleString(regionTag());
   } catch {
     return "";
   }

@@ -59,52 +59,16 @@ describe('website i18n', () => {
   });
 
   test('looks up each optional locale and falls back to English', () => {
-    resetLocaleForTests('es');
-    assert.equal(getLocale(), 'es');
-    assert.equal(localeTag(), 'es');
-    assert.equal(t('chrome.navElections'), 'Elecciones');
-
-    resetLocaleForTests('zh');
-    assert.equal(getLocale(), 'zh');
-    assert.equal(localeTag(), 'zh-Hans');
-    assert.equal(t('chrome.navElections'), '选举');
-
-    resetLocaleForTests('fil');
-    assert.equal(getLocale(), 'fil');
-    assert.equal(localeTag(), 'fil');
-    assert.equal(t('chrome.navElections'), 'Mga halalan');
-
-    resetLocaleForTests('vi');
-    assert.equal(getLocale(), 'vi');
-    assert.equal(localeTag(), 'vi');
-    assert.equal(t('chrome.navElections'), 'Bầu cử');
-
-    resetLocaleForTests('ar');
-    assert.equal(getLocale(), 'ar');
-    assert.equal(localeTag(), 'ar');
-    assert.equal(t('chrome.navElections'), 'الانتخابات');
-
-    resetLocaleForTests('fr');
-    assert.equal(getLocale(), 'fr');
-    assert.equal(localeTag(), 'fr');
-    assert.equal(t('chrome.navElections'), 'Élections');
-
-    resetLocaleForTests('ko');
-    assert.equal(getLocale(), 'ko');
-    assert.equal(localeTag(), 'ko');
-    assert.equal(t('chrome.navElections'), '선거');
-
-    resetLocaleForTests('pt');
-    assert.equal(getLocale(), 'pt');
-    assert.equal(localeTag(), 'pt-BR');
-    assert.equal(t('chrome.navElections'), 'Eleições');
-
-    resetLocaleForTests('hi');
-    assert.equal(getLocale(), 'hi');
-    assert.equal(localeTag(), 'hi');
-    assert.equal(t('chrome.navElections'), 'चुनाव');
-
-    assert.equal(t('this.key.does.not.exist'), 'this.key.does.not.exist');
+    const { en, ...others } = catalogs();
+    for (const [code, words] of Object.entries(others)) {
+      resetLocaleForTests(code);
+      assert.equal(getLocale(), code);
+      assert.equal(localeTag(), HTML_LANG[code]);
+      assert.equal(t('chrome.navElections'), words.chrome.navElections);
+      assert.notEqual(t('chrome.navElections'), en.chrome.navElections, `${code}: the menu is in the reader's language`);
+      assert.equal(t('this.key.does.not.exist'), 'this.key.does.not.exist');
+      assert.equal(t('this.key.does.not.exist', 'Words in English'), 'Words in English');
+    }
   });
 
   test('all locale catalogs have the same keys', () => {
@@ -124,33 +88,11 @@ describe('website i18n', () => {
     resetLocaleForTests('en');
     assert.equal(t('vote.officialBallot', { count: 1 }), 'Official ballot · 1 question');
     assert.equal(t('vote.officialBallot', { count: 2 }), 'Official ballot · 2 questions');
-    resetLocaleForTests('es');
-    assert.equal(t('vote.officialBallot', { count: 1 }), 'Boleta oficial · 1 pregunta');
-    assert.equal(t('vote.officialBallot', { count: 2 }), 'Boleta oficial · 2 preguntas');
-    resetLocaleForTests('zh');
-    assert.equal(t('vote.officialBallot', { count: 1 }), '正式选票 · 1 题');
-    assert.equal(t('vote.officialBallot', { count: 2 }), '正式选票 · 2 题');
-    resetLocaleForTests('fil');
-    assert.equal(t('vote.officialBallot', { count: 1 }), 'Opisyal na balota · 1 tanong');
-    assert.equal(t('vote.officialBallot', { count: 2 }), 'Opisyal na balota · 2 tanong');
-    resetLocaleForTests('vi');
-    assert.equal(t('vote.officialBallot', { count: 1 }), 'Phiếu chính thức · 1 câu');
-    assert.equal(t('vote.officialBallot', { count: 2 }), 'Phiếu chính thức · 2 câu');
-    resetLocaleForTests('ar');
-    assert.equal(t('vote.officialBallot', { count: 1 }), 'ورقة اقتراع رسمية · 1 سؤال');
-    assert.equal(t('vote.officialBallot', { count: 2 }), 'ورقة اقتراع رسمية · 2 أسئلة');
-    resetLocaleForTests('fr');
-    assert.equal(t('vote.officialBallot', { count: 1 }), 'Bulletin officiel · 1 question');
-    assert.equal(t('vote.officialBallot', { count: 2 }), 'Bulletin officiel · 2 questions');
-    resetLocaleForTests('ko');
-    assert.equal(t('vote.officialBallot', { count: 1 }), '공식 투표용지 · 1문항');
-    assert.equal(t('vote.officialBallot', { count: 2 }), '공식 투표용지 · 2문항');
-    resetLocaleForTests('pt');
-    assert.equal(t('vote.officialBallot', { count: 1 }), 'Cédula oficial · 1 pergunta');
-    assert.equal(t('vote.officialBallot', { count: 2 }), 'Cédula oficial · 2 perguntas');
-    resetLocaleForTests('hi');
-    assert.equal(t('vote.officialBallot', { count: 1 }), 'आधिकारिक मतपत्र · 1 प्रश्न');
-    assert.equal(t('vote.officialBallot', { count: 2 }), 'आधिकारिक मतपत्र · 2 प्रश्न');
+    for (const [code, words] of Object.entries(catalogs())) {
+      resetLocaleForTests(code);
+      assert.equal(t('vote.officialBallot', { count: 1 }), words.vote.officialBallot_one.replace('{count}', '1'), code);
+      assert.equal(t('vote.officialBallot', { count: 2 }), words.vote.officialBallot.replace('{count}', '2'), code);
+    }
   });
 
   test('receipt help follows ALLOW_REVOTE in every locale', () => {

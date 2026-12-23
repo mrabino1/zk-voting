@@ -168,7 +168,7 @@ describe('full stack: one civic vote through real processes', { skip }, () => {
     rpcUrl = `http://127.0.0.1:${anvilPort}`;
 
     // 1. L1: Anvil on chain 31337.
-    start('anvil', [path.join(FOUNDRY, 'anvil'), '--port', String(anvilPort)], {});
+    start('anvil', ['anvil', '--port', String(anvilPort)], {});
     await waitFor('anvil', () => rpc('eth_chainId'));
 
     // 2. Deploy with the script a self-hoster runs. Governor is Anvil 0, operator Anvil 1,

@@ -6,7 +6,7 @@
  * act on their own page, and the site puts the vote and its roll on Ethereum.
  */
 
-import { localeTag, t } from "./i18n.js";
+import { regionTag, t } from "./i18n.js";
 
 const text = (key, vars) => t(`civicOffice.${key}`, vars);
 /** The five parts of a vote, and which stages belong to each. */
@@ -30,7 +30,7 @@ function el(tag, attrs = {}, ...children) {
   return node;
 }
 
-const when = (s) => new Intl.DateTimeFormat(localeTag(), { dateStyle: "medium", timeStyle: "short" }).format(new Date(Number(s) * 1000));
+const when = (s) => new Intl.DateTimeFormat(regionTag(), { dateStyle: "medium", timeStyle: "short" }).format(new Date(Number(s) * 1000));
 const toLocalInput = (s) => {
   if (!s) return "";
   const d = new Date(Number(s) * 1000);

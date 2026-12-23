@@ -37,6 +37,7 @@ import { isDeviceVote } from "./ballot-v2.js";
 import { deviceReceipt, openDeviceVote, progressBar, receiptText } from "./device-vote.js";
 import { ballotPath, voteBlockers, voteSteps } from "./vote-flow.js";
 import { canRecast, cancelledNotice, rejectedReceiptText, rollErrorText } from "./civic-roll.js";
+import { errorText, serverError } from "./errors.js";
 import { t } from "./i18n.js";
 import { proxyBallotBanner, proxyErrorText, proxyNullifierScope } from "./proxy-voting.js";
 
@@ -266,7 +267,7 @@ export async function renderVote(main, ctx) {
         else if (bar?.dataset.phase !== said.phase) deviceSays.replaceChildren(...[progressBar(h, said)].filter(Boolean));
       },
     });
-    device.ready.catch((err) => deviceSays.replaceChildren(h("div", { class: "notice notice-error", role: "alert" }, h("p", { text: err.message }))));
+    device.ready.catch((err) => deviceSays.replaceChildren(h("div", { class: "notice notice-error", role: "alert" }, h("p", { text: errorText(err) }))));
     const leave = setInterval(() => {
       if (root.isConnected && !state.receipt) return;
       clearInterval(leave);
@@ -980,7 +981,6 @@ export async function renderVote(main, ctx) {
         ...draft,
         mismatch: r.commitment != null && String(r.commitment) !== commitment,
         status: r.status || "pending",
-        message: res?.message || "",
       };
       state.recastSecret = null;
       acceptReceipt(receipt, t("vote.castDone", "You have voted. The receipt does not show how."));
@@ -1007,7 +1007,7 @@ export async function renderVote(main, ctx) {
       acceptReceipt(await work, t("vote.device.receiptSent"));
       paint();
     } catch (err) {
-      const why = err.message || t("civicRoll.errors.generic");
+      const why = errorText(err, t("civicRoll.errors.generic"));
       deviceSays.replaceChildren(h("div", { class: "notice notice-error", role: "alert" }, h("p", { text: why })));
       deviceSays.scrollIntoView({ block: "center" });
       announce(why);
@@ -1335,7 +1335,7 @@ function renderReceipt(state, { h, api, announce, election, paint, voteCopy, for
         } catch {
           data = null;
         }
-        throw new Error(data?.error || res.statusText || t("vote.pdfFailed", "The PDF could not be downloaded."));
+        throw serverError(res.status, data, t("vote.pdfNotDownloaded", "The PDF could not be downloaded."));
       }
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);

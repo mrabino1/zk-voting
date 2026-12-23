@@ -4,7 +4,8 @@
  */
 
 import { brandName } from "./brand.js";
-import { getLocale, LOCALE_EVENT, parts, t } from "./i18n.js";
+import { noAnswer, serverError } from "./errors.js";
+import { getLocale, LOCALE_EVENT, parts, regionTag, t } from "./i18n.js";
 import { electionTypeLabel, resultsAreSealed, sealedUntilLabel } from "./election-type-ui.js";
 import { fetchWithStandbyRetry } from "./standby-retry.js";
 import { startRouter, navigate, currentRoute } from "./router.js";
@@ -145,7 +146,7 @@ export async function api(path, options = {}) {
       options.body == null || typeof options.body === "string"
         ? options.body
         : JSON.stringify(options.body),
-  });
+  }).catch((err) => Promise.reject(noAnswer(err)));
   const text = await res.text();
   let data = null;
   if (text) {
@@ -155,14 +156,7 @@ export async function api(path, options = {}) {
       data = { raw: text };
     }
   }
-  if (!res.ok) {
-    const err = new Error(
-      data?.error || data?.message || data?.detail || res.statusText || t("common.requestFailed")
-    );
-    err.status = res.status;
-    err.data = data;
-    throw err;
-  }
+  if (!res.ok) throw serverError(res.status, data);
   return data;
 }
 
@@ -194,7 +188,7 @@ export function formatTime(value) {
     ms *= 1000;
   }
   try {
-    return new Intl.DateTimeFormat(undefined, {
+    return new Intl.DateTimeFormat(regionTag(), {
       dateStyle: "medium",
       timeStyle: "short",
     }).format(new Date(ms));
@@ -1046,6 +1040,19 @@ function aspectPreview(election, h) {
   );
 }
 
+/** A way to sign in, as the person calls it. */
+function methodName(m) {
+  if (m.type === "email" && m.primary) return t("desk.emailPrimary", "email (main address)");
+  const names = {
+    email: () => t("desk.method.email", "email"),
+    passkey: () => t("register.flow.passkeyTitle"),
+    web3: () => t("desk.method.wallet", "wallet"),
+    smart_card: () => t("desk.method.card", "smart card"),
+    civic_id: () => t("desk.method.document", "ID document"),
+  };
+  return names[m.type]?.() ?? m.type;
+}
+
 function renderDeviceStatus(walletRecord, me, store, { api, onRefresh, pin = true } = {}) {
   const nReg = Object.keys(store.registrations).length;
   const nVote = Object.keys(store.votes).length;
@@ -1089,7 +1096,7 @@ function renderDeviceStatus(walletRecord, me, store, { api, onRefresh, pin = tru
       "dd",
       {
         text: me?.identity?.authMethods?.length
-          ? me.identity.authMethods.map((m) => (m.type === "email" && m.primary ? t("desk.emailPrimary", "email (main address)") : m.type)).join(", ")
+          ? me.identity.authMethods.map(methodName).join(", ")
           : "—",
       }
     ),

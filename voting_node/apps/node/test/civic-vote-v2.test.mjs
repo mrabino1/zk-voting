@@ -181,9 +181,13 @@ test('from the invitation of guardians to a counted result', { skip, timeout: 24
   await until(async () => (await view()).rollSynced === 5, 'the roll on L1');
   await until(() => world.operator.op.elections.get(created.l1.electionId)?.keys, 'the papers at the operator');
   assert.equal((await voters[0].api('GET', election)).me.rollStage, 'on_l1');
+  // A change in the last minutes would not be in a batch by the start. The site says so, instead of
+  // saying yes while that person can vote.
+  await world.later(350);
+  assert.equal((await admin.call('POST', `${election}/disqualify`, { identityCommitment: voters[0].entry, reasonCode: 1 })).json.code, 'ROLL_FINAL');
 
   // -------------------------------------------------------------------- voting
-  await world.later(700);
+  await world.later(350);
   const booth = await (await fetch(`${world.base}${election}/rollup/booth`)).json();
   assert.deepEqual(booth.place, world.chain.place);
   const open = () =>
@@ -200,6 +204,14 @@ test('from the invitation of guardians to a counted result', { skip, timeout: 24
   await assert.rejects((await open()).vote({ secret: old.secret, choices: [1, 1] }), /not on the roll/, 'the lost phone cannot vote');
   await until(() => at.counted(receipts[4].nullifier), 'the ballots on L1');
   assert.equal((await view()).l1.ballotCount, 0, 'no count while people vote');
+  // Nobody stops a vote that has started.
+  assert.equal((await admin.call('POST', `${election}/cancel`, { reason: 'It goes the wrong way.' })).json.code, 'STARTED_ON_L1');
+  assert.equal((await view()).stage, 'voting');
+  // An operator that has lost its files gets the questions and the guardians' papers once more.
+  const kept = world.operator.op.elections.get(created.l1.electionId);
+  Object.assign(kept, { manifest: null, keys: null });
+  await until(() => kept.manifest && kept.keys, 'the papers at the operator once more');
+  assert.equal((await open()).manifest.title, 'Mayor of Elmwood 2027');
 
   // -------------------------------------------------------------------- result
   await world.later(3600);
@@ -218,4 +230,30 @@ test('from the invitation of guardians to a counted result', { skip, timeout: 24
   assert.deepEqual(done.l1.questionSizes, [3, 2]);
   assert.match(done.result.tx, /^0x[0-9a-f]{64}$/);
   assert.deepEqual(world.lines.filter((l) => /tick|error/i.test(l)), []);
+});
+
+test('called off before the start: on Ethereum first, then everybody hears of it', { skip, timeout: 120_000 }, async () => {
+  const election = await newVote({ title: 'A new town hall', startsIn: 7200 });
+  await admin.api('POST', `${election}/rollup/prepare`, { threshold: 2, minBallots: 5 });
+  const guardians = [await guardian(election, 'East'), await guardian(election, 'West')];
+  await admin.api('POST', `${election}/rollup/publish`, {});
+  for (const g of guardians) await g.deal();
+  for (const g of guardians) await g.sign();
+  const view = () => admin.api('GET', `${election}/rollup`);
+  const { l1 } = await view();
+  const there = async () => (await world.created.rollup.second.client.election(l1.electionId)).status;
+  assert.equal((await admin.call('POST', `${election}/cancel`, { reason: 'no' })).json.code, 'CANCEL_REASON_REQUIRED');
+  assert.equal(await there(), 'open');
+  // Ethereum cannot be asked: the vote goes on, and nobody has been told otherwise.
+  const { client: l1Client } = world.created.rollup.second;
+  const cancel = l1Client.cancelElection;
+  l1Client.cancelElection = async () => {
+    throw new Error('no answer');
+  };
+  assert.ok((await admin.call('POST', `${election}/cancel`, { reason: 'The town hall is not for sale any more.' })).status >= 500);
+  assert.equal((await admin.api('GET', election)).cancelled ?? null, null);
+  l1Client.cancelElection = cancel;
+  await admin.api('POST', `${election}/cancel`, { reason: 'The town hall is not for sale any more.' });
+  assert.equal(await there(), 'cancelled');
+  assert.equal((await view()).stage, 'cancelled');
 });

@@ -26,8 +26,23 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 /** No cookies, no address of the page: a request says nothing about who sends it. */
 const plain = { credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store' };
 
-async function get(url) {
-  const res = await fetch(url, plain);
+/**
+ * A site that is being updated answers 502 to 504 for some seconds, or not at all, and so does a
+ * weak connection. A ballot counts once however often it arrives, so it is sent again meanwhile.
+ * @param {() => Promise<Response>} ask @param {number[]} [waits] milliseconds between the tries
+ */
+export async function patiently(ask, waits = [1000, 2000, 3000, 4000, 5000, 5000, 5000]) {
+  for (const wait of waits) {
+    const res = await ask().catch(() => null);
+    if (res && ![502, 503, 504].includes(res.status)) return res;
+    await sleep(wait);
+  }
+  return ask();
+}
+
+async function get(url, { patient = false } = {}) {
+  const ask = () => fetch(url, plain);
+  const res = await (patient ? patiently(ask) : ask());
   if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || `${new URL(url).host} answered ${res.status}`);
   return res;
 }
@@ -116,7 +131,7 @@ export async function openBooth({ place, rpc, operator, relay = null, election, 
 
   async function send({ ballot, proof }) {
     const bytes = new Uint8Array([...fromHex(ballot), ...fromHex(proof)]);
-    const post = (url, body) => fetch(url, { ...plain, method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body });
+    const post = (url, body) => patiently(() => fetch(url, { ...plain, method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body }));
     if (!relay) {
       const res = await post(under('v2/ballots'), bytes);
       if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || `the operator answered ${res.status}`);
@@ -128,7 +143,7 @@ export async function openBooth({ place, rpc, operator, relay = null, election, 
     const { id, error } = await res.json();
     if (!res.ok) throw new Error(error || `the relay answered ${res.status}`);
     for (;;) {
-      const now = await (await get(under(id))).json();
+      const now = await (await get(under(id), { patient: true })).json();
       if (now.state === 'accepted') return;
       if (now.state === 'refused') throw new Error(now.error);
       await sleep(3000);

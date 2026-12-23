@@ -2,37 +2,39 @@
 
 **NOT FOR PROFIT** — civic public good. Not a commercial product.
 
-zk-voting is built to be forked and run by anyone who needs to read the will of the people: a city, a union, a cooperative, a school board, a club. This section explains how to install a Node, put it on the internet (or a private tailnet), launch it for the first time, and keep it up to date.
+zk-voting is built to be run by anyone who needs to read the will of the people: a city, a union, a cooperative, a school board, a club. These pages explain how to install a site, open it to people, and keep it up to date.
 
-The same pages are served by every running Node at `/docs`, so operators can read them without leaving the app.
+Every running site serves them at `/docs`, so you can read them without leaving it.
 
-> **Your fork, your name.** "ZK-Voting" is only the default. Set `BRAND_NAME`, the `CLIENT_*`
-> variables and the theme from Site admin, and rebuild the home page with the
-> [landing page builder](./customizing.md); a fork changes configuration, not code, so it can keep
-> merging upstream releases.
+> **Your name, your looks.** "ZK-Voting" is only the default. Name, logo, colours, fonts, pictures, every
+> text and the home page are changed in the browser, in **Site admin**. They are kept with your site and
+> not in the code, so updates do not get in their way ([Forking and staying current](./forking.md)).
+
+**Nobody outside this project has checked the software yet.** Civic votes can use the practice chain or
+a test network; Ethereum itself cannot be chosen. Do not hold a binding vote with it.
 
 ## Install
 
 | Page | Use it when |
 | --- | --- |
-| [Requirements](./requirements.md) | You are sizing a host or checking ports, DNS, and HTTPS. |
-| [Docker Compose quickstart](./docker-compose.md) | You want a Node running on one machine in five minutes. |
-| [Coolify](./coolify.md) | You deploy with Coolify (the recommended managed path). |
-| [Dokploy, CapRover, plain Compose](./other-platforms.md) | You use another self-hosted PaaS or none at all. |
+| [Requirements](./requirements.md) | You want to know which server you need, and what about ports, the address and HTTPS. |
+| [Your own server, with Docker](./docker-compose.md) | You have a Linux server, or want to try it out on your computer. One command. |
+| [Coolify](./coolify.md) | You use Coolify: fork, deploy, open the site. |
+| [Dokploy, CapRover, plain Compose](./other-platforms.md) | You use another platform of that kind, or a web server of your own. |
 | [Tailscale sidecar](./tailscale.md) | You want private operator access, automatic HTTPS on a `*.ts.net` name, or an optional public Funnel. |
-| [Configuration reference](./configuration.md) | You need to know what an environment variable does. |
-| [First launch](./first-launch.md) | The containers are up and you need the first administrator. |
+| [First launch](./first-launch.md) | The site runs, and you open it for the first time. |
+| [Configuration reference](./configuration.md) | You need to know what a setting or an environment variable does. |
 | [A machine for proofs](./prover.md) | Civic votes on Ethereum need more computing than your server has: which Linux machine to take, and the one line that adds it. |
-| [Health checks](./health-checks.md) | You wire probes into a proxy, PaaS, or monitor. |
+| [Health checks](./health-checks.md) | You connect a monitor, a proxy or a platform. |
 
 ## Upgrade
 
 | Page | Use it when |
 | --- | --- |
-| [Upgrading](./upgrading.md) | Release channels, pulling the latest build, and how the data store upgrades itself on boot. |
+| [Upgrading](./upgrading.md) | There is a new version: `./update.sh`, or Redeploy in Coolify, and what changes with it. |
 | [Backups](./backups.md) | Before every upgrade, and on a schedule. |
-| [Rollback](./rollback.md) | An upgrade went wrong and you need the previous build back. |
-| [Rolling updates](./rolling-updates.md) | You want zero-downtime deploys (old and new containers overlap). |
+| [Rollback](./rollback.md) | A new version does not work for you, and you want the one before. |
+| [Rolling updates](./rolling-updates.md) | You want deploys in which the old and the new container overlap. |
 | [Forking and staying current](./forking.md) | You run your own fork and want to keep taking upstream releases without conflicts. |
 | [Customizing the landing page](./customizing.md) | You want your own home page sections, custom CSS, or header and footer HTML, from Site admin, the JSON API or files in your fork. |
 
@@ -40,34 +42,34 @@ The same pages are served by every running Node at `/docs`, so operators can rea
 
 | Page | Use it when |
 | --- | --- |
-| [Groth16 ceremony](./ceremony.md) | You coordinate the phase-2 trusted-setup ceremony for the production circuits. |
+| [Groth16 ceremony](./ceremony.md) | You coordinate the trusted setup of the older Groth16 circuits. Civic votes need none. |
 
 ## Community
 
 | Page | Use it when |
 | --- | --- |
-| [Community forum (optional Discourse)](./discourse.md) | You want constituents to discuss polls and elections on an open-source forum next to the Node, and you need the rule for when a result may be mentioned. |
+| [Community forum (optional Discourse)](./discourse.md) | You want constituents to discuss polls and elections on an open-source forum next to the site, and you need the rule for when a result may be mentioned. |
 
 ## What runs
 
 | Service | Image | Role |
 | --- | --- | --- |
-| `node` | built from `Dockerfile` (`node:24-bookworm-slim`) | Voter, officer and public web app plus the JSON API. Runs polls itself; publishes civic votes to L1 and relays their ballots to `l2`. |
-| `l2` | built from `l2/Dockerfile` | The rollup operator: takes ballots from the node, commits and executes batches on ZkVotingRollup. |
-| `db` | `postgres:16-alpine` | The node's state. |
-| `l1` (profile `local-l1`) | Foundry (Anvil) | A local Ethereum chain (31337) for a laptop or a test install. |
-| `l1-deploy` (profile `local-l1`) | Foundry | One-shot: deploys ZkVotingRollup on the local chain and writes the deployment record the node and `l2` read. |
-| `tailscale` (optional) | `tailscale/tailscale:stable` | Joins the Node to your tailnet and terminates HTTPS. See [Tailscale sidecar](./tailscale.md). |
+| `node` | built from `Dockerfile` | The site and its API. Counts polls itself. |
+| `l2` | built from `l2/Dockerfile`, with the prover in it (Rust) | The site's own L2 for civic votes: takes the ballots, proves the count and brings it to Ethereum. |
+| `db` | `postgres:16-alpine` | What the site knows: people, votes, settings, texts, pictures. |
+| `l1` | Foundry (Anvil) | The practice chain (31337): an Ethereum of your own, for trying civic votes out. The site itself puts the voting contract on it. |
+| `https` | `caddy:2.10-alpine` | HTTPS for the site's address. Only if `./setup.sh` has switched it on. |
+| `tailscale` | `tailscale/tailscale:stable` | Only in `docker-compose.tailscale.yml`: joins the site to your tailnet and does HTTPS there. |
 
-The default `.env` (`COMPOSE_PROFILES=local-l1`) runs the whole stack on one machine with no
-paid service and no public chain: a fork works out of the box. To settle on a public chain, point
-`L1_RPC` and `ROLLUP_ADDRESS` at the one shared ZkVotingRollup deployment instead (step 6 of
-`./setup.sh`). Until the batch validity circuit is built, settlement works only on the local chain
-(see "Known limits" in the root README).
+All of it runs on one machine, with no paid service: a fork works out of the box. On `/setup` you choose
+where civic votes are counted: on the practice chain, on a public test network (Sepolia, Hoodi), or
+nowhere, if you want polls only. You can change that in Site admin > Civic votes: network, whenever no
+civic vote is going on.
 
 ## Deeper reading
 
-- `docs/OPERATOR.md` — full operator runbook (the rollup, guardians, keys).
-- `smart-contracts/docs/ROLLUP.md` — the rollup design: one L1 contract, sum-only results.
+- `docs/OPERATOR.md` — running a site day by day: votes, guardians, keys, alerts, logs.
+- `docs/L2.md` — the L2 for civic votes, also without this site.
+- `docs/proposals/ROLLUP-V2.md`, at the root of the repository — how a civic vote stays secret and is counted.
 - `docs/ROLLING_UPDATES.md` — writer lease, fencing, and failure modes during overlap.
 - `docs/ARCHITECTURE.md` — package map and interfaces.

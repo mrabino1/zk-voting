@@ -2,29 +2,47 @@
 
 **NOT FOR PROFIT** — civic public good. Not a commercial product.
 
-If an upgrade misbehaves, go back to the commit you noted before upgrading.
+A new version does not work for you? Go back to the one before.
 
-## Plain Compose
+## Your own server
 
 ```bash
-cd zk-voting
-git checkout <previous-commit>
-docker compose up -d --build
-curl -fsS http://127.0.0.1:3000/health
+cd zk-voting/voting_node
+./update.sh --back
 ```
 
-When the check passes, return the checkout to a branch later with `git checkout master`.
+That takes seconds. The site runs in the version before the last update, with today's data: nothing that people have entered since is lost. The next `./update.sh` takes the newest version again.
 
-## Coolify / Dokploy
+This works for one step only. To go back further, take the source code of that time and build it:
 
-Open the resource's **Deployments** list and redeploy the previous successful deployment (Coolify: **Rollback** on an earlier image). Volumes are untouched.
+```bash
+git log --oneline -20            # which versions there are
+git checkout <commit>
+./update.sh --no-pull            # builds what is here, and makes a backup before
+```
+
+A version from before December 2026 has no `update.sh`. There it is `docker compose up -d --build`; take a
+[backup](./backups.md) first.
+
+Later, to go on with the newest: `git checkout master`, then `./update.sh`.
+
+## Coolify, Dokploy and others
+
+These platforms build a branch of your repository. Make one at the version that worked, and choose it in the resource:
+
+```bash
+git branch before <commit>
+git push origin before
+```
+
+Set **Branch** to `before` and deploy. Volumes are untouched. When the problem is solved, set the branch back to `master`. In Coolify you can enter the commit instead, under **Git Source**.
 
 ## When to restore data too
 
-Data upgrades on boot only add fields, so the previous build normally runs on the newer file. Restore the pre-upgrade [backup](./backups.md) as well when:
+A newer version only adds to the stored data, so the one before it normally runs on the same data. Put the [backup](./backups.md) from before the update back as well when:
 
-- the release notes say the change is not backward compatible;
-- the older build fails to start or reports store errors in `docker compose logs node`;
-- you are rolling back across many releases.
+- the notes in [Upgrading](./upgrading.md) say so;
+- the older version does not start, or reports store errors in `docker compose logs node`;
+- you go back across many versions, or to one from before December 2026. That one knows nothing of the second contract, on which new civic votes are.
 
-Votes accepted after the backup was taken would be lost by a restore. Do not restore over an election that took ballots after the backup; ask on the issue tracker first.
+Putting a backup back loses everything that came after it, votes included. **Do not do it while a vote is running that has taken ballots since.** What a civic vote has on Ethereum stays there in any case: only your site forgets it. If you are not sure, ask first, in the project's issues on GitHub.

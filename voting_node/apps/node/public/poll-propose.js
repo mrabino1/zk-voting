@@ -209,7 +209,7 @@ export async function renderPollPropose(main, ctx) {
     h(
       "section",
       { class: "page" },
-      h("nav", { class: "crumbs", "aria-label": "Breadcrumb" }, h("a", { href: "/polls", "data-nav": "", text: t("polls.back") })),
+      h("nav", { class: "crumbs", "aria-label": t("polls.trail", "Where you are") }, h("a", { href: "/polls", "data-nav": "", text: t("polls.back") })),
       h("h1", { text: t("polls.proposeTitle") }),
       h("p", { class: "lede", text: t("polls.proposeLede") }),
       contestPanel(

@@ -61,7 +61,7 @@ function infoBanner(tree) {
 }
 
 describe('receipt verify banner', () => {
-  test('a mismatched PDF is a warning and any other accepted ballot keeps the server note', async () => {
+  test('a mismatched PDF is a warning and any other accepted ballot says where it is', async () => {
     const mismatch = await submit({
       counted: true,
       pdfUnmodified: false,
@@ -84,10 +84,11 @@ describe('receipt verify banner', () => {
       note: SERVER_NOTE,
       published: false,
       replacement: true,
+      inFinalTally: true,
       ballotHash: '0x22',
     });
     const ok = infoBanner(accepted);
     assert.equal(ok.attrs.class, 'notice notice-ok');
-    assert.equal(ok.children[0].attrs.text, SERVER_NOTE);
+    assert.equal(ok.children[0].attrs.text, 'Your new ballot is in the final count. The receipt does not show what you chose.');
   });
 });

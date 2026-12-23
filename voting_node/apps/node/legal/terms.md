@@ -1,6 +1,6 @@
 ---
-version: 3
-lastUpdated: 2026-11-24
+version: 4
+lastUpdated: 2026-12-23
 title: ZK-Voting Terms of Use
 filename: zk-voting-terms.pdf
 ---
@@ -11,7 +11,7 @@ filename: zk-voting-terms.pdf
 
 **NOT FOR PROFIT** — civic public good. Not a commercial product. No token. No fees to voters.
 
-Effective date: [EFFECTIVE DATE]. Last updated: 24 November 2026. Version 3.
+Effective date: [EFFECTIVE DATE]. Last updated: 23 December 2026. Version 4.
 
 ## 1. Definitions and interpretation
 
@@ -19,7 +19,7 @@ Effective date: [EFFECTIVE DATE]. Last updated: 24 November 2026. Version 3.
 
 - “Operator”, “we”, “us” means [OPERATOR LEGAL NAME], a [ENTITY TYPE, e.g. municipality, cooperative, non-profit association] organized under the laws of [JURISDICTION], which runs this Node.
 - “Service” means this ZK-Voting Node (repository name zk-voting): its public pages, accounts, registration, ballots, receipts, officer desks, APIs, and the emails it sends.
-- “Civic vote” means an election run on the ZkVotingRollup contract on Ethereum: ballots are encrypted, counted only as a final sum, and decrypted by guardians.
+- “Civic vote” means an election that is counted on Ethereum: ballots are encrypted on the voter’s device and added up while encrypted, and guardians open only the total.
 - “Poll” means an informal election counted on this Node, with weaker privacy than a civic vote.
 - “Officer” means a clerk, registrar, tally operator, guardian, or disqualification officer appointed for a jurisdiction on this Node.
 - “You” means the person using the Service, and, where you act for a body, that body.
@@ -40,11 +40,11 @@ Effective date: [EFFECTIVE DATE]. Last updated: 24 November 2026. Version 3.
 
 **3.1 What it is.** ZK-Voting lets a city, county, state, union, cooperative, or professional body keep a roll, run a ballot, and publish a result anyone can check, while each choice stays private.
 
-**3.2 Civic votes.** A civic vote runs on one shared Ethereum contract. Your browser encrypts your ballot; an independent L2 operator batches ballots onto L1; only the final sum is decrypted, by a threshold of guardians, and only if enough ballots were cast. This Node relays your ballot and keeps a receipt, never your choice.
+**3.2 Civic votes.** A civic vote is counted by one shared Ethereum contract. Your device encrypts your ballot to the guardians of that vote and adds a proof that it is valid, which does not say whose it is. The L2 operator of this Node adds up the encrypted ballots and brings the sums to Ethereum. Only the total is opened, by a threshold of guardians, and only if enough ballots were cast. This Node never learns your choice. A civic vote on a practice chain is an exercise and decides nothing; the Service labels it so.
 
 **3.3 Polls.** A poll is counted on this Node. It may publish interim blocks of counts and allows ranked choice. Its privacy is weaker than a civic vote’s, and the Service labels it so.
 
-**3.4 Development status.** [DELETE WHEN NO LONGER TRUE:] This release uses a mock batch verifier on a local test chain. The batch validity circuit is not built, and roll membership is not yet proven in zero knowledge. Do not rely on this release for a binding election.
+**3.4 Development status.** [DELETE WHEN NO LONGER TRUE:] This software has not been audited by an independent party. Do not rely on this release for a binding election.
 
 **3.5 Not legal, tax, or election-administration advice.** The Service is software. Running it does not by itself satisfy any elections statute. Rolls, tallies, and documents in the Service are produced by officers of the hosting jurisdiction, not by the software’s authors.
 
@@ -77,7 +77,7 @@ Effective date: [EFFECTIVE DATE]. Last updated: 24 November 2026. Version 3.
 
 **6.1 One ballot.** One ballot is kept per nullifier. In a civic vote a second ballot is refused. In a poll a second ballot is refused unless the election allows re-voting.
 
-**6.2 Receipts.** A receipt holds hashes only (ballot hash, nullifier, batch and transaction references). It cannot prove how you voted, and your choice is never printed on a receipt, email, PDF, explorer row, or officer feed.
+**6.2 Receipts.** A receipt holds numbers only (for example a ballot hash, a nullifier, or a transaction reference). It does not show how you voted, and your choice is never printed on a receipt, email, PDF, explorer row, or officer feed.
 
 **6.3 Results.** A civic vote publishes only its final totals, after it closes. A poll may publish delayed interim blocks as its settings allow. The public monitor at `/outcomes` shows each election’s state and runs the public audit checks.
 
@@ -99,7 +99,7 @@ Effective date: [EFFECTIVE DATE]. Last updated: 24 November 2026. Version 3.
 
 **8.2 What the Node stores.** Account handles, hashed authenticators, session ids, election records, registration records, and acceptance fingerprints. It does not put legal names, dates of birth, street addresses, or document numbers on chain; document numbers are hashed.
 
-**8.3 What is public.** On a civic vote: identity commitments on the roll, nullifiers, encrypted ballots, the final sum, and the certified totals. None of these names you or reveals your choice.
+**8.3 What is public.** On a civic vote: the roll as numbers without names, one number for each ballot that was cast (a nullifier), encrypted sums, and the certified totals. None of these names you or reveals your choice.
 
 **8.4 Cookies.** First-party, HttpOnly session cookies keep you signed in and complete email verification. Blocking them prevents sign-in.
 

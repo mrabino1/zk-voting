@@ -6,7 +6,7 @@
 
 import { LOCALE_EVENT, t } from "./i18n.js";
 import { roleWords } from "./audience.js";
-import { errorText } from "./errors.js";
+import { errorText, noAnswer, serverError } from "./errors.js";
 import { fetchWithStandbyRetry } from "./standby-retry.js";
 import {
   loginPasskey,
@@ -46,7 +46,7 @@ export async function fetchJson(path, options = {}) {
       options.body == null || typeof options.body === "string"
         ? options.body
         : JSON.stringify(options.body),
-  });
+  }).catch((err) => Promise.reject(noAnswer(err)));
   const text = await res.text();
   let data = null;
   if (text) {
@@ -56,12 +56,7 @@ export async function fetchJson(path, options = {}) {
       data = { raw: text };
     }
   }
-  if (!res.ok) {
-    const err = new Error(data?.error || data?.message || res.statusText || t("common.requestFailed"));
-    err.status = res.status;
-    err.data = data;
-    throw err;
-  }
+  if (!res.ok) throw serverError(res.status, data);
   return data;
 }
 

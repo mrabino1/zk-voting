@@ -794,7 +794,7 @@ export async function renderRegister(main, ctx) {
           "section",
           {},
           h("h2", { text: t("register.nodeAccount") }),
-          h("p", { text: me.status ? t("register.statusFromMe", { status: me.status }) : t("signin.signedInAs", { handle: me.user.handle || me.user.role || "voter" }) })
+          h("p", { text: t("signin.signedInAs", { handle: me.user.handle || me.user.role || "voter" }) })
         )
       : null;
     const device = rec

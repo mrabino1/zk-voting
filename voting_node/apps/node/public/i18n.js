@@ -127,6 +127,15 @@ export function localeTag(locale = getLocale()) {
   return HTML_LANG[code] || HTML_LANG[DEFAULT_LOCALE];
 }
 
+/**
+ * For dates and numbers: as it is done where the reader lives, when their browser speaks the
+ * language of the page ("23 Dec 2026" in Dublin), and else as it is usual in that language.
+ */
+export function regionTag() {
+  const plain = (tag) => String(tag).toLowerCase().split("-")[0].replace(/^tl$/, "fil");
+  return (globalThis.navigator?.languages || []).find((tag) => plain(tag) === getLocale()) || localeTag();
+}
+
 /** Receipt copy follows ALLOW_REVOTE. Off is the default, and a configured chain forces it off. */
 export function receiptHelpKey(allowRevote) {
   return allowRevote === true ? "vote.receiptHelpRevote" : "vote.receiptHelp";

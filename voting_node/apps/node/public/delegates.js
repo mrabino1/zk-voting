@@ -470,7 +470,7 @@ export async function renderDelegateDetail(main, ctx) {
     page(h, [
       h(
         "nav",
-        { class: "crumbs", "aria-label": "Breadcrumb" },
+        { class: "crumbs", "aria-label": t("polls.trail", "Where you are") },
         h("a", { href: "/delegates", "data-nav": "", text: t("delegates.title") }),
         h("span", { "aria-hidden": "true", text: " / " }),
         h("span", { text: title })

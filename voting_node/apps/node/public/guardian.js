@@ -8,7 +8,8 @@
  * go to the node. The curve work takes well under a second, so it runs on the page.
  */
 
-import { localeTag, onLocaleChange, t } from "./i18n.js";
+import { noAnswer, serverError } from "./errors.js";
+import { onLocaleChange, regionTag, t } from "./i18n.js";
 import * as bc from "./ballot-crypto.js";
 import * as core from "./guardian-core.js";
 import { present } from "./nodes.js";
@@ -62,14 +63,9 @@ async function http(path, { method = "GET", body } = {}) {
     credentials: "same-origin",
     headers: { accept: "application/json", ...(body !== undefined ? { "content-type": "application/json" } : {}) },
     body: body !== undefined ? JSON.stringify(bc.toJSONSafe(body)) : undefined,
-  });
+  }).catch((err) => Promise.reject(noAnswer(err)));
   const json = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const err = new Error(json.error || `HTTP ${res.status}`);
-    err.status = res.status;
-    err.code = json.code;
-    throw err;
-  }
+  if (!res.ok) throw serverError(res.status, json);
   return json;
 }
 
@@ -109,7 +105,7 @@ async function downloadBackup() {
 // ------------------------------------------------------------------------ data
 
 const mySlot = () => state.seat?.slots?.[0] || null;
-const fmt = (s) => new Intl.DateTimeFormat(localeTag(), { dateStyle: "medium", timeStyle: "short" }).format(new Date(Number(s) * 1000));
+const fmt = (s) => new Intl.DateTimeFormat(regionTag(), { dateStyle: "medium", timeStyle: "short" }).format(new Date(Number(s) * 1000));
 
 async function load() {
   state.user = await http("/api/me").then((r) => r.user || null).catch(() => null);

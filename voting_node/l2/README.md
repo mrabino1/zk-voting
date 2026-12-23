@@ -1,121 +1,147 @@
 # ZK-Voting L2
 
-**NOT FOR PROFIT.** This is not a commercial sequencer, not a token and not a business.
-Jurisdictions run it at cost.
+**NOT FOR PROFIT** — civic public good. Not a commercial product, not a token and not a business. Jurisdictions run it at cost.
 
-ZK-Voting is an application-specific ZK rollup in the [Lighter](https://lighter.xyz) /
-zkSync Lite pattern. Ethereum L1 settles it and enforces the rules through **one contract**,
-`ZkVotingRollup` ([design](../../smart-contracts/docs/ROLLUP.md)). This directory is the L2
-**operator**:
+Civic votes run on an application-specific ZK rollup in the [Lighter](https://lighter.xyz) / zkSync Lite pattern.
+Every site has an L2 of its own; one contract on Ethereum L1, `ZkVotingRollupV2`, checks a proof for each batch and
+each result ([design](../../docs/proposals/ROLLUP-V2.md)). This directory is the L2 **operator**. **Not audited: test
+networks only.**
+
+New votes are always on `ZkVotingRollupV2` (`rollup/v2/`). The operator of the [first contract](#the-first-contract) is
+here for the votes that are still on it. One process runs both.
 
 | Piece | Job |
 | --- | --- |
-| `rollup/state.mjs` | The L2 state machine: elections, rolls, nullifiers, encrypted per-option sums. Every rule in it is a rule the batch circuit must prove. |
-| `rollup/batch.mjs`, `rollup/pubdata.mjs` | Batch building and the pubdata / commitment encodings, byte for byte as the contract parses them. |
-| `rollup/operator.mjs` | Follows the L1 priority queue, accepts ballots, and settles batches (commit → prove → verify → execute), retrying unfinished ones. |
-| `rollup/server.mjs`, `rollup/main.mjs` | The HTTP API and the process entry point. |
-| `rollup/v2/` | The operator for `ZkVotingRollupV2`, its API (`/v2/…`), and `desk.mjs` for clerks and guardians. State and proofs are with the Rust prover (`../prover`, `rollup/prover.mjs`). Chosen by the deployment record's `rollupVersion: 2` or `ROLLUP_VERSION=2` ([L2](../docs/L2.md#the-v2-rollup-zkvotingrollupv2)). |
-| `relay/relay.mjs` | A relay for sealed v2 ballots, for somebody else to run: it hides voters' addresses from the operator. |
-| `../apps/node/public/ballot-crypto.js` | Ballot and guardian cryptography shared with the browser and the node. |
+| `rollup/main.mjs` | The entry point. Takes the environment and what `/setup` has saved, starts the operator, and next to it the one of the first contract if there is a record of that. |
+| `rollup/v2/operator.mjs` | Follows the queue on L1, takes ballots, makes batches, and brings batches, their proofs and the results to L1. It can be stopped anywhere, and finds out from L1 what is left to do. |
+| `rollup/v2/api.mjs`, `rollup/server.mjs` | The HTTP API (`/v2/…`; `/health` and `/v1/…`). |
+| `rollup/v2/l1.mjs`, `rollup/v2/deploy.mjs` | The contract, and how to put it on a test chain without a compiler. |
+| `rollup/v2/machines.mjs` | Machines somewhere else that make proofs ([A machine for proofs](../docs/self-hosting/prover.md)). |
+| `rollup/v2/desk.mjs` | A command for each step of a clerk and of a guardian, for people who want no site in between (`npm run desk`). |
+| `rollup/prover.mjs`, [`../prover`](../prover/README.md) | Starts the prover service (Rust) and talks to it. It holds the state of the L2 and the waiting ballots, and makes the proofs. |
+| `relay/relay.mjs` | A relay for sealed ballots, for somebody else to run: it hides voters' addresses from the operator. |
+| `../packages/ballot/` | What voters' and guardians' devices run (WebAssembly). |
+| `lease/` | The writer lease of the site (`apps/node`). The operator has none: run one process on a data folder. |
 
 ## What is public
 
-A ballot reaches L1 only as a nullifier and a hiding commitment, inside batch pubdata. The
-operator keeps each ballot's ciphertexts privately, and only so a revote can replace the earlier
-vector. It forgets them when the election closes. The API never returns a ciphertext, a live
-ballot count or a partial sum. The one ciphertext that leaves the operator is the final
-per-option sum, carried in the CLOSE response that L1 hands to the guardians.
+L1 gets, for each batch and election, the number of its ballots, the encrypted sums over all of them, and one number
+for each ballot (its nullifier) that says nothing about its voter. The ballots themselves do not go there, not even
+encrypted, unless a voter whom the operator refuses sends one to L1 (`forceBallot`). The operator keeps the encrypted
+ballots until their batch is final, and its API never returns one. How many ballots an election has so far is public
+with each batch.
 
 ## API (default `127.0.0.1:8546`)
 
 | Request | Answer |
 | --- | --- |
-| `GET /health` | HTTP 200. `status` is `ok` once the rollup is ready, `starting` before the first init attempt finishes, or `degraded` with a short `reason` when `L2_ALLOW_DEGRADED` is on and startup failed |
-| `GET /v1/status` | L1 rollup, last batch, state root, queued requests, desert mode. HTTP 503 with `status: "degraded"` until the rollup is ready |
-| `GET /v1/batches?limit=50` | Recent batches: number, time, root, commitment, op counts, L1 transactions |
-| `GET /v1/elections/:id` | Window, joint key, roll size and root, nullifier root; ballot count only after close |
-| `GET /v1/elections/:id/roll/:commitment` | Membership path for a voter's ballot proof |
-| `GET /v1/receipts/:electionId/:nullifier` | `pending` → `committed` → `settled` (with batch and L1 transaction), or `rejected` |
-| `GET /v1/elections/:id/desert-proof` | Arguments for `desertClose`, only once L1 is in desert mode |
-| `POST /v1/ballots` | `{ electionId, nullifier, ciphertexts, proof, eligibility }`. Needs `Authorization: Bearer $L2_BALLOT_TOKEN`. Without a token the operator takes no ballots, except on `127.0.0.1` with the local test chain (31337). |
+| `GET /health` | `ok`; `standby` while the rollup is not usable; `starting` or `degraded` with `L2_ALLOW_DEGRADED` on. HTTP 503 with `prover_unavailable` when the prover has stopped: the process then ends itself |
+| `GET /v2/status` | Contract, L2, last batches, the key for sealed ballots, the prover, and `troubles`: what does not work right now |
+| `GET /v2/batches?limit=50` | Recent batches with their L1 transactions |
+| `GET /v2/elections` | Ids, states and times |
+| `GET /v2/elections/:id` | The election with its questions, and a path from it to the state root on L1 |
+| `GET /v2/elections/:id/roll` | The whole roll, 32 bytes an entry |
+| `GET /v2/elections/:id/ballots` | Nullifiers of the ballots that are final on L1, 8 bytes each |
+| `PUT /v2/elections/:id/manifest`, `…/ceremony` | The questions, and the guardians' dealings. L1 has the hash of both |
+| `POST /v2/elections/:id/shares` | A guardian's part of the result |
+| `POST /v2/ballots` | A ballot: 640 bytes and its proof (`application/octet-stream`) |
+| `POST /v2/boxes` | `{ boxes: [base64] }`: sealed ballots, from a relay |
+| `POST /v2/work/…`, `GET /v2/work` | For machines that make proofs, with a token of their own; how they are doing |
 
-The operator checks every ballot's validity proof before queueing it: each option encrypts 0 or
-1, and they add up to exactly 1. Eligibility (membership in the roll without revealing who) is
-the voter's Groth16 ballot proof. Until that circuit has a ceremony, only
-`ZK_VOTING_ALLOW_MOCK_PROOFS=1` on chain 31337 accepts ballots, and the node vouches for its
-authenticated voters.
+Nobody needs a password for the rest: ballots and guardians' parts carry their own proofs, and what comes in is checked
+against L1. A site passes on only what voters, guardians, relays and provers need, under `/l2/v2/…`
+(`apps/node/src/routes/l2.mjs`), without cookies and without a log. The rolls and lists of ballots are given out whole on
+purpose: to ask for one entry would tell who is asking.
 
 ## Run
 
-Docker Compose runs all of this (`docker compose up -d --build` in `voting_node/`, with the
-`local-l1` profile that `.env.example` turns on). By hand:
+In an installation there is nothing to do: Docker Compose runs the operator as the service `l2`, with the prover in
+its image, and `/setup` tells it which contract to use. By hand, on a private chain, from `voting_node/`:
 
 ```bash
-# L1: Anvil and the rollup with the mock batch verifier
-anvil &
-(cd ../../smart-contracts && make deploy-local)        # writes deployments/local.json
+npm ci
+npm run prover:build && npm run ballot:build    # once; needs Rust (3 minutes and 1 minute)
+anvil &                                         # a chain on 127.0.0.1:8545 (Foundry)
 
-L1_RPC=http://127.0.0.1:8545 \
-ROLLUP_ADDRESS=$(jq -r .rollup ../../smart-contracts/deployments/local.json) \
-OPERATOR_PRIVATE_KEY=0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80 \
-ZK_VOTING_ALLOW_MOCK_PROOFS=1 \
-npm run l2:operator
+export L1_RPC=http://127.0.0.1:8545 ROLLUP_DEPLOYMENT_FILE=$PWD/record.json
+# Anvil's public accounts: 0 starts the L2 and is the site's, 1 is the operator's. Never use them elsewhere.
+export ROLLUP_PRIVATE_KEY=0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80
+export OPERATOR_PRIVATE_KEY=0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d
+
+PRIVATE_KEY=$ROLLUP_PRIVATE_KEY OPERATOR=0x70997970C51812dc3A010C7d01b50e0d17dc79C8 VERIFIER=mock \
+  node l2/rollup/v2/deploy.mjs record.json      # the contract, and an L2 on it
+npm run l2:operator &
+L2_URL=http://127.0.0.1:8546 ALLOW_DEV_LOGIN=1 npm run dev    # the site, on :3000
 ```
+
+`VERIFIER=mock` takes verifiers that believe everybody. Without it the contract checks real proofs, and the operator
+makes them (about 10 GB of memory). [L2](../docs/L2.md#the-v2-rollup-zkvotingrollupv2) has the way with Foundry's scripts,
+and an election from the command line.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `L1_RPC`, `L1_CHAIN_ID` | required, RPC's id | L1 endpoint |
+| `L1_RPC`, `L1_CHAIN_ID` | required, the RPC's id | L1 endpoint |
 | `L1_RPC_AUTH_TOKEN` | unset | Optional bearer token for an L1 RPC that requires auth. Empty sends no Authorization header. |
-| `ROLLUP_ADDRESS` | required unless the record below names it | `ZkVotingRollup` |
-| `ROLLUP_DEPLOYMENT_FILE` | unset | A deployment record (`deployments/local.json`); fills `ROLLUP_ADDRESS` |
-| `OPERATOR_PRIVATE_KEY` | required | An account the governor added with `setOperator`. An Anvil dev key is refused off chain 31337 |
-| `L2_DATA_DIR` | `./data` | Private operator state (`rollup-operator.json`, mode 0600) |
+| `ROLLUP_DEPLOYMENT_FILE` | unset | A deployment record, such as `record.json` above; names the contract, its version, the L2 and the first block |
+| `ROLLUP_ADDRESS`, `ROLLUP_VERSION`, `ROLLUP_L2_ID`, `ROLLUP_DEPLOY_BLOCK` | from the record | The same one by one. Without a record the version is `1`: say `ROLLUP_VERSION=2` |
+| `OPERATOR_PRIVATE_KEY` | unset | An operator of the L2 (`setOperator`); it pays the gas. Without one the process only watches. An Anvil dev key is refused off chain 31337 |
+| `ROLLUP_V1_DEPLOYMENT_FILE` | unset | A record of the first contract on the practice chain, to go on with its votes as well |
+| `INSTALL_DIR` | unset | What `/setup` has saved for the site and its L2. It fills every variable above that is empty. When it changes, the process ends itself, for its container to start it anew |
+| `L2_DATA_DIR` | `./data` | The operator's files, one folder for each L2 (mode 0600) |
 | `L2_RPC_HOST`, `L2_RPC_PORT` | `127.0.0.1`, `8546` | API bind |
-| `L2_BATCH_SECONDS` | `10` | Batch interval |
-| `L2_BALLOT_TOKEN` | unset | Bearer token for `POST /v1/ballots`, the same value as the node's. Required off the local test chain |
-| `L2_ALLOW_DEGRADED` | empty (off) | `1`, `true`, `yes`, or `on`: if genesis is missing, the rollup address or operator key is missing or unusable, the L1 chain id check fails, or there is no batch prover, stay up instead of exiting. `/health` is HTTP 200 with `status: "degraded"` and a short `reason`. The process does not batch, prove, or submit to L1, and it retries init (2s, then 4s, 8s, 16s, capped at 30s) until that succeeds. Empty, `false`, `0`, or `off` keeps the fail-fast exit. Set it when the stack should stay up while L1 is still coming online. |
-| `ZK_VOTING_ALLOW_MOCK_PROOFS` | unset | `1`: accept ballots without an eligibility proof. Only on chain 31337 and the trusted testnets Sepolia (11155111) and Hoodi (560048) |
-| `L2_STANDBY_WHEN_UNCONFIGURED` | unset | `true`, and only when `L2_ALLOW_DEGRADED` is off: when the rollup is not usable (unset, no genesis, L1 unreachable, no batch prover), serve `/health` as `"status":"standby"` and 503 elsewhere instead of exiting. No ballots, batches, L1 transactions, or retry. Restart `l2` after fixing the rollup |
+| `L2_BATCH_SECONDS` | `10` | How often it looks for work |
+| `L2_ALLOW_DEGRADED` | off | `1`, `true`, `yes`, or `on`: if the rollup is not usable at the start, stay up, say `degraded` with a short `reason`, and try again (after 2 s, 4 s, 8 s, 16 s, then every 30 s). Nothing goes to L1 until it works |
+| `L2_STANDBY_WHEN_UNCONFIGURED` | off | `true`, and only when `L2_ALLOW_DEGRADED` is off: stay up and say `standby`. Once `/setup` has chosen a network, it also ends itself every minute, for its container to try again. Compose switches this on |
+
+With both switches off, the process ends when the rollup is not usable. The variables for batches, confirmations and
+provers are in [L2](../docs/L2.md#start-one).
 
 ## Test
 
 ```bash
 npm run prover:build && npm run ballot:build   # once, for the v2 tests
-npm run test:l2          # vectors, state rules, elections on v1 and v2 on Anvil
+npm run test:l2          # vectors, state rules, elections on both contracts on Anvil
 ZKV_E2E_REAL_PROVER=1 node --test l2/rollup/test/v2-real-prover.test.mjs   # opt-in: v2 with real proofs (5 minutes, 10 GB)
 npm run fixture:contracts   # regenerate the JS election that smart-contracts/test/CrossLanguage.t.sol settles
 ```
 
-With `L2_ALLOW_DEGRADED` on, the HTTP server listens before `Operator.init` and before any
-L1 read, so `/health` answers while startup is still in progress (`status: "starting"`).
-That flag takes the process. `L2_STANDBY_WHEN_UNCONFIGURED` applies only when
-`L2_ALLOW_DEGRADED` is off: the operator then stays in standby without retrying, and a
-restart is required after the rollup is fixed.
-
-In v1 mode (the default) the operator settles only against
-`MockBatchVerifier`, which the contract accepts only on chain 31337 and, as **trusted
-settlement**, on the Sepolia and Hoodi testnets (see [Trusted testnet](#trusted-testnet)). With both flags off,
-`main.mjs` exits if that verifier is not the one on L1, or if another startup check fails.
-With `L2_ALLOW_DEGRADED` on, it stays in degraded mode (no L1 submissions) and retries. Routes that need the rollup answer HTTP 503 with `status: "degraded"` and the same
-`reason` `/health` reports. The warning line names that reason and does not include the
-operator key, `L1_RPC_AUTH_TOKEN`, or an RPC URL that carries credentials.
-
 ## Trusted testnet
 
-To run the whole private L2 → L1 flow on a public testnet before the batch circuit exists,
-deploy the rollup with `MockBatchVerifier` on Sepolia (11155111) or Hoodi (560048):
+A contract whose verifiers believe everybody is **trusted settlement, not a validity rollup**. L1 accepts every batch and
+every result without a proof, so whoever runs the operator is trusted for all of it. That is what the practice chain
+has, and what `/setup` offers on Sepolia (11155111) and Hoodi (560048) for a site without a machine for proofs. The status says
+`trustedSettlement: true`, and pages must say so as well. Never run a binding election on it. On every other
+chain the contract refuses such verifiers.
 
-```bash
-cd ../../smart-contracts
-GOVERNOR=0x… OPERATOR=0x… CLERK=0x… \
-forge script script/DeployTrustedTestnet.s.sol --rpc-url $RPC --private-key $KEY --broadcast
-```
+## The first contract
 
-Then run the operator against `deployments/<chainId>.json` with `ZK_VOTING_ALLOW_MOCK_PROOFS=1`
-and a real (non-Anvil) operator key.
+`ZkVotingRollup` ([design](../../smart-contracts/docs/ROLLUP.md)) takes no new votes. The ones that were made before December 2026
+go on until they are counted. Nothing proves its batches, so it is trusted settlement as well.
 
-This is **trusted settlement, not a validity rollup**. L1 accepts every batch without a proof,
-so the operator is trusted for every state root and every tally, and ballots carry no
-eligibility proof (the node vouches for its signed-in voters). `ZkVotingRollup.trustedSettlement()`
-returns `true` for such a deployment, and interfaces must say so. Never run a binding election
-on it. Mainnet and every other chain still refuse a mock verifier.
+| Piece | Job |
+| --- | --- |
+| `rollup/state.mjs` | The state machine: elections, rolls, nullifiers, encrypted per-option sums. |
+| `rollup/batch.mjs`, `rollup/pubdata.mjs` | Batch building and the pubdata / commitment encodings, byte for byte as the contract parses them. |
+| `rollup/operator.mjs` | Follows the L1 priority queue, accepts ballots, and settles batches (commit → prove → verify → execute). |
+| `rollup/rebuild.mjs`, `rollup/scripts/rebuild-from-l1.mjs` | Makes a lost state file anew from L1 ([Backups](../docs/self-hosting/backups.md#rebuild-the-l2-operator-state-from-l1)). |
+| `../apps/node/public/ballot-crypto.js` | Its ballot and guardian cryptography, shared with the browser and the node. |
+
+A ballot reaches L1 as a nullifier and a hiding commitment. The operator keeps the ciphertexts privately, only so a
+revote can replace the earlier vector, and forgets them when the election closes. The one ciphertext that leaves it is the
+final per-option sum, for the guardians. Its state is one file, `rollup-operator.json`.
+
+| Request | Answer |
+| --- | --- |
+| `GET /v1/status` | L1 rollup, last batch, state root, queued requests, desert mode |
+| `GET /v1/batches?limit=50` | Recent batches: number, time, root, commitment, op counts, L1 transactions |
+| `GET /v1/elections/:id` | Window, joint key, roll size and root, nullifier root; ballot count only after close |
+| `GET /v1/elections/:id/roll/:commitment` | Membership path for a voter's ballot proof |
+| `GET /v1/receipts/:electionId/:nullifier` | `pending` → `committed` → `settled` (with batch and L1 transaction), or `rejected` |
+| `GET /v1/elections/:id/desert-proof` | Arguments for `desertClose`, only once L1 is in desert mode |
+| `POST /v1/ballots` | `{ electionId, nullifier, ciphertexts, proof, eligibility }`. Needs `Authorization: Bearer $L2_BALLOT_TOKEN` (the same value as the site's). Without a token it takes no ballots, except on `127.0.0.1` with chain 31337 |
+
+It checks every ballot's validity proof before queueing it: each option encrypts 0 or 1, and they add up to exactly 1.
+Eligibility was to be the voter's Groth16 ballot proof, whose circuit never had a ceremony. So ballots come without
+one: with `ZK_VOTING_ALLOW_MOCK_PROOFS=1`, only on chain 31337, Sepolia and Hoodi, and the site vouches for its
+signed-in voters. For development, `./scripts/deploy.sh --target local` puts this contract on a local chain
+([scripts](../scripts/README.md)).

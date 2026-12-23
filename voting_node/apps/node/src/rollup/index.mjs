@@ -11,7 +11,7 @@ import { RollupService } from './service.mjs';
 
 /** What is asked about one vote goes to the service that has it. */
 const ABOUT_A_VOTE = [
-  'addDealing', 'addSignature', 'acceptGuardianInvite', 'ballotContext', 'booth', 'canRecast', 'castBallot', 'close',
+  'addDealing', 'addSignature', 'acceptGuardianInvite', 'ballotContext', 'booth', 'callOff', 'canRecast', 'castBallot', 'close',
   'commitGuardian', 'dispute', 'enrollGuardian', 'finalize', 'finalizeKey', 'guardianRoster', 'inbox', 'inviteGuardian',
   'markSharesReceived', 'myGuardianSlots', 'papers', 'postShareMessage', 'postShares', 'prepare', 'publish', 'receipt',
   'registerGuardianKey', 'reinviteGuardian', 'removeGuardian', 'reopen', 'replaceGuardian', 'reportProblem',

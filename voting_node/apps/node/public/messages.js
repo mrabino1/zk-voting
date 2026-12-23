@@ -6,7 +6,7 @@
  * in the language that the page is read in now. It never says how somebody voted.
  */
 
-import { getLocale, localeTag, t } from "./i18n.js";
+import { getLocale, regionTag, t } from "./i18n.js";
 
 const SHOWN = 10;
 
@@ -19,7 +19,7 @@ export function messageText(n, part) {
   return text === `notify.${n.key}${part}` ? written : text;
 }
 
-const when = (iso) => new Intl.DateTimeFormat(localeTag(), { dateStyle: "medium", timeStyle: "short" }).format(new Date(iso));
+const when = (iso) => new Intl.DateTimeFormat(regionTag(), { dateStyle: "medium", timeStyle: "short" }).format(new Date(iso));
 
 /**
  * @param {Function} h

@@ -2,7 +2,7 @@
 
 **NOT FOR PROFIT** — civic public good. Not a commercial product.
 
-`docker-compose.tailscale.yml` is the full zk-voting stack plus a [`tailscale/tailscale:stable`](https://hub.docker.com/r/tailscale/tailscale) sidecar. It joins the Node to your tailnet, issues an HTTPS certificate for a `*.ts.net` name, and proxies to the Node. Use it to:
+`docker-compose.tailscale.yml` is the whole site plus a [`tailscale/tailscale:stable`](https://hub.docker.com/r/tailscale/tailscale) sidecar. It joins the site to your tailnet, gets an HTTPS certificate for a `*.ts.net` name, and passes requests on to the site. Use it to:
 
 - give officers and operators **private access** without opening any public port;
 - get **HTTPS for passkeys** with no domain or reverse proxy of your own;
@@ -16,25 +16,33 @@ In the Tailscale admin console, open **Settings → Keys → Generate auth key**
 
 ## 2. Configure
 
-Add to `.env`:
-
-```env
-TS_AUTHKEY=tskey-auth-...        # required
-TS_HOSTNAME=zk-voting            # machine name on the tailnet
-VOTE_FQDN=zk-voting.your-tailnet.ts.net
-TRUST_PROXY=1
+```bash
+git clone https://github.com/<your-account>/zk-voting.git
+cd zk-voting/voting_node
+./setup.sh --domain zk-voting.your-tailnet.ts.net --own-proxy --no-start
 ```
 
-`VOTE_FQDN` must be the exact HTTPS name Tailscale serves (`<TS_HOSTNAME>.<tailnet>.ts.net`), otherwise passkeys are refused.
+The address must be the exact HTTPS name that Tailscale serves (`<TS_HOSTNAME>.<tailnet>.ts.net`), otherwise passkeys are refused.
+
+That makes the passwords and writes them into `.env`. Add three lines to it:
+
+```env
+TS_AUTHKEY=tskey-auth-...
+TS_HOSTNAME=zk-voting
+COMPOSE_FILE=docker-compose.tailscale.yml
+```
+
+`TS_HOSTNAME` is the machine's name on the tailnet. The last line makes `./setup.sh`, `./update.sh` and every `docker compose` command use this Compose file. **Without it, `./update.sh` starts the site without the sidecar.** An installation from before December 2026 needs the line as well.
 
 ## 3. Start
 
 ```bash
-docker compose -f docker-compose.tailscale.yml up -d --build
-docker compose -f docker-compose.tailscale.yml ps
+./setup.sh -y
 ```
 
-Open `https://zk-voting.your-tailnet.ts.net` from any device on the tailnet. The first HTTPS request can take a few seconds while the certificate is issued.
+This builds and starts everything, which takes 5 to 20 minutes the first time, and prints a link. Open it from any device on the tailnet, and go on with [First launch](./first-launch.md). The first HTTPS request can take a few seconds while the certificate is issued.
+
+Update with `./update.sh`, as anywhere else ([Upgrading](./upgrading.md)).
 
 ## How it is wired
 
@@ -44,16 +52,16 @@ Open `https://zk-voting.your-tailnet.ts.net` from any device on the tailnet. The
 | `TS_HOSTNAME` | `${TS_HOSTNAME:-zk-voting}` | Tailnet machine name. |
 | `TS_STATE_DIR` | `/var/lib/tailscale` on volume `tailscale-state` | Keeps the node identity across restarts, so the key is used once and the name stays stable. |
 | `TS_USERSPACE` | `true` | No `NET_ADMIN` capability or `/dev/net/tun` needed. |
-| `TS_SERVE_CONFIG` | `/config/serve.json` | Written at start-up: HTTPS on 443 proxies to `http://node:3000`. `${TS_CERT_DOMAIN}` is filled in by Tailscale. |
+| `TS_SERVE_CONFIG` | `/config/serve.json` | Written at start-up: HTTPS on 443 is passed on to `http://node:3000`. `${TS_CERT_DOMAIN}` is filled in by Tailscale. |
 | `TS_FUNNEL` | `${TS_FUNNEL:-false}` | `true` publishes the site to the internet through Funnel (the tailnet policy must allow Funnel for this node). |
 | `TS_ENABLE_HEALTH_CHECK` | `true` | Serves `/healthz` on `TS_LOCAL_ADDR_PORT` (`127.0.0.1:9002`): HTTP 200 once the node has a tailnet IP. |
 | Network | `zk-voting` | Same Compose network as `node`, so the proxy reaches `node:3000`. |
 
-The `node` and `l2` ports are bound to `127.0.0.1` in this file, so nothing is reachable from the public network except through Tailscale (or a proxy you add).
+The site's own port is bound to `127.0.0.1` in this file, and no other service has a port, so nothing is reachable from the public network except through Tailscale (or a proxy you add).
 
 ## Behind Coolify or Dokploy
 
-Pick `docker-compose.tailscale.yml` as the Compose file and set `TS_AUTHKEY` in the UI. You can keep a public Coolify domain on `node` and use the tailnet name for officer access, or skip the public domain and use Funnel. Only one name can be `VOTE_FQDN` (the passkey authority), so choose the one voters will use.
+Pick `/docker-compose.tailscale.yml` in `/voting_node` as the Compose file. Set `TS_AUTHKEY`, `POSTGRES_PASSWORD` (a long random word), `SETUP_TOKEN` (the code for `/setup`), `VOTE_FQDN` and `TRUST_PROXY=1` in the UI. You can keep a public Coolify domain on `node` and use the tailnet name for officer access, or skip the public domain and use Funnel. Only one name can be `VOTE_FQDN` (the passkey authority), so choose the one voters will use.
 
 ## Alternative: share the network namespace
 

@@ -29,6 +29,18 @@ function rememberProof(text) {
   }
 }
 
+/** What the site says about a receipt. A receipt stays good after a new ballot of the same person (receipts.mjs). */
+function receiptSays(r) {
+  if (!r.counted) return t("receipt.fixed.noMatch", "There is no accepted ballot with this receipt.");
+  if (r.replacement) {
+    return r.inFinalTally
+      ? t("receipt.care.newCounted", "Your new ballot is in the final count. The receipt does not show what you chose.")
+      : t("receipt.care.newArrived", "Your new ballot has arrived. It goes into the final count, not into the numbers by the hour.");
+  }
+  if (!r.published) return t("receipt.care.waitsForHour", "This ballot has arrived. It appears in the public record when this hour is over, so that nobody can tell from the time whose it is.");
+  return t("receipt.care.onlyThere", "A receipt shows that a ballot is there. It does not show how somebody voted, and nobody can find that out with it.");
+}
+
 function fmtTime(ts) {
   if (ts == null || ts === "") return "—";
   const n = Number(ts);
@@ -143,7 +155,7 @@ export async function renderReceiptPortal(main, ctx) {
       state.info = result.counted
         ? result.pdfUnmodified === false
           ? t("receipt.fixed.pdfDiffers", "This ballot was accepted, but the PDF is not the one that the site made.")
-          : result.note
+          : receiptSays(result)
         : t("receipt.fixed.noMatch", "There is no accepted ballot with this receipt.");
       announce(state.info);
     } catch (err) {
@@ -170,7 +182,7 @@ export async function renderReceiptPortal(main, ctx) {
     return h(
       "div",
       { class: "stack" },
-      h("p", { text: m.note || t("receipt.metricsNote", "Counted once an hour. It never shows who chose what.") }),
+      resultsAreSealed(m) ? null : h("p", { text: t("receipt.metricsNote", "Counted once an hour. It never shows who chose what.") }),
       resultsAreSealed(m) ? h("p", { text: sealedUntilLabel(m, formatTime) }) : null,
       resultsAreSealed(m) ? h("p", { class: "field-hint", text: t("results.sealedBody") }) : null,
       h(
@@ -240,7 +252,7 @@ export async function renderReceiptPortal(main, ctx) {
       { class: "receipt", "aria-labelledby": "verify-result-heading" },
       h("h2", { id: "verify-result-heading", text: r.counted ? t("receipt.fixed.countedTitle", "This ballot counts") : t("receipt.fixed.notFound", "Not found") }),
       h("p", {
-        text: r.note || t("receipt.care.onlyThere", "A receipt shows that a ballot is there. It does not show how somebody voted, and nobody can find that out with it."),
+        text: receiptSays(r),
       }),
       h(
         "ul",

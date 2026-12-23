@@ -69,11 +69,13 @@ way to make and run votes. Ten languages everywhere but in Site admin and the ba
 
 - *Civic votes that are going on* stay on the first contract until they are counted. New ones are made on the second.
   The practice chain gets that contract when the site starts.
-- *Votes that were being prepared* move over. Their guardians are invited anew, and people who are admitted already
-  confirm once with their passkey.
+- *Votes that were being prepared* move over. Invite their guardians once more, on the page of the vote. People who
+  are admitted already are asked to confirm with their passkey.
 - *Polls without guardians* had no key, and somebody typed their result in. One in which nobody has voted yet gets a
   key and is counted like any other. One with ballots cannot be counted: make it anew.
 - *Ways to sign in* stay as they are on your site. A new site starts with passkeys and email.
+- *Terms of Use*: the template says how civic votes work now. A site without Terms of its own sends the new text by
+  email to everybody who signs in.
 
 **What you should look at**
 

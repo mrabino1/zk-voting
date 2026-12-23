@@ -8,6 +8,7 @@
 import { resultsAreSealed, sealedUntilLabel } from "./election-type-ui.js";
 import { parts, t } from "./i18n.js";
 import { present } from "./nodes.js";
+import { outcomeText } from "./outcome-text.js";
 
 const PHASE_ORDER = ["before", "during", "after"];
 
@@ -212,7 +213,7 @@ function checksTable(verification, h) {
             "tr",
             { class: row.ok ? "check-ok" : "check-fail" },
             h("td", { text: row.group }),
-            h("td", { text: row.name }),
+            h("td", {}, h("code", { text: row.name })),
             h("td", { text: row.result || (row.ok ? t("outcomes.fixed.pass", "In order") : t("outcomes.fixed.fail", "Not in order")) })
           )
         )
@@ -286,20 +287,20 @@ function certifiedBlock(detail, ctx) {
       "div",
       { class: "notice notice-warn", role: "status" },
       h("h2", { text: t("results.emptyClosedTitle") }),
-      h("p", { text: certified?.message || t("outcomes.awaiting", "Voting has ended. It is not counted yet.") })
+      h("p", { text: t("outcomes.awaiting", "Voting has ended. It is not counted yet.") })
     );
   }
   return h(
     "section",
     { class: "outcomes-certified", "aria-labelledby": "certified-heading" },
     h("h2", { id: "certified-heading", text: t("results.certifiedResults") }),
-    h("p", { text: certified.message }),
+    h("p", { text: t("results.countedLede", "This is the count of all ballots, made after the end. It never shows who chose what. Ballots that do not count are left out.") }),
     ...(certified.questions || []).map((q) =>
       h(
         "section",
         { class: "question" },
         h("h3", { text: q.prompt || q.id }),
-        q.outcome?.note ? h("p", { class: "field-hint", text: q.outcome.note }) : null,
+        q.outcome ? h("p", { class: "field-hint", text: outcomeText(q.outcome) }) : null,
         h(
           "div",
           { class: "table-wrap" },
@@ -358,14 +359,15 @@ export async function renderOutcomesDetail(main, ctx) {
   const roots = detail.roots || {};
   const turnout = detail.turnout || {};
   const errors = Array.isArray(v.errors) ? v.errors : [];
+  const phase = phaseCopy()[detail.phase];
 
   main.replaceChildren(...present(
     h(
       "div",
       { class: "page-head" },
-      h("p", { class: "kicker", text: detail.phaseLabel || detail.phase }),
+      h("p", { class: "kicker", text: phase?.title }),
       h("h1", { text: detail.title }),
-      h("p", { class: "lede", text: detail.phaseNote }),
+      h("p", { class: "lede", text: phase?.body }),
       h(
         "p",
         { class: "cluster" },
@@ -382,7 +384,8 @@ export async function renderOutcomesDetail(main, ctx) {
           h(
             "ul",
             {},
-            ...errors.map((msg) => h("li", { text: String(msg) }))
+            // From the auditor's program, which speaks English (tools/auditor).
+            ...errors.map((msg) => h("li", { lang: "en", text: String(msg) }))
           )
         )
       : h(

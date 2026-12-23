@@ -10,7 +10,7 @@
  */
 
 import { mountCivicOffice, nextInOffice } from "./civic-office.js";
-import { localeTag, t } from "./i18n.js";
+import { regionTag, t } from "./i18n.js";
 import { present } from "./nodes.js";
 
 const HOUR = 3600;
@@ -19,7 +19,7 @@ const DAY = 24 * HOUR;
 const CIVIC_OPTIONS = 8;
 
 const nowS = () => Date.now() / 1000;
-const when = (s) => new Intl.DateTimeFormat(localeTag(), { dateStyle: "medium", timeStyle: "short" }).format(new Date(Number(s) * 1000));
+const when = (s) => new Intl.DateTimeFormat(regionTag(), { dateStyle: "medium", timeStyle: "short" }).format(new Date(Number(s) * 1000));
 const toInput = (s) => {
   const d = new Date(Number(s) * 1000);
   return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
@@ -583,7 +583,8 @@ export async function renderVoteDesk(main, ctx, id) {
     const over = v.counted || v.cancelled || nowS() >= v.cutoffTime;
     const buttons = [
       locked ? null : h("a", { class: "btn btn-secondary", href: `${deskOf(v)}/edit`, "data-nav": "", text: t("officeVotes.desk.edit", "Change questions or dates") }),
-      over || v.rollup?.published
+      // On Ethereum nobody can stop a vote any more once it has started.
+      over || (v.rollup?.published && (v.rollup.version !== 2 || nowS() >= v.startTime))
         ? null
         : button(
             t("officeVotes.desk.cancel", "Call this vote off"),

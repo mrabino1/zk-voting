@@ -10,6 +10,7 @@
 import { createBallotMaker } from "../../../packages/ballot/ballot.js";
 import { openBooth } from "../../../packages/ballot/booth.js";
 import { choicesOf, sameQuestions } from "./ballot-v2.js";
+import { programError } from "./errors.js";
 import { t } from "./i18n.js";
 import { voterKeys } from "./voter-key.js";
 
@@ -122,7 +123,7 @@ export function openDeviceVote({ api, election, onChange }) {
         // The same person's ballot has arrived already, from this page or another device. A second
         // one never counts, and the receipt of the first is known: it belongs to the person.
         if (/has voted/.test(err.message) && booth.ballot()) return receipt(booth.ballot().nullifier, { earlier: true });
-        throw err;
+        throw programError(err);
       } finally {
         tell("ready");
       }

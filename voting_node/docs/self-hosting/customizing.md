@@ -2,8 +2,17 @@
 
 **NOT FOR PROFIT** — civic public good. Not a commercial product.
 
-A Node's home page (`/`) can be rebuilt without changing code, the way a Discourse forum gets its
-own home page, CSS and header. There are three parts:
+Most of what a site looks like needs neither CSS nor HTML. **Site admin** has a page for each:
+
+| You want to change | Page |
+| --- | --- |
+| Name, tagline, logo, icon, colours, fonts, corners, menu, notices | Name, colours, menu |
+| Any text on the pages, in every language | Texts |
+| The emails | Emails |
+| Pictures: upload them, and take their address from there | Pictures and files |
+
+This page is about what goes further. A site's home page (`/`) can be rebuilt without changing code, the way
+a Discourse forum gets its own home page, CSS and header. There are three parts:
 
 - **Landing page builder.** The page is a list of sections. Reorder, hide, edit or remove the
   built-in parts, and add your own (hero, text, images, cards, questions, election lists, …).
@@ -14,7 +23,7 @@ All three are edited in **Site admin > Landing page** and **Site admin > Custom 
 the [JSON API](#json-api), or from files in your fork. Every route validates input with the same
 rules, so nothing reaches the page that the editor would refuse.
 
-You need the `edit_layout` capability (site administrators have it).
+You need the `edit_layout` capability. Super admins, admins and designers have it (Site admin > Roles & users).
 
 ## Drafts, preview, publish
 
@@ -29,7 +38,7 @@ Every change goes to a **draft**. Visitors see the **published** version until y
 | History | The last 20 published versions. Restore copies one into the draft. |
 | Export / Import | Download the draft or published theme as one JSON file, or load one into the draft. |
 
-Every save, publish, restore and import is written to the site audit log (Site admin > Audit),
+Every save, publish, restore and import is written to the site audit log (Site admin > Audit log),
 with the account and, for API calls, the API key id.
 
 ## Sections
@@ -67,7 +76,7 @@ today's page exactly.
 
 | Type | Props |
 | --- | --- |
-| `hero` | `heading` (required), `subheading`, `imageUrl`, `imageAlt`, `imageDecorative`, `background`, `backgroundImage`, `textColor`, `align` (`left`, `center`), `buttons` (up to 4 of `{label, href, style}`) |
+| `hero` | `heading` (required), `subheading`, `imageUrl`, `imageAlt`, `imageDecorative`, `background`, `backgroundImage`, `textColor`, `align` (`left`, `center`), `buttons` (up to 3 of `{label, href, style}`) |
 | `rich_text` | `markdown`: headings, **bold**, *italic*, `code`, links, lists, quotes, `---` |
 | `image` | `url` (required), `alt` (required unless `decorative: true`), `caption`, `href` |
 | `features` | `heading`, `columns` (2, 3 or 4), `items`: 2 to 6 cards of `{icon, title, text, href, imageUrl, imageAlt, imageDecorative}` |
@@ -81,7 +90,8 @@ today's page exactly.
 | `plugin` | `plugin`, `slot`: renders an enabled plugin's client slot (use the `landing` slot) |
 
 Links and image addresses must be a site path (`/faq`) or `https://`. Links may also be `#anchor`
-or `mailto:`. Anything else is refused.
+or `mailto:`. Anything else is refused. Upload your own pictures under Site admin > Pictures and files, and
+use the address shown there.
 
 ### Accessibility checks
 
@@ -116,13 +126,13 @@ warns when the CSS uses `display: none` or `visibility: hidden`.
 
 ### Colours and shapes to build on
 
-**Site admin > Appearance** sets the main colours without any CSS, on every page. Pick as few as
-you like: everything you leave open is worked out from what you picked, so a light background
+**Site admin > Name, colours, menu** sets the main colours and the fonts without any CSS, on every page. Pick
+as few colours as you like: everything you leave open is worked out from what you picked, so a light background
 gives dark text, readable buttons and status colours. The editor warns when two colours you picked
 are too close to read. Visitors who ask their device for more contrast get the high-contrast
 palette instead.
 
-Custom CSS loads after Appearance and has the last word. The rules of the site read these
+Custom CSS loads after these and has the last word. The rules of the site read these
 variables, so setting them restyles whole pages:
 
 | Variables | Used for |
@@ -155,8 +165,8 @@ before inserting it. Allowed: text formatting, headings, lists, links, images, t
 attribute, inline `style`, and any link or image address that is not a site path, `https://`,
 `#anchor` or `mailto:`. Element ids must start with `custom-`.
 
-The header and footer are hidden on operator screens (`/office`, `/admin`, `/back-office`,
-`/site-admin`).
+The header and footer are hidden on the screens for whoever runs the site (`/office`, `/admin`,
+`/back-office`, `/site-admin`, `/setup`).
 
 ### Why there is no custom JavaScript
 
@@ -170,7 +180,7 @@ for the same reason as the CSS rule above.
 ## Safe mode
 
 Add `?safe_mode=1` to any address to see the site as shipped: no custom sections, CSS or HTML, no
-Appearance colours, menu changes or widgets, and no plugins. It stays on for that browser tab;
+colours, fonts, menu changes or widgets of your own, and no plugins. It stays on for that browser tab;
 `?safe_mode=0` turns it off. Use it when a change made the site unusable, then fix or discard it.
 It works in Site admin too: open `/site-admin/layout?safe_mode=1`.
 

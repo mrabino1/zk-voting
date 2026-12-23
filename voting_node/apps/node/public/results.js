@@ -8,6 +8,7 @@ import { civicContestCard, contestPhaseStrip, practiceNotice } from "./contests.
 import { electionTypeLabel, resultsAreSealed, sealedUntilLabel } from "./election-type-ui.js";
 import { t } from "./i18n.js";
 import { cancelledNotice } from "./civic-roll.js";
+import { listOf, outcomeText } from "./outcome-text.js";
 import { renderRollupResults } from "./rollup-results.js";
 import { isRollupVote } from "./rollup-vote.js";
 import { verifyTallyProof } from "./tally-proof.js";
@@ -66,7 +67,7 @@ function outcomeBanner(question, h) {
     return h(
       "div",
       { class: "notice notice-warn", role: "status" },
-      h("p", { text: outcome.note || t("results.irvNote") })
+      h("p", { text: outcomeText(outcome) })
     );
   }
   if (outcome.status === "tie") {
@@ -74,17 +75,16 @@ function outcomeBanner(question, h) {
       "div",
       { class: "notice notice-warn results-tie", role: "status" },
       h("p", { class: "results-kicker", text: t("results.tie") }),
-      h("p", { text: outcome.note })
+      h("p", { text: outcomeText(outcome) })
     );
   }
   if (outcome.status === "winner") {
-    const names = (outcome.winners || []).map((w) => w.label).join(", ") || outcome.winner?.label;
     const irv = outcome.method === "irv" || question.method === "irv";
     return h(
       "div",
       { class: "notice notice-ok results-winner", role: "status" },
-      h("p", { class: "results-kicker", text: irv ? t("explorer.irvWinner") : outcome.winners?.length > 1 ? t("results.pluralityWinners") : t("results.pluralityWinner") }),
-      h("p", { text: outcome.note || t("results.declared", { names }) }),
+      h("p", { class: "results-kicker", text: irv ? t("results.irvWinner", "Winner by order of choice") : t("results.pluralityWinner") }),
+      h("p", { text: outcomeText(outcome) }),
       outcome.tieBroken
         ? h("p", { class: "field-hint", text: t("results.lexTie") })
         : null
@@ -94,7 +94,7 @@ function outcomeBanner(question, h) {
     return h(
       "div",
       { class: "notice", role: "status" },
-      h("p", { text: outcome.note || t("results.noVotes") })
+      h("p", { text: outcomeText(outcome) })
     );
   }
   return null;
@@ -131,6 +131,7 @@ function optionRow(opt, question, h) {
 function irvRoundsTable(question, h) {
   const rounds = question.rounds || question.outcome?.rounds;
   if (!Array.isArray(rounds) || !rounds.length) return null;
+  const label = (id) => question.options.find((o) => String(o.id) === String(id))?.label || String(id);
   return h(
     "div",
     { class: "table-wrap" },
@@ -160,8 +161,8 @@ function irvRoundsTable(question, h) {
             h("td", { text: String(round.round) }),
             h("td", { text: String(round.continuing ?? "—") }),
             h("td", { text: String(round.exhausted ?? "—") }),
-            h("td", { text: round.eliminated || "—" }),
-            h("td", { text: round.counts ? JSON.stringify(round.counts) : "—" })
+            h("td", { text: round.eliminated ? label(round.eliminated) : "—" }),
+            h("td", { text: round.counts ? Object.entries(round.counts).map(([id, count]) => `${label(id)}: ${count}`).join(" · ") : "—" })
           )
         )
       )
@@ -377,9 +378,8 @@ export async function renderResults(main, ctx) {
   ];
 
   if (Number(results.excludedCount) > 0) {
-    const reasons = (results.excludedReasons || [])
-      .map((row) => `${row.count} — ${row.reason}`)
-      .join("; ");
+    // "excluded" says nothing that the sentence does not say already.
+    const reasons = listOf((results.excludedReasons || []).filter((row) => row.reason !== "excluded").map((row) => `${row.reason}: ${row.count}`));
     children.push(
       h(
         "div",
@@ -402,7 +402,7 @@ export async function renderResults(main, ctx) {
       h(
         "div",
         { class: "notice notice-warn", role: "status" },
-        h("p", { text: results.message })
+        h("p", { text: t("results.sampleApi") })
       )
     );
   } else if (!available) {
@@ -411,11 +411,11 @@ export async function renderResults(main, ctx) {
         "div",
         { class: "notice notice-warn empty-results", role: "status" },
         h("h2", { text: empty.title }),
-        h("p", { text: results.message || empty.body })
+        h("p", { text: results.hiddenUntil ? t("results.gate", "The numbers for each answer stay hidden until {count} people have voted, or until the poll ends.", { count: results.hiddenUntil }) : empty.body })
       )
     );
   } else {
-    children.push(h("p", { class: "lede", text: results.message }));
+    children.push(h("p", { class: "lede", text: t("results.countedLede", "This is the count of all ballots, made after the end. It never shows who chose what. Ballots that do not count are left out.") }));
     children.push(tallyProofNote(h, election, String(election.electionId || election.id)));
   }
 

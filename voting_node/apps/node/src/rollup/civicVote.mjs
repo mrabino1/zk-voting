@@ -19,7 +19,7 @@ import { checksumAddress, electionDigest, signerOf } from '../../../../packages/
 import { redactL1RpcAuth } from '../../../../l2/l1RpcAuth.js';
 import { questionsToSign } from '../../public/ballot-v2.js';
 import { rollupBallotProblems } from '../../public/rollup-vote.js';
-import { ROLL_CLOSE_WARNING_SECONDS, rollCloseTime } from '../civicRoll.mjs';
+import { ROLL_CLOSE_WARNING_SECONDS, rollCloseTime, rollFinalTime } from '../civicRoll.mjs';
 import { ELECTION_TYPE_VOTE, electionTypeOf } from '../electionType.mjs';
 import { EVENTS } from '../events.mjs';
 import { HttpError } from '../http.mjs';
@@ -469,7 +469,7 @@ export class CivicVotes extends GuardianRoster {
     if (now < closes) return { ...nothing, waitsUntil: closes };
     const before = r.roll?.entries || [];
     // A change in the last minutes would not be in a batch by the start.
-    if (before.length && now > start - r.rollLead / 3) return nothing;
+    if (before.length && now > rollFinalTime(election)) return nothing;
     const { entries, refused } = await this._entries(election);
     entries.sort();
     if (!entries.length && !before.length) return nothing;
@@ -480,6 +480,18 @@ export class CivicVotes extends GuardianRoster {
     await this.store.persist();
     this.log(`civic vote ${election.id}: ${entries.length} voters are on the roll`);
     return { registered: entries.length, disqualified: 0 };
+  }
+
+  /** Calls a vote off on L1, before the site says so. After the start nobody can: the contract refuses it. */
+  async callOff(electionId) {
+    const election = this.store.requireElection(electionId);
+    const r = election.rollup;
+    if (!r?.electionId || election.cancelled || this.now() >= Number(election.startTime)) return;
+    // On another chain than the one the site uses now, that number is somebody else's vote.
+    const seen = await this._look(election, 0).catch((err) => (err.extra?.code === 'NOT_ON_THIS_CHAIN' ? null : Promise.reject(err)));
+    if (seen?.status !== 'open') return;
+    await this._inTurn(electionId, () => this.client.cancelElection(r.electionId).catch(asHttp));
+    this.seen.delete(election.id);
   }
 
   rollSummary(election) {
@@ -701,9 +713,10 @@ export class CivicVotes extends GuardianRoster {
     }
     const seen = await this._look(election, 0);
     const stage = this._stage(election, seen);
+    if (election.cancelled && seen.status === 'open' && seen.start > this.now()) return void (await this.client.cancelElection(r.electionId).catch(asHttp));
+    // An operator that has lost its files gets the questions again, also while people vote.
+    if (seen.operator && !seen.hasPapers && !OVER.includes(seen.status)) await this._handOver(election);
     if (seen.status === 'open' && seen.start > this.now()) {
-      if (election.cancelled) return void (await this.client.cancelElection(r.electionId).catch(asHttp));
-      if (!seen.hasPapers && seen.operator) await this._handOver(election);
       await this._sendRoll(election);
     } else if (!election.rollFrozen && seen.start <= this.now()) {
       // L1 takes no new voters now: nobody is approved here and then refused at the ballot.

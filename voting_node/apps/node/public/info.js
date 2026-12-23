@@ -6,6 +6,7 @@
 
 import { contestFacts, contestPanel, contestPlace, contestSplit, contestTags } from "./contests.js";
 import { electionTypeLabel, resultsAreSealed, sealedUntilLabel } from "./election-type-ui.js";
+import { typeLabel } from "./ballot.js";
 import { t } from "./i18n.js";
 
 function publicOption(raw, index = 0) {
@@ -171,7 +172,7 @@ export async function renderElectionInfo(main, ctx) {
               "li",
               { class: "punch-section" },
               h("h2", { text: question.prompt }),
-              h("p", { class: "field-hint", text: question.type.replace(/_/g, " ") }),
+              h("p", { class: "field-hint", text: typeLabel(question.type) }),
               h(
                 "ul",
                 { class: "punch-options" },

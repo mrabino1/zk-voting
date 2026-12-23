@@ -101,7 +101,11 @@ export async function renderOutcomeVerify(main, ctx) {
       "section",
       { class: "receipt", "aria-labelledby": "outcome-verify-result" },
       h("h2", { id: "outcome-verify-result", text: r.authentic ? t("outcomeVerify.fixed.authenticTitle", "It is genuine") : t("outcomeVerify.fixed.notAuthentic", "Not genuine") }),
-      h("p", { text: r.note || "" }),
+      h("p", {
+        text: r.authentic
+          ? t("outcomeVerify.fixed.genuine", "This site made this report after the vote had ended. A copy that somebody has changed does not pass this check.")
+          : t("outcomeVerify.fixed.otherFile", "This file is not the report that this site made: its fingerprint is another one."),
+      }),
       h(
         "ul",
         { class: "meta-list" },

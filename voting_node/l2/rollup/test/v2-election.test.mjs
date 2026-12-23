@@ -76,7 +76,10 @@ test('an election from the keys to the result', { skip, timeout: 300_000 }, asyn
   // No ballot is left on the operator's disk.
   await a.op.follow();
   const { readdirSync } = await import('node:fs');
-  assert.deepEqual(readdirSync(`${world.home}/operator/prover/ballots`), []);
+  const kept = readdirSync(path.join(world.home, 'operator'), { recursive: true }).map((f) => path.join(world.home, 'operator', f));
+  const folders = kept.filter((f) => f.endsWith(path.join('prover', 'ballots')));
+  assert.equal(folders.length, 1, 'the prover of this L2 has one folder for ballots');
+  assert.deepEqual(readdirSync(folders[0]), []);
   assert.deepEqual(a.op.status().troubles, {});
 });
 

@@ -122,7 +122,7 @@ Polls: [`docs/POLLS.md`](./docs/POLLS.md).
 | Practice chain | Part of every installation (service `l1`). Its contract believes this server, and the pages say so |
 | Sepolia, Hoodi | Can be chosen on `/setup`. Rehearsed on a local chain with the same contracts and real proofs, not on those networks themselves |
 | Polls | Counted by the site: several answers, order of choice, hourly publication, a proved count, ERC-20 token polls. Polls with guardians are **not for production** |
-| Languages | Ten on the pages and in the emails. Site admin, the back office, the explorer and the documentation are in English |
+| Languages | Ten on the pages and in the emails. In English only: Site admin, the back office, the explorer, the documentation, and the PDFs (receipts of polls, official results) |
 | Accessibility | Checks with axe for WCAG 2.2 AA on the main pages ([`docs/ACCESSIBILITY.md`](./docs/ACCESSIBILITY.md)) |
 | Bot API | Public `/api` docs, OpenAPI and `llms.txt`; personal API keys on `/me` ([`docs/BOT_API.md`](./docs/BOT_API.md)) |
 | Independent auditor | `tools/auditor` checks a civic vote again from L1 alone ([`docs/AUDITOR.md`](./docs/AUDITOR.md)) |

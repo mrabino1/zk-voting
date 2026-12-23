@@ -307,10 +307,25 @@ function pollFacts(ctx, poll) {
   ];
 }
 
+/** What a poll does now, in a word. */
+function stateWord(state) {
+  const words = {
+    DRAFT: () => t("polls.stateDraft", "Draft"),
+    ANNOUNCED: () => t("polls.tabScheduled"),
+    SCHEDULED: () => t("polls.tabScheduled"),
+    OPEN: () => t("polls.tabOpen"),
+    CLOSED: () => t("polls.tabClosed"),
+    TALLYING: () => t("polls.stateTallying", "Being counted"),
+    TALLIED: () => t("polls.tabTallied"),
+    CANCELLED: () => t("polls.stateCancelled"),
+  };
+  return words[state]?.() ?? "";
+}
+
 function pollTags(poll) {
   const seen = new Set();
   const tags = [
-    { text: poll.state || "", accent: poll.state === "OPEN" || poll.state === "TALLIED" },
+    { text: stateWord(poll.state), accent: poll.state === "OPEN" || poll.state === "TALLIED" },
     { text: weightingLabel(poll), accent: true },
     { text: ruleLabel(poll) },
     poll.tokenSymbol ? { text: poll.tokenSymbol } : null,
@@ -340,7 +355,7 @@ function nonAbstainTotal(counts) {
 function resultFoot(poll, result) {
   if (poll.state === "CANCELLED") return t("polls.stateCancelled");
   if (!result && poll.state === "ANNOUNCED") return t("polls.stateAnnounced");
-  if (!result) return poll.state || "";
+  if (!result) return stateWord(poll.state);
   const winner = result.winner;
   if (result.outcome === "WINNER" && winner) {
     const quadratic = (result.weighting || poll.weighting) === "quadratic";
@@ -357,7 +372,21 @@ function resultFoot(poll, result) {
   }
   if (result.outcome === "TIE" || (result.flags || []).includes("TIE")) return t("polls.tieLine");
   if ((result.flags || []).includes("QUORUM_NOT_MET") || result.outcome === "QUORUM_NOT_MET") return t("polls.quorumMiss");
-  return result.outcome || poll.state || "";
+  return outcomeWord(result.outcome);
+}
+
+/** How a poll ended, in a word or two. */
+function outcomeWord(outcome) {
+  const words = {
+    WINNER: () => t("polls.decided", "Decided"),
+    DECIDED: () => t("polls.decided", "Decided"),
+    TIE: () => t("polls.tie"),
+    NO_MAJORITY: () => t("polls.noMajorityLine"),
+    NO_BALLOTS: () => t("polls.noBallots"),
+    QUORUM_NOT_MET: () => t("polls.quorumMiss"),
+    THRESHOLD_NOT_MET: () => t("polls.thresholdMiss"),
+  };
+  return words[outcome]?.() ?? "—";
 }
 
 function matchesTab(poll, tab) {
@@ -488,7 +517,7 @@ function storyPanel(h, ctx, poll) {
       : null,
     h("p", { class: "notice", text: votesMode(poll) ? t("polls.snapshotInactive") : holdCopy(poll) }),
     votesMode(poll) ? h("p", { class: "notice", "data-testid": "poll-zk", text: t("polls.zkNote") }) : null,
-    h("p", { class: "notice", text: poll.custodyNote || t("polls.custody") }),
+    h("p", { class: "notice", text: t("polls.custody") }),
     h("p", { class: "notice", "data-testid": "poll-privacy", text: t("polls.privacy") })
   );
 }
@@ -558,7 +587,7 @@ function flagBadges(h, result) {
   if (flags.includes("NO_MAJORITY") || result.outcome === "NO_MAJORITY") badges.push(t("polls.noMajorityLine"));
   if (flags.includes("TIE") || result.outcome === "TIE") badges.push(t("polls.tie"));
   if (result.outcome === "NO_BALLOTS") badges.push(t("polls.noBallots"));
-  if (!badges.length && result.outcome) badges.push(result.outcome);
+  if (!badges.length && result.outcome) badges.push(outcomeWord(result.outcome));
   return h(
     "p",
     { class: "cluster" },
@@ -598,7 +627,7 @@ function questionResult(h, poll, qr, participation) {
     h("p", { class: "field-hint", text: questionTypeLabel(q) }),
     flagBadges(h, qr),
     contestFacts(h, [
-      { label: t("polls.outcome"), value: qr.outcome || "—" },
+      { label: t("polls.outcome"), value: outcomeWord(qr.outcome) },
       { label: t("polls.winner"), value: qr.winner ? optionLabel(view, qr.winner) : "—" },
     ]),
     countBars(h, view, qr.counts, qr.grossCounts, q.pollType === "approval" ? participation : null)
@@ -610,7 +639,7 @@ function resultPanel(h, ctx, poll, result) {
     return contestPanel(
       h,
       t("polls.resultsLink"),
-      h("p", { class: "notice", "data-testid": "poll-unofficial", text: result?.note || t("polls.unofficial") }),
+      h("p", { class: "notice", "data-testid": "poll-unofficial", text: t("polls.unofficial") }),
       h("p", {}, h("a", { href: `/polls/${encodeURIComponent(poll.id)}/results`, "data-nav": "", text: t("polls.resultsLink") }))
     );
   }
@@ -622,7 +651,7 @@ function resultPanel(h, ctx, poll, result) {
     flagBadges(h, result),
     h("p", { class: "contest-foot", text: resultFoot(poll, result) }),
     contestFacts(h, [
-      { label: t("polls.outcome"), value: result.outcome || "—" },
+      { label: t("polls.outcome"), value: outcomeWord(result.outcome) },
       { label: t("polls.winner"), value: result.winner ? optionLabel(poll, result.winner) : "—" },
       { label: t("polls.participation"), value: weightWithUnits(result.participation, poll) },
       { label: t("polls.turnout"), value: turnout },
@@ -902,7 +931,7 @@ function votePanel(h, ctx, poll) {
           text: poll.state === "TALLIED" ? t("polls.closedVote") : t("polls.unofficial"),
         }),
     poll.state === "OPEN"
-      ? h("p", { class: "notice", "data-testid": "poll-custody", text: poll.custodyNote || t("polls.custody") })
+      ? h("p", { class: "notice", "data-testid": "poll-custody", text: t("polls.custody") })
       : null,
     poll.state === "OPEN"
       ? h("p", {
@@ -1000,7 +1029,7 @@ function detailShell(h, ctx, poll, extra) {
     banner(h),
     h(
       "nav",
-      { class: "crumbs", "aria-label": "Breadcrumb" },
+      { class: "crumbs", "aria-label": t("polls.trail", "Where you are") },
       h("a", { href: "/polls", "data-nav": "", text: t("polls.back") }),
       h("span", { "aria-hidden": "true", text: " / " }),
       h("span", { text: poll.title })

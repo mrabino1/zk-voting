@@ -37,6 +37,22 @@ export function rollCloseTime(election) {
   return isPublishedToL1(election) ? t : null;
 }
 
+/**
+ * Until when somebody can be taken off the roll of a civic vote, in seconds. After registration has
+ * closed the roll is written to L1, and written again if it gets shorter. Shortly before the start
+ * that would come too late: it has to be in a batch by then.
+ */
+export function rollFinalTime(election) {
+  if (election?.rollup?.version !== 2 || !election.rollup.electionId) return null;
+  return Number(election.startTime) - (Number(election.rollup.rollLead) || 0) / 3;
+}
+
+/** The same for whoever takes somebody off: the site needs a moment to notice. */
+export function rollIsFinal(election, now) {
+  const at = rollFinalTime(election);
+  return at != null && now >= at - Math.min(60, (Number(election.rollup.rollLead) || 0) / 6);
+}
+
 /** True once the roll can take no new or replaced names. */
 export function rollClosed(election, now) {
   if (!election) return false;

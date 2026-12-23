@@ -16,6 +16,7 @@ import {
   recoveryCodeEmail,
   registeredNotice,
   rollCloseTime,
+  normalizeCancelReason,
 } from '../civicRoll.mjs';
 import { presentElection } from '../electionState.mjs';
 import { ELECTION_TYPE_VOTE, electionTypeOf } from '../electionType.mjs';
@@ -337,8 +338,11 @@ export function civicRollRouter(deps) {
     '/elections/:id/cancel',
     ...clerk,
     asyncHandler(async (req, res) => {
+      const reason = normalizeCancelReason(req.body?.reason);
+      // On L1 first: if that fails, the vote goes on, and nobody has been told otherwise.
+      if (req.election.rollup?.version === 2) await deps.rollup?.callOff(req.election.id);
       const { election, recipients } = await store.cancelElection(req.election.id, {
-        reason: req.body?.reason,
+        reason,
         by: req.user.handle,
       });
       await explorer.append('election_cancelled', {
