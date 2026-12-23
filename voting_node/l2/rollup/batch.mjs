@@ -2,10 +2,13 @@
 // Batch building and the batch commitment, as ZkVotingRollup.commitBatch computes it.
 
 import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
 
 import { abiEncode, keccakWord } from '../../apps/node/public/ballot-crypto.js';
 import { keccak256 } from '../../apps/node/public/keccak.js';
 import { OP, concat, encodeBallot, encodeCloseResponse } from './pubdata.mjs';
+
+const { isOlderRollup } = createRequire(import.meta.url)('../../packages/chain-client/index.js');
 
 const COMMITMENT_MASK = (1n << 253n) - 1n;
 
@@ -25,11 +28,13 @@ const big = (bytes) => bytes.reduce((acc, x) => (acc << 8n) | BigInt(x), 0n);
 /** keccak256(abi.encode(prev, h)), the chain both op hashes use. */
 export const chain = (prev, h) => keccakWord(abiEncode([prev, h]));
 
-/** `chainId` and `rollup` (an address): a proof is for one rollup on one chain. */
+/** What the batch commitments of this rollup say about where it is: nothing, if it is an older one. */
+export const placeOf = async (l1, chainId) => ((await isOlderRollup(l1.read)) ? {} : { chainId, rollup: l1.address });
+
+/** `chainId` and `rollup` (an address): a proof is for one rollup on one chain. See `placeOf`. */
 export function batchCommitment({ chainId, rollup, prevStateRoot, newStateRoot, batchNumber, timestamp, pubdata, priorityOpsHash, onchainOpsHash }) {
   const preimage = concat([
-    u64(chainId),
-    word(rollup).subarray(12),
+    ...(rollup === undefined ? [] : [u64(chainId), word(rollup).subarray(12)]),
     word(prevStateRoot),
     word(newStateRoot),
     u64(batchNumber),

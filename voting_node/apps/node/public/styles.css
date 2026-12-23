@@ -4351,6 +4351,14 @@ html[data-client-host="1"] .site-footer {
   max-width: var(--measure, 72rem);
   margin-inline: auto;
 }
+/* In line with the page below it (.site-main). */
+.page-strip > .custom-header {
+  max-width: var(--page);
+  padding-inline: 1rem;
+}
+html[data-nav="top"] .page-strip > .custom-header {
+  max-width: 72rem;
+}
 .custom-header img,
 .custom-footer img {
   max-width: 100%;

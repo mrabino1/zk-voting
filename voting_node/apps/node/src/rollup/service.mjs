@@ -63,6 +63,37 @@ export class RollupService {
     this.now = nowFn;
     this.log = log;
     this.inFlight = new Set();
+    this.turns = new Map();
+    this.elsewhere = new Set();
+  }
+
+  /**
+   * The election as L1 has it. A practice chain can be started anew, and a site can move to
+   * another contract: then its earlier votes are not there, and their numbers are given out
+   * again. So the configuration that L1 stored has to be the one we published, or this vote
+   * would put its voters on the roll of another one.
+   */
+  async _onL1(r) {
+    const info = await this.client.election(r.electionId);
+    const same = (a, b) => !a || !b || String(a).toLowerCase() === String(b).toLowerCase();
+    if (!info || !same(info.configHash, r.configHash)) {
+      throw new HttpError(409, 'this vote is not on the chain that this site uses now', { code: 'NOT_ON_THIS_CHAIN' });
+    }
+    return info;
+  }
+
+  /**
+   * Steps that both the background job and a person can take, one after the other for each
+   * election. Whoever comes second finds the step done, instead of failing halfway through it.
+   */
+  _inTurn(electionId, step) {
+    const mine = (this.turns.get(electionId) ?? Promise.resolve()).then(step);
+    const over = mine.catch(() => {});
+    this.turns.set(electionId, over);
+    over.then(() => {
+      if (this.turns.get(electionId) === over) this.turns.delete(electionId);
+    });
+    return mine;
   }
 
   get enabled() {
@@ -455,10 +486,14 @@ export class RollupService {
 
   /** Send new registrations and disqualifications to L1 (allowed until startTime). */
   async syncRoll(electionId) {
+    return this._inTurn(electionId, () => this._syncRoll(electionId));
+  }
+
+  async _syncRoll(electionId) {
     const { election, r } = this._published(electionId);
     if (election.cancelled) return { registered: 0, disqualified: 0 };
-    const info = await this.client.election(r.electionId);
-    if (info?.status !== 'scheduled' || (await this.client.now()) >= info.startTime) return { registered: 0, disqualified: 0 };
+    const info = await this._onL1(r);
+    if (info.status !== 'scheduled' || (await this.client.now()) >= info.startTime) return { registered: 0, disqualified: 0 };
     const done = new Set(r.synced.commitments);
     const fresh = this.store
       .listEligibleRegistrations(election.id)
@@ -485,7 +520,7 @@ export class RollupService {
   /** What a voter's browser needs to encrypt and bind a ballot. */
   async ballotContext(electionId) {
     const { election, r } = this._published(electionId);
-    const info = await this.client.election(r.electionId);
+    const info = await this._onL1(r);
     return {
       electionId: r.electionId,
       chainId: this.client.chainId,
@@ -616,8 +651,10 @@ export class RollupService {
   /** Idempotent: the node's tick may already have closed the vote; a second request just reads it. */
   async close(electionId) {
     const { r } = this._published(electionId);
-    const info = await this.client.election(r.electionId);
-    if (!PAST_VOTING.has(info.status)) await this.client.closeElection(r.electionId).catch(asHttp);
+    await this._inTurn(electionId, async () => {
+      const info = await this._onL1(r);
+      if (!PAST_VOTING.has(info.status)) await this.client.closeElection(r.electionId).catch(asHttp);
+    });
     return this.view(electionId);
   }
 
@@ -632,10 +669,15 @@ export class RollupService {
    * L1 check them. Needs `threshold` guardians to have posted.
    */
   async finalize(electionId) {
+    await this._inTurn(electionId, () => this._finalize(electionId));
+    return this.view(electionId);
+  }
+
+  async _finalize(electionId) {
     const { r } = this._published(electionId);
-    const info = await this.client.election(r.electionId);
+    const info = await this._onL1(r);
     // Idempotent like close: the tick may have finalized first.
-    if (info.status === 'finalized' || info.status === 'withheld') return this.view(electionId);
+    if (info.status === 'finalized' || info.status === 'withheld') return;
     if (info.status !== 'closed') throw new HttpError(409, `the vote is ${info.status}`, { code: 'NOT_CLOSED' });
     const posted = [];
     for (const g of r.guardians) {
@@ -650,7 +692,6 @@ export class RollupService {
     for (const g of subset) sharesByIndex[g] = await this.client.decryptionShares(r.electionId, g);
     const totals = bc.openTotals({ accumulator, sharesByIndex, subset, ballotCount: info.ballotCount });
     await this.client.finalizeResult(r.electionId, totals, subset).catch(asHttp);
-    return this.view(electionId);
   }
 
   // ------------------------------------------------------------------- views
@@ -676,7 +717,7 @@ export class RollupService {
       roll: this.rollSummary(election),
     };
     if (!r.electionId || !this.client) return base;
-    const info = await this.client.election(r.electionId);
+    const info = await this._onL1(r);
     const guardians = [];
     for (const g of base.guardians) {
       const state = await this.client.guardian(r.electionId, g.index);
@@ -733,7 +774,7 @@ export class RollupService {
     for (const election of this.store.listElections()) {
       if (!isRollupElection(election) || !election.rollup.electionId) continue;
       try {
-        const info = await this.client.election(election.rollup.electionId);
+        const info = await this._onL1(election.rollup);
         const now = await this.client.now();
         this.events?.emit('rollup.observed', { electionId: election.id, info });
         if (info.status === 'scheduled' && now < info.startTime) await this.syncRoll(election.id);
@@ -747,11 +788,17 @@ export class RollupService {
         }
         if (info.status === 'scheduled' && now >= info.cutoffTime) await this.close(election.id);
         if (info.status === 'closed') await this.finalize(election.id).catch((err) => {
-          if (err.code !== 'THRESHOLD_NOT_MET') throw err;
+          if (err.extra?.code !== 'THRESHOLD_NOT_MET') throw err;
           this.events?.emit('rollup.threshold_not_met', { electionId: election.id, threshold: info.threshold, posted: Number(/^(\d+) of/.exec(err.message)?.[1]) });
         });
         this.events?.emit('rollup.tick_ok', { electionId: election.id });
       } catch (err) {
+        if (err.extra?.code === 'NOT_ON_THIS_CHAIN') {
+          // Nothing will change that: say it once.
+          if (!this.elsewhere.has(election.id)) this.log(`rollup tick ${election.id}: ${err.message}`);
+          this.elsewhere.add(election.id);
+          continue;
+        }
         this.log(`rollup tick ${election.id}: ${redactL1RpcAuth(err.message, this.config?.rollup?.authToken || this.config?.l1RpcAuthToken || '')}`);
         this.events?.emit('rollup.tick_failed', { electionId: election.id, message: redactL1RpcAuth(err.message, this.config?.rollup?.authToken || this.config?.l1RpcAuthToken || '') });
       }

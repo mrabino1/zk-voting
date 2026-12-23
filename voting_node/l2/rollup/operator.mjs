@@ -8,7 +8,7 @@ import path from 'node:path';
 import * as bc from '../../apps/node/public/ballot-crypto.js';
 import { keccak256 } from '../../apps/node/public/keccak.js';
 import { redactL1RpcAuth, scrubL1RpcAuthError } from '../l1RpcAuth.js';
-import { batchCommitment, buildBatch } from './batch.mjs';
+import { batchCommitment, buildBatch, placeOf } from './batch.mjs';
 import { OP, decodeRequest, fromHex, toHex } from './pubdata.mjs';
 import { RollupState } from './state.mjs';
 
@@ -76,12 +76,10 @@ export class Operator {
       this.syncedBlock = g.block - 1n;
       if (this.state.root !== this.last.stateRoot) throw new Error('L1 genesis root is not the empty L2 state');
     }
-    // A contract from before December 2026 computes another batch commitment. Found out only
-    // after a commit, that would leave a batch on L1 which nobody can go on from.
-    await this.l1.read('MIN_BALLOTS').catch((err) => {
-      if (!/returned no data|reverted/i.test(err.message)) throw err;
-      throw new Error('this ZkVotingRollup is older than the operator; deploy it again (docs/self-hosting/upgrading.md)');
-    });
+    this.place = await placeOf(this.l1, this.ctx.chainId);
+    if (!this.place.rollup) {
+      this.log('this ZkVotingRollup is from before December 2026: it goes on working; for the repaired one see docs/self-hosting/upgrading.md');
+    }
     await this.sync();
     return this;
   }
@@ -222,8 +220,7 @@ export class Operator {
     const built = buildBatch({ state: this.state, requests, ballots, timestamp, verifyForced: this.verifyForced });
     const number = BigInt(this.last.batchNumber) + 1n;
     const expected = batchCommitment({
-      chainId: this.ctx.chainId,
-      rollup: this.l1.address,
+      ...this.place,
       prevStateRoot: prevRoot,
       newStateRoot: built.newStateRoot,
       batchNumber: number,

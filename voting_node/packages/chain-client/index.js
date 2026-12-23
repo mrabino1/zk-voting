@@ -102,6 +102,47 @@ const LOCAL_CHAIN_ID = 31337;
  */
 const TRUSTED_SETTLEMENT_CHAIN_IDS = Object.freeze([LOCAL_CHAIN_ID, 11155111, 560048]);
 
+/**
+ * Whether a ZkVotingRollup (v1) is from before December 2026. A site that is updated keeps the
+ * contract it has, so everything has to go on working with it. Two things differ there: the batch
+ * commitment leaves out the chain and the contract's address, and two calls do not name the
+ * recipient of a disputed share (OLDER_ROLLUP_ABI).
+ * @param {(functionName: string) => Promise<unknown>} read reads from the contract, with ROLLUP_ABI
+ */
+async function isOlderRollup(read) {
+  try {
+    await read("MIN_BALLOTS");
+    return false;
+  } catch (err) {
+    if (/returned no data|reverted/i.test(String(err?.message))) return true;
+    throw err;
+  }
+}
+
+const OLDER_ROLLUP_ABI = Object.freeze([
+  {
+    type: "function",
+    name: "revealShare",
+    stateMutability: "nonpayable",
+    inputs: [
+      { name: "electionId", type: "uint32" },
+      { name: "dealer", type: "uint8" },
+      { name: "share", type: "uint256" },
+    ],
+    outputs: [],
+  },
+  {
+    type: "function",
+    name: "expireShareDispute",
+    stateMutability: "nonpayable",
+    inputs: [
+      { name: "electionId", type: "uint32" },
+      { name: "dealer", type: "uint8" },
+    ],
+    outputs: [],
+  },
+]);
+
 function mockSettlementAllowed(chainId) {
   return TRUSTED_SETTLEMENT_CHAIN_IDS.includes(Number(chainId));
 }
@@ -183,6 +224,8 @@ module.exports = {
   ROLLUP_V2_ABI,
   ROLLUP_VERSIONS,
   rollupVersionOf,
+  OLDER_ROLLUP_ABI,
+  isOlderRollup,
   GUARDIANS_ABI,
   ERRORS_ABI,
   ELECTION_STATUS,

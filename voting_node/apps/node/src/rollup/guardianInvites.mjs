@@ -157,7 +157,10 @@ export async function remindGuardians({ store, client, now, before = REMIND_BEFO
     let status = null;
     if (r.electionId && client) {
       try {
-        status = (await client.election(r.electionId))?.status || null;
+        const info = await client.election(r.electionId);
+        // Not on the chain that this site uses now (see RollupService._onL1): nothing to remind of.
+        if (!info || (info.configHash && r.configHash && info.configHash !== r.configHash)) continue;
+        status = info.status || null;
       } catch {
         continue;
       }

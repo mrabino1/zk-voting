@@ -166,8 +166,10 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      # The site and its polls work without the operator, so it does not wait for a healthy one.
+      # /health says how it is.
       l2:
-        condition: service_healthy
+        condition: service_started
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 10s

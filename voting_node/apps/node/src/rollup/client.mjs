@@ -30,9 +30,9 @@ function l1AuthEnv(cfg) {
 }
 
 const require = createRequire(import.meta.url);
-const { ROLLUP_ABI, ERRORS_ABI, decodeElectionInfo } = require('@zk-voting/chain-client');
+const { ROLLUP_ABI, OLDER_ROLLUP_ABI, ERRORS_ABI, decodeElectionInfo, isOlderRollup } = require('@zk-voting/chain-client');
 
-const ABI = [...ROLLUP_ABI, ...ERRORS_ABI];
+const ABI = [...ROLLUP_ABI, ...OLDER_ROLLUP_ABI, ...ERRORS_ABI];
 const hex32 = (v) => `0x${BigInt(v).toString(16).padStart(64, '0')}`;
 
 export class RollupError extends Error {
@@ -107,19 +107,35 @@ export function createRollupClient(cfg, { fetchImpl = globalThis.fetch } = {}) {
     return pub.readContract({ address, abi: ABI, functionName, args });
   };
 
-  async function send(functionName, args) {
-    if (!wallet) throw new RollupError('the node has no L1 key (ROLLUP_PRIVATE_KEY)', { status: 503, code: 'NO_L1_KEY' });
+  /** Asked once; after an RPC failure, again on the next use. */
+  let older = null;
+  const isOlder = () =>
+    (older ??= isOlderRollup(read).catch((err) => {
+      older = null;
+      throw err;
+    }));
+
+  async function sendNow(functionName, args) {
     await onExpectedChain();
-    let request;
+    let receipt;
     try {
-      ({ request } = await pub.simulateContract({ address, abi: ABI, functionName, args, account }));
+      const { request } = await pub.simulateContract({ address, abi: ABI, functionName, args, account });
+      receipt = await pub.waitForTransactionReceipt({ hash: await wallet.writeContract(request) });
     } catch (err) {
       throw fromRevert(err, authEnv);
     }
-    const hash = await wallet.writeContract(request);
-    const receipt = await pub.waitForTransactionReceipt({ hash });
     if (receipt.status !== 'success') throw new RollupError(`${functionName} reverted`, { code: 'REVERTED' });
     return receipt;
+  }
+
+  // One transaction after the other: two at once would take the same nonce, and one of them would
+  // fail for no reason that anybody could understand.
+  let sending = Promise.resolve();
+  function send(functionName, args) {
+    if (!wallet) return Promise.reject(new RollupError('the node has no L1 key (ROLLUP_PRIVATE_KEY)', { status: 503, code: 'NO_L1_KEY' }));
+    const mine = sending.then(() => sendNow(functionName, args));
+    sending = mine.catch(() => {});
+    return mine;
   }
 
   async function l2(path, { method = 'GET', body } = {}) {
@@ -213,8 +229,10 @@ export function createRollupClient(cfg, { fetchImpl = globalThis.fetch } = {}) {
     commitGuardian: (id, index, c) => send('commitGuardian', [id, index, c.cx, c.cy, c.pok, c.auth]),
     complainShare: (id, dealer, recipient, share, sig) => send('complainShare', [id, dealer, recipient, share, sig]),
     openShareDispute: (id, dealer, recipient, sig) => send('openShareDispute', [id, dealer, recipient, sig]),
-    revealShare: (id, dealer, recipient, share) => send('revealShare', [id, dealer, recipient, share]),
-    expireShareDispute: (id, dealer, recipient) => send('expireShareDispute', [id, dealer, recipient]),
+    revealShare: async (id, dealer, recipient, share) =>
+      send('revealShare', (await isOlder()) ? [id, dealer, share] : [id, dealer, recipient, share]),
+    expireShareDispute: async (id, dealer, recipient) =>
+      send('expireShareDispute', (await isOlder()) ? [id, dealer] : [id, dealer, recipient]),
     finalizeKey: (id) => send('finalizeKey', [id]),
     haltElection: (id) => send('haltElection', [id]),
     registerVoters: (id, commitments) => send('registerVoters', [id, commitments.map(BigInt)]),

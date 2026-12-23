@@ -6,6 +6,8 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { after, before, describe, test } from 'node:test';
 
+import { toFunctionSelector } from 'viem';
+
 import * as bc from '../public/ballot-crypto.js';
 import { createRollupClient, RollupError } from '../src/rollup/client.mjs';
 import { RollupService } from '../src/rollup/service.mjs';
@@ -116,6 +118,44 @@ describe('rollup service rules (fake L1/L2)', () => {
     await assert.rejects(svc.prepare('e1', { minBallots: 4 }), (err) => err.extra?.code === 'BAD_MIN_BALLOTS');
     const r = await svc.prepare('e1', { minBallots: 6 });
     assert.equal(r.minBallots, 6);
+  });
+
+  test('a vote whose chain is gone is left alone, and so is the one that has its number now', async () => {
+    const store = new MemStore();
+    const client = fakeClient();
+    const logs = [];
+    const events = [];
+    const svc = new RollupService({ store, client, config: {}, log: (m) => logs.push(m) });
+    svc.events = { emit: (type) => events.push(type) };
+    store.add(vote({ rollup: { electionId: 7, configHash: '0xAB', threshold: 2, guardians: [], synced: { commitments: [], disqualified: [] }, mailbox: [] } }));
+    store.registrations.push({ electionId: 'e1', identityCommitment: '5' });
+    const another = { ...client.info, configHash: '0xcd' };
+    for (const info of [null, another]) {
+      client.info = info;
+      await svc.tick();
+      await svc.tick();
+      for (const call of ['view', 'syncRoll', 'close', 'finalize', 'ballotContext']) {
+        await assert.rejects(svc[call]('e1'), (err) => err.status === 409 && err.extra?.code === 'NOT_ON_THIS_CHAIN', call);
+      }
+    }
+    assert.deepEqual(client.calls, [], 'its voters are not put on the roll of the other vote');
+    assert.equal(logs.length, 1, 'said once');
+    assert.deepEqual(events, [], 'and no alarm');
+    client.info = { ...another, configHash: '0xab' };
+    await svc.tick();
+    assert.deepEqual(client.calls.map((c) => c[0]), ['registerVoters'], 'its own vote is recognised');
+  });
+
+  test('waiting for the guardians is no failure', async () => {
+    const store = new MemStore();
+    const client = fakeClient();
+    client.info = { ...client.info, status: 'closed', threshold: 2 };
+    const events = [];
+    const svc = new RollupService({ store, client, config: {} });
+    svc.events = { emit: (type, data) => events.push([type, data.posted]) };
+    store.add(vote({ rollup: { electionId: 7, threshold: 2, guardians: [{ index: 1 }, { index: 2 }], synced: { commitments: [], disqualified: [] }, mailbox: [] } }));
+    await svc.tick();
+    assert.deepEqual(events, [['rollup.observed', undefined], ['rollup.threshold_not_met', 0], ['rollup.tick_ok', undefined]]);
   });
 
   test('one guardian alone cannot open a result', async () => {
@@ -312,6 +352,52 @@ describe('rollup client chain guard', () => {
   });
 });
 
+describe('a contract from before December 2026', () => {
+  // A site that is updated keeps the contract it has. Two calls do not name the recipient there.
+  for (const older of [true, false]) {
+    test(`${older ? 'an older' : 'the present'} contract gets the calls it knows`, async () => {
+      const selectors = [];
+      const server = http.createServer((req, res) => {
+        let body = '';
+        req.on('data', (c) => (body += c));
+        req.on('end', () => {
+          const { id, method, params } = JSON.parse(body);
+          const selector = method === 'eth_call' ? params[0].data.slice(0, 10) : null;
+          const minBallots = selector === toFunctionSelector('MIN_BALLOTS()');
+          if (selector && !minBallots) selectors.push(selector);
+          let answer = { error: { code: -32601, message: 'the test ends here' } };
+          if (method === 'eth_chainId') answer = { result: '0x7a69' };
+          else if (minBallots && older) answer = { error: { code: 3, message: 'execution reverted', data: '0x' } };
+          else if (minBallots) answer = { result: `0x${'5'.padStart(64, '0')}` };
+          else if (selector) answer = { result: '0x' };
+          res.setHeader('content-type', 'application/json');
+          res.end(JSON.stringify({ jsonrpc: '2.0', id, ...answer }));
+        });
+      });
+      await new Promise((r) => server.listen(0, '127.0.0.1', r));
+      try {
+        const client = createRollupClient({
+          l1Rpc: `http://127.0.0.1:${server.address().port}`,
+          chainId: 31337,
+          address: `0x${'11'.repeat(20)}`,
+          privateKey: `0x${'22'.repeat(32)}`,
+        });
+        await assert.rejects(client.revealShare(1, 2, 3, 4n), RollupError);
+        await assert.rejects(client.expireShareDispute(1, 2, 3), RollupError);
+        assert.deepEqual(
+          selectors,
+          (older
+            ? ['revealShare(uint32,uint8,uint256)', 'expireShareDispute(uint32,uint8)']
+            : ['revealShare(uint32,uint8,uint8,uint256)', 'expireShareDispute(uint32,uint8,uint8)']
+          ).map((signature) => toFunctionSelector(signature)),
+        );
+      } finally {
+        server.close();
+      }
+    });
+  }
+});
+
 describe('civic vote through node, L2 operator and L1', { skip }, () => {
   let anvil;
   let server;
@@ -419,18 +505,19 @@ describe('civic vote through node, L2 operator and L1', { skip }, () => {
     assert.equal(receipt.status, 'settled');
 
     // After the cutoff the node's tick closes the vote; guardians post shares; the node finalizes.
+    // Somebody clicks in the same moment: both must succeed.
     await anvil.warp(3601);
-    await svc.tick();
+    await Promise.all([svc.tick(), svc.close('e1'), svc.close('e1')]);
     await op.tick();
     view = await svc.view('e1');
     assert.equal(view.l1.status, 'closed');
     const accumulator = view.accumulator.map((w) => [w[0].map(BigInt), w[1].map(BigInt)]);
-    for (const g of guardians.slice(0, 2)) {
-      await svc.postShares('e1', g.index, bc.toJSONSafe(
+    await Promise.all(guardians.slice(0, 2).map((g) =>
+      svc.postShares('e1', g.index, bc.toJSONSafe(
         bc.decryptionShares({ ctx, electionId, index: g.index, secretShare: g.share, accumulator }),
-      ));
-    }
-    await svc.tick();
+      )),
+    ));
+    await Promise.all([svc.finalize('e1'), svc.tick(), svc.finalize('e1')]);
     view = await svc.view('e1');
     assert.equal(view.l1.status, 'finalized');
     assert.deepEqual(view.result.counts, ['1', '1', '3', '2', '2', '1']);

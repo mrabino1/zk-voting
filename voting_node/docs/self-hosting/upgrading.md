@@ -86,11 +86,18 @@ Update soon, and read this first.
   that reads the auditor's answer should accept `consistent` (checked offline) next to `verified`
   (checked against a chain with `--rpc`).
 - **A site that shows your pages in a frame** has to be named in `FRAME_ANCESTORS`.
-- **Practice elections on the built-in test chain** (or on a testnet): `ZkVotingRollup` has changed, and
-  a contract that is there already stays as it is, so the operator cannot settle on it any more. Finish
-  the practice elections first, then start with a new test chain (this deletes it, and nothing else):
-  `docker compose --profile local-l1 down && docker volume ls -q | grep -E '_(l1-data|l1-deployment|l2-data)$' | xargs docker volume rm`,
-  then start again as before. On a testnet, deploy the contract again.
+- **Practice elections** on the built-in test chain or a testnet go on: the contract that is there stays,
+  and the node and the operator recognise it. But it has the weaknesses that the review found. When your
+  practice elections are over, start a new test chain. This deletes the test chain and nothing else;
+  votes that were on it stay in the list, but can no longer be opened:
+
+  ```bash
+  docker compose down
+  docker volume rm zk-voting_l1-data zk-voting_l1-deployment zk-voting_l2-data
+  docker compose up -d --build
+  ```
+
+  On a testnet, deploy the contract again.
 - **Civic votes** need at least two guardians to open a result, and at least five ballots to show one.
 - **https:** the session cookie is now marked `Secure` when `PUBLIC_BASE_URL` starts with `https://`.
   If you also reach the node by plain http under that setting, sign-in does not stick there.
