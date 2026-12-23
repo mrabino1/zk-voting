@@ -12,7 +12,7 @@ const expirations = () => [
   ["90d", t("apiKeys.days90", "90 days")],
   ["180d", t("apiKeys.days180", "180 days")],
   ["365d", t("apiKeys.days365", "365 days")],
-  ["never", t("apiKeys.never", "Never")],
+  ["never", t("apiKeys.never", "No limit")],
 ];
 
 const levels = () => [
@@ -97,7 +97,7 @@ function statusLabel(row) {
 }
 
 function whenLabel(row) {
-  if (row.expiresIn === "never" || !row.expiresAt) return t("apiKeys.never", "Never");
+  if (row.expiresIn === "never" || !row.expiresAt) return t("apiKeys.never", "No limit");
   return `${row.expiresIn} · ${row.expiresAt.slice(0, 10)}`;
 }
 

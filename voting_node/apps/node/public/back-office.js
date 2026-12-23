@@ -2547,7 +2547,7 @@
 // this static copy if the module itself fails. The acknowledgment checkbox stays
 // disabled until non-empty disclosure text is on screen.
 const SEALED_RANKED_DISCLOSURE_STATIC_EN = // keep in sync with locales/en.js (test enforces)
-  "Ranked choice on a sealed vote: until a verified shuffle exists, guardians can see each individual ranking (not who cast it). Whoever opens the rankings can also match each ranking to its encrypted ballot on chain (not to the voter's identity). The instant-runoff result is recomputable from the published rankings but is not ZK-proven. Coercion risk: a voter who keeps their ballot randomness can show a coercer which on-chain ballot is theirs and point to their ranking in the published set, and a distinctive ranking pattern can identify a ballot too.";
+  "Order of choices in a sealed vote: the people who open the result see each order that was handed in, without names, and which closed ballot it belongs to. Everybody can count again from the published orders, but no proof shows that they were opened rightly. Somebody who wants to force or buy a vote could ask for an unusual order and look for it in the list. A voter who keeps the secret data of their ballot can also show somebody else which order is theirs.";
 async function fillSealedRankedDisclosure(doc, load) {
   const slot = doc.getElementById("e-sealed-ranked-disclosure-text");
   const ack = doc.getElementById("e-sealed-ranked-ack");

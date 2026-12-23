@@ -91,7 +91,7 @@ describe('role-promotion mail templates', () => {
       assert.match(rendered.html, /not a vote receipt/i);
       assert.doesNotMatch(rendered.html, /<script>/);
       assert.match(rendered.html, new RegExp(escapeHtml('officer<script>')));
-      assert.match(rendered.html, /href="http:\/\/localhost:3000\/(admin|back-office)"/);
+      assert.match(rendered.html, /href="http:\/\/localhost:3000\/(site-admin|admin|office)"/);
     }
   });
 
@@ -286,7 +286,7 @@ describe('role-promotion mail API', () => {
       jar: superJar,
     });
     assert.equal(full.status, 200);
-    assert.match(full.json.mail.html, /platform admin/i);
+    assert.match(full.json.mail.html, /you are now Admin/i);
     assert.doesNotMatch(full.json.mail.text, /Demo jurisdiction/);
   });
 

@@ -107,7 +107,7 @@ Ahora tiene el cargo de {role} en {brand}.
 Se lo concedió {grantedBy}.`,
   'mail.role.platform_super_admin': 'Usted administra este sitio: su configuración, su aspecto y quién puede administrarlo. Trátelo como algo que el público le ha confiado.',
   'mail.role.platform_admin': 'Usted aprueba al personal electoral, crea jurisdicciones y concede cargos, como los de secretario electoral y registrador.',
-  'mail.role.election_staff': 'Usted añade a una elección registros externos que pueden oponerse a un votante, por ejemplo por su edad o porque ha fallecido. Lo que dicen se comprueba y nunca se guarda junto con una boleta o un recibo.',
+  'mail.role.election_staff': 'Usted añade a una votación registros externos que pueden avisar de que alguien no puede votar, por ejemplo por su edad o porque ha fallecido. Lo que dicen se comprueba y nunca se guarda junto con una boleta o un recibo.',
   'mail.role.clerk': 'Usted crea votaciones y encuestas para su jurisdicción y cierra sus padrones.',
   'mail.role.registrar': 'Usted aprueba quién puede votar y lo pone en el padrón.',
   'mail.role.disqualification_officer': 'Usted quita a personas del padrón, siempre con un motivo público. Nada se borra en silencio.',

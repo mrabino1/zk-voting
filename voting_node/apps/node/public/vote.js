@@ -1140,7 +1140,10 @@ export async function renderVote(main, ctx) {
           pdfSha256: fromNode.pdfSha256 || null,
           pdfProtected: fromNode.pdfProtected !== false,
           integrity: fromNode.integrity || null,
-          message: res?.message || t("vote.accepted"),
+          // The server says the same in English, for programs.
+          message: fromNode.published
+            ? t("vote.accepted")
+            : t("desk.care.hourly", "How many have voted in a poll is published once an hour, when the hour is over. So nobody who sees you leave can tell which ballot is yours."),
         };
       }
       if (receipt.proofText) rememberProof(receipt.proofText);
@@ -1233,7 +1236,7 @@ function renderRollupReceipt(state, { h, api, announce, election, paint, recordV
       row(t("vote.castAt", "Handed in"), receipt.at),
       row(t("results.l1Election", "Number on Ethereum"), receipt.l1ElectionId),
       row(t("vote.nullifier"), receipt.nullifier, true),
-      row(t("vote.commitment", "Number of the ballot"), receipt.commitment, true),
+      row(t("vote.ballotHash"), receipt.commitment, true),
       receipt.passKeyHash ? row(t("vote.passKey", "Key of the voting pass"), receipt.passKeyHash, true) : null,
       receipt.batchNumber != null ? row(t("vote.batch", "Batch"), String(receipt.batchNumber)) : null,
       receipt.l1Tx ? row(t("vote.l1Transaction", "Transaction on Ethereum"), receipt.l1Tx, true) : null

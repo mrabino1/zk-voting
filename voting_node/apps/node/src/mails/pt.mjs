@@ -60,7 +60,7 @@ Ela começou em {opened} e terminou em {closed}. Cédulas aceitas: {ballots}.
 
 Você recebe esta mensagem porque pediu o resultado desta votação. Em “Minha mesa” você pode desativar isso.`,
 
-  'mail.rollInvitation.subject': '{brand}: registre-se em “{election}”',
+  'mail.rollInvitation.subject': '{brand}: registre-se para votar em “{election}”',
   'mail.rollInvitation.body': `Você está na lista de pessoas que podem votar em “{election}”.
 
 Entre com este endereço de e-mail e peça seu registro. Como você está na lista, ninguém precisa aprová-lo.
@@ -107,7 +107,7 @@ Agora você tem o cargo de {role} em {brand}.
 Concedido por {grantedBy}.`,
   'mail.role.platform_super_admin': 'Você administra este site: as configurações, a aparência e quem pode administrá-lo. Trate-o como algo que o público confiou a você.',
   'mail.role.platform_admin': 'Você aprova a equipe eleitoral, cria jurisdições e concede cargos, como os de escrivão eleitoral e registrador.',
-  'mail.role.election_staff': 'Você adiciona a uma eleição cadastros externos que podem se opor a um eleitor, por exemplo por causa da idade ou por falecimento. O que eles dizem é conferido e nunca é guardado junto com uma cédula ou um recibo.',
+  'mail.role.election_staff': 'Você adiciona a uma votação cadastros externos que podem avisar que alguém não pode votar, por exemplo por causa da idade ou por falecimento. O que eles dizem é conferido e nunca é guardado junto com uma cédula ou um recibo.',
   'mail.role.clerk': 'Você cria votações e enquetes para a sua jurisdição e fecha os cadastros de eleitores delas.',
   'mail.role.registrar': 'Você aprova quem pode votar e coloca essas pessoas no cadastro de eleitores.',
   'mail.role.disqualification_officer': 'Você tira pessoas do cadastro de eleitores, sempre com um motivo público. Nada é apagado em silêncio.',

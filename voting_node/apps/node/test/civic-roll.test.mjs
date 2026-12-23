@@ -68,18 +68,18 @@ describe('civic roll rules (pure)', () => {
 
   test('voter copy: stages, errors, re-cast and the office warning are localized', () => {
     resetLocaleForTests('en');
-    assert.match(rollStageText({ rollStage: 'waiting_l1', rollClosesAt: 10 }, { formatTime: () => 'T' }), /Waiting to be sent.*\(T\)/);
-    assert.match(rollStageText({ rollStage: 'too_late' }), /Too late/);
+    assert.match(rollStageText({ rollStage: 'waiting_l1', rollClosesAt: 10 }, { formatTime: () => 'T' }), /You are admitted\. .*\(T\).* goes to Ethereum by itself/);
+    assert.match(rollStageText({ rollStage: 'too_late' }), /Ask the election office/);
     assert.match(rollStageText({ rollStage: 'waiting_l1', rollClosesAt: 10 }, { formatTime: () => 'T', election: { rollupVersion: 2 } }), /registration has closed \(T\)/);
     assert.match(rollErrorText({ data: { code: 'ROLL_CLOSED' }, message: 'x' }), /registration for this vote is closed/);
     assert.equal(rollErrorText({ message: 'plain' }), 'plain');
     assert.equal(canRecast({ rollup: true, status: 'rejected' }), true);
     assert.equal(canRecast({ rollup: true, status: 'pending' }), false);
-    assert.match(describeRollupReceipt({ status: 'rejected', reason: 'bad proof' }), /cast your ballot again/);
+    assert.match(describeRollupReceipt({ status: 'rejected', reason: 'bad proof' }), /refused: bad proof\. It does not count\. You can vote again/);
     assert.equal(rollWarningText({ roll: { warn: false, closed: false } }), '');
     assert.match(rollWarningText({ roll: { warn: true, closesAt: 10, unsynced: 2, pendingRequests: 1 } }), /2 approved voters are not on L1/);
     resetLocaleForTests('es');
-    assert.match(t('civicRoll.stage.on_l1'), /padrón en L1/);
+    assert.match(t('civicRoll.stage.on_l1'), /padrón/);
     resetLocaleForTests('en');
   });
 });

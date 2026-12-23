@@ -39,7 +39,6 @@ export default {
     navAbout: "Sobre",
     navFaq: "Perguntas",
     navReceipt: "Recibo",
-    navOutcomes: "Resultados públicos",
     navTerms: "Termos",
     navFeedback: "Comentários",
     navApi: "API de bots",
@@ -593,7 +592,7 @@ export default {
     envelopeHelpRevote:
       "Você pode mudar de ideia até entregar a cédula, e votar de novo até a enquete terminar; só vale a sua última cédula. O recibo não mostra como você votou.",
     envelopeHelpTallyRevote:
-      "Marque cada pergunta. Um envelope cobre a cédula inteira. Suas seleções ficam neste formulário até você enviar. O envelope publicado é criptografado para a chave pública de apuração dos guardiões. Abrir o agregado após o encerramento exige t decifragens parciais verificadas (NÃO PRODUÇÃO). Você pode enviar uma cédula posterior até o prazo. Um bloco publicado conserva a primeira cédula. A substituição conta só na apuração final. O recibo não pode provar como você votou.",
+      "Você pode mudar de ideia até entregar a cédula, e votar de novo até a enquete terminar; só vale a sua última cédula. As cédulas são seladas com uma chave que fica com os guardiões, e eles abrem só o total. Serve para testar, não para uma votação importante.",
     aspectsCount: "{count} perguntas nesta cédula",
     aspectsCount_one: "{count} pergunta nesta cédula",
     nonePublished: "Nenhuma publicada",
@@ -631,7 +630,7 @@ export default {
       selectOne: "Escolha uma.",
       rollupReceipt: "Sua cédula foi selada neste navegador e está a caminho da Ethereum. Só o total de todas as cédulas é aberto, e quem o abre são os guardiões juntos. Este recibo mostra que sua cédula está nesse total. Ele não mostra como você votou.",
       pdfLocked: "O PDF pode ser impresso e copiado, mas não modificado: o site conhece a impressão digital dele, e um arquivo modificado não confere mais.",
-      emailWhat: "Um recibo que você baixa ou copia fica neste dispositivo. Por e-mail, ele também fica na sua caixa de entrada e no seu provedor de e-mail, e quem o tiver pode ver em /receipt que esta cédula entrou na contagem. O e-mail cita a votação e o recibo, não como você votou. O site não anota junto à cédula que o recibo foi enviado.",
+      emailWhat: "Um recibo que você baixa ou copia fica neste dispositivo. Enviado por e-mail, ele também fica na sua caixa de entrada e no seu provedor de e-mail, e quem o tiver pode ver em /receipt que esta cédula entrou na contagem. O e-mail cita a votação e o recibo, não como você votou. O site não anota junto à cédula que o recibo foi enviado.",
     },
     noContext: "O site não informou do que sua cédula precisa. Recarregue a página.",
     statusOnL1: "Na Ethereum, esta votação está como “{status}” e não aceita cédulas agora.",
@@ -685,7 +684,6 @@ export default {
     sampleAnswer: "exemplo",
     statusFailed: "Não foi possível conferir em que ponto está sua cédula.",
     castAt: "Entregue",
-    commitment: "Número da cédula",
     passKey: "Chave do passe de voto",
     batch: "Lote",
     l1Transaction: "Transação na Ethereum",
@@ -798,7 +796,7 @@ export default {
     pluralitySeats: "Pluralidade, {count} assentos.",
     questionFallback: "Pergunta",
     declared: "{names} declarado(s).",
-    typePoll: "Consulta",
+    typePoll: "Enquete",
     typeVote: "Votação",
     sealedUntil: "Resultados selados até {end}",
     sealedBody: "Contagens por opção e apurações parciais ficam seladas para todos, inclusive os responsáveis, até esta eleição terminar. O comparecimento é visível.",
@@ -808,7 +806,7 @@ export default {
     almostLiveBody:
       "Como está esta enquete, hora a hora. Cada hora aparece meia hora depois de terminar, quando 100 pessoas já tiverem votado ou a enquete tiver terminado. Horas com menos de 10 cédulas são somadas à seguinte, para que nenhum número exponha ninguém. Este não é o resultado final.",
     trailingHelp:
-      "Uma hora final com menos de 10 não é uma linha própria. No encerramento ela se dobra no bloco anterior. Se a consulta inteira ainda estiver abaixo de 10, um bloco de encerramento é o conjunto todo.",
+      "Uma hora final com menos de 10 não é uma linha própria. No encerramento ela se dobra no bloco anterior. Se a enquete inteira ainda estiver abaixo de 10, um bloco de encerramento é o conjunto todo.",
     blockBallots: "{count} cédulas",
     blockBallots_one: "{count} cédula",
     blockAwaiting: "Esta hora ainda está sendo aberta.",
@@ -839,7 +837,7 @@ export default {
       manyQuestions: "Resultados de {count} perguntas",
       certified: "Conferido pela Ethereum: os guardiões abriram só o total, e estes são os números dele.",
       withheld: "Sem resultado",
-      withheldFew: "Pouquíssimas pessoas votaram. O total de tão poucas cédulas poderia mostrar como alguém votou, então continua fechado.",
+      withheldFew: "O número de pessoas que votaram foi pequeno demais. O total de tão poucas cédulas poderia mostrar como alguém votou, então continua fechado.",
       withheldDetail: "Menos de {least} pessoas votaram. O total de tão poucas cédulas poderia mostrar como alguém votou, então continua fechado.",
       halted: "Interrompida",
       haltedDetail: "Esta votação foi interrompida na Ethereum. Não haverá resultado.",
@@ -1088,7 +1086,7 @@ export default {
   },
   office: {
     electionType: "Tipo de eleição",
-    typePoll: "Consulta",
+    typePoll: "Enquete",
     typePollHelp: "Depois que o portão de resultados abre (quando 100 eleitores tiverem emitido a sua primeira cédula, ou no fim programado, o que ocorrer primeiro), as somas por escolha são publicadas por hora, 30 minutos após cada hora. Horas com menos de 10 cédulas se fundem à seguinte. Um bloco publicado permanece como foi publicado pela primeira vez. A apuração final no encerramento conta a cédula mais recente. Uma votação não publica essas somas.",
     typeVote: "Votação",
     typeVoteHelp: "O resultado só aparece depois que a eleição termina. Antes do prazo, ninguém, inclusive os responsáveis, pode ver contagens por opção ou uma apuração parcial. O comparecimento é visível.",
@@ -1547,7 +1545,7 @@ export default {
     electionClosingSoonTitle: "A votação fecha em breve: {title}",
     electionClosingSoonBody: "A votação de {title} fecha em {cutoff}. Se você ainda não votou, ainda há tempo.",
     electionClosedTitle: "Votação encerrada: {title}",
-    electionClosedBody: "A votação “{title}” terminou. O resultado vem quando os votos forem contados.",
+    electionClosedBody: "A votação “{title}” terminou. O resultado sai quando os votos forem contados.",
     electionResultsTitle: "Saiu o resultado: {title}",
     electionResultsBody: "A votação “{title}” já foi apurada, e qualquer pessoa pode ver o resultado.",
     registrationDigestTitle: "Pedidos para aprovar: {title}",
@@ -1588,8 +1586,8 @@ export default {
       l1Unreachable: "O site não consegue se conectar à Ethereum.",
       l2Unhealthy: "A parte do site que leva as cédulas para a Ethereum não está funcionando ({status}).",
       writerLeaseLost: "Outra cópia deste site usa o mesmo banco de dados, então esta não muda nada.",
-      emailFailing: "Os e-mails não estão saindo: {count} falharam há pouco.",
-      emailFailing_one: "Os e-mails não estão saindo: um falhou há pouco.",
+      emailFailing: "Os e-mails não estão saindo: {count} falharam recentemente.",
+      emailFailing_one: "Os e-mails não estão saindo: um falhou recentemente.",
       rollupTickFailed: "Algo que o site faz automaticamente para “{title}” continua falhando: {reason}",
     },
     prefsHeading: "Quais mensagens também chegam por e-mail",
@@ -1608,7 +1606,7 @@ export default {
     alertSeen: "Primeira vez {first} · última vez {last} · {count} vezes",
     alertResolve: "Marcar como resolvido",
     alertResolvedAt: "Resolvido {when}",
-    nodeStatus: "Como está o site",
+    nodeStatus: "Situação do site",
     balanceLabel: "ETH na conta do site",
     balanceValue: "{eth} ETH (dá para cerca de {calls} transações)",
     balanceUnknown: "Desconhecido",
@@ -1646,6 +1644,8 @@ export default {
     calledOffBody: "O escritório eleitoral cancelou esta votação. Motivo informado: {reason}",
     officialResultTitle: "O resultado oficial: {title}",
     officialResultBody: "A votação já foi apurada. Em /outcomes/verify você pode conferir se um PDF do resultado é autêntico.",
+    newOfficeTitle: "Você tem uma nova função: {role}",
+    newOfficeBody: "O que faz parte dela está no menu, em {menu}.",
   },
   explorer: {
     kicker: "{brand} L2 · cadeia 27427",
@@ -2146,7 +2146,7 @@ export default {
   },
   sealedRanked: {
     disclosure:
-      "Ordem das opções em uma votação selada: quem abre o resultado vê cada ordem que foi entregue, sem nomes, e a qual cédula selada ela pertence. Qualquer pessoa pode contar de novo a partir das ordens publicadas, mas nenhuma prova mostra que elas foram abertas corretamente. Quem quisesse forçar ou comprar um voto poderia pedir uma ordem incomum e procurá-la na lista.",
+      "Ordem das opções em uma votação selada: quem abre o resultado vê cada ordem que foi entregue, sem nomes, e a qual cédula selada ela pertence. Qualquer pessoa pode contar de novo a partir das ordens publicadas, mas nenhuma prova mostra que elas foram abertas corretamente. Quem quisesse forçar ou comprar um voto poderia pedir uma ordem incomum e procurá-la na lista. Além disso, um eleitor que guarda os dados secretos da sua cédula pode mostrar a outra pessoa qual ordem é a sua.",
   },
   // Delegate directory and gasless delegation (public/delegates.js).
   delegates: {
@@ -2448,7 +2448,7 @@ export default {
   faq: {
     care: {
       whatIsZkQuestion: "O que há de especial em votar aqui?",
-      whatIsZkAnswer1: "Ninguém consegue descobrir como você votou e, mesmo assim, qualquer pessoa pode conferir se o resultado está certo. Seu dispositivo sela a cédula antes que ela saia dele e acrescenta uma prova matemática de que ela é válida. Uma prova assim se chama prova de conhecimento zero: ela mostra que algo é verdade, e nada mais.",
+      whatIsZkAnswer1: "Ninguém consegue descobrir como você votou e, mesmo assim, qualquer pessoa pode conferir se o resultado está certo. Seu dispositivo sela a cédula antes de enviá-la e acrescenta uma prova matemática de que ela é válida. Uma prova assim se chama prova de conhecimento zero: ela mostra que algo é verdade, e nada mais.",
       whatIsZkAnswer2: "Em uma votação cívica, as cédulas são somadas ainda seladas. Quando a votação termina, vários guardiões juntos abrem só o total, e a Ethereum o confere. Ninguém nunca abre uma cédula isolada.",
       privacyVsTransparencyQuestion: "Como meu voto pode ser secreto se qualquer pessoa pode conferir o resultado?",
       privacyVsTransparencyAnswer1: "É público: o cadastro, como uma lista de números sem nomes; quantas pessoas votaram; as cédulas seladas; as regras; e o resultado com suas provas. Não é público: quem está por trás de um número e o que uma cédula diz.",
@@ -2909,7 +2909,7 @@ export default {
     next: "Continuar",
     again: "Digite o mesmo PIN de novo para confirmar.",
     differs: "Esse era outro PIN. Tente de novo.",
-    saved: "Seu PIN de voto está salvo. Você precisa dele quando entrega uma cédula.",
+    saved: "Seu PIN de voto está salvo. Você vai precisar dele para entregar uma cédula.",
     useCurrent: "Usar este PIN",
     currentTaken: "Agora, o novo PIN.",
     emailConfirmed: "Seu endereço está confirmado. Agora, o novo PIN.",
@@ -2975,7 +2975,7 @@ export default {
     ballots: "Cédulas",
     noneDisclosed: "Nenhuma cédula desta votação foi publicada ainda.",
     care: {
-      hashesOnly: "Um recibo de {brand} contém só impressões digitais da cédula. Ele não pode mostrar como alguém votou.",
+      onlyThere: "Um recibo mostra que uma cédula está lá. Ele não mostra como alguém votou, e ninguém consegue descobrir isso com ele.",
     },
     accepted: "Aceita (segundo o seu recibo)",
     disclosureHour: "Publicada no fim da hora",
@@ -3068,10 +3068,10 @@ export default {
     DISTRICT_MISMATCH: "pertence a outro distrito",
     ALREADY_VOTED: "já votou",
     COURT_ORDER: "por decisão de um tribunal",
-    INELIGIBLE_STATUS: "não pode votar nesta votação",
+    INELIGIBLE_STATUS: "não pode participar desta votação",
     FRAUD_HOLD: "está sendo verificado se há algo errado",
     EXPIRED_OR_SUSPENDED: "a filiação ou o documento venceu",
-    SANCTION_OR_PROHIBITION: "tem proibição de votar",
+    SANCTION_OR_PROHIBITION: "proibição de votar",
     OTHER: "outro motivo",
   },
 };

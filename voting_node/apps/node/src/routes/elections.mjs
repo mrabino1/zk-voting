@@ -52,14 +52,14 @@ import { closeRoll } from '../office.mjs';
 import { announceApproval, registerEvent, tellDenied } from './civicRoll.mjs';
 import { tell, translate } from '../notify.mjs';
 
-const RECEIPT_TAIL = 'Download the receipt or paste it at /receipt — it cannot prove how you voted.';
-const REVOTE_SENTENCE = 'A later ballot before the deadline updates the final tally only. A published block keeps the first ballot.';
-const ONCE_SENTENCE = 'You may vote only once; a second ballot for this nullifier is rejected.';
+const RECEIPT_TAIL = 'Keep the receipt: it shows that your ballot is there, not how you voted.';
+const REVOTE_SENTENCE = 'You can vote again until the end; only your last ballot counts.';
+const ONCE_SENTENCE = 'You can vote only once; a second ballot from you is refused.';
 
 function ballotAcceptedMessage({ published, allowRevote }) {
   const base = published
-    ? 'Ballot accepted. Choice is not stored in the clear.'
-    : 'Ballot accepted for relay. Public proof is published after this hour closes so a person leaving a voting office cannot be matched to a live jurisdiction tick. Choice is not stored in the clear.';
+    ? 'Your ballot is accepted.'
+    : 'Your ballot is accepted. It is published when this hour is over, so that nobody who saw you vote can tell which one is yours.';
   return `${base} ${allowRevote ? REVOTE_SENTENCE : ONCE_SENTENCE} ${RECEIPT_TAIL}`;
 }
 
@@ -476,7 +476,7 @@ export function electionsRouter(deps) {
       await publishDue(deps);
       const election = store.requireElection(req.params.id);
       await siteTally.openDueBlocks(election, deps);
-      res.json(presentResults(election, deps));
+      res.json({ ...presentResults(election, deps), practice: Boolean(rollup?.practiceOf?.(election)) });
     }),
   );
 

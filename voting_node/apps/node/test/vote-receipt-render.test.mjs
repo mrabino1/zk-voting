@@ -78,8 +78,8 @@ describe('ballot receipt screen', () => {
     await renderVote(main, ctx);
     const text = textsOf(painted).join('\n');
     assert.match(text, /Ballot receipt/);
-    assert.match(text, /a second ballot from you is rejected/);
-    assert.doesNotMatch(text, /may re-vote until the deadline/);
+    assert.match(text, /a second ballot from you is refused/);
+    assert.doesNotMatch(text, /you can vote again/);
   });
 
   test('renders the re-vote receipt when the node allows a later ballot', async () => {
@@ -88,6 +88,6 @@ describe('ballot receipt screen', () => {
     await renderVote(main, ctx);
     const text = textsOf(painted).join('\n');
     assert.match(text, /Ballot receipt/);
-    assert.match(text, /may re-vote until the deadline, with the last vote counting/);
+    assert.match(text, /Until the poll ends you can vote again; only your last ballot counts/);
   });
 });

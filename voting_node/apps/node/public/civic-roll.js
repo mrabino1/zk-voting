@@ -8,6 +8,7 @@
  *     batch rejected. Nothing here reads or shows a choice.
  */
 
+import { errorText } from "./errors.js";
 import { isDeviceVote } from "./ballot-v2.js";
 import { t } from "./i18n.js";
 
@@ -39,7 +40,7 @@ const ERROR_CODES = [
 export function rollErrorText(err) {
   const code = err?.data?.code || err?.code;
   if (code && ERROR_CODES.includes(code)) return t(`civicRoll.errors.${code}`);
-  return err?.message || t("civicRoll.errors.generic");
+  return errorText(err, t("civicRoll.errors.generic"));
 }
 
 /** Banner for a cancelled election (vote and results pages). */

@@ -4,6 +4,7 @@
 
 import { brandName } from './branding.mjs';
 import { mailWords, renderMail } from './mails/index.mjs';
+import { translate } from './notify.mjs';
 import { ROLE_LABELS } from './roles.mjs';
 
 export const PROMOTION_ROLES = Object.freeze([
@@ -32,8 +33,18 @@ export function roleFromTemplateId(id) {
 }
 
 /** Where somebody with that office works. */
-const PLACE = { platform_super_admin: '/admin', platform_admin: '/admin' };
-const placeOf = (role) => PLACE[role] || '/back-office';
+const PLACE = { platform_super_admin: '/site-admin', platform_admin: '/admin' };
+export const placeOf = (role) => PLACE[role] || '/office';
+/** The key of the office's name in the languages of the site (public/locales). */
+export const ROLE_KEYS = Object.freeze({
+  platform_super_admin: 'roles.superAdmin',
+  platform_admin: 'roles.admin',
+  election_staff: 'roles.staff',
+  clerk: 'roles.clerk',
+  registrar: 'roles.registrar',
+  disqualification_officer: 'roles.disqualification',
+  tally_operator: 'roles.tally',
+});
 
 export function escapeHtml(value) {
   return String(value ?? '')
@@ -50,7 +61,7 @@ export function samplePromotionVars(role, extras = {}) {
   return {
     handle: extras.handle || (sample ? 'officer' : ''),
     role,
-    roleLabel: ROLE_LABELS[role] || role,
+    roleLabel: ROLE_KEYS[role] ? translate(extras.locale, ROLE_KEYS[role]) : ROLE_LABELS[role] || role,
     jurisdictionId: extras.jurisdictionId || (sample ? 'demo' : ''),
     jurisdictionName: extras.jurisdictionName || (sample ? 'Demo jurisdiction' : ''),
     electionId: extras.electionId || (sample ? 'preview' : ''),
@@ -75,11 +86,8 @@ export function renderPromotionEmail(role, varsInput = {}) {
   if (!isPromotionRole(role)) return null;
   const vars = samplePromotionVars(role, varsInput);
   const { locale } = varsInput;
-  const scope = [
-    vars.jurisdictionName || vars.jurisdictionId ? `Jurisdiction: ${vars.jurisdictionName || vars.jurisdictionId}` : '',
-    vars.electionTitle || vars.electionId ? `Election: ${vars.electionTitle || vars.electionId}` : '',
-  ].filter(Boolean).join('\n');
-  const place = vars.electionTitle || vars.jurisdictionName;
+  // Names say it in every language.
+  const scope = [vars.jurisdictionName || vars.jurisdictionId, vars.electionTitle || vars.electionId].filter(Boolean).join('\n');
   return {
     templateId: templateIdForRole(role),
     role,
@@ -88,8 +96,6 @@ export function renderPromotionEmail(role, varsInput = {}) {
       locale,
       vars: { name: vars.handle, role: vars.roleLabel, scope, duties: mailWords(locale, `mail.role.${role}`), url: vars.officeUrl, grantedBy: vars.grantedByHandle },
     }),
-    notificationTitle: `You are now ${vars.roleLabel}`,
-    notificationBody: `You were given this office${place ? ` for ${place}` : ''}. This is not a vote receipt.`,
     vars,
   };
 }

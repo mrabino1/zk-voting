@@ -262,15 +262,17 @@ export function createNotifier({ store, mailer, config = {}, events = null, log 
       emails.map((e) => String(e || '').trim().toLowerCase()).filter((e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)),
     );
     if (mailEnabled()) {
+      // Nobody knows the language of somebody without an account: the one that the site starts with.
+      const locale = CATALOGS[config.defaultLanguage] ? config.defaultLanguage : 'en';
       for (const to of addresses) {
-        const plainTitle = translate('en', `notify.${key}Title`, vars);
+        const plainTitle = translate(locale, `notify.${key}Title`, vars);
         enqueue({
           to,
-          locale: 'en',
+          locale,
           category,
           urgent: Boolean(urgent),
-          title: titleKey ? translate('en', titleKey, { ...vars, title: plainTitle }) : plainTitle,
-          body: translate('en', `notify.${key}Body`, vars),
+          title: titleKey ? translate(locale, titleKey, { ...vars, title: plainTitle }) : plainTitle,
+          body: translate(locale, `notify.${key}Body`, vars),
           link: link ? publicLink(link) : '',
         });
       }

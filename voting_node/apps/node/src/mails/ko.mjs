@@ -107,10 +107,17 @@ export default {
 
 역할을 부여한 사람: {grantedBy}.`,
   'mail.role.platform_super_admin': '이 사이트를 운영합니다. 설정과 디자인, 그리고 누가 사이트를 관리할 수 있는지를 맡습니다. 공공이 맡긴 일로 여겨 주세요.',
-  'mail.role.platform_admin': '선거 직원을 승인하고, 관할 구역을 만들고, 서기나 등록관 같은 직책을 부여합니다.',
+  'mail.role.platform_admin': '선거 직원을 승인하고, 기관을 만들고, 서기나 등록관 같은 직책을 부여합니다.',
   'mail.role.election_staff': '나이나 사망 같은 이유로 유권자에게 이의를 제기할 수 있는 외부 등록 기관을 선거에 추가합니다. 그 기관의 의견은 확인을 거치며, 투표지나 영수증과 함께 저장되는 일은 절대 없습니다.',
-  'mail.role.clerk': '관할 구역의 투표와 여론조사를 만들고, 그 선거인 명부를 마감합니다.',
+  'mail.role.clerk': '담당 기관의 투표와 여론조사를 만들고, 그 선거인 명부를 마감합니다.',
   'mail.role.registrar': '누가 투표할 수 있는지 승인하고, 그 사람을 선거인 명부에 올립니다.',
   'mail.role.disqualification_officer': '선거인 명부에서 사람을 제외하며, 언제나 공개 사유를 밝힙니다. 아무것도 몰래 삭제되지 않습니다.',
   'mail.role.tally_operator': '투표가 끝나면 집계 결과를 발표합니다.',
+
+  // Sentences that the program adds, whatever the words above say.
+  'mail.fixed.neverAsk': "{brand}에서는 누구도 이 코드를 절대 묻지 않습니다.",
+  'mail.fixed.nobodyAsks': "누구도 어떻게 투표했는지 물어서는 안 되며, 이 사이트는 절대 묻지 않습니다.",
+  'mail.fixed.guardianKey': "비밀 키는 내 브라우저에서 만들어져 그곳에 남습니다. 절대 누구에게도 보내지 말고, 백업 파일을 안전하게 보관하세요.",
+  'mail.fixed.notAReceipt': "이 메시지는 투표 영수증이 아닙니다. 누가 어떻게 투표했는지는 절대 이메일에 들어가지 않습니다.",
+  'mail.fixed.nfp': "비영리 — 시민 공공재. 상업용 제품이 아닙니다.",
 };

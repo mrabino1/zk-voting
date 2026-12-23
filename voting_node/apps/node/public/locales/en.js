@@ -39,7 +39,6 @@ export default {
     navAbout: "About",
     navFaq: "FAQ",
     navReceipt: "Receipt",
-    navOutcomes: "Outcomes",
     navTerms: "Terms",
     navFeedback: "Feedback",
     navApi: "Bot API",
@@ -593,7 +592,7 @@ export default {
     envelopeHelpRevote:
       "You can change your mind until you hand in the ballot, and vote again until the poll ends; only your last ballot counts. The receipt does not show how you voted.",
     envelopeHelpTallyRevote:
-      "Mark every question. One envelope covers the whole ballot. Your selections stay on this form until you submit. The posted envelope is encrypted to the guardian tally public key. Opening the aggregate after cutoff takes t verified partial decryptions (NON-PRODUCTION). You may submit a later ballot until the deadline. A published block keeps the first ballot. The replacement counts only in the final tally. The receipt cannot prove how you voted.",
+      "You can change your mind until you hand in the ballot, and vote again until the poll ends; only your last ballot counts. Ballots are closed with a key that guardians hold, who open only the total. For trying out, not for a vote that matters.",
     aspectsCount: "{count} questions on this ballot",
     aspectsCount_one: "{count} question on this ballot",
     nonePublished: "None published",
@@ -685,7 +684,6 @@ export default {
     sampleAnswer: "sample",
     statusFailed: "It could not be checked where your ballot stands.",
     castAt: "Handed in",
-    commitment: "Number of the ballot",
     passKey: "Key of the voting pass",
     batch: "Batch",
     l1Transaction: "Transaction on Ethereum",
@@ -1665,6 +1663,8 @@ export default {
     webhookTestOk: "Test sent.",
     checkNow: "Check now",
     failed: "That did not work: {error}",
+    newOfficeTitle: "You have a new office: {role}",
+    newOfficeBody: "What belongs to it is in the menu, under {menu}.",
   },
   explorer: {
     kicker: "{brand} L2 · chain 27427",
@@ -2170,7 +2170,7 @@ export default {
   },
   sealedRanked: {
     disclosure:
-      "Order of choices in a sealed vote: the people who open the result see each order that was handed in, without names, and which closed ballot it belongs to. Everybody can count again from the published orders, but no proof shows that they were opened rightly. Somebody who wants to force or buy a vote could ask for an unusual order and look for it in the list.",
+      "Order of choices in a sealed vote: the people who open the result see each order that was handed in, without names, and which closed ballot it belongs to. Everybody can count again from the published orders, but no proof shows that they were opened rightly. Somebody who wants to force or buy a vote could ask for an unusual order and look for it in the list. A voter who keeps the secret data of their ballot can also show somebody else which order is theirs.",
   },
   // Delegate directory and gasless delegation (public/delegates.js).
   delegates: {
@@ -2333,7 +2333,7 @@ export default {
     days90: "90 days",
     days180: "180 days",
     days365: "365 days",
-    never: "Never",
+    never: "No limit",
     readOnly: "Read only",
     officer: "Officer",
     revoked: "Withdrawn",
@@ -2607,7 +2607,7 @@ export default {
     smartCard: "Smart card",
     status: {
       active: "active",
-      pendingReview: "pending_review",
+      pendingReview: "in review",
       expired: "expired",
       revoked: "revoked",
     },
@@ -2999,7 +2999,7 @@ export default {
     ballots: "Ballots",
     noneDisclosed: "No ballots have been made public for this vote yet.",
     care: {
-      hashesOnly: "A receipt of {brand} holds only fingerprints. It cannot show how somebody voted.",
+      onlyThere: "A receipt shows that a ballot is there. It does not show how somebody voted, and nobody can find that out with it.",
     },
     accepted: "Accepted (from your receipt)",
     disclosureHour: "Made public at the end of the hour",

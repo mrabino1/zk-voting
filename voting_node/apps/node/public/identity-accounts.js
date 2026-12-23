@@ -155,7 +155,7 @@ function credentialTitle(row) {
 function credentialStatus(row) {
   const words = {
     active: t("identity.status.active", "active"),
-    pending_review: t("identity.status.pendingReview", "pending_review"),
+    pending_review: t("identity.status.pendingReview", "in review"),
     expired: t("identity.status.expired", "expired"),
     revoked: t("identity.status.revoked", "revoked"),
   };

@@ -107,10 +107,17 @@ export default {
 
 授予者：{grantedBy}。`,
   'mail.role.platform_super_admin': '您负责运营本网站：它的设置、外观，以及谁可以管理它。请把这视为公众的托付。',
-  'mail.role.platform_admin': '您负责批准选举工作人员，创建辖区，并授予书记员、登记员等职务。',
-  'mail.role.election_staff': '您负责为选举添加外部登记机构，它们可以对某位选民提出异议，例如因为年龄或已去世。它们的意见会经过核实，绝不会与选票或收据保存在一起。',
-  'mail.role.clerk': '您负责为您的辖区创建投票和民意调查，并关闭其选民名册。',
+  'mail.role.platform_admin': '您负责批准选举工作人员，创建机构，并授予书记员、登记员等职务。',
+  'mail.role.election_staff': '您负责为选举添加外部登记机构，它们可以对某位选民提出异议，例如因为年龄不符或已经去世。它们的意见会经过核实，绝不会与选票或收据保存在一起。',
+  'mail.role.clerk': '您负责为您的机构创建投票和民意调查，并关闭其选民名册。',
   'mail.role.registrar': '您负责批准谁可以投票，并将他们列入选民名册。',
   'mail.role.disqualification_officer': '您负责将人员从选民名册中移除，并且每次都要给出公开的理由。任何内容都不会被悄悄删除。',
   'mail.role.tally_operator': '投票结束后，您负责公布计票结果。',
+
+  // Sentences that the program adds, whatever the words above say.
+  'mail.fixed.neverAsk': "{brand} 的任何人都绝不会向您索要这个验证码。",
+  'mail.fixed.nobodyAsks': "任何人都不得询问您投了什么，本网站也绝不会询问。",
+  'mail.fixed.guardianKey': "您的秘密密钥在您的浏览器中生成，并留在那里。切勿把它发送给任何人，并请妥善保管它的备份文件。",
+  'mail.fixed.notAReceipt': "本邮件不是投票收据。邮件中绝不会写明任何人投了什么。",
+  'mail.fixed.nfp': "非营利 — 公民公共产品。不是商业产品。",
 };

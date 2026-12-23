@@ -108,10 +108,17 @@ Giờ bạn là {role} trên {brand}.
 
 Người giao vai trò: {grantedBy}.`,
   'mail.role.platform_super_admin': 'Bạn vận hành trang web này: các cài đặt, giao diện, và ai được quản trị nó. Hãy coi đây là việc công chúng giao phó.',
-  'mail.role.platform_admin': 'Bạn duyệt nhân viên bầu cử, tạo khu vực tài phán, và trao các chức vụ như thư ký và nhân viên đăng ký.',
+  'mail.role.platform_admin': 'Bạn duyệt nhân viên bầu cử, tạo các tổ chức, và trao các chức vụ như thư ký và nhân viên đăng ký.',
   'mail.role.election_staff': 'Bạn thêm vào một cuộc bầu cử các cơ quan đăng ký bên ngoài có thể phản đối một cử tri, ví dụ vì tuổi tác hoặc vì đã qua đời. Ý kiến của họ được kiểm tra và không bao giờ được lưu cùng lá phiếu hay biên lai.',
-  'mail.role.clerk': 'Bạn tạo các cuộc bỏ phiếu và thăm dò cho khu vực tài phán của mình, và đóng danh sách cử tri của chúng.',
+  'mail.role.clerk': 'Bạn tạo các cuộc bỏ phiếu và thăm dò cho tổ chức của mình, và đóng danh sách cử tri của chúng.',
   'mail.role.registrar': 'Bạn duyệt ai được bỏ phiếu và đưa họ vào danh sách cử tri.',
-  'mail.role.disqualification_officer': 'Bạn đưa người ra khỏi danh sách cử tri, luôn kèm một lý do công khai. Không có gì bị xóa trong im lặng.',
+  'mail.role.disqualification_officer': 'Bạn đưa người ra khỏi danh sách cử tri, luôn kèm một lý do công khai. Không có gì bị âm thầm xóa bỏ.',
   'mail.role.tally_operator': 'Bạn công bố kết quả kiểm phiếu khi cuộc bỏ phiếu đã kết thúc.',
+
+  // Sentences that the program adds, whatever the words above say.
+  'mail.fixed.neverAsk': "Sẽ không bao giờ có ai từ {brand} hỏi bạn mã này.",
+  'mail.fixed.nobodyAsks': "Không ai được phép hỏi bạn đã bỏ phiếu thế nào, và trang web này không bao giờ hỏi điều đó.",
+  'mail.fixed.guardianKey': "Khóa bí mật của bạn được tạo trong trình duyệt của bạn và ở lại đó. Đừng bao giờ gửi nó cho bất kỳ ai, và hãy giữ an toàn tệp sao lưu của nó.",
+  'mail.fixed.notAReceipt': "Thư này không phải là biên lai bỏ phiếu. Email không bao giờ ghi ai đó đã bỏ phiếu thế nào.",
+  'mail.fixed.nfp': "PHI LỢI NHUẬN — lợi ích chung của cộng đồng. Không phải sản phẩm thương mại.",
 };

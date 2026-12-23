@@ -112,4 +112,11 @@ Ibinigay ito ni {grantedBy}.`,
   'mail.role.registrar': 'Inaaprubahan mo kung sino ang maaaring bumoto, at inilalagay mo sila sa listahan ng botante.',
   'mail.role.disqualification_officer': 'Nag-aalis ka ng mga tao sa listahan ng botante, at laging may pampublikong dahilan. Walang binubura nang palihim.',
   'mail.role.tally_operator': 'Inilalathala mo ang mga bilang kapag tapos na ang botohan.',
+
+  // Sentences that the program adds, whatever the words above say.
+  'mail.fixed.neverAsk': "Walang sinuman mula sa {brand} ang hihingi sa iyo ng code na ito kailanman.",
+  'mail.fixed.nobodyAsks': "Walang may karapatang magtanong sa iyo kung paano ka bumoto, at hindi iyon kailanman itinatanong ng site na ito.",
+  'mail.fixed.guardianKey': "Ginagawa sa browser mo ang lihim mong susi at nananatili ito roon. Huwag itong ipadala kaninuman kailanman, at itago sa ligtas na lugar ang backup file nito.",
+  'mail.fixed.notAReceipt': "Hindi resibo ng boto ang mensaheng ito. Hindi kailanman nakasaad sa isang email kung paano bumoto ang sinuman.",
+  'mail.fixed.nfp': "HINDI PARA SA TUBO — para sa kabutihan ng publiko. Hindi komersyal na produkto.",
 };

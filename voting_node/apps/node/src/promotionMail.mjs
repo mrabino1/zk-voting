@@ -5,8 +5,9 @@
 import { randomUUID } from 'node:crypto';
 
 import { normalizeEmail, userEmail } from './identity.mjs';
-import { renderPromotionEmail } from './mailTemplates.mjs';
+import { ROLE_KEYS, placeOf, renderPromotionEmail } from './mailTemplates.mjs';
 import { localeOf } from './mails/index.mjs';
+import { tell } from './notify.mjs';
 
 export function publicMailSummary(record) {
   if (!record) return null;
@@ -81,12 +82,14 @@ export async function deliverRolePromotion(
     createdAt: new Date().toISOString(),
   };
   await store.saveMail(record);
-  await store.addNotification({
+  await tell(store, {
     userId: user.id,
     type: 'role_promoted',
-    title: rendered.notificationTitle,
-    body: rendered.notificationBody,
+    key: 'newOffice',
+    vars: { roleKey: ROLE_KEYS[role], menuKey: 'chrome.navAdmin' },
     electionId: electionId || null,
+    link: placeOf(role),
+    category: 'duties',
   });
   record.status = 'skipped';
   if (deps.mailer?.ready || config.captureEmail) {

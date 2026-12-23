@@ -240,7 +240,7 @@ export async function renderReceiptPortal(main, ctx) {
       { class: "receipt", "aria-labelledby": "verify-result-heading" },
       h("h2", { id: "verify-result-heading", text: r.counted ? t("receipt.fixed.countedTitle", "This ballot counts") : t("receipt.fixed.notFound", "Not found") }),
       h("p", {
-        text: r.note || t("receipt.care.hashesOnly", "A receipt of {brand} holds only fingerprints. It cannot show how somebody voted."),
+        text: r.note || t("receipt.care.onlyThere", "A receipt shows that a ballot is there. It does not show how somebody voted, and nobody can find that out with it."),
       }),
       h(
         "ul",

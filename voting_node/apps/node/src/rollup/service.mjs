@@ -521,6 +521,7 @@ export class RollupService extends GuardianRoster {
 
   async postShares(electionId, index, shares) {
     const { r } = this._published(electionId);
+    if (!Array.isArray(shares)) throw new HttpError(400, 'shares are missing', { code: 'BAD_SHARES' });
     await this.client.postDecryptionShares(r.electionId, Number(index), bc.fromJSONSafe(shares)).catch(asHttp);
     return this.view(electionId);
   }

@@ -16,7 +16,7 @@ Il fonctionne pendant {minutes} minutes. Si vous n’avez pas essayé de vous co
 Il fonctionne pendant {minutes} minutes. Si vous n’avez rien demandé, ignorez ce message.`,
 
   'mail.lostDevice.subject': '{brand} : code pour remplacer un appareil perdu',
-  'mail.lostDevice.body': `Votre code pour remplacer un appareil perdu pour le vote « {election} » :
+  'mail.lostDevice.body': `Votre code pour remplacer un appareil perdu (vote « {election} ») :
 
 {code}
 
@@ -107,7 +107,7 @@ Vous avez maintenant la fonction {role} sur {brand}.
 Accordée par {grantedBy}.`,
   'mail.role.platform_super_admin': 'Vous gérez ce site : ses réglages, son apparence et les personnes qui peuvent l’administrer. Traitez-le comme un bien que le public vous a confié.',
   'mail.role.platform_admin': 'Vous approuvez le personnel électoral, créez des juridictions et accordez des fonctions, comme celles de greffier et de responsable des inscriptions.',
-  'mail.role.election_staff': 'Vous ajoutez à une élection des registres extérieurs qui peuvent s’opposer à un électeur, par exemple à cause de son âge ou de son décès. Ce qu’ils disent est vérifié, et n’est jamais gardé avec un bulletin ou un reçu.',
+  'mail.role.election_staff': 'Vous ajoutez à un vote des registres extérieurs qui peuvent signaler qu’une personne ne peut pas voter, par exemple à cause de son âge ou de son décès. Ce qu’ils disent est vérifié, et n’est jamais gardé avec un bulletin ou un reçu.',
   'mail.role.clerk': 'Vous créez des votes et des sondages pour votre juridiction, et vous fermez leurs listes électorales.',
   'mail.role.registrar': 'Vous approuvez les personnes qui peuvent voter, et vous les mettez sur la liste électorale.',
   'mail.role.disqualification_officer': 'Vous retirez des personnes de la liste électorale, toujours avec un motif public. Rien n’est supprimé en silence.',

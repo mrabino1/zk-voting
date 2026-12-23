@@ -112,4 +112,11 @@ export default {
   'mail.role.registrar': 'توافق على من يحق لهم التصويت، وتدرجهم في سجل الناخبين.',
   'mail.role.disqualification_officer': 'تستبعد أشخاصًا من سجل الناخبين، ودائمًا لسبب معلن. لا يُحذف شيء في صمت.',
   'mail.role.tally_operator': 'تنشر أعداد الأصوات بعد انتهاء التصويت.',
+
+  // Sentences that the program adds, whatever the words above say.
+  'mail.fixed.neverAsk': "لن يطلب منك أحد من {brand} هذا الرمز أبدًا.",
+  'mail.fixed.nobodyAsks': "لا يحق لأحد أن يسألك كيف صوّتّ، وهذا الموقع لا يسأل عن ذلك أبدًا.",
+  'mail.fixed.guardianKey': "يُنشأ مفتاحك السري في متصفحك ويبقى فيه. لا ترسله أبدًا إلى أحد، واحفظ ملف نسخته الاحتياطية في مكان آمن.",
+  'mail.fixed.notAReceipt': "هذه الرسالة ليست إيصال تصويت. لا يُذكر أبدًا في أي رسالة بريد إلكتروني كيف صوّت شخص ما.",
+  'mail.fixed.nfp': "غير ربحي — منفعة عامة مدنية. ليس منتجًا تجاريًا.",
 };

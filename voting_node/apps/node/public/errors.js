@@ -15,6 +15,7 @@ const TEXTS = {
   OTP_LOCKED: () => t("errors.codeLocked", "Too many wrong codes. Ask for a new one."),
   OTP_TOO_MANY: () => t("errors.codeTooMany", "You have asked for too many codes. Wait an hour and try again."),
   NO_MFA: () => t("errors.tooLate", "That took too long. Start again."),
+  EMAIL_REQUIRED: () => t("notify.prefsNoEmail"),
   WAY_OFF: () => t("errors.wayOff", "This site does not offer that way to sign in."),
   TERMS_REQUIRED: () => t("register.needTerms", "Without the Terms of Use you cannot make an account."),
   TERMS_CHANGED: () => t("errors.termsChanged", "The Terms of Use have changed since you opened this page. Load it again and read the new text."),
