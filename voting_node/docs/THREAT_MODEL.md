@@ -41,12 +41,11 @@ If this file disagrees with the contracts, the contracts win.
 
 | Risk | Why it remains | Mitigation |
 | --- | --- | --- |
-| **No batch validity circuit yet** | Only `MockBatchVerifier` exists, on chain 31337 | No public-chain civic vote until the circuit and its ceremony exist. The operator refuses a real verifier. |
+| **No batch proof in v1** | It settles only against `MockBatchVerifier`, on chain 31337 and as trusted settlement on testnets | v1 gets no proof any more; v2 has one ([below](#civic-votes-on-the-v2-rollup)). |
 | **Eligibility not proven** | Roll membership is not yet proven in zero knowledge | The Node gates ballots with one blind vote pass per voter on the roll and persists a poll book; a hostile Node operator could still issue extra passes. |
 | k colluding guardians + the operator | The operator sees ciphertexts; with the key it could decrypt them | Choose guardians from independent bodies; k high enough. The honest-threshold assumption of every encrypted-ballot system. |
 | **Operator censors a ballot (v1)** | `forceBallot` queues a ballot on L1, but nothing in a v1 forced ballot proves that its sender is on the roll. The operator therefore records every one as rejected; otherwise anyone could add ballots. | None on v1: a refused voter can only show that they were refused. v2 forced ballots carry an eligibility proof that L1 checks. |
-| **One queue for everyone** | All jurisdictions share one L1 queue, anyone can add forced ballots to it for about 54,000 gas each, and if one request waits longer than 3 days anyone can freeze the whole rollup for good (desert mode) | Watch the queue length, keep the operator running. See the proposals in [the audit report](./audit/README.md). |
-| **A guardian who deals late, or a replayed dispute** | After `KEYGEN_TIMEOUT` the key can be fixed before others had their time to complain, and a signed dispute can be sent again to exclude an honest dealer | Finish the key ceremony well before the timeout. See the proposals in [the audit report](./audit/README.md). |
+| **One queue for everyone** | All jurisdictions share one L1 queue, anyone can add forced ballots to it for about 54,000 gas each, and if one request waits longer than 3 days anyone can freeze the whole rollup for good (desert mode) | Watch the queue length, keep the operator running. v2 has a queue for each L2, and no desert mode. |
 | Fewer than k guardians show up | The result cannot be decrypted | Pick n > k; guardians keep their key files backed up. |
 | Turnout timing | Batch pubdata shows how many ballots each batch carried | Public by design; no choice leaks. Voters who worry can cast later or from another network. |
 | Desert mode on an open election | The accumulator is never public, so an open election may stay `Halted` | Secrecy chosen over liveness, on purpose. |
@@ -55,6 +54,37 @@ If this file disagrees with the contracts, the contracts win.
 | A site that puts its own guardian keys on L1 | Whoever publishes the election picks the keys, and the site's pages would not say so | Each guardian checks on L1, without the site, that their key is there (`rollup-guardian check`), and guardians compare the list. See [`TALLY_GUARDIANS.md`](./TALLY_GUARDIANS.md). |
 | Look-alike contract | Anyone can deploy a copy | Check the address against the root README on `master`, a signed release and zk-voting.org. |
 | Civic revoting off | Nothing yet proves the sender owns a nullifier | A revote could overwrite another voter's ballot, so it is refused (`NULLIFIER_USED`). |
+
+---
+
+## Civic votes on the v2 rollup
+
+`ZkVotingRollupV2`: built and tested, **not audited, test chains only**, and not yet behind the site's own
+pages. How it works: [`ROLLUP-V2.md`](../../docs/proposals/ROLLUP-V2.md).
+
+| Attack | Control |
+| --- | --- |
+| Voting twice, or without being on the roll | No proof exists. L1 checks the proof, so this does not rest on the site or the operator. |
+| Ballots that the site adds for itself | The same. The site gives out no passes; a ballot proves its place on the public roll. |
+| A wrong count, or a wrong opening | Both are proved. L1 stores a result only with its proof. |
+| Learning who cast a ballot from the ballot | A zero-knowledge proof made on the voter's device. The nullifier points to nobody and differs from election to election. |
+| Recognising a voter by a roll, key or question sheet made for them | The device checks all of it against the state root that it reads from L1 itself, and refuses a roll older than the last one written. |
+| Reading ballots with a key of one's own | The same check; and `createElection` needs the signature of every guardian, made after their own program checked the ceremony. |
+| Learning who voted from addresses and times | A relay run by somebody else sees addresses and closed boxes; the operator sees ballots and the relay. Times are not written down, ballots are sorted, five at least go together. |
+| An operator who refuses a ballot | `forceBallot`: L1 checks its proof, and the operator must count it or prove that it does not count. |
+| Stopping an L2 with crafted input | Every request that L1 takes has a proof, as counted or as void. |
+| An operator who disappears | After three days with a request waiting anybody settles requests. All that is needed to rebuild the L2 is on L1. |
+| One L2 harming another | Separate queues, batches, admins and deadlines. |
+| Swapping the verifier under an election | New ones are listed 30 days ahead and adopted between elections, except when the old one is proven broken. |
+
+| What remains | Why |
+| --- | --- |
+| k guardians with the operator's data can read single ballots | Every encrypted-ballot system has this. They still do not learn whose a ballot is. |
+| Relay and operator together can match addresses and ballots | Choose a relay that has nothing to do with the operator. |
+| The registrar decides who is a person | Every entry and change is public on L1 before the start. |
+| The page and the device | A page that lies, or malware, sees the choice. The client is one small file that others can rebuild and compare. |
+| A voter can prove their vote to a buyer | They have the secret. Needs a design such as MACI. |
+| Mistakes in circuits, contract or client | Not audited by anybody else yet. |
 
 ---
 

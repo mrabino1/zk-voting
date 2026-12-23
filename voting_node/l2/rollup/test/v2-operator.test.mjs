@@ -74,6 +74,9 @@ test('a prover that dies is reported, and boxes wait for it', { skip, timeout: 6
 test('two operators of one L2 get out of each other’s way', { skip, timeout: 120_000 }, async () => {
   const b = await world.operator({ key: DEV_KEY, name: 'b' });
   assert.deepEqual((await b.op.prover.request('status')).state, (await a.op.prover.request('status')).state, 'b has it all from L1');
+  // L1 has the hash of the questions only; whoever runs b brings them.
+  await assert.rejects(booth(b), /does not have the questions/);
+  assert.equal((await fetch(`${b.url}/v2/elections/${e.id}/manifest`, { method: 'PUT', body: e.manifest })).status, 200);
   await vote(a, 1, [1, 1]);
   await vote(b, 2, [2, 0]);
   // a has made a batch, but b's gets to L1 first.
@@ -114,7 +117,16 @@ test('an operator that lies to a voter gets no ballot', { skip, timeout: 60_000 
     if (req.url.endsWith(`/elections/${e.id}`)) return res.end(JSON.stringify({ ...JSON.parse(body), ...lie.view?.(JSON.parse(body)) }));
     return res.end(body);
   });
-  await new Promise((r) => liar.listen(0, '127.0.0.1', r));
+  const other = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const asked = Buffer.concat(chunks).toString();
+    const headers = { 'content-type': 'application/json' };
+    const answer = await (await fetch(world.anvil.rpcUrl, { method: 'POST', headers, body: asked })).text();
+    const swap = (_, claim, first) => `0x${claim}${first === '0' ? '1' : '0'}`;
+    res.end(asked.includes('0x47991fad') ? answer.replace(/0x([0-9a-f]{64})([0-9a-f])/, swap) : answer);
+  });
+  for (const server of [liar, other]) await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const url = `http://127.0.0.1:${liar.address().port}`;
   const attempt = async (what) => {
     lie = what;
@@ -133,22 +145,16 @@ test('an operator that lies to a voter gets no ballot', { skip, timeout: 60_000 
     await assert.rejects(attempt({ view: swapped }), /not the questions that the guardians have signed/);
     // The state before the roll was there is on L1 as well.
     await assert.rejects(attempt({ view: () => ({ number: 0 }) }), /reverted|not final|the roll was changed|not what L1 has|no answer/i);
-    // Two servers for L1 have to agree.
-    const other = createServer(async (req, res) => {
-      const chunks = [];
-      for await (const c of req) chunks.push(c);
-      const answer = await (await fetch(world.anvil.rpcUrl, { method: 'POST', headers: { 'content-type': 'application/json' }, body: Buffer.concat(chunks) })).text();
-      res.end(answer.replace(/([0-9a-f]{8})"/, '00000000"'));
-    });
-    await new Promise((r) => other.listen(0, '127.0.0.1', r));
+    // Two servers for L1 have to agree about the state (the second word of getBatch).
     lie = {};
     const second = `http://127.0.0.1:${other.address().port}`;
     await assert.rejects(booth(url, { rpc: [world.anvil.rpcUrl, second] }), /different things/);
-    other.close();
     assert.ok(await booth(url, { rpc: [world.anvil.rpcUrl, 'http://127.0.0.1:1'] }), 'one that does not answer is left out');
   } finally {
-    liar.closeAllConnections();
-    liar.close();
+    for (const server of [liar, other]) {
+      server.closeAllConnections();
+      server.close();
+    }
   }
 });
 
@@ -160,7 +166,8 @@ test('what comes in from outside is checked', { skip, timeout: 60_000 }, async (
   assert.deepEqual(await send('GET', '/v1/status'), [404, 'this L2 is on a v2 rollup: its API is /v2']);
   assert.equal((await send('GET', '/v2/elections/99'))[0], 404);
   assert.equal((await send('POST', '/v2/ballots', new Uint8Array(200_000)))[0], 413);
-  assert.match((await send('POST', '/v2/ballots', new Uint8Array(90_000)))[1], /not a ballot proof/);
+  assert.match((await send('POST', '/v2/ballots', new Uint8Array(90_000)))[1], /not a ballot proof|one form/);
+  assert.match((await send('POST', '/v2/ballots', new Uint8Array(5_000).fill(255)))[1], /./);
   assert.equal((await send('POST', '/v2/boxes', 'x'))[0], 400);
   assert.match((await send('PUT', `/v2/elections/${e.id}/manifest`, '{}'))[1], /other questions/);
   const altered = await a.op.view(e.id);
@@ -186,6 +193,7 @@ test('a ballot of the last second counts, and the result needs its guardians', {
   await final(a);
   assert.equal((await a.op.voted(e.id)).length, 8 * 5);
 
+  e.use(a);
   await e.guardian(1, 'open', e.dir);
   // A part that somebody altered, or made up, does not get in the way.
   const [good] = a.op.elections.get(e.id).shares;

@@ -2,10 +2,9 @@
 
 **NOT FOR PROFIT** — civic public good, not a commercial product.
 
-Status: **proposal, 2026-11-23.** Nothing here is built. It is the one missing piece between the
-current rollup (which settles only against `MockBatchVerifier` on chain 31337) and a civic vote
-on a public chain. Contract changes it implies are for the maintainers to make by hand in
-`smart-contracts/`.
+Status: **superseded.** Option B below was chosen and built, for a new rollup:
+[ROLLUP-V2](./ROLLUP-V2.md) (2026-12-23). v1, which this document is about, gets no circuit. Kept for
+the comparison of the options.
 
 ## What the circuit must prove
 

@@ -2,10 +2,15 @@
 
 **NOT FOR PROFIT** — civic public good, not a commercial product.
 
-Status: **A chosen by the maintainer, 2026-12-08** (`johnson128-r8`); implemented, see §6.
-§5 (defence in depth) still needs a decision. It replaces the BN254 Groth16 verifier
-of [ROLLUP-V2](./ROLLUP-V2.md) §2, §5 and §7, withdrawn by
-[the BN254 advisory](../audit/2026-12-06-bn254-advisory.md). Nothing else in ROLLUP-V2 changes.
+Status: **A chosen by the maintainer, 2026-12-08** (`johnson128-r8`), and built.
+§5 (defence in depth) still needs a decision. It replaced the BN254 Groth16 verifier, withdrawn by
+[the BN254 advisory](../audit/2026-12-06-bn254-advisory.md).
+
+> **As built on 2026-12-23** ([ROLLUP-V2](./ROLLUP-V2.md)): the last layer has 2^12 rows and three
+> challenges for the permutation argument. A proof has 158,232 bytes and comes **in two parts** of
+> 83 KB (6.7 and 5.1 million gas), so that it fits public transactions; the private builder or the
+> weaker proof that this document weighs for its size are not needed. The tables below are the
+> measurements that the choice was made with.
 
 ## 1. The question
 

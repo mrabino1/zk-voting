@@ -10,7 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-export const CONTRACTS = path.resolve(here, '../../../../../smart-contracts');
+export const CONTRACTS = process.env.ZKV_CONTRACTS || path.resolve(here, '../../../../../smart-contracts');
 /** Anvil's first dev key: the governor, and by default also operator and clerk. */
 export const DEV_KEY = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
 /** Anvil accounts 1 and 2: the operator and node clerk in the Docker Compose layout. */

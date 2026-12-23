@@ -192,6 +192,9 @@ services:
     image: zk-voting-l2:${ZK_VOTING_IMAGE_TAG:-latest}
     container_name: zk-voting-l2
     restart: unless-stopped
+    # 0: no limit. Proving v2 batches needs about 12 GB and all processors.
+    mem_limit: ${L2_MEM_LIMIT:-0}
+    cpus: ${L2_CPUS:-0}
     init: true
     stop_grace_period: 30s
     command: ["node", "rollup/main.mjs"]

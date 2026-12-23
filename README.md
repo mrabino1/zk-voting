@@ -94,13 +94,13 @@ Read these before you plan a real election:
 - **The rollup that runs today (v1) has no batch proof.** It settles only against
   `MockBatchVerifier`, on the local chain (31337) and trusted testnets. The operator refuses to start
   against a real verifier, so a public-chain civic vote is not possible yet.
-- **The rollup with real proofs (v2) is in the tree and not ready.** Its circuits and L1 verifiers
-  work and were reviewed, but one voter can still freeze it, and the guardian ceremony, the tally
-  and ballots from a browser are not built. What must change first is in
-  [the review of 2026-12-23](./voting_node/docs/audit/whole-repo/2026-12-23-WholeRepo-Audit-ClaudeCode.md#6-v2-rollup-and-prover).
-- **v1's contract has open findings** that need a decision by the maintainer: see
-  [section 5 of the same review](./voting_node/docs/audit/whole-repo/2026-12-23-WholeRepo-Audit-ClaudeCode.md#5-v1-contracts-open-for-the-owner-to-decide).
-- **Eligibility is gated by the Node, not proven.** Roll membership is not proven in zero
+- **The rollup with real proofs (v2) works from end to end on test chains, and is not audited.** One
+  contract for any number of independent L2s; ballots proved on the voter's own device; every batch
+  and result proved on Ethereum ([how it works](./docs/proposals/ROLLUP-V2.md)). An election on it is
+  run with command-line tools and a small browser library
+  ([how to](./voting_node/docs/L2.md#the-v2-rollup-zkvotingrollupv2)); the site's own pages still use v1.
+  Nothing binding before a professional audit.
+- **Eligibility is gated by the Node, not proven** (v1; v2 proves it). Roll membership is not proven in zero
   knowledge. The Node issues one blind vote pass per voter on the roll and records who took a pass
   (a poll book, never which ballot). So nobody can vote twice, except a dishonest operator of the
   site, who could issue extra passes. The ballot's 0/1 and sum-to-one proofs are real and checked.

@@ -110,8 +110,8 @@ single ballot, any partial sum of a civic vote.
 
 | Limit | What it means |
 | --- | --- |
-| **No batch circuit in use yet** | Civic votes settle only on the local test chain today. The v2 rollup has one, and is not ready to deploy (see [the audit report](./audit/README.md)). |
-| **Eligibility is the Node's word** | Until roll membership is proven on L1, the vote pass is the gate. A hostile Node operator could issue extra passes and add ballots before the count. It cannot change a result that L1 has certified. |
+| **No batch proof in use yet** | Civic votes on the site settle only on the local test chain today. The v2 rollup proves everything, and has not been audited yet. |
+| **Eligibility is the Node's word** | On v1 the vote pass is the gate. (On v2 each ballot proves its place on the roll, [threat model](./THREAT_MODEL.md#civic-votes-on-the-v2-rollup).) A hostile Node operator could issue extra passes and add ballots before the count. It cannot change a result that L1 has certified. |
 | **The page comes from the site** | The browser runs the code the site sends. A hostile site, or someone who has broken into it, could serve a page that reports what the voter picks. No server-side rule can prevent that. It is the same for every voting site that runs in a browser. What helps: a site run by someone the voters trust, reproducible releases that others compare with what the site serves, and voters who can check with a second tool. |
 | **Operator + k guardians** | The operator holds the ciphertexts. Together with k colluding guardians it could decrypt individual ballots. Choose guardians from independent bodies. |
 | **Timing and address** | Someone watching the Node's live traffic could guess by the time and network address of a vote-pass request and the ballot that follows it. The voter can wait, or use another network, before casting. Batch-level turnout is public. |

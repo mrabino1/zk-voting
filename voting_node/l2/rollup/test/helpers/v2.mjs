@@ -2,7 +2,7 @@
 // An election on a v2 rollup for tests: Anvil, the contracts, an operator with the real prover
 // service, and people who use the same tools as in real life.
 
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -80,8 +80,7 @@ export async function startWorld({ verifier = 'mock', env = {} } = {}) {
     },
     /** Makes an election with three guardians and the voters' entries; returns what it takes to use it. */
     async election(operator, { voters = 4, questions = [3, 2], startsIn = 3600, lasts = 3600, leastBallots = 5 } = {}) {
-      const dir = path.join(home, `election-${Math.random().toString(36).slice(2, 8)}`);
-      mkdirSync(dir);
+      const dir = mkdtempSync(path.join(home, 'election-'));
       const text = JSON.stringify({
         title: 'Test',
         questions: questions.map((n, i) => ({ text: `Question ${i + 1}`, options: Array.from({ length: n }, (_, k) => `Option ${k + 1}`) })),
@@ -100,6 +99,10 @@ export async function startWorld({ verifier = 'mock', env = {} } = {}) {
       await clerk('plan', dir, '--guardians', addresses, '--threshold', '2', '--start', String(start), '--end', String(start + lasts), '--least-ballots', String(leastBallots));
       const people = Array.from({ length: voters }, () => client.call('newVoter'));
       const e = { dir, start, end: start + lasts, guardian, guardians, clerk, people, said, manifest: text };
+      /** After a restart the operator has another address. */
+      e.use = (other) => {
+        base.L2_OPERATOR = other.url;
+      };
       e.create = async () => {
         for (const step of ['join', 'deal', 'sign']) for (let i = 0; i < 3; i += 1) await guardian(i, step, dir);
         await clerk('create', dir);
@@ -108,7 +111,7 @@ export async function startWorld({ verifier = 'mock', env = {} } = {}) {
         const following = setInterval(() => operator.op.tick().catch(() => {}), 200);
         await clerk('roll', dir, path.join(dir, 'entries.txt')).finally(() => clearInterval(following));
         await until(() => !operator.op.busy);
-        e.id = JSON.parse((await import('node:fs')).readFileSync(path.join(dir, 'election.json'), 'utf8')).election;
+        e.id = JSON.parse(readFileSync(path.join(dir, 'election.json'), 'utf8')).election;
         return e;
       };
       return e;

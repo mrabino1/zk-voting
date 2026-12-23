@@ -131,7 +131,7 @@ Polls: [`docs/POLLS.md`](./docs/POLLS.md).
 | --- | --- |
 | `ZkVotingRollup` (L1) | In-tree, tested (`forge test`): jurisdictions, elections, Feldman DKG with Baby Jubjub guardian keys, priority queue, commit/verify/execute/revert, desert mode, threshold decryption of the final sum. **Not deployed on a public chain.** |
 | L2 operator (`l2/rollup`) | In-tree: state tree, pubdata, batches, HTTP API. Settles against `MockBatchVerifier` on the local chain only. |
-| **Batch validity circuit** | **None in v1.** The operator refuses a real verifier, so **no public-chain civic vote is possible yet**. v2 (`prover/`, `l2/rollup/v2/`, `ZkVotingRollupV2.sol`) proves real batches but is **not for deployment**: see [the review](./docs/audit/whole-repo/2026-12-23-WholeRepo-Audit-ClaudeCode.md#6-v2-rollup-and-prover). |
+| **Batch validity circuit** | **None in v1.** The operator refuses a real verifier, so **no public-chain civic vote is possible yet**. v2 ([`ROLLUP-V2`](../docs/proposals/ROLLUP-V2.md)) proves every ballot, batch and result, and works on test chains with its own tools ([L2](./docs/L2.md#the-v2-rollup-zkvotingrollupv2)). **Not audited**, and not behind the site's pages yet. |
 | Ballot proofs | Real: each option ciphertext is 0 or 1 and each question's options sum to one (checked by the operator). |
 | Eligibility | **Not proven in zero knowledge yet.** The Node gates civic ballots with one blind vote pass per voter on the roll, and keeps a poll book of who took a pass (never which ballot). |
 | Node (`apps/node`) | Express API + vanilla JS pages, Postgres (or JSON files without Compose). Voter, back office, site admin, explorer, results, outcomes monitor, bot API. |

@@ -2,6 +2,11 @@
 
 **NOT FOR PROFIT** — civic public good, not a commercial product.
 
+> **Update, later on 2026-12-23:** the findings are fixed on the review's branch, and v2 is rebuilt, so none
+> of these tests passes there any more (most do not even compile: the functions they use are gone).
+> What they show is now tested the other way round, in `smart-contracts/test/` and
+> `voting_node/prover/tests/`. They run on the reviewed commit, `63ad5c9`.
+
 Companion to [the whole-repository review](./2026-12-23-WholeRepo-Audit-ClaudeCode.md). These tests
 **pass while the problem is there**. They are quoted here and not added to the test suites, because
 the contracts and circuits are not changed by the review. When a finding is fixed, its test should

@@ -14,7 +14,7 @@ This folder holds security reviews of the zk-voting codebase. Reports are groupe
 
 | Date | Commit | Reviewer | Report | Summary |
 |---|---|---|---|---|
-| 2026-12-23 | `63ad5c9` | Claude Code (AI-assisted) | [2026-12-23-WholeRepo-Audit-ClaudeCode.md](whole-repo/2026-12-23-WholeRepo-Audit-ClaudeCode.md), [proofs of concept](whole-repo/2026-12-23-WholeRepo-Audit-ClaudeCode-PoC.md) | Votes, polls, secrecy, sign-in, token polls and customization: found and **fixed** on `claude/sleepy-knuth-0zvkwi`. **Open, for the owner:** 4 High in the v1 contracts; 1 Critical and 4 High in the v2 rollup. Neither is deployed on a public network. |
+| 2026-12-23 | `63ad5c9` | Claude Code (AI-assisted) | [2026-12-23-WholeRepo-Audit-ClaudeCode.md](whole-repo/2026-12-23-WholeRepo-Audit-ClaudeCode.md), [proofs of concept](whole-repo/2026-12-23-WholeRepo-Audit-ClaudeCode-PoC.md) | Votes, polls, secrecy, sign-in, token polls and customization: found and **fixed** on `claude/sleepy-knuth-0zvkwi`. Contracts and v2 rollup: **fixed** after the owner's agreement; v2 is rebuilt, and that work is **not reviewed by anybody else**. Neither rollup is deployed on a public network. |
 
 Older notes on ballot secrecy and on BN254 are in [`docs/audit/`](../../../docs/audit/) at the root of the repository.
 

@@ -95,6 +95,7 @@ export async function openBooth({ place, rpc, operator, relay = null, election, 
   const at = (path) => new URL(`v2/elections/${Number(election)}${path}`, `${operator.replace(/\/$/, '')}/`).href;
   const said = await (await get(at(''))).json();
   if (!said.evidence) throw new Error('this election is not on Ethereum yet; try again later');
+  if (!said.manifest) throw new Error('this operator does not have the questions of the election');
   const real = await onEthereum({ rpc, place, election, number: said.number });
   if (real.requests < real.rollRequests) throw new Error('the roll was changed; try again later');
   if ((await sha256(new TextEncoder().encode(said.manifest))) !== real.configHash) {

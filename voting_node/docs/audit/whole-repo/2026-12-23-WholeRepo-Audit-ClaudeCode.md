@@ -4,6 +4,12 @@
 
 > **Disclaimer.** This is an AI-assisted review. It is **not** a substitute for an audit by a professional security firm. It does not certify the code, give legal assurance, or approve the system for a binding election. Findings may be incomplete, and some severities are judgement calls. Have every Critical and High finding confirmed by someone else.
 
+> **Update, later on 2026-12-23.** The owner agreed to the contract and circuit changes proposed in §5
+> and §6. They are made, on the same branch: v1's fixes, and v2 rebuilt from the circuits to what
+> voters run in their browsers ([ROLLUP-V2](../../../../docs/proposals/ROLLUP-V2.md)). The tables below say what became
+> of each finding. The text of the findings is unchanged and describes the reviewed commit. **I built
+> these changes myself, so this review does not cover them: somebody else has to.**
+
 ## 1. Scope
 
 | Item | Value |
@@ -12,7 +18,7 @@
 | Commit reviewed | `63ad5c9` (`test/unstable`). Line numbers of open findings refer to it |
 | Fixes | Branch `claude/sleepy-knuth-0zvkwi`, [PR #217](https://github.com/mrabino1/zk-voting/pull/217) |
 | Reviewed | `smart-contracts/` (v1, v2, FRI verifiers, tokens, deploy scripts), `voting_node/` (node app, L2 operator v1 and v2, Rust prover and circuits, auditor, setup, Compose), `zk-entropy/`, `scripts/ceremony/`, `site/` (deployment only) |
-| Not changed | **No `.sol` file and no circuit.** Contract code is maintained by hand by the owner. What should change there is listed as proposals (§5, §6) |
+| Changed after the review | Contracts and circuits, with the owner's agreement (§5, §6) |
 
 **How.** Five separate review passes (node app; token polls; prover and v2 operator; customization; ceremonies and operations), plus my own pass over the contracts and the voting path. Findings marked *run* were reproduced on the original code with a script or test; the others were found by reading. The fixes of Critical and High findings have regression tests.
 
@@ -22,9 +28,9 @@
 
 ## 2. The short answer
 
-**Can one person vote once, and can nobody say how they voted?** Before this branch, no: there were several ways to vote more than once, and several ways to learn or link a vote (§3). On this branch both hold **as long as the site is honest**: §7 says exactly what is enforced by whom. Making them hold against a dishonest site needs the v2 rollup, which is well built but not ready.
+**Can one person vote once, and can nobody say how they voted?** Before this branch, no: there were several ways to vote more than once, and several ways to learn or link a vote (§3). On this branch both hold **as long as the site is honest**: §7 says exactly what is enforced by whom. The v2 rollup makes them hold against a dishonest site too; it is built now, and needs an audit and the site's pages.
 
-**Can the contracts be deployed?** Not yet. v1 has no batch proof, so it only settles on a test chain. I found no hole in v2's proof system, but one voter can freeze the rollup for everyone (§6). Neither is on a public network today, so nothing has to be migrated.
+**Can the contracts be deployed?** On test chains. v1 has no batch proof and will not get one. v2, rebuilt after this review, has no known hole, and has not been audited by anybody else. Neither is on a public network today, so nothing has to be migrated.
 
 **Can others make it their own, as with Discourse?** The look, yes: one stylesheet restyles every public page, and updates do not touch it. The words, no: most text, all emails and the Terms still need code changes (§9).
 
@@ -37,8 +43,8 @@
 | Sign-in, pages, dependencies (§3.3) | – | 2 | 5 | Fixed |
 | Token polls (§3.4) | 1 | 5 | 14 | Fixed |
 | Customization, updates, recovery (§3.5) | – | 8 | 14 | Fixed |
-| v1 contracts (§5) | – | 4 | 7 | **Open: needs the owner** |
-| v2 rollup (§6) | 1 | 6 | 7 | 2 High and 4 others fixed in the service; **the rest is open** |
+| v1 contracts (§5) | – | 4 | 7 | 2 High and 6 others fixed; the other three are in v1's design, and answered by v2 |
+| v2 rollup (§6) | 1 | 6 | 7 | Fixed; v2 is rebuilt |
 | Smaller items (§10) | – | – | 12 | Open |
 
 ## 3. Found and fixed
@@ -126,7 +132,21 @@
 
 The attacks of §6 were replayed against the fixed service with real proofs and an L1 on Anvil: crafted ballots are dropped, honest ones after them settle, and a restart works.
 
-## 5. v1 contracts: open, for the owner to decide
+## 5. v1 contracts
+
+| Finding | Now |
+|---|---|
+| C-01 | **Fixed.** The hour for complaints has no exception, and after the timeout nobody joins who is not needed |
+| C-02, C-04, C-07 | v1's design: one queue, one verifier for ever, operators for everybody. **v2** has a queue, operators and deadlines for each L2, and verifiers that can be replaced with 30 days' notice, or at once when they are proven broken |
+| C-03, C-09 | **Fixed.** Each recipient can ask each dealer once, side by side |
+| C-05 | **Fixed.** `k >= 2` and at least 5 ballots, in the contract |
+| C-06 | **Fixed.** `inSubgroup(D)` |
+| C-08 | **Fixed.** Chain id and address are in the commitment |
+| C-10, C-11 | **Fixed** |
+
+Each fix has a test made from its proof of concept (`KeyCeremony.t.sol`, `Results.t.sol`, `Batches.t.sol`, `SignalVotesToken.t.sol`).
+
+The findings:
 
 `ZkVotingRollup.sol` and `libraries/Guardians.sol`. The proofs of concept are Foundry tests, quoted in [the appendix](./2026-12-23-WholeRepo-Audit-ClaudeCode-PoC.md).
 
@@ -156,7 +176,23 @@ The attacks of §6 were replayed against the fixed service with real proofs and 
 
 ## 6. v2 rollup and prover
 
-`ZkVotingRollupV2.sol` is marked "not for deployment yet", and that is right. What is there is good: no missing constraint, no usable dummy proof, and both verifying keys in `FriBatchVerifierConstants.sol` match the circuits. All 600 altered proofs were refused. The remaining problems are in the rules around the proof. The tests for R-01 to R-04 are in [the appendix](./2026-12-23-WholeRepo-Audit-ClaudeCode-PoC.md).
+v2 was rebuilt after this review: other circuits, contract, operator, and for the first time a client
+for voters, a guardian ceremony and proved results. What became of the findings:
+
+| Finding | Now |
+|---|---|
+| R-01, R-06 | **Gone.** Point addition is complete (no crafted point has no answer), and every request on L1 has a proof, as counted or as void. The tests try the crafted points |
+| R-02 | **Gone.** One ballot for each nullifier; there is no replacing. That is also what was asked for: "once they've voted, they can't vote a second time" |
+| R-03, R-11 | **Gone.** The roll is fixed from the start on; a batch takes requests before ballots; a ballot for another roll is not taken, or proved void if it was forced |
+| R-04 | **Fixed.** L1 checks that the key is in the group (59,000 gas), and every guardian signs the election |
+| R-05 | **Fixed.** A request writes 256 voters (about 1,300 gas each); the deadline grows with the queue; 16.7 million voters an election |
+| R-07, R-09, R-10, R-12, R-13 | Fixed before; that code is replaced, and the new one has tests for the same cases |
+| R-08 | **Three challenges in every layer** (122 bits and more). FRI: 100 bits against known attacks in the inner layers, 58 of them proven; 128 proven in the last. A stricter setting is one line and costs about 1.8 times the work: the owner's choice ([ROLLUP-V2 §8](../../../../docs/proposals/ROLLUP-V2.md#8-how-secure)) |
+| R-14 | **Fixed.** The operator compares the prover with L1 on every round, so a crash needs no repair; requests count after 5 blocks; ballots are deleted only when L1 has finalized. Anybody can send a forced ballot for the voter |
+
+The findings, on the reviewed commit:
+
+`ZkVotingRollupV2.sol` was marked "not for deployment yet", and that was right. What is there is good: no missing constraint, no usable dummy proof, and both verifying keys in `FriBatchVerifierConstants.sol` match the circuits. All 600 altered proofs were refused. The remaining problems are in the rules around the proof. The tests for R-01 to R-04 are in [the appendix](./2026-12-23-WholeRepo-Audit-ClaudeCode-PoC.md).
 
 | ID | Severity | Finding | Status |
 |---|---|---|---|
@@ -175,7 +211,8 @@ The attacks of §6 were replayed against the fixed service with real proofs and 
 | R-13 | Medium, *run* | The only v2 ballot maker used related randomness: the vote in the repository's own test ballot can be read without a key | Fixed; test-only and refused otherwise |
 | R-14 | Low | A crash between the prover's log and the operator's file needs repair by hand; L1 is read without waiting for finality; the sender of a forced ballot is public next to its nullifier | **Open** |
 
-**Not built yet, so not reviewed:** the guardian ceremony and the tally in v2, and ballots from a browser.
+The guardian ceremony, the tally and ballots from a browser did not exist then. They do now, and are not
+reviewed by anybody but their author.
 
 ## 7. One person, one vote, and nobody can say who
 
@@ -187,18 +224,20 @@ What happens now when someone votes:
 
 | Promise | Who can break it now | What it takes to remove that trust |
 |---|---|---|
-| Nobody votes twice | The site operator, by giving itself passes. Nobody else | A proof in zero knowledge that the voter is on the roll, checked on L1. **v2 has this circuit.** It needs R-01 to R-05, and a prover in the browser |
+| Nobody votes twice | The site operator, by giving itself passes. Nobody else | A proof in zero knowledge that the voter is on the roll, checked on L1. **v2 does this**, with the proof made in the browser |
 | Nobody votes who is not on the roll | The registrar (who is a person?), and the site operator as above | The same; the registrar stays, with every change public |
 | Nobody learns a vote | k guardians together with the operator. On a poll without guardians, the site operator | Guardians who are independent of the site |
-| Nobody learns who cast a ballot | Someone who sees the site's traffic and compares times and addresses | A relay run by someone else that takes ballots and passes them on in batches. Not built; the highest-value next step for secrecy |
-| The page does what it says | The site operator, or whoever breaks into it | Published builds that others compare with what the site serves; a second program for casting |
-| A voter cannot prove their vote to a buyer | A voter who keeps their browser's secrets can | Revoting with sequence numbers (R-02) helps; full protection needs a design such as MACI |
+| Nobody learns who cast a ballot | Someone who sees the site's traffic and compares times and addresses | A relay run by someone else that takes sealed ballots and passes them on together. **Built for v2** (`l2/relay`) |
+| The page does what it says | The site operator, or whoever breaks into it | Published builds that others compare with what the site serves (v2's client builds to the same file everywhere); a second program for casting |
+| A voter cannot prove their vote to a buyer | A voter who keeps their browser's secrets can | A design such as MACI |
 
 A wallet is not a person. For votes tied to people the site must know who is on the roll, so the blind pass (now) or the zero-knowledge proof (v2) is what separates the person from the ballot. For token polls the address, its weight and its choice are public by design, and the pages say so.
 
 ## 8. Lighter, compared
 
 `ZkVotingRollup` follows the pattern of Lighter and zkSync Lite (commit, verify, execute; a queue on L1; desert mode). It is the project's own code, not Lighter's contract. Lighter's numbers below come from public sources (§12), not from tests of mine.
+
+(The column on v2 describes the reviewed commit. Since then: verifiers can be replaced, with 30 days' notice; an operator who refuses or disappears stops nothing, anybody goes on; one contract serves any number of L2s; 5,060 ballots a batch at 2,700 gas each; [measured numbers](../../../../docs/proposals/ROLLUP-V2.md#9-speed-and-cost-measured).)
 
 | | Lighter | v1 here (runs today) | v2 here |
 |---|---|---|---|

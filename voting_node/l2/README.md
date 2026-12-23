@@ -14,7 +14,8 @@ zkSync Lite pattern. Ethereum L1 settles it and enforces the rules through **one
 | `rollup/batch.mjs`, `rollup/pubdata.mjs` | Batch building and the pubdata / commitment encodings, byte for byte as the contract parses them. |
 | `rollup/operator.mjs` | Follows the L1 priority queue, accepts ballots, and settles batches (commit → prove → verify → execute), retrying unfinished ones. |
 | `rollup/server.mjs`, `rollup/main.mjs` | The HTTP API and the process entry point. |
-| `rollup/v2/` | The operator's v2 mode for `ZkVotingRollupV2`: the L1 queue and ballots go to the Rust prover service (`../prover`, `rollup/prover.mjs`), which proves each batch; the operator commits, verifies and executes it. Chosen by the deployment record's `rollupVersion: 2` or `ROLLUP_VERSION=2` ([L2](../docs/L2.md#the-v2-rollup-zkvotingrollupv2)). |
+| `rollup/v2/` | The operator for `ZkVotingRollupV2`, its API (`/v2/…`), and `desk.mjs` for clerks and guardians. State and proofs are with the Rust prover (`../prover`, `rollup/prover.mjs`). Chosen by the deployment record's `rollupVersion: 2` or `ROLLUP_VERSION=2` ([L2](../docs/L2.md#the-v2-rollup-zkvotingrollupv2)). |
+| `relay/relay.mjs` | A relay for sealed v2 ballots, for somebody else to run: it hides voters' addresses from the operator. |
 | `../apps/node/public/ballot-crypto.js` | Ballot and guardian cryptography shared with the browser and the node. |
 
 ## What is public
@@ -79,8 +80,9 @@ npm run l2:operator
 ## Test
 
 ```bash
-npm run test:l2          # vectors, state rules, and the end-to-end run on Anvil
-ZKV_E2E_REAL_PROVER=1 node --test l2/rollup/test/v2-real-prover.test.mjs   # opt-in: v2 with real FRI proofs on Anvil (slow)
+npm run prover:build && npm run ballot:build   # once, for the v2 tests
+npm run test:l2          # vectors, state rules, elections on v1 and v2 on Anvil
+ZKV_E2E_REAL_PROVER=1 node --test l2/rollup/test/v2-real-prover.test.mjs   # opt-in: v2 with real proofs (5 minutes, 10 GB)
 npm run fixture:contracts   # regenerate the JS election that smart-contracts/test/CrossLanguage.t.sol settles
 ```
 
