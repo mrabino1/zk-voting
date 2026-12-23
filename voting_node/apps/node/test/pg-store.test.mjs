@@ -76,7 +76,7 @@ describe('postgres app state', { skip: url ? false : 'TEST_DATABASE_URL unset' }
 
   test('migrations are idempotent', async () => {
     await client.query(
-      'DROP TABLE IF EXISTS zkv_schema_migrations, zkv_collections, zkv_rows, zkv_writer, zkv_secrets, zkv_imports',
+      'DROP TABLE IF EXISTS zkv_schema_migrations, zkv_collections, zkv_rows, zkv_writer, zkv_secrets, zkv_imports, zkv_files',
     );
     await closePools();
     const first = await migrate({ databaseUrl: url }, { quiet: true });
@@ -87,7 +87,7 @@ describe('postgres app state', { skip: url ? false : 'TEST_DATABASE_URL unset' }
     const { rows } = await client.query("SELECT tablename FROM pg_tables WHERE tablename LIKE 'zkv_%' ORDER BY 1");
     assert.deepEqual(
       rows.map((r) => r.tablename),
-      ['zkv_collections', 'zkv_imports', 'zkv_rows', 'zkv_schema_migrations', 'zkv_secrets', 'zkv_writer'],
+      ['zkv_collections', 'zkv_files', 'zkv_imports', 'zkv_rows', 'zkv_schema_migrations', 'zkv_secrets', 'zkv_writer'],
     );
   });
 
