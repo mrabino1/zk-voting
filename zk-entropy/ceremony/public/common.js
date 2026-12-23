@@ -67,7 +67,7 @@ export function finalPanel(final) {
     "section",
     { class: "panel", "aria-labelledby": "final-h" },
     h("h2", { id: "final-h" }, "Final ceremony output"),
-    h("p", {}, "Paste this string into the zk-voting first-run setup or the trusted-setup contribution page. It carries its own checksum and the hash of the public transcript."),
+    h("p", {}, "This was made for the trusted setup of zk-voting's first circuits, which was retired in December 2026. A site no longer asks for it. The string carries its own checksum and the hash of the public transcript."),
     copyBox("final-string", "Final entropy string", final.entropyString),
     h("dl", { class: "facts spaced" },
       h("dt", {}, "Output (hex)"), h("dd", { class: "mono" }, final.output),

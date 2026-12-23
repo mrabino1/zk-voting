@@ -53,9 +53,6 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-zkvote}
       DATABASE_URL: ${DATABASE_URL:-}
       CHAIN_ID: ${CHAIN_ID:-}
-      # Extra randomness from a ceremony (docs/self-hosting/ceremony.md). ZK_ENTROPY is a secret.
-      ENTROPY_CEREMONY_URL: ${ENTROPY_CEREMONY_URL:-}
-      ZK_ENTROPY: ${ZK_ENTROPY:-}
       # Product name defaults; Site admin > Branding wins. Empty = "ZK-Voting".
       BRAND_NAME: ${BRAND_NAME:-}
       BRAND_SHORT_NAME: ${BRAND_SHORT_NAME:-}

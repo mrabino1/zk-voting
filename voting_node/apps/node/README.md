@@ -139,7 +139,7 @@ covers what matters when running this package directly.
 | `ADMIN_HANDLE` | `admin` | Seeded `platform_super_admin` when the store has none. Does not create a second super admin |
 | `SUPER_ADMIN_EMAIL` | _empty_ | Contact email for that person. Empty leaves `contactEmail` as stored. Invalid refuses to start. Read at process start (not a build arg). The active writer applies it on every boot; standby does not write |
 | `DATABASE_URL` | _empty_ | Postgres. Empty = JSON store under `DATA_DIR` |
-| `DATA_DIR` | `apps/node/data` | JSON store, ceremony files, plugin uploads, writer lease |
+| `DATA_DIR` | `apps/node/data` | JSON store, plugin uploads, writer lease |
 | `ALLOW_DEV_LOGIN` | off (`1` in tests) | `POST /api/auth/dev-login` for local/dev only |
 | `ALLOW_SMART_CARD_MOCK` | off (`1` in tests) | Self-service smart-card `{ mock: true }` (kiosk demo). Production uses registrar attest |
 | `ALLOW_CIVIC_ID_MOCK` | off (`1` in tests) | Self-service driver’s license / passport bind `{ mock: true }` |

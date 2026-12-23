@@ -26,12 +26,13 @@ seat of it (`PER_ELECTION_ROLES` in `src/roles.mjs`).
 
 | Role (id) | How you get it | What it allows |
 | --- | --- | --- |
-| Guardian (`election_guardian`) | Accept a guardian invite for a civic vote (`POST /api/elections/:id/rollup/guardians/accept`) | For **your own seat only**: register your identity key before publish, relay your signed commitment and sealed shares, read your own mailbox, open or complain in a share dispute as the recipient (reveal as the dealer), report that you read your shares, and post your decryption shares. Any guardian of the vote may also ask the node to finalize the key. |
+| Guardian (`election_guardian`) | Accept a guardian invite for a civic vote (`POST /api/elections/:id/rollup/guardians/accept`) | For **your own seat only** (`/guardians/:index/…`): hand in your key (`key`), your part of the vote's key (`dealing`), your signature under the vote (`signature`) and, after the end, your part of the result (`shares`); or say what is wrong (`problem`). Votes on the first contract have other steps in between (`commit`, `/mailbox`, `received`, `/disputes`, `/finalize-key`). |
 
 The ceremony routes accept **this guardian for this seat, or a `tally_operator`** of the vote's
 jurisdiction (or a platform admin). A guardian acting for another seat gets
-`403 NOT_YOUR_GUARDIAN_SLOT`. Everything a guardian sends is signed with their own key and
-checked on L1, so the role only decides who may ask the node to relay it.
+`403 NOT_YOUR_GUARDIAN_SLOT`. Everything a guardian sends is made on their own device, with a signature or
+a proof of their own that the other guardians' devices and L1 check. So the role only decides who may ask
+the node to pass it on; nobody can make it for them.
 
 ## Capabilities
 

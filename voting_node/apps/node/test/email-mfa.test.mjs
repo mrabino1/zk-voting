@@ -125,11 +125,11 @@ describe('email MFA, SES capture, civic id, smart-card login', () => {
     await rm(tmp, { recursive: true, force: true });
   });
 
-  test('GET /api/config advertises email MFA via SES and civic id kinds', async () => {
+  test('GET /api/config advertises email MFA and civic id kinds', async () => {
     const { status, json } = await api('GET', '/api/config');
     assert.equal(status, 200);
     assert.equal(json.auth.requireEmailMfa, true);
-    assert.equal(json.auth.emailMfaVendor, 'ses');
+    assert.equal(json.auth.emailMfaVendor, null);
     assert.equal(json.auth.emailLogin, true);
     assert.equal(json.auth.smartCardLogin, true);
     assert.equal(json.auth.civicIdLogin, true);

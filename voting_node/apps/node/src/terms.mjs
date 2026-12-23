@@ -197,7 +197,7 @@ export function publicTermsView(doc = getTermsDocument()) {
     pdfSha256: doc.pdfSha256,
     markdownSha256: doc.markdownSha256,
     plainTextSha256: doc.plainTextSha256,
-    note: 'termsHash stored on accept is SHA-256 of the exact PDF bytes (the emailed attachment). plainTextSha256 (same bytes as markdownSha256) is SHA-256 of the UTF-8 /terms plain text after front matter. Sign-in stores that digest as termsNotifiedHash only after a successful SES send.',
+    note: 'termsHash stored on accept is SHA-256 of the exact PDF bytes (the emailed attachment). plainTextSha256 (same bytes as markdownSha256) is SHA-256 of the UTF-8 /terms plain text after front matter. Sign-in stores that digest as termsNotifiedHash only after the mail has gone out.',
     blocks: doc.blocks,
     markdown: doc.markdown,
   };
@@ -249,7 +249,7 @@ export function createTermsService({ store, mailer, config = {}, getDocument = n
 
   /**
    * On sign-in, email the current terms once per member per plain-text hash.
-   * The stored hash and sent timestamp change only after SES (or the capture
+   * The stored hash and sent timestamp change only after the mail service (or the capture
    * mailer) accepts the message. A send failure leaves them unchanged and
    * does not throw, so sign-in can continue.
    */
@@ -467,7 +467,6 @@ export function createTermsService({ store, mailer, config = {}, getDocument = n
     maybeAcceptNewPerson,
     maybeNotifyTermsUpdated,
     publicRecord,
-    vendor: 'ses',
     hashOf: TERMS_HASH_OF,
     config,
   };

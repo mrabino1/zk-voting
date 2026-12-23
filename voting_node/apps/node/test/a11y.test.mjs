@@ -153,6 +153,8 @@ describe('WCAG 2.2 AA axe', () => {
       quiet: true,
       port: 0,
       disclosureIntervalSeconds: 0,
+      // Retired: only a test may start one, to look at its pages.
+      ceremonyAllowNew: true,
       ceremonyInputDir: path.join(tmp, 'ceremony-inputs'),
       // Stand-in for CEREMONY_ETH_RPC_URL so the coordinator page shows chain state.
       ceremonyEthRpc: {

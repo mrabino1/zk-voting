@@ -5,10 +5,11 @@ import { Router } from 'express';
 
 import { asyncHandler, HttpError } from '../http.mjs';
 import { userEmail } from '../identity.mjs';
+import { mailTransport } from '../mailer.mjs';
 import { isAcceptedTermsFlag, requireAcceptedTerms } from '../terms.mjs';
 
 export function termsApiRouter(deps) {
-  const { store, terms, termsVersions } = deps;
+  const { store, terms, termsVersions, config } = deps;
   const router = Router();
 
   router.get(
@@ -20,7 +21,7 @@ export function termsApiRouter(deps) {
         ...doc,
         accepted: Boolean(req.user && terms.agreed(req.user.id)),
         acceptance: mine ? terms.publicRecord(mine) : null,
-        emailMfaVendor: 'ses',
+        emailMfaVendor: mailTransport(config),
       });
     }),
   );

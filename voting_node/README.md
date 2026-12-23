@@ -43,9 +43,9 @@ The same guides are served by every node at **`/docs`** and live in
 | [Coolify](./docs/self-hosting/coolify.md) | [Rolling updates](./docs/self-hosting/rolling-updates.md) |
 | [Dokploy, CapRover, plain Compose](./docs/self-hosting/other-platforms.md) | [Forking and staying current](./docs/self-hosting/forking.md) |
 | [Tailscale sidecar](./docs/self-hosting/tailscale.md) | [Health checks](./docs/self-hosting/health-checks.md) |
-| [Configuration reference](./docs/self-hosting/configuration.md) | [Groth16 ceremony](./docs/self-hosting/ceremony.md) |
-| [First launch](./docs/self-hosting/first-launch.md) | [Community forum (Discourse)](./docs/self-hosting/discourse.md) |
-| [A machine for proofs](./docs/self-hosting/prover.md) | [Customizing](./docs/self-hosting/customizing.md) |
+| [Configuration reference](./docs/self-hosting/configuration.md) | [Community forum (Discourse)](./docs/self-hosting/discourse.md) |
+| [First launch](./docs/self-hosting/first-launch.md) | [Customizing](./docs/self-hosting/customizing.md) |
+| [A machine for proofs](./docs/self-hosting/prover.md) | |
 
 Day-two operations, guardians and keys: [`docs/OPERATOR.md`](./docs/OPERATOR.md).
 
@@ -149,7 +149,7 @@ voting_node/
   prover/               circuits, prover and its service (Rust); box/: the prover on another machine
   packages/ballot/      what voters' and guardians' devices run (WebAssembly)
   packages/             @zk-voting/types, proof-helpers, chain-client
-  circuits/             Circom poll circuits and the ceremony scripts
+  circuits/             The first circuits (Circom, Groth16) and their scripts; retired
   tools/                setup, deploy, auditor, load harness
   scripts/              start-anvil, deploy, ABI export, image smoke, migrations-verify
   docs/                 operator docs; docs/self-hosting is served at /docs
@@ -391,7 +391,8 @@ Guide: [Community forum](./docs/self-hosting/discourse.md).
 - **Branches:** `test/unstable` is the development line; `master` is production. See
   [`CONTRIBUTING.md`](../CONTRIBUTING.md).
 - **Tooling:** Node.js 24.7+, npm workspaces, vanilla JS front end (no bundler), Foundry
-  (`forge test`), Circom 2 for the poll circuits.
+  (`forge test`), Rust for the prover and for what voters' devices run, and Circom 2 for the
+  first circuits only, which are retired.
 - **Image check:** `./scripts/migrations-verify.sh` builds the production image and boots it with
   dummy secrets and a 384 MB cap; `/health` must answer within 120 seconds.
 - **Workflow diagram:** `npm run docs:workflow` renders

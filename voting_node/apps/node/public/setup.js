@@ -713,7 +713,7 @@ export async function renderSetup(main, ctx) {
         "details",
         { class: "setup-advanced" },
         h("summary", { text: "Rarely needed" }),
-        h("div", { class: "stack" }, chainStep(), ...(parts.experts || []).map(part))
+        chainStep()
       ),
       h(
         "div",

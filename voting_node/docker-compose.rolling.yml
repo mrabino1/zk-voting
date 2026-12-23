@@ -8,11 +8,14 @@
 #   curl -fsS http://127.0.0.1:3001/health    # "mode":"standby"
 #   curl -fsS http://127.0.0.1:3000/health    # "mode":"active"
 #
-# There is no l2-next. The rollup operator has no writer lease yet, and two
-# operators on one l2-data volume would commit conflicting batches. Update the
-# l2 service by recreating it (stop, then start). While it is down the node
-# answers ballot submissions with 503 L2_UNREACHABLE and the voter retries;
-# nothing is lost, because a ballot is only accepted once the operator queues it.
+# There is no l2-next. The L2 operator has no writer lease, and two on one
+# l2-data volume, with one key, would write the same files. (Two with a key and a
+# volume of their own get along: docs/L2.md.) Update the l2 service by recreating
+# it (stop, then start). While it is down a ballot of a civic vote gets a 502, and
+# the voter's device sends it again by itself for some 25 seconds. A ballot of a
+# vote on the first contract gets a 503 L2_UNREACHABLE, and the voter tries again.
+# What the operator has accepted is in its files. Not around the end of a vote:
+# docs/ROLLING_UPDATES.md.
 
 name: zk-voting
 

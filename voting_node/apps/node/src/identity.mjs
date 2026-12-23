@@ -40,7 +40,7 @@ export const AUTH_METHOD_CATALOG = Object.freeze([
     type: 'email',
     label: 'Email',
     summary:
-      'Up to 5 addresses. Exactly one is primary (MFA and SES default). Sign-in always completes with a one-time code (AWS SES).',
+      'Up to 5 addresses. Exactly one is primary: codes and notices go there. Signing in with it always takes a one-time code by email.',
   },
   {
     type: 'web3',
@@ -63,7 +63,7 @@ export const AUTH_METHOD_CATALOG = Object.freeze([
     type: 'passkey',
     label: 'Passkey',
     summary:
-      'Up to 5 device WebAuthn credentials (Touch ID, Windows Hello, hardware key). Any of them can sign in, then email MFA when SES is on.',
+      'Up to 5 device WebAuthn credentials (Touch ID, Windows Hello, hardware key). Any of them can sign in, then email MFA where the site asks for it.',
   },
 ]);
 
@@ -259,7 +259,7 @@ export function userEmail(user) {
 }
 
 /**
- * MFA / SES destination. Email-as-username and “bind this address” send to the
+ * Where codes and notices go. Email-as-username and “bind this address” send to the
  * address given. Every other factor uses the primary email by default.
  */
 export function mfaDestinationEmail({ user, factor, email, bindEmail } = {}) {
@@ -520,7 +520,7 @@ export function publicIdentity(user) {
     smartCardCount: liveCredentialCount(user, 'smart_card'),
     civicIdCount: liveCredentialCount(user, 'civic_id'),
     ...pinPublicFields(user),
-    note: 'Many methods and addresses may be verified internally. Only one Ethereum address is active. Up to 5 passkeys, 5 emails, 5 smart cards, and 5 driver’s licenses or passports; exactly one email is primary when any email exists. Each person sets a vote PIN (4–8 digits) used on a scrambled phone keypad at ballot submit. Civil officers may revoke an expired card or license. Sign-in completes with email MFA when SES is configured.',
+    note: 'Many methods and addresses may be verified internally. Only one Ethereum address is active. Up to 5 passkeys, 5 emails, 5 smart cards, and 5 driver’s licenses or passports; exactly one email is primary when any email exists. For polls each person sets a vote PIN (4–8 digits), typed on a scrambled phone keypad when the ballot is handed in. Civil officers may revoke an expired card or license. Signing in also takes a code by email where the site asks for it.',
   };
 }
 

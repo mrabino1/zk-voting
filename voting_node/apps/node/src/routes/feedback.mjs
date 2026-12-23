@@ -155,7 +155,7 @@ export function feedbackRouter(deps) {
         });
       } catch (err) {
         console.warn(
-          `[zk-voting] feedback refused: SES send failed (${err?.name || 'Error'}). The message was not sent.`,
+          `[zk-voting] feedback refused: the mail service did not take it (${err?.name || 'Error'}). The message was not sent.`,
         );
         res.status(503).json({
           error: FEEDBACK_USER_UNAVAILABLE,

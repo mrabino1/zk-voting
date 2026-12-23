@@ -195,7 +195,7 @@ describe('terms HTTP: public hashes, accept, view, SES capture', () => {
     assert.match(json.markdownSha256, /^[0-9a-f]{64}$/);
     assert.equal(json.accepted, false);
     assert.equal(json.acceptance, null);
-    assert.equal(json.emailMfaVendor, 'ses');
+    assert.equal(json.emailMfaVendor, null, 'no mail service here');
     assert.ok(Array.isArray(json.blocks) && json.blocks.length > 3);
     assert.ok(!JSON.stringify(json).includes('@example.com'));
   });
@@ -224,7 +224,7 @@ describe('terms HTTP: public hashes, accept, view, SES capture', () => {
     assert.equal(json.auth.terms.hashOf, 'pdf-bytes');
     assert.equal(json.auth.terms.path, '/terms');
     assert.equal(json.auth.terms.pdfPath, '/terms.pdf');
-    assert.equal(json.auth.emailMfaVendor, 'ses');
+    assert.equal(json.auth.emailMfaVendor, null);
   });
 
   test('POST /api/terms/accept unsigned is 401; missing flag is 400 TERMS_REQUIRED', async () => {

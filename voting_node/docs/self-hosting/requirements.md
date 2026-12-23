@@ -41,7 +41,7 @@ On boot the Node creates its tables (`zkv_*`) and applies idempotent migrations.
 
 The first boot against an empty database imports three files from `DATA_DIR` once: `zk-voting.json` (the store), `l2-chain.json`, and `receipt-pdf.secret`. Later boots read the database. The files stay on disk as the leftover of that import. The keys in `election-keys/` are copied to `zkv_secrets` one by one, the first time each is needed, so keep `DATA_DIR` mounted until the elections that were running at the move are counted.
 
-`DATA_DIR` still holds ceremony artifacts (`ceremonies/`, `ceremony-inputs/`), plugin uploads (`plugins/`), and the writer lease (`leases/`). Mount a volume there when those files must survive a redeploy. A rolling update that overlaps two Node containers on one host shares that volume so they can take the writer lease, which is a lock on the local filesystem. Application state follows `DATABASE_URL` and remains in Postgres whether or not that volume is present.
+`DATA_DIR` still holds plugin uploads (`plugins/`), the writer lease (`leases/`), and the files of an old Groth16 ceremony, if there was one (`ceremonies/`). Mount a volume there when those files must survive a redeploy. A rolling update that overlaps two Node containers on one host shares that volume so they can take the writer lease, which is a lock on the local filesystem. Application state follows `DATABASE_URL` and remains in Postgres whether or not that volume is present.
 
 When `DATABASE_URL` is set and Postgres cannot be reached, `/health` returns HTTP 503 and `db.ok` is false.
 

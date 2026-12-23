@@ -9,8 +9,9 @@
 //                                      claim the row (first finish wins)
 //   PUT  /api/setup/chain-id           super admin, before setup is finished,
 //                                      only when CHAIN_ID is not set in env
-//   PUT  /api/setup/ceremony           super admin, before finish: is there a
-//                                      public entropy ceremony, and its host
+//   PUT  /api/setup/ceremony           retired with the Groth16 ceremony, as the
+//                                      next two (no page asks for them): is there
+//                                      a public entropy ceremony, and its host
 //   PUT  /api/setup/entropy            super admin, before finish: save the
 //                                      closed ceremony's output or local
 //                                      entropy (zke1 string), or skip
@@ -562,7 +563,7 @@ export function setupRouter(deps) {
           });
         }
         if (mode === 'ceremony' && entropyInfo(config, store).ceremony.enabled !== true) {
-          throw new HttpError(409, 'say there is a ceremony (step 3) before pasting its output', {
+          throw new HttpError(409, 'say there is a ceremony (PUT /api/setup/ceremony) before saving its output', {
             code: 'SETUP_NO_CEREMONY',
           });
         }

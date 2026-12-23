@@ -4,8 +4,6 @@
 
 This pack lets an observer, losing candidate, or court **export public election artifacts** and **verify tally / uniqueness invariants offline** without the Node’s private database (`apps/node/data/zk-voting.json`). The Node is allowed to be down. Canonical truth is the chain; the Node may publish a convenience JSON pack of already-public fields.
 
-It does **not** replace a trusted-setup ceremony.
-
 ---
 
 ## Civic votes: `verify-vote`

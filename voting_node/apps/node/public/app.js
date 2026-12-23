@@ -19,7 +19,6 @@ import { renderElectionInfo, renderOptionInfo } from "./info.js";
 import { renderResults, renderResultsIndex } from "./results.js";
 import { SESSION_EVENT, logout, mountSignInPanel } from "./signin.js";
 import { loadSetupStatus, renderSetup, setupRedirectFor } from "./setup.js";
-import { entropySetupSteps } from "./setup-entropy.js";
 import { siteSetupSteps } from "./setup-site.js";
 import {
   registerEthAccount,
@@ -1349,7 +1348,7 @@ async function renderRoute(route) {
 
     if (route.name === "setup") {
       setTitle("First-run setup");
-      await renderSetup(main, { ...context, setupStatus, setupSteps: { ...siteSetupSteps, experts: entropySetupSteps } });
+      await renderSetup(main, { ...context, setupStatus, setupSteps: siteSetupSteps });
     } else if (route.name === "home") {
       const audience = audienceOf(meHint);
       // Someone signed in lands on their desk, unless they came to look at the home page itself.

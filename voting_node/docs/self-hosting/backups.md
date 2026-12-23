@@ -12,7 +12,7 @@ one between updates, above all while a vote is going on.
 | volume `postgres-data` | People and their passkeys, rolls, votes, the ballots of polls, settings, texts, pictures, your Terms; the keys that open polls | Everybody starts over, and open polls cannot be counted. |
 | volume `install` | **The keys of the site's accounts on Ethereum** (`node.key`, `operator.key`), the network that you have chosen, the mail password | The accounts, the ETH on them, and your L2. Nobody can bring them back. |
 | volume `l2-data` | The files of the L2: ballots that are not final on Ethereum yet, the questions and papers of the votes that are going on, and the key for ballots that come through a relay | [See below](#when-only-the-files-of-the-l2-are-lost). |
-| volume `node-data` | Plugins that you have uploaded, files of a trusted-setup ceremony | You upload them again. |
+| volume `node-data` | Plugins that you have uploaded | You upload them again. |
 | volume `l1-data` | The practice chain | The practice votes on it. |
 | `.env` | The password of the database, the site's address, and whatever you have added | You write it anew. The database keeps its password: `docker exec zk-voting-db printenv POSTGRES_PASSWORD` shows it as long as the container is there. |
 
@@ -130,7 +130,7 @@ The file (`zk-voting-backup-YYYYMMDD-HHMMSS.zkvbackup`) contains:
 | Part | What |
 | --- | --- |
 | Database | Everything in `postgres-data`, all from the same moment. |
-| `node-data` | The data folder: uploaded plugins, files of a ceremony. |
+| `node-data` | The data folder: uploaded plugins, and the files of an old Groth16 ceremony, if there was one. |
 | `install/voting.json` | The network for civic votes. It holds no keys, but the address of your Ethereum server, which may have a key of yours in it. |
 | Everything else on `install`, only if ticked | `node.key`, `operator.key` and the other secrets there, the mail password among them. |
 

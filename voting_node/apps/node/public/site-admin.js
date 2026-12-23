@@ -872,7 +872,7 @@ async function renderBackup() {
     if (pass.value !== again.value) return say('The two passphrases are different.', true);
     if (keys.checked && !ack.checked) return say('Tick the box to confirm you understand what the install keys allow.', true);
     button.disabled = true;
-    say('Making the backup. Large ceremony files can take a few minutes…');
+    say('Making the backup. Large files can take a few minutes…');
     try {
       const res = await fetch('/api/site-admin/backup', {
         method: 'POST',
@@ -902,7 +902,7 @@ async function renderBackup() {
     }
   });
   view.replaceChildren(...present(
-    h('p', { text: 'Download one encrypted file with everything this node needs to start again: its database, the ceremony files and uploads in its data folder, and the voting settings chosen on /setup.' }),
+    h('p', { text: 'Download one encrypted file with everything this node needs to start again: its database, the uploads and other files in its data folder, and the voting settings chosen on /setup.' }),
     h('p', { class: 'sa-hint', text: `Database: ${info.backend === 'postgres' ? 'Postgres' : 'JSON file in the data folder'}. The file is encrypted with your passphrase (AES-256-GCM); nobody can recover it if the passphrase is lost. At most ${info.limit.count} backups per hour. Every download is written to the audit log.` }),
     h('p', { class: 'sa-hint', text: 'Not included: the L2 operator state (it can be rebuilt from the blockchain) and settings kept only in environment variables. To restore, see the Backups guide at /docs/backups.' }),
     info.installDir

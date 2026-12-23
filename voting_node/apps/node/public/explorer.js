@@ -838,7 +838,93 @@
     location.hash = "#/nullifier/" + encodeURIComponent(query);
   }
 
-  /** Batches the L2 operator settled on ZkVotingRollup. Ballots appear only as counts per batch. */
+  const l1Tx = (hash) => (hash ? `<span class="hash" title="${esc(hash)}">${esc(shortHex(hash, 10, 6))}</span>${copyBtn(hash)}` : "—");
+
+  /** Batches on ZkVotingRollupV2: numbers of ballots, encrypted sums, proofs. No ballot is there to be shown. */
+  function batchesOfV2(st, batches, error) {
+    // True: the contract believes the operator. Not known while the operator does not answer.
+    const believed = st.trustedSettlement === true;
+    const rows = batches
+      .map((b) => {
+        const txs = b.txs || {};
+        const ops = b.ops || {};
+        return `<tr>
+          <td class="block-num">${esc(b.batchNumber)}</td>
+          <td>${esc(fmtTime(b.time))}</td>
+          <td class="num">${esc(ops.ballots ?? "—")}</td>
+          <td class="num">${esc(ops.requests ?? "—")}</td>
+          <td>${l1Tx(txs.commit)}</td>
+          ${believed ? "" : `<td>${(txs.proof || []).map(l1Tx).join("<br>") || "—"}</td>`}
+          <td>${l1Tx(txs.execute)}</td>
+          <td>${b.executed ? "final" : believed ? "sent" : "waits for its proof"}</td>
+        </tr>`;
+      })
+      .join("");
+    const proofs = {
+      true: `<p class="notice notice-warn"><strong>No proof is checked here.</strong> The contract on this network believes this site's operator. That is for practice: a vote on it shows how everything works, but Ethereum does not check that the count is right.</p>`,
+      false: `<p>A batch is final only when the contract has checked a proof that every ballot in it is valid, comes from somebody on the roll, and was counted once.</p>`,
+    };
+    return `<section class="panel">
+      <header><h2>Rollup batches</h2><span class="field-hint">ZkVotingRollupV2 ${esc(shortHex(st.rollup, 10, 6))} · chain ${esc(st.chainId ?? "—")} · L2 number ${esc(
+        st.l2Id ?? "—"
+      )} · last batch ${esc(st.committed ?? "—")} · final up to ${esc(st.finalized ?? "—")}</span></header>
+      <p>What this site's operator has brought to Ethereum for civic votes. For each vote in it, a batch holds how many ballots it counts, encrypted sums over all ballots of the vote so far, and a number for each ballot (its nullifier), so that none counts twice. No ballot is in it, not even an encrypted one, and no name. Only the guardians, enough of them together, can open the last sums, after the vote has ended.</p>
+      ${proofs[st.trustedSettlement] || ""}
+      ${st.overdue ? '<p class="flash show err">A request has waited on Ethereum for longer than allowed. Until it is taken, no ballots are counted, and anybody may take it in the operator\'s place.</p>' : ""}
+      ${error ? `<p class="flash show err">${esc(error)}</p>` : ""}
+      ${
+        rows
+          ? `<div class="table-wrap"><table class="data-table">
+        <thead><tr><th>Batch</th><th>Time</th><th>Ballots</th><th>Requests</th><th>Sent to Ethereum</th>${believed ? "" : "<th>Proof</th>"}<th>Made final</th><th>Status</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table></div>
+      <p class="field-hint">Requests are what the contract had in its queue: new votes, pages of a roll, ballots that voters sent to Ethereum themselves, and the end of a vote.</p>`
+          : error
+            ? ""
+            : '<p class="empty">No batches yet.</p>'
+      }
+    </section>`;
+  }
+
+  /** Batches on the first contract, ZkVotingRollup, in its own words. */
+  function batchesOfV1(st, batches, error, title) {
+    const opsText = (ops) =>
+      Object.entries(ops || {})
+        .filter(([, n]) => Number(n) > 0)
+        .map(([k, n]) => `${esc(k)} ${esc(n)}`)
+        .join(" · ") || "—";
+    const rows = batches
+      .map(
+        (b) => `<tr>
+          <td class="block-num">${esc(b.batchNumber)}</td>
+          <td>${opsText(b.ops)}</td>
+          <td class="hash-cell hash" title="${esc(b.stateRoot || "")}">${esc(shortHex(b.stateRoot, 12, 8))}</td>
+          <td>${l1Tx(b.txs && b.txs.commit)}</td>
+          <td>${l1Tx(b.txs && b.txs.execute)}</td>
+          <td>${b.executed ? "settled" : "committed"}</td>
+        </tr>`
+      )
+      .join("");
+    return `<section class="panel">
+      <header><h2>${esc(title)}</h2><span class="field-hint">ZkVotingRollup ${esc(shortHex(st.rollup || "", 10, 6))} · chain ${esc(st.chainId ?? "—")} · last batch ${esc(st.lastBatch ?? "—")}${
+        st.desertMode ? " · DESERT MODE" : ""
+      }</span></header>
+      <p class="field-hint">Each batch carries ballots only as nullifiers and hiding commitments. Nothing here shows a choice or a running sum: the guardians decrypt only the final sum after the cutoff.</p>
+      ${error ? `<p class="flash show err">${esc(error)}</p>` : ""}
+      ${
+        rows
+          ? `<div class="table-wrap"><table class="data-table">
+        <thead><tr><th>Batch</th><th>Operations</th><th>State root</th><th>L1 commit</th><th>L1 execute</th><th>Status</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table></div>`
+          : error
+            ? ""
+            : '<p class="empty">No batches yet.</p>'
+      }
+    </section>`;
+  }
+
+  /** What the L2 operator has brought to Ethereum. Each of the two contracts has its own words. */
   async function loadRollupBatches() {
     crumbs([{ label: "Rollup batches" }]);
     let data;
@@ -854,45 +940,20 @@
       return;
     }
     const st = data.status || {};
-    const opsText = (ops) =>
-      Object.entries(ops || {})
-        .filter(([, n]) => Number(n) > 0)
-        .map(([k, n]) => `${esc(k)} ${esc(n)}`)
-        .join(" · ") || "—";
-    const txLink = (hash) => (hash ? `<span class="hash" title="${esc(hash)}">${esc(shortHex(hash, 10, 6))}</span>${copyBtn(hash)}` : "—");
-    const rows = (data.batches || [])
-      .map(
-        (b) => `<tr>
-          <td class="block-num">${esc(b.batchNumber)}</td>
-          <td>${opsText(b.ops)}</td>
-          <td class="hash-cell hash" title="${esc(b.stateRoot || "")}">${esc(shortHex(b.stateRoot, 12, 8))}</td>
-          <td>${txLink(b.txs && b.txs.commit)}</td>
-          <td>${txLink(b.txs && b.txs.execute)}</td>
-          <td>${b.executed ? "settled" : "committed"}</td>
-        </tr>`
-      )
-      .join("");
-    $("view").innerHTML = `<section class="panel">
-      <header><h2>Rollup batches</h2><span class="field-hint">ZkVotingRollup ${esc(shortHex(st.rollup || "", 10, 6))} · chain ${esc(st.chainId ?? "—")} · last batch ${esc(st.lastBatch ?? "—")}${
-        st.desertMode ? " · DESERT MODE" : ""
-      }</span></header>
-      <p class="field-hint">Each batch carries ballots only as nullifiers and hiding commitments. Nothing here shows a choice or a running sum: the guardians decrypt only the final sum after the cutoff.</p>
-      ${data.error ? `<p class="flash err">${esc(data.error)}</p>` : ""}
-      ${
-        rows
-          ? `<div class="table-wrap"><table class="data-table">
-        <thead><tr><th>Batch</th><th>Operations</th><th>State root</th><th>L1 commit</th><th>L1 execute</th><th>Status</th></tr></thead>
-        <tbody>${rows}</tbody>
-      </table></div>`
-          : '<p class="empty">No batches yet.</p>'
-      }
-    </section>`;
+    if ((st.rollupVersion ?? data.rollupVersion) !== 2) {
+      $("view").innerHTML = batchesOfV1(st, data.batches || [], data.error, "Rollup batches");
+      return;
+    }
+    const first = data.first && batchesOfV1(data.first.status || {}, data.first.batches || [], null, "On the first contract: votes from before December 2026");
+    $("view").innerHTML = batchesOfV2(st, data.batches || [], data.error) + (first || "");
   }
 
   async function render() {
     clearFlash();
     const route = parseRoute();
-    if (route.kind !== "list" && route.kind !== "block" && route.kind !== "election") {
+    // The hours in which ballots of polls become public say nothing about batches.
+    $("disclosure-banner").hidden = route.kind === "rollup";
+    if (route.kind !== "list" && route.kind !== "block" && route.kind !== "election" && route.kind !== "rollup") {
       refreshDisclosure();
     }
     if (route.kind === "list") return loadBlockList();

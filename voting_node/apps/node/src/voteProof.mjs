@@ -1,6 +1,7 @@
 // NOT FOR PROFIT — civic public good, not a commercial product.
-// Groth16 check for a vote. Mock proofs run only when allowMockProofs is set.
-// A missing ceremony zkey is not treated as success.
+// Groth16 check for a ballot without a vote pass, which only the test suite can send (relay.mjs).
+// Retired with its ceremony in December 2026: BN254, the curve, counts as broken.
+// Mock proofs run only when allowMockProofs is set. A missing key is not treated as success.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -22,7 +23,7 @@ const ZK_FILES = new Map([
   ['/zk/vote_verification_key.json', ['vote_verification_key.json', 'vote_smoke_verification_key.json']],
 ]);
 
-/** Serve a dev or ceremony proving key from circuits/build. Missing files 404. */
+/** Serve a developer's proving key from circuits/build, if one was built. Else 404 in plain words. */
 export function zkArtifactRoute() {
   return function zkArtifacts(req, res, next) {
     const names = ZK_FILES.get(req.path);
@@ -34,7 +35,7 @@ export function zkArtifactRoute() {
         return;
       }
     }
-    res.status(404).type('text').send('dev proving key is not built; run circuits:smoke (UNTRUSTED, not a ceremony)');
+    res.status(404).type('text').send("There is no such key here. The project's first circuits (Groth16) were retired in December 2026, and no vote that is counted uses their proofs. See /docs/ceremony");
   };
 }
 
@@ -99,7 +100,7 @@ export async function assertVoteProof({ proof, publicSignals, config }) {
   if (!vk) {
     throw new HttpError(
       503,
-      'vote verification key is not installed. Run circuits:smoke for an UNTRUSTED dev key, or swap in a ceremony Vote(20) zkey. Mock proofs are not accepted on this chain.',
+      'vote verification key is not installed. Run circuits:smoke for an UNTRUSTED dev key. Mock proofs are not accepted on this chain.',
       { code: 'VOTE_VK_MISSING' },
     );
   }

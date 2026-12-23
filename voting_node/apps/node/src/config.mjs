@@ -530,6 +530,7 @@ export function getConfig(overrides = {}, env = process.env) {
     chainIdEnv,
     chainId: chainIdEnv ?? DEFAULT_CHAIN_ID,
     setupToken: String(overrides.setupToken ?? env.SETUP_TOKEN ?? '').trim(),
+    // Retired with the Groth16 ceremony: only its contribution page reads these two.
     // ENTROPY_CEREMONY_URL (public ceremony origin). ZK_ENTROPY is attached
     // below as a non-enumerable property so it never ends up in a JSON dump.
     // Read both through entropyInfo() in entropy.mjs.
@@ -662,8 +663,10 @@ export function getConfig(overrides = {}, env = process.env) {
     pollTallyMaxAttempts: Math.max(1, Number(env.POLL_TALLY_MAX_ATTEMPTS || 8) || 8),
     pollTallyBackoffSeconds: Math.max(1, Number(env.POLL_TALLY_BACKOFF_SECONDS || 30) || 30),
     tokenRpcs: tokenRpcMap(),
-    // Phase-2 trusted-setup ceremony (docs/ceremony-web.md). Empty dirs mean
+    // The Groth16 ceremony, retired in December 2026 (docs/self-hosting/ceremony.md). An old one can
+    // still be read and checked; a new one is refused, except in tests. Empty dirs mean
     // DATA_DIR/ceremonies and DATA_DIR/ceremony-inputs.
+    ceremonyAllowNew: envFlag(env.CEREMONY_ALLOW_NEW, false),
     ceremonyDir: env.CEREMONY_DIR || '',
     ceremonyInputDir: env.CEREMONY_INPUT_DIR || '',
     ceremonyMaxZkeyBytes: megabytes(env.CEREMONY_MAX_ZKEY_MB, 1024),

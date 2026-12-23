@@ -131,7 +131,7 @@ export const BOT_OPERATIONS = [
   R('/api/auth/mfa/status', {
     tag: 'Sign-in',
     apiKey: false,
-    summary: 'Whether email MFA is required and whether SES is configured.',
+    summary: 'Whether this sign-in still waits for a code by email, and whether one was sent.',
   }),
   V('POST', '/api/auth/mfa/email', {
     tag: 'Sign-in',
@@ -1038,7 +1038,7 @@ export const BOT_OPERATIONS = [
   }),
   R('/api/explorer/rollup', {
     tag: 'Explorer',
-    summary: 'Rollup batches from the L2 operator: number, state root, operations, and the L1 commit and execute transactions. No live ballot count.',
+    summary: 'What the L2 operator has brought to Ethereum for civic votes: each batch with its time, how many ballots and requests it holds, its L1 transactions, and whether it is final. status.trustedSettlement true: the contract believes the operator and checks no proof. first: the same for the first contract, while this site has votes on it. No ballots, no names, no live ballot count.',
   }),
 
   R('/api/polls', {

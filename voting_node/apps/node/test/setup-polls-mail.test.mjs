@@ -265,6 +265,32 @@ describe('email step', () => {
     assert.equal(mailTransport({}), null);
   });
 
+  test('the API names the mail service that the site has, and asks for no particular one', async () => {
+    const services = [
+      [null, {}],
+      ['smtp', { smtpHost: 'smtp.example.org', smtpFrom: 'no-reply@vote.example.org' }],
+      ['ses', { sesFromAddress: 'no-reply@vote.example.org', awsRegion: 'eu-west-1' }],
+    ];
+    for (const [vendor, settings] of services) {
+      const site = await createApp({ dataDir: await mkdtemp(path.join(dir, 'vendor-')), quiet: true, port: 0, ...settings });
+      const server = await new Promise((resolve) => {
+        const s = site.app.listen(0, '127.0.0.1', () => resolve(s));
+      });
+      try {
+        const get = async (url) => (await fetch(`http://127.0.0.1:${server.address().port}${url}`)).json();
+        const [config, ways, terms] = [await get('/api/config'), await get('/api/identity/methods'), await get('/api/terms')];
+        assert.equal(config.auth.emailMfaVendor, vendor);
+        assert.equal(config.receipts.emailVendor, vendor);
+        assert.equal(ways.mfa.vendor, vendor);
+        assert.equal(terms.emailMfaVendor, vendor);
+        const said = [config.auth.note, config.auth.terms.note, config.identity.note, ways.note, terms.note, ...ways.methods.map((m) => m.summary)];
+        for (const text of said) assert.doesNotMatch(text, /\b(SES|AWS|Amazon)\b/, text);
+      } finally {
+        await new Promise((resolve) => server.close(resolve));
+      }
+    }
+  });
+
   test('saves secrets on the volume, never returns them, and keeps them when the field is empty', async () => {
     const d = { installDir: path.join(dir, 'mail'), config: {} };
     const form = { transport: 'smtp', from: 'no-reply@vote.example.org', smtp: { host: 'smtp.example.org', port: 587, user: 'u', password: 'pw-very-secret' } };

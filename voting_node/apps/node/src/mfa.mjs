@@ -1,5 +1,5 @@
 // NOT FOR PROFIT — civic public good, not a commercial product.
-// Email OTP: first factor, then a 6-digit code via SES.
+// Email OTP: first factor, then a 6-digit code by email.
 
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 
@@ -138,7 +138,7 @@ export function createMfaService({ config, store, mailer, terms }) {
       throw new HttpError(400, 'email required for MFA');
     }
     if (!mailer) {
-      throw new HttpError(503, 'email MFA is not configured — set SES_FROM_ADDRESS and AWS_REGION (AWS SES)');
+      throw new HttpError(503, 'this site cannot send email, so it cannot send a sign-in code; an administrator can set that up in Site admin > Mail service', { code: 'MAIL_NOT_CONFIGURED' });
     }
     const now = Date.now();
     if (rec.sentAt && now - rec.sentAt < RESEND_MS) {

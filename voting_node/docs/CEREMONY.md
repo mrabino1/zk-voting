@@ -1,10 +1,11 @@
-# Groth16 phase-2 ceremony runbook (legacy v1 voter proofs)
+# Groth16 phase-2 ceremony runbook (retired)
 
-**NOT FOR PROFIT** — civic public good. Not a commercial product. See [`/NOT_FOR_PROFIT.md`](../NOT_FOR_PROFIT.md).
+**NOT FOR PROFIT** — civic public good. Not a commercial product. See [`NOT_FOR_PROFIT.md`](./NOT_FOR_PROFIT.md).
 
-> **Legacy v1 voter-proof ceremony.** This ceremony is only for the v1 circom (Groth16) voter
-> proofs, which are still in the app. It is **not needed for the Plonky2 batch proofs**
-> (`voting_node/prover`), which have no trusted setup. Keep it while v1 voter proofs run.
+> **Retired in December 2026. Do not start one.** This ceremony makes keys for the project's first
+> circuits (circom, Groth16). No vote that is counted uses such proofs, and their curve, BN254, counts as
+> broken since 6 December 2026 ([advisory](../../docs/audit/2026-12-06-bn254-advisory.md)). What follows
+> is kept for whoever has to check an old transcript, and for the toy that CI runs.
 
 **A ceremony has not been run.** The scripts in this document move zkeys around and check them. They do not attest that a public multi-party setup happened, and they have no flag that marks keys trusted. Every transcript they write keeps `ceremony: "not-done"` and `trusted: false`.
 
@@ -12,7 +13,7 @@ The committed Vote(4) files in [`circuits/fixtures/untrusted`](../circuits/fixtu
 
 License: AGPL-3.0-or-later.
 
-**Browser ceremony.** The Node also runs this phase 2 as a web ceremony: a coordinator page at `/admin/ceremony`, in-browser contributions at `/ceremony`, and a public transcript with a whole-chain verifier. See [`ceremony-web.md`](./ceremony-web.md). This runbook stays the reference for offline contributions and for checking any key by hand.
+**In the browser.** The node has pages for the same phase 2 ([`ceremony-web.md`](./ceremony-web.md)). They show and check an old ceremony, and refuse a new one. This runbook stays the reference for checking a key by hand.
 
 ---
 

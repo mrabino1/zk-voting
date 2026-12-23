@@ -1,13 +1,14 @@
 // NOT FOR PROFIT — civic public good, not a commercial product.
-// Setup entropy for this install (first-run setup steps 3–4).
+// Setup entropy for this install. RETIRED in December 2026 with the Groth16 ceremony: only its
+// contribution page reads it. /setup does not ask for it any more; the API is kept for sites that
+// have a value.
 //
 // One accessor: `entropyInfo(config, store)`.
 //   1. ZK_ENTROPY from the environment wins (a zke1 string; treat it as a
 //      secret). It is validated at start; a bad value refuses to start.
-//   2. Otherwise the value saved on the /setup screen (meta.setup.entropy).
+//   2. Otherwise the value saved through /api/setup/entropy (meta.setup.entropy).
 //   3. Otherwise none (mode "skip").
-// ENTROPY_CEREMONY_URL (not secret) likewise wins over the ceremony host saved
-// on the setup screen.
+// ENTROPY_CEREMONY_URL (not secret) likewise wins over the saved ceremony host.
 //
 // The value is a zk-entropy string (see zk-entropy/README.md):
 //   zke1:<local|ceremony>:<64 hex output>:<64 hex transcript hash>:<8 hex check>

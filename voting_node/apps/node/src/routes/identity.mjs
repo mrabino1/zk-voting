@@ -32,6 +32,7 @@ import {
   verifyWeb3Bind,
 } from '../identity.mjs';
 import { requireAcceptedTerms } from '../terms.mjs';
+import { mailTransport } from '../mailer.mjs';
 import { secretsEqual } from '../secureCompare.mjs';
 import { needWay } from '../signInWays.mjs';
 
@@ -58,13 +59,14 @@ export function identityRouter(deps) {
       methods: AUTH_METHOD_CATALOG,
       mfa: {
         email: true,
-        vendor: 'ses',
+        // "ses", "smtp" or null: whichever mail service this site has.
+        vendor: mailTransport(config),
         required: Boolean(config.requireEmailMfa),
       },
       caps: identityCaps(),
       onePrimaryEmail: true,
       credentialProvider: credentialProviderPublic(config),
-      note: 'A person may verify every method. Up to 5 passkeys, 5 emails, 5 smart cards, and 5 driver’s licenses or passports; exactly one email is primary. Only one Ethereum address is active. Additional Ethereum addresses must be signature-verified. Each person sets a vote PIN used on a scrambled keypad at ballot submit. Civil officers may revoke an expired card or license. Sign-in completes with email MFA when SES is configured.',
+      note: 'A person may verify every method. Up to 5 passkeys, 5 emails, 5 smart cards, and 5 driver’s licenses or passports; exactly one email is primary. Only one Ethereum address is active. Additional Ethereum addresses must be signature-verified. For polls each person sets a vote PIN, typed on a scrambled keypad when the ballot is handed in. Civil officers may revoke an expired card or license. Signing in also takes a code by email where the site asks for it (mfa.required), and always with an email address, a licence or a passport. Any mail service will do.',
     });
   });
 

@@ -38,12 +38,6 @@ a test network; Ethereum itself cannot be chosen. Do not hold a binding vote wit
 | [Forking and staying current](./forking.md) | You run your own fork and want to keep taking upstream releases without conflicts. |
 | [Customizing the landing page](./customizing.md) | You want your own home page sections, custom CSS, or header and footer HTML, from Site admin, the JSON API or files in your fork. |
 
-## Trusted setup
-
-| Page | Use it when |
-| --- | --- |
-| [Groth16 ceremony](./ceremony.md) | You coordinate the trusted setup of the older Groth16 circuits. Civic votes need none. |
-
 ## Community
 
 | Page | Use it when |
@@ -73,3 +67,7 @@ civic vote is going on.
 - `docs/proposals/ROLLUP-V2.md`, at the root of the repository — how a civic vote stays secret and is counted.
 - `docs/ROLLING_UPDATES.md` — writer lease, fencing, and failure modes during overlap.
 - `docs/ARCHITECTURE.md` — package map and interfaces.
+
+## Retired
+
+- [Groth16 ceremony](./ceremony.md): it made keys for the project's first circuits. No vote that is counted uses them. Do not start one.

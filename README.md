@@ -42,7 +42,7 @@ This repository is a monorepo with four parts:
 | --- | --- | --- |
 | [`voting_node/`](./voting_node) | The full application: the site (`apps/node`), the L2 operator (`l2/rollup`), the prover (`prover`, Rust), what voters' and guardians' devices run (`packages/ballot`), tools, docs, Docker Compose files. Its [README](./voting_node/README.md) is the guide for developers. | demo.zk-voting.org (Coolify base directory `/voting_node`) |
 | [`site/`](./site) | Static informational landing page (HTML/CSS served by nginx). | zk-voting.org (Coolify base directory `/site`) |
-| [`zk-entropy/`](./zk-entropy) | Entropy library + CLI (keyboard, mouse, `crypto.getRandomValues`, jitter; portable `zke1:` strings) and the public entropy-ceremony web app in [`zk-entropy/ceremony`](./zk-entropy/ceremony). | ceremony.zk-voting.org (Coolify base directory `/zk-entropy`, Dockerfile `ceremony/Dockerfile`) |
+| [`zk-entropy/`](./zk-entropy) | Entropy library + CLI (keyboard, mouse, `crypto.getRandomValues`, jitter; portable `zke1:` strings) and the public entropy-ceremony web app in [`zk-entropy/ceremony`](./zk-entropy/ceremony). Made for the trusted setup of the first circuits, which was retired in December 2026. A site does not need it. | ceremony.zk-voting.org (Coolify base directory `/zk-entropy`, Dockerfile `ceremony/Dockerfile`) |
 | [`smart-contracts/`](./smart-contracts) | `ZkVotingRollupV2` and the first `ZkVotingRollup`, their libraries and verifiers (Foundry, vendored `forge-std`). Hand-owned: changes to contract code are made by maintainers only. | Ethereum L1 |
 
 `circuits` at the root is a symlink to `voting_node/circuits`, so the Foundry tests in `smart-contracts/` can still read `../circuits/fixtures`.

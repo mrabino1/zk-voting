@@ -11,14 +11,12 @@
  * - saltIdentity = HKDF-SHA-256(ikm=credentialId, salt/info domain "zk-voting:identity:v1", binding=jurisdictionId)
  * - Authenticators that return only one PRF eval are prompted a second time with saltIdentity.
  *   ZK-Voting will not derive the trapdoor from the account seed or account PRF output.
- * - The seed stands in for a secp256k1 private key. This file does not ship a
- *   curve implementation, so it cannot emit an uncompressed public key.
- * - getAddress() therefore returns `0x` + first 20 bytes of SHA-256(seed) and
- *   labels the scheme `zk-voting-local-address`.
- * - Production (Ethereum) addresses are keccak256(uncompressed secp256k1 pubkey)[12:32].
- *   A compact keccak256 remains for ballot hashes. The identity commitment is Poseidon.
+ * - The seed stands in for a secp256k1 private key. Nothing signs with it: this file has no such
+ *   curve. The account's address is a label, `0x` + first 20 bytes of SHA-256(seed), under the
+ *   scheme `zk-voting-local-address`. It is no Ethereum address.
+ * - A compact keccak256 remains for ballot hashes. The identity commitment is Poseidon.
  * - NEVER render a seed phrase. The seed never leaves RAM except as AES-GCM ciphertext
- *   in IndexedDB. signUserOp() unwraps, HMAC-signs, then zeroes the seed.
+ *   in IndexedDB.
  *
  * IndexedDB `zk-voting-wallet` schema version 2. Record `version` 3 stores a Poseidon
  * identity commitment (`prf-hkdf-poseidon-v3`). v1 wraps derived the ZK identity from
@@ -1054,22 +1052,6 @@ export async function hasWallet() {
   return Boolean(rec?.identityCommitment) && !rec.staleWrap;
 }
 
-/**
- * Address of the passkey-held account.
- * Demo: 0x + SHA-256(seed)[0:20], scheme zk-voting-local-address.
- * Production: keccak256(uncompressed secp256k1 pubkey)[12:32].
- */
-export async function getAddress() {
-  const rec = await getPublicRecord();
-  if (!rec?.address) throw new Error(t("passkey.noWallet", "There is no passkey on this device. Register first."));
-  if (rec.staleWrap) throw new Error(staleWalletMessage());
-  return {
-    address: rec.address,
-    scheme: rec.addressScheme,
-    productionNote: rec.productionAddressNote,
-  };
-}
-
 export async function getIdentityCommitment() {
   const rec = await getPublicRecord();
   if (!rec?.identityCommitment) throw new Error(t("passkey.noWallet", "There is no passkey on this device. Register first."));
@@ -1306,44 +1288,6 @@ async function loginPasskeyAfterGesture({ api, handle, assertionPromise }) {
     method: "POST",
     body: serializeAssertion(credential),
   });
-}
-
-/**
- * PRF-unwrap the seed, HMAC-SHA256 the UserOp hash, drop the key from memory.
- * Production signs with secp256k1 over the ERC-4337 UserOp hash (or WebAuthn P-256).
- *
- * @param {string | BufferSource} hash
- */
-export async function signUserOp(hash) {
-  const rec = await idbGet();
-  if (!rec) throw new Error(t("passkey.noWallet", "There is no passkey on this device. Register first."));
-  const { seed } = await unwrapWalletMaterial({ needIdentity: false });
-  try {
-    const msg =
-      typeof hash === "string"
-        ? hash.startsWith("0x")
-          ? hexToBytes(hash)
-          : textEncoder.encode(hash)
-        : coerceBytes(hash);
-    const key = await crypto.subtle.importKey(
-      "raw",
-      seed,
-      { name: "HMAC", hash: "SHA-256" },
-      false,
-      ["sign"]
-    );
-    const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, msg));
-    return {
-      signature: "0x" + bytesToHex(sig),
-      algorithm: "HMAC-SHA256-demo",
-      address: rec.address,
-      addressScheme: rec.addressScheme || ADDRESS_SCHEME,
-      userOpHash: keccak256Hex(msg),
-      note: "Demo signature. Production signs the ERC-4337 UserOp hash with secp256k1, or verifies a WebAuthn assertion on PasskeyAccount.",
-    };
-  } finally {
-    zeroFill(seed);
-  }
 }
 
 /**

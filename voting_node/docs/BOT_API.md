@@ -86,7 +86,7 @@ Machine-readable copies:
 - `POST /api/auth/smart-card/challenge` (API key refused). Issue a smart-card sign-in challenge.
 - `POST /api/auth/smart-card/login` (API key refused). Complete smart-card sign-in.
 - `POST /api/auth/civic-id/login` (API key refused). Sign in with a hashed driver license or passport already bound to the person.
-- `GET /api/auth/mfa/status` (API key refused). Whether email MFA is required and whether SES is configured.
+- `GET /api/auth/mfa/status` (API key refused). Whether this sign-in still waits for a code by email, and whether one was sent.
 - `POST /api/auth/mfa/email` (API key refused). Send or confirm the email factor during sign-in.
 - `POST /api/auth/mfa/resend` (API key refused). Resend the email one-time code.
 - `POST /api/auth/mfa/verify` (API key refused). Verify the email one-time code and receive the session cookie. Body: code.
@@ -285,7 +285,7 @@ Machine-readable copies:
 - `GET /api/explorer/nullifiers/:value` (key read). Whether a nullifier was accepted. The nullifier does not reveal the choice or the person.
 - `GET /api/explorer/search` (key read). Search blocks, transactions, and elections.
 - `GET /api/explorer/elections/:id` (key read). Explorer view of one election.
-- `GET /api/explorer/rollup` (key read). Rollup batches from the L2 operator: number, state root, operations, and the L1 commit and execute transactions. No live ballot count.
+- `GET /api/explorer/rollup` (key read). What the L2 operator has brought to Ethereum for civic votes: each batch with its time, how many ballots and requests it holds, its L1 transactions, and whether it is final. status.trustedSettlement true: the contract believes the operator and checks no proof. first: the same for the first contract, while this site has votes on it. No ballots, no names, no live ballot count.
 ### Polls
 
 - `GET /api/polls` (key read). Token polls when POLLS_ENABLED is on. Polls are signal, not binding elections. Omitted from the Node when the flag is off. Drafts are not listed. Archived polls are hidden unless ?archived=only or ?archived=all.

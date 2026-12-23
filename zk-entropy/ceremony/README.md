@@ -2,7 +2,10 @@
 
 **NOT FOR PROFIT**: civic public good, not a commercial product. License: AGPL-3.0-or-later.
 
-A small public website where many people add randomness, and whose closed output is a `zke1:ceremony:…` string that a zk-voting demo super admin pastes at first-run setup (`/setup` step 4, or `ZK_ENTROPY`). One process, no build step, Node ≥ 22.13, one dependency (`pg`, used only with `DATABASE_URL`).
+> **Not needed any more.** This was made for the trusted setup of the project's first circuits (Groth16), which was retired in
+> December 2026 ([advisory](../../docs/audit/2026-12-06-bn254-advisory.md)). `/setup` of a zk-voting site no longer asks for its output.
+
+A small public website where many people add randomness, and whose closed output is a `zke1:ceremony:…` string. One process, no build step, Node ≥ 22.13, one dependency (`pg`, used only with `DATABASE_URL`).
 
 ## Pages
 

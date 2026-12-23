@@ -7,7 +7,7 @@ and the same as JSON.
 
 - **Batches** of civic votes: `/explorer#/rollup`, `GET /api/explorer/rollup?limit=25`. What the L2 has brought to Ethereum. **The record that
   counts is on Ethereum**, in the events of `ZkVotingRollupV2`. It is there without this site, and anybody can read it with an Ethereum server
-  of their choice.
+  of their choice. A site that still has votes on the first contract shows the batches of that one below (`first` in the JSON).
 - **Blocks** of polls, and the log of what the office does: `GET /api/explorer/blocks`, `/blocks/:n`, `/txs/:hash`, `/disclosure`, `/search`,
   `/nullifiers/:value`, `/elections/:id`, and `GET /api/elections/:id/summary`. The site writes this log itself. Each block has the hash of the one
   before it, so a changed old block shows to whoever has kept a copy.
@@ -20,7 +20,7 @@ To check a result, use the page of the result or [`AUDITOR.md`](./AUDITOR.md).
 
 | Object | What the public sees |
 | --- | --- |
-| Batch | Number, how many ballots and requests are in it, its two L1 transactions (sent, final), and whether it is final. |
+| Batch | Number, time, how many ballots and requests are in it, its L1 transactions (sent, proof, final), and whether it is final. Where the contract believes the operator without a proof (`trustedSettlement`), the page says so. |
 | Civic vote, on L1 | The hash of the questions; times; the key; the guardians' accounts, and how many open the result; the roll as a sorted list of numbers, all at once before the start; for each batch the number of ballots, the encrypted sums and a nullifier for each ballot; at the end the totals or **withheld**. |
 | Block of the site | Number, hash, parent, time, what is in it. |
 | Registration | Polls: the `identityCommitment` and its place. Civic votes: only that one more person was admitted, because the number together with the time could tell who came when. Never a name. |
