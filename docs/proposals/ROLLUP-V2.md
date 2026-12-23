@@ -105,8 +105,8 @@ with enough ballots, whatever the operator tells them.
 
 **The client is small and checkable.** One WebAssembly file whose only import is the device's
 random numbers: it has no way to reach a network or a disk. The same source gives the same file,
-byte for byte, when it is built with `npm run ballot:build` on Linux (checked with different folders,
-so far on one machine); its hash is in the repository, and a browser runs no file with another one.
+byte for byte, when it is built with `npm run ballot:build` on Linux (checked on Ubuntu and in the
+official Rust image); its hash is in the repository, and a browser runs no file with another one.
 
 What this does **not** give: a voter can prove to a buyer how they voted (they have the secret);
 a page that lies, or malware on the device, sees the vote; relay and operator together can match

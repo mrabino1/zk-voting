@@ -43,6 +43,7 @@
 | Sign-in, pages, dependencies (§3.3) | – | 2 | 5 | Fixed |
 | Token polls (§3.4) | 1 | 5 | 14 | Fixed |
 | Customization, updates, recovery (§3.5) | – | 8 | 14 | Fixed |
+| Found by installing and using it (§3.6) | – | 3 | 11 | Fixed |
 | v1 contracts (§5) | – | 4 | 7 | 2 High and 6 others fixed; the other three are in v1's design, and answered by v2 |
 | v2 rollup (§6) | 1 | 6 | 7 | Fixed; v2 is rebuilt |
 | Smaller items (§10) | – | – | 12 | Open |
@@ -119,6 +120,25 @@
 | D-08 | High, *run* | The custom header appeared below the footer on wide screens | In its place |
 | D-09…22 | Medium/Low | Preview, renaming, menus lost from a layout file, plugins switched off by an update, unsaved text lost on publish, high contrast overridden, and others | Fixed |
 
+### 3.6 Found by installing and using it
+
+At the end I installed the site with real Docker images and used it as people would: as its administrator, as an
+officer, as a guardian and as a voter, with nothing but a browser. That found what no test had.
+
+| ID | Severity | What was wrong | Now |
+|---|---|---|---|
+| I-01 | High, *run* | The built-in test chain makes a block only when somebody sends a transaction, so time stood still on it. In every default installation a practice vote hung at the guardians' quiet hour, at its start and at its end | Site and operator make a block when a time has come |
+| I-02 | High, *run* | The site waited for a healthy L2 operator: a wrong L1 address or key kept polls and everything else down as well | It starts without it; `/health` says how the operator is |
+| I-03 | High, *run* | The PIN pad asked the server after every digit before it showed it. A second tap in between replaced the first, so on a slow connection nobody could set the PIN they typed | The pad shows taps by itself |
+| I-04 | Medium, *run* | After making a passkey, the registration page still asked people to identify themselves and had no PIN pad until it was reloaded | It goes on for them |
+| I-05 | Medium, *run* | Whoever could not sign in read nothing: the page wiped its own message | It stays |
+| I-06 | Medium, *run* | Two transactions of the site at the same moment (the background job and a click) took the same nonce; one failed with "internal error" | One after the other |
+| I-07 | Medium, *run* | Without a mail service the site said "sent" for invitations, codes, receipts and the Terms PDF. With one, it kept the text of every mail in memory | It says that it sends no email, and keeps none |
+| I-08 | Medium, *run* | Every "service unavailable" was marked as a handover, so browsers sent the same request five times | Only a handover is |
+| I-09 | Medium, *run* | A vote whose test chain had been started anew gave "internal error", and a new vote could get its number, and with it its voters | The stored configuration is compared |
+| I-10 | Medium, *run* | A vote waiting for its guardians raised "background job failed" instead of "guardians are missing" | The right one |
+| I-11…14 | Low, *run* | Six pages could show the word "null", among them every civic result; an officer who counted too early read "election still open"; the ballot's question stood on the edge of its card; public texts were behind the code | Corrected |
+
 ## 4. How this was checked
 
 | Suite | Result on this branch |
@@ -130,9 +150,24 @@
 | Auditor, packages, docs, setup | 12, 24, 12, 20 pass |
 | Contracts (`forge test`, unchanged code) | 161 pass, 1 skipped |
 
-**After the contract and circuit changes** of the same day: node app 1,150 of 1,150; L2 operators 75 and one
+**After the contract and circuit changes** of the same day: node app 1,161 of 1,161; L2 operators 76 and one
 that runs on request (it passes: an election with real proofs on the real verifiers, 4 minutes); prover 34;
-contracts 160, 1 skipped; packages 32; auditor 12, docs 12, setup 20; the full-stack civic vote passes.
+contracts 160, 1 skipped; packages 34; auditor 12, docs 12, setup 20; the full-stack civic vote passes.
+
+**Installed with Docker** (the project's own Dockerfiles, PostgreSQL 16):
+
+- `./setup.sh`, `docker compose up`, the setup pages in Chromium; then a poll with five voters in five browsers, from
+  the first visit to the count that a visitor's browser checked itself.
+- **Update and rollback.** The version before this branch, installed and used (an administrator with a passkey, theme,
+  custom CSS and HTML, accounts, polls), updated in place, taken back to the old version and updated again. Everything
+  was still there each time, and new votes work on the contract that the old version had deployed.
+- **An election on v2 by its manual**, with the prover in the operator's container, real proofs and a relay: five ballots
+  on L1 40 seconds after the last one, the result 45 seconds after the end, all on one machine with 4 virtual processors.
+- The voters' client built in the official Rust image has the recorded hash.
+- **A civic vote on v1 in real time**: 66 minutes with the guardians' quiet hour, and nobody moved a clock.
+
+The election by the manual, the vote in real time and the way back and forth between versions were done by hand; the
+voters in browsers are tests now (`voter-journey-browser`, `civic-vote-browser`).
 
 The attacks of §6 were replayed against the fixed service with real proofs and an L1 on Anvil: crafted ballots are dropped, honest ones after them settle, and a restart works.
 
@@ -298,7 +333,7 @@ In order of value for people who fork:
 
 ## 11. Not covered
 
-Real mainnet or hosted RPC providers, hardware wallets, a deployed Safe. A full `docker compose up` (no Docker here; the image's files were assembled and started without it). A Coolify server. Screen readers, Firefox, Safari. Load beyond 5,000 delegates. The v1 Circom circuits, which are being retired. `Plonky2Gates.sol` line by line. The `site/` content.
+Real mainnet or hosted RPC providers, hardware wallets, a deployed Safe. A Coolify server. Screen readers, Firefox, Safari. Load beyond 5,000 delegates. The v1 Circom circuits, which are being retired. `Plonky2Gates.sol` line by line. The `site/` content.
 
 ## 12. Sources
 
