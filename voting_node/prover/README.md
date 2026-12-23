@@ -13,6 +13,7 @@ npm run prover:build      # from voting_node: the operator's prover, for this ma
 npm run prover:test       # all tests, about 2 minutes on 4 cores
 npm run prover:measure    # what this machine can do
 npm run ballot:build      # what voters and guardians run, as WebAssembly
+npm run ballot:build -- --record                # … after a change to it: the hash that browsers demand
 cargo run --release --bin l1_fixture            # after a change to a circuit: new keys and test proofs for L1
 cargo run --release --bin l1_fixture -- --check # do the contracts have the keys of these circuits?
 ```
@@ -79,5 +80,6 @@ the first version (0.45 ballots a second on the same machine):
 - Poseidon on 2 (WebAssembly), 4 (AVX2) or 8 (AVX-512) states at once, and constraints evaluated on whole
   vectors.
 
-Build for the processor that runs it (`npm run prover:build` does): AVX-512 is twice as fast as AVX2 here,
-and without either it is slower again.
+Build for the processor that runs it (`npm run prover:build` does): with AVX-512 it is 1.5 times as fast
+as with AVX2, and without either it is slower again. What is left is mostly hashing (some 60% of a step);
+other memory allocators made no difference.

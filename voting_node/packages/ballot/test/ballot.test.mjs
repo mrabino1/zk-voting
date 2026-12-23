@@ -3,9 +3,11 @@
 // checked by the operator's prover in l2/rollup/test/v2-*.test.mjs.
 
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { after, before, test } from 'node:test';
 
+import { INTEGRITY } from '../integrity.js';
 import { clientBuilt, nodeBallotMaker, nodeClient } from '../node.js';
 
 const skip = clientBuilt() ? false : 'client.wasm not built (npm run ballot:build)';
@@ -19,7 +21,9 @@ before(async () => {
 after(() => maker?.close());
 
 test('it can do nothing but compute and draw random numbers', { skip }, () => {
-  const m = new WebAssembly.Module(readFileSync(new URL('../client.wasm', import.meta.url)));
+  const file = readFileSync(new URL('../client.wasm', import.meta.url));
+  assert.equal(`sha256-${createHash('sha256').update(file).digest('base64')}`, INTEGRITY, 'the client of record');
+  const m = new WebAssembly.Module(file);
   assert.deepEqual(WebAssembly.Module.imports(m), [{ module: 'device', name: 'random', kind: 'function' }]);
 });
 

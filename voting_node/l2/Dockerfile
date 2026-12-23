@@ -9,14 +9,18 @@ ARG PROVER=none
 FROM rust:1-bookworm AS prover-build
 COPY prover/ /src/prover/
 WORKDIR /src/prover
-# For x86-64 one program for processors with AVX2 (all since about 2015) and one that is twice as
-# fast on those with AVX-512; rollup/prover.mjs takes the right one.
+# For x86-64 one program for processors with AVX2 (all since about 2015) and one that is 1.5 times
+# as fast on those with AVX-512; rollup/prover.mjs takes the right one.
 RUN set -eu; mkdir -p /out/prover; \
     build() { RUSTFLAGS="-C target-cpu=$1" cargo build --release --locked --bin zkv_prover; cp target/release/zkv_prover "/out/prover/$2"; }; \
     if [ "$(uname -m)" = x86_64 ]; then build x86-64-v3 zkv_prover; build x86-64-v4 zkv_prover-avx512; else build generic zkv_prover; fi
-# What voters and guardians run; the desk tool needs it (rollup/v2/desk.mjs).
-RUN cd client && RUSTFLAGS="-C target-feature=+simd128 --remap-path-prefix=$CARGO_HOME=/cargo --remap-path-prefix=/src/prover=/src" \
-      cargo build --release --locked && cp target/wasm32-unknown-unknown/release/zk_voting_client.wasm /out/client.wasm
+# What voters and guardians run; the desk tool needs it (rollup/v2/desk.mjs). Built in the same
+# place and with the same flags as by packages/ballot/build.mjs, so that it is the same file.
+COPY prover/ /tmp/zk-voting-client/prover/
+RUN cd /tmp/zk-voting-client/prover/client && CARGO_TARGET_DIR=/tmp/zk-voting-client/target \
+      RUSTFLAGS="-C target-feature=+simd128 --remap-path-prefix=$CARGO_HOME=/cargo" cargo build --release --locked \
+    && cp /tmp/zk-voting-client/target/wasm32-unknown-unknown/release/zk_voting_client.wasm /out/client.wasm \
+    && sha256sum /out/client.wasm
 
 FROM node:24.24.0-bookworm-slim AS prover-none
 RUN mkdir -p /out/prover && touch /out/client.wasm

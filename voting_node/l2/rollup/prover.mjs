@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 /**
- * The prover to run here. The image has a second one, twice as fast, for processors with
+ * The prover to run here. The image has a second one, 1.5 times as fast, for processors with
  * AVX-512 (`l2/Dockerfile`).
  */
 export function proverFor(dir, cpuinfo = existsSync('/proc/cpuinfo') ? readFileSync('/proc/cpuinfo', 'utf8') : '') {

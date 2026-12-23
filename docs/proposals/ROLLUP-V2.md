@@ -104,8 +104,9 @@ L1 is the exception: it is public there, still encrypted.
 with enough ballots, whatever the operator tells them.
 
 **The client is small and checkable.** One WebAssembly file whose only import is the device's
-random numbers: it has no way to reach a network or a disk. The same source gives the same file on
-every machine, so others can compare what a site serves.
+random numbers: it has no way to reach a network or a disk. The same source gives the same file,
+byte for byte, for everybody who builds it on Linux (`npm run ballot:build`); its hash is in the
+repository, and a browser runs no file with another one.
 
 What this does **not** give: a voter can prove to a buyer how they voted (they have the secret);
 a page that lies, or malware on the device, sees the vote; relay and operator together can match
@@ -206,18 +207,19 @@ of any other machine.
 | Work | Time |
 |---|---|
 | Checking a ballot, on one core | 2.3 to 3.0 ms |
-| A step of 44 ballots | 9.0 to 11.9 s |
-| Publishing the count of up to 1,012 ballots | 1.5 s |
-| Wrapping three steps; joining three proofs | 1.5 s; 1.4 s |
-| The batch circuit and the last layer, once a batch | 9.1 s |
-| **A batch of 5,060 ballots, everything included** | **1,472 s: 3.4 ballots a second** (at the slower end above) |
+| A step of 44 ballots | 9.0 to 12.0 s |
+| Publishing the count of up to 1,012 ballots | 1.4 s |
+| Wrapping three steps; joining three proofs | 1.4 s; 1.4 s |
+| The batch circuit and the last layer, once a batch | 9 to 10 s |
+| **A batch of 5,060 ballots, worked out from these at their slower end** | **1,485 s: 3.4 ballots a second** |
+| The same without AVX-512 | 2,184 s: 2.3 ballots a second |
 | The proof of a result | 4 s |
 
 | On the voter's device | Time |
 |---|---|
-| In Chromium on that machine, 3 helper workers: getting ready while the voter reads | 6.5 s |
-| … making the ballot | 9.5 s |
-| Native, for comparison | 0.7 to 0.9 s |
+| In Chromium on that machine, 3 helper workers: getting ready while the voter reads | 6.5 to 7.5 s |
+| … making the ballot | 8 to 10 s |
+| Native, for comparison | 0.7 to 1.0 s |
 
 A phone was not at hand. Expect 10 to 30 seconds; the page can show progress (`onProgress`).
 
