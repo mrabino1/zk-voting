@@ -7,6 +7,7 @@ import { applyLayout, fetchLayout, renderSlot } from '/plugin-runtime.js';
 import { brandName } from '/brand.js';
 import { identityForm, siteSetupSteps } from '/setup-site.js';
 import { renderCustomizeView, renderLandingView } from '/site-admin-landing.js';
+import { fileField, renderFilesView, uploadFont, uploadIcon, uploadPicture } from '/site-files.js';
 import { todoList } from '/site-overview.js';
 import { renderSettingsView } from '/site-settings.js';
 import { renderMailsView, renderTextsView } from '/site-texts.js';
@@ -239,8 +240,25 @@ async function renderRoles() {
 }
 
 // --------------------------------------------------------------- layout
+/** The theme's values in plain words; the technical name is shown when somebody points at it. */
+const THEME_NAMES = {
+  canvas: 'Page background',
+  card: 'Background of panels',
+  fg: 'Text',
+  muted: 'Quiet text',
+  border: 'Lines',
+  project: 'Main colour (buttons, links)',
+  'project-text': 'Text on the main colour',
+  org: 'Second colour',
+  focus: 'Frame around what the keyboard is on',
+  radius: 'Rounding of buttons and fields',
+  'radius-card': 'Rounding of panels',
+  'font-sans': 'Font by name',
+  measure: 'Width of the text',
+};
+
 async function renderLayout() {
-  titleEl.textContent = 'Layout & appearance';
+  titleEl.textContent = 'Name, colours, menu';
   const data = await call('GET', '/api/site-admin/layout');
   const draft = structuredClone(data.saved);
   const { schema } = data;
@@ -267,6 +285,87 @@ async function renderLayout() {
   };
   productName.addEventListener('input', syncShortPlaceholder);
   syncShortPlaceholder();
+  // Uploaded files: shown and used as soon as they are chosen; saved with the rest.
+  const assets = (draft.assets ??= { icons: {}, share: '', fonts: {} });
+  const urls = new Map((data.files || []).map((f) => [f.sha, f]));
+  const pictures = h('div');
+  const upEnv = { h, call, say };
+  const after = (text) => {
+    paintPictures();
+    say(`${text} Press \u201cSave\u201d to use it.`);
+  };
+  function paintPictures() {
+    const shown = (sha) => urls.get(sha)?.url || (sha ? `/files/${sha}.png` : null);
+    const font = (slot, label, hint) =>
+      fileField(upEnv, {
+        id: `sa-font-${slot}`,
+        label,
+        hint,
+        accept: '.woff2,.woff,font/woff2,font/woff',
+        now: null,
+        text: assets.fonts[slot] ? urls.get(assets.fonts[slot])?.name || 'your font' : '',
+        onFile: async (file) => {
+          const up = await uploadFont(upEnv, file);
+          urls.set(up.sha, up);
+          assets.fonts = { ...assets.fonts, [slot]: up.sha };
+          after('The font is uploaded.');
+        },
+        onRemove: () => {
+          delete assets.fonts[slot];
+          after('The font is taken out.');
+        },
+      });
+    pictures.replaceChildren(
+      fileField(upEnv, {
+        id: 'sa-logo-file',
+        label: 'Logo in the header',
+        hint: 'It is shown 32 points high. SVG, PNG or JPEG.',
+        now: logoUrl.value.trim() || null,
+        onFile: async (file) => {
+          logoUrl.value = (await uploadPicture(upEnv, file, { max: 512 })).url;
+          after('The logo is uploaded.');
+        },
+        onRemove: () => {
+          logoUrl.value = '';
+          after('The logo is taken out.');
+        },
+      }),
+      fileField(upEnv, {
+        id: 'sa-icon-file',
+        label: 'Icon',
+        hint: 'For the browser tab and the home screen of a phone. A square picture, best 512 by 512 points.',
+        now: shown(assets.icons[192]),
+        onFile: async (file) => {
+          assets.icons = await uploadIcon(upEnv, file);
+          after('The icon is uploaded.');
+        },
+        onRemove: () => {
+          assets.icons = {};
+          after('The icon is taken out.');
+        },
+      }),
+      fileField(upEnv, {
+        id: 'sa-share-file',
+        label: 'Picture for links',
+        hint: 'What messengers and social networks show for a link to this site. Best 1200 by 630 points.',
+        now: shown(assets.share),
+        onFile: async (file) => {
+          const up = await uploadPicture(upEnv, file, { max: 1200 });
+          urls.set(up.sha, up);
+          assets.share = up.sha;
+          after('The picture is uploaded.');
+        },
+        onRemove: () => {
+          assets.share = '';
+          after('The picture is taken out.');
+        },
+      }),
+      font('text', 'Font for texts', 'A WOFF2 file that you may use on a website. Without it, the built-in font.'),
+      font('bold', 'The same font in bold', 'Not needed for a variable font, which has every weight in one file.'),
+      font('heading', 'Font for headings', 'Without it, headings use the font for texts.'),
+    );
+  }
+  paintPictures();
   const branding = h(
     'section',
     { class: 'sa-card', 'aria-labelledby': 'sa-brand-h' },
@@ -274,7 +373,7 @@ async function renderLayout() {
     h('div', { class: 'sa-field' }, h('label', { for: 'sa-product-name', text: 'Product name' }), productName),
     h('div', { class: 'sa-field' }, h('label', { for: 'sa-short-name', text: 'Short name' }), shortName),
     h('div', { class: 'sa-field' }, h('label', { for: 'sa-tagline', text: 'Tagline' }), tagline),
-    h('div', { class: 'sa-field' }, h('label', { for: 'sa-logo-url', text: 'Header logo' }), logoUrl),
+    h('div', { class: 'sa-field' }, h('label', { for: 'sa-logo-url', text: 'Address of the logo (filled in when you upload one below)' }), logoUrl),
     h('p', {
       id: 'sa-product-hint',
       class: 'sa-hint',
@@ -282,6 +381,7 @@ async function renderLayout() {
         ? `Leave a field empty to use the default (“${defaults.name}”, logo ${defaults.logoUrl || '/brand-mark.svg'}). The name appears in page titles, headers, emails and PDFs. The logo is a site path (/logo.svg) or an https URL.`
         : `Only a super admin or admin can rename the product (now “${data.effective?.branding?.productName || defaults.name}”).`,
     }),
+    canBrand ? pictures : null,
     data.nameFromEnv
       ? h('p', { class: 'sa-warn', role: 'note', text: `Visitors see “${data.nameFromEnv}”: CLIENT_BRAND_NAME is set in this server's environment and wins over the name here. Remove it there to use this one.` })
       : '',
@@ -381,12 +481,16 @@ async function renderLayout() {
   const themeInputs = [];
   const themeGrid = (mode) =>
     h('fieldset', { class: 'sa-card' },
-      h('legend', { text: mode === 'light' ? 'Light theme tokens' : 'Dark theme tokens' }),
+      h('legend', { text: mode === 'light' ? 'Colours and shapes' : 'Other colours at night (for visitors whose device is set to dark)' }),
       h('div', { class: 'sa-grid' }, schema.themeTokens.map((t) => {
         const idAttr = `sa-theme-${mode}-${t.id}`;
         const input = h('input', { type: 'text', id: idAttr, value: draft.theme?.[mode]?.[t.id] || '', placeholder: t.kind === 'color' ? '#1d4ed8' : t.kind === 'length' ? '0.5rem' : 'system-ui, sans-serif' });
         themeInputs.push([mode, t.id, input]);
-        return h('div', { class: 'sa-field' }, h('label', { for: idAttr }, h('span', { class: 'sa-code', text: `--${t.id}` }), ` (${t.kind})`), input);
+        const name = THEME_NAMES[t.id] || t.id;
+        // Empty means: as the site comes. The picker writes into the text field.
+        const pick = t.kind === 'color' ? h('input', { type: 'color', 'aria-label': `${name}, pick a colour`, value: /^#[0-9a-f]{6}$/i.test(input.value) ? input.value : '#888888', oninput: () => { input.value = pick.value; } }) : null;
+        if (pick) input.addEventListener('change', () => { if (/^#[0-9a-f]{6}$/i.test(input.value)) pick.value = input.value; });
+        return h('div', { class: 'sa-field' }, h('label', { for: idAttr, title: `--${t.id}` }, name), pick ? h('div', { class: 'sa-row' }, pick, input) : input);
       })),
     );
   const warnings = (data.warnings || []).length
@@ -407,6 +511,7 @@ async function renderLayout() {
     out.nav.items = out.nav.items.map((it, i) => ({ ...it, order: i + 1 }));
     out.theme = { light: {}, dark: {} };
     for (const [mode, id, input] of themeInputs) if (input.value.trim()) out.theme[mode][id] = input.value.trim();
+    out.assets = assets;
     out.branding = {
       productName: productName.value.trim(),
       shortName: shortName.value.trim(),
@@ -418,7 +523,7 @@ async function renderLayout() {
   const actions = h(
     'div',
     { class: 'sa-actions' },
-    h('button', { type: 'button', class: 'btn btn-primary', text: 'Save layout', onclick: async () => {
+    h('button', { type: 'button', class: 'btn btn-primary', text: 'Save', onclick: async () => {
       try {
         await call('PUT', '/api/site-admin/layout', { layout: collect() });
         say('Layout saved.');
@@ -843,6 +948,7 @@ const VIEWS = {
   email: { cap: 'manage_settings', owner: true, render: () => renderStep('Mail service', siteSetupSteps.mail) },
   texts: { cap: 'edit_texts', render: () => renderWords('Texts', renderTextsView) },
   mails: { cap: 'edit_texts', render: () => renderWords('Emails', renderMailsView) },
+  files: { cap: 'edit_layout', render: () => renderWords('Pictures and files', renderFilesView) },
   roles: { cap: 'access_site_admin', render: renderRoles },
   layout: { cap: 'edit_layout', render: renderLayout },
   landing: { cap: 'edit_layout', render: () => renderLandingView(landingEnv()) },

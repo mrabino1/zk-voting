@@ -144,6 +144,18 @@ export const MIGRATIONS = [
         );
     `,
   },
+  {
+    version: 4,
+    name: 'files of the site: pictures, fonts, the PDFs of its Terms',
+    sql: `
+      CREATE TABLE IF NOT EXISTS zkv_files (
+        sha256 text PRIMARY KEY,
+        type text NOT NULL,
+        bytes bytea NOT NULL,
+        created_at timestamptz NOT NULL DEFAULT now()
+      );
+    `,
+  },
 ];
 
 const pools = new Map();

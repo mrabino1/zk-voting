@@ -82,6 +82,8 @@ export function defaultLayout() {
     theme: { light: {}, dark: {} },
     // Empty strings mean "not renamed": the env / built-in default applies.
     branding: { productName: '', shortName: '', tagline: '', logoUrl: '' },
+    // Uploaded files (files.mjs), by their SHA-256.
+    assets: { icons: {}, share: '', fonts: {} },
   };
 }
 
@@ -111,6 +113,21 @@ export function brandingLayer(input) {
     out.logoUrl = logo;
   }
   return out;
+}
+
+/** The site's icon in the sizes that browsers and phones ask for. All of them, or none. */
+export const ICON_SIZES = Object.freeze([32, 180, 192, 512]);
+export const FONT_SLOTS = Object.freeze(['text', 'bold', 'heading']);
+
+function assetsLayer(input) {
+  const sha = (value, field) => {
+    const s = String(value ?? '').trim();
+    if (s && !/^[0-9a-f]{64}$/.test(s)) throw new HttpError(400, `${field} is not an uploaded file`, { code: 'LAYOUT_INVALID', field });
+    return s;
+  };
+  const icons = Object.fromEntries(ICON_SIZES.map((n) => [n, sha(input?.icons?.[n], 'icon')]).filter(([, s]) => s));
+  if (Object.keys(icons).length && Object.keys(icons).length !== ICON_SIZES.length) throw new HttpError(400, 'an icon is needed in every size', { code: 'LAYOUT_INVALID', field: 'icon' });
+  return { icons, share: sha(input?.share, 'share picture'), fonts: Object.fromEntries(FONT_SLOTS.map((k) => [k, sha(input?.fonts?.[k], 'font')]).filter(([, s]) => s)) };
 }
 
 /** Fill empty branding fields from the env / built-in defaults. */
@@ -260,6 +277,7 @@ export function validateLayout(input) {
   }
   base.theme = theme(input.theme || {});
   base.branding = brandingLayer(input.branding || {});
+  base.assets = assetsLayer(input.assets || {});
   return base;
 }
 
@@ -286,6 +304,10 @@ export function mergeLayout(base, layer) {
       if (v && !(field === 'productName' && LEGACY_DEFAULT_NAMES.includes(v))) next[field] = v;
     }
     out.branding = next;
+  }
+  if (layer.assets) {
+    const { icons = {}, share = '', fonts = {} } = layer.assets;
+    out.assets = { icons: Object.keys(icons).length ? icons : out.assets?.icons || {}, share: share || out.assets?.share || '', fonts: { ...out.assets?.fonts, ...fonts } };
   }
   if (layer.theme) {
     out.theme = {
@@ -332,7 +354,8 @@ async function loadCodeOverride(file) {
  * Layout service. `filters` are synchronous functions from enabled plugins or
  * repo code; each must return a layout and the result is re-validated.
  */
-export async function createLayoutService({ store, config }) {
+/** @param {{ store: object, config: object, files?: object }} deps `files`: files.mjs */
+export async function createLayoutService({ store, config, files = null }) {
   const codeOverride = await loadCodeOverride(config.layoutOverrideModule);
   const filters = new Map();
 
@@ -380,8 +403,34 @@ export async function createLayoutService({ store, config }) {
     return { layout, sources };
   }
 
+  // The site's own fonts are in its stylesheet, not at an address of their own: custom CSS could
+  // ask for a font only where an answer is marked, and the request would tell which one it is.
+  let fonts = '';
+  async function loadFonts() {
+    const chosen = effective().layout.assets?.fonts || {};
+    const face = async (slot, family, weight) => {
+      const bytes = chosen[slot] && (await files?.read(chosen[slot]));
+      const info = bytes && files.info(chosen[slot]);
+      return info ? `@font-face { font-family: "${family}"; font-weight: ${weight}; font-display: swap; src: url(data:${info.type};base64,${bytes.toString('base64')}) format("${info.ext}"); }\n` : '';
+    };
+    const [text, bold, heading] = await Promise.all([
+      face('text', 'site-text', chosen.bold ? '100 500' : '100 900'),
+      face('bold', 'site-text', '600 900'),
+      face('heading', 'site-heading', '100 900'),
+    ]);
+    const rest = 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
+    fonts =
+      text + bold + heading +
+      (text || bold ? `:root { --font-sans: "site-text", ${rest}; }\n` : '') +
+      (heading ? `h1, h2, h3, .brand-name { font-family: "site-heading", var(--font-sans); }\n` : '');
+  }
+  await loadFonts();
+
   return {
     effective,
+    /** The stylesheet that every page links: the picked colours, and the site's own fonts. */
+    css: () => themeCss(effective().layout) + fonts,
+    loadFonts,
     saved: () => dbLayer() || defaultLayout(),
     hasFileOverride: () => Boolean(readFileLayer(config.layoutFile)),
     hasCodeOverride: () => Boolean(codeOverride),
@@ -393,13 +442,19 @@ export async function createLayoutService({ store, config }) {
     },
     async save(input) {
       const layout = validateLayout(input);
+      const { icons, share, fonts: chosen } = layout.assets;
+      for (const sha of [...Object.values(icons), share, ...Object.values(chosen)]) {
+        if (sha && files && !files.info(sha)) throw new HttpError(400, 'one of the files is not there any more; upload it again', { code: 'LAYOUT_INVALID' });
+      }
       store.data.layout = layout;
       await store.persist();
+      await loadFonts();
       return layout;
     },
     async reset() {
       store.data.layout = null;
       await store.persist();
+      await loadFonts();
     },
   };
 }

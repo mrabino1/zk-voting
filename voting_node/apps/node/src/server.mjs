@@ -77,9 +77,11 @@ import { zkArtifactRoute } from './voteProof.mjs';
 import { layoutPublicRouter, siteAdminRouter } from './routes/siteAdmin.mjs';
 import { siteSettingsRouter } from './routes/siteSettings.mjs';
 import { siteTextsRouter } from './routes/siteTexts.mjs';
+import { filesRouter, publicFiles } from './routes/files.mjs';
+import { createFiles } from './files.mjs';
 import { backupRouter } from './routes/backup.mjs';
 import { escapeHtml, getBranding, renderBrandedHtml, setBrandingProvider } from './branding.mjs';
-import { createLayoutService, themeCss } from './layout.mjs';
+import { createLayoutService } from './layout.mjs';
 import { createLandingService, cssVersion } from './landing.mjs';
 import { customCssRoute, landingRouter } from './routes/landing.mjs';
 import { createPluginManager } from './plugins/manager.mjs';
@@ -276,15 +278,26 @@ const BRAND_ICON_LINKS = [
   '<link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32"/>',
   '<link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180"/>',
   '<link rel="manifest" href="/site.webmanifest"/>',
-].join('\n    ');
+];
 
-function withBrandIcons(html) {
-  if (/rel="(?:icon|manifest|apple-touch-icon)"/.test(html)) return html;
-  return html.replace(/<head([^>]*)>/i, (match) => `${match}\n    ${BRAND_ICON_LINKS}`);
+/** @param {Record<string, string>} [icons] size → address, when the site has its own */
+function withBrandIcons(html, icons = null) {
+  const own = icons && [`<link rel="icon" href="${icons[32]}" type="image/png" sizes="32x32"/>`, `<link rel="icon" href="${icons[192]}" type="image/png" sizes="192x192"/>`, `<link rel="apple-touch-icon" href="${icons[180]}" sizes="180x180"/>`, BRAND_ICON_LINKS[3]];
+  if (/rel="(?:icon|manifest|apple-touch-icon)"/.test(html)) {
+    if (!own) return html;
+    html = html.replace(/\s*<link\b[^>]*rel="(?:icon|manifest|apple-touch-icon)"[^>]*>/g, '');
+  }
+  return html.replace(/<head([^>]*)>/i, (match) => `${match}\n    ${(own || BRAND_ICON_LINKS).join('\n    ')}`);
 }
 
-function brandHtml(html, branding) {
-  let out = withBrandIcons(renderBrandedHtml(html, branding));
+/** What other sites and messengers show for a link to this one. */
+function withSharePicture(html, picture) {
+  if (!picture || /property="og:image"/.test(html)) return html;
+  return html.replace(/<\/head>/i, () => `    <meta property="og:image" content="${escapeHtml(picture)}"/>\n    <meta name="twitter:card" content="summary_large_image"/>\n  </head>`);
+}
+
+function brandHtml(html, branding, { icons = null, share = '' } = {}) {
+  let out = withSharePicture(withBrandIcons(renderBrandedHtml(html, branding), icons), share);
   if (!/<meta name="brand-name"/.test(out)) {
     const meta =
       `<meta name="brand-name" content="${escapeHtml(branding.name)}"/>\n` +
@@ -342,9 +355,15 @@ function linkAfterStyles(html, link) {
  * Link the Appearance colours on every page, before it paints and before the custom CSS, which
  * therefore has the last word. Nothing is linked while no colour is set.
  */
-export function withThemeColors(html, { safeMode, layout }) {
-  const css = safeMode ? '' : themeCss(layout);
-  return css ? linkAfterStyles(html, `<link rel="stylesheet" href="/api/layout/theme-${cssVersion(css)}.css" data-layout-theme />`) : html;
+export function withThemeColors(html, { css = '', layout = null }) {
+  if (!css) return html;
+  // The bar of the browser on a phone takes the colour of the page.
+  const { light = {}, dark = {} } = layout?.theme || {};
+  const tinted = html.replace(/(<meta name="theme-color" content=")([^"]+)("(?: media="\(prefers-color-scheme: (light|dark)\)")?)/g, (all, a, _old, c, mode) => {
+    const colour = (mode === 'dark' && dark.canvas) || light.canvas;
+    return colour ? `${a}${escapeHtml(colour)}${c}` : all;
+  });
+  return linkAfterStyles(tinted, `<link rel="stylesheet" href="/api/layout/theme-${cssVersion(css)}.css" data-layout-theme />`);
 }
 
 /** Link the custom stylesheet after the page's last stylesheet (public and voter pages only). */
@@ -361,7 +380,13 @@ export function withCustomCss(html, { pathname, file, safeMode, landingService }
   return linkAfterStyles(html, `<link rel="stylesheet" href="/site/custom-${landingService.cssVersion()}.css" data-custom-css />`);
 }
 
-function spaFallback(config, layoutService, store, landingService = null, siteTexts = null) {
+/** size → address, or null when the site has no icon of its own. */
+function ownIcons(layout, files) {
+  const icons = Object.entries(layout?.assets?.icons || {}).map(([size, sha]) => [size, files?.url(sha)]);
+  return icons.length && icons.every(([, url]) => url) ? Object.fromEntries(icons) : null;
+}
+
+function spaFallback(config, layoutService, store, landingService = null, siteTexts = null, files = null) {
   const currentBranding = () => {
     const b = layoutService.effective().layout.branding;
     const client = config.clientBrand;
@@ -384,9 +409,13 @@ function spaFallback(config, layoutService, store, landingService = null, siteTe
     }
     let placement = 'top';
     let layout = null;
+    const own = { icons: null, share: '' };
     try {
       layout = layoutService.effective().layout;
       placement = layout.nav?.placement || 'top';
+      own.icons = ownIcons(layout, files);
+      const share = files?.url(layout.assets?.share);
+      if (share) own.share = `${String(config.publicBaseUrl || '').replace(/\/+$/, '')}${share}`;
     } catch {
       /* keep the default */
     }
@@ -407,8 +436,8 @@ function spaFallback(config, layoutService, store, landingService = null, siteTe
         fs.promises.readFile(file, 'utf8').then(
           (page) => {
             const html = withLanguage(page, { pathname: canonicalPublicPath(req.path), file, safeMode: isSafeMode(req.query), siteTexts, defaultLanguage: config.defaultLanguage });
-            res.send(renderPublicHtml(withCustomCss(withThemeColors(withIdentityMeta(applySiteIdentityHtml(withNavPlacement(brandHtml(html, branding), placement), identity), identity), {
-            safeMode: isSafeMode(req.query),
+            res.send(renderPublicHtml(withCustomCss(withThemeColors(withIdentityMeta(applySiteIdentityHtml(withNavPlacement(brandHtml(html, branding, own), placement), identity), identity), {
+            css: isSafeMode(req.query) ? '' : layoutService.css(),
             layout,
           }), {
             pathname: canonicalPublicPath(req.path),
@@ -549,7 +578,9 @@ export async function createApp(overrides = {}) {
     store,
     ...(typeof config.ceremonyNowMs === 'function' ? { now: config.ceremonyNowMs } : {}),
   });
-  const layoutService = await createLayoutService({ store, config });
+  const files = createFiles({ store, config });
+  deps.files = files;
+  const layoutService = await createLayoutService({ store, config, files });
   const plugins = await createPluginManager({ store, config, layout: layoutService });
   deps.layoutService = layoutService;
   // Landing page builder + custom CSS / header / footer (src/landing.mjs). Bad fork files log and fall back.
@@ -661,6 +692,8 @@ export async function createApp(overrides = {}) {
   app.use('/api/site-admin/backup', backupRouter(deps));
   app.use('/api/site-admin/settings', siteSettingsRouter(deps));
   app.use('/api/site-admin/texts', siteTextsRouter(deps));
+  app.use('/api/site-admin/files', filesRouter(deps));
+  app.get('/files/:name', publicFiles(deps));
   app.use('/api/site-admin', siteAdminRouter(deps));
   app.use('/api', layoutPublicRouter(deps));
   app.use('/api/landing', landingRouter(deps));
@@ -682,12 +715,14 @@ export async function createApp(overrides = {}) {
 
   app.get('/site.webmanifest', (_req, res) => {
     const branding = getBranding();
+    const { layout } = layoutService.effective();
+    const own = ownIcons(layout, files);
     res.set('Cache-Control', 'no-cache');
     res.type('application/manifest+json');
     res.json({
       name: branding.name,
       short_name: branding.shortName,
-      icons: [
+      icons: own ? [32, 180, 192, 512].flatMap((n) => (n < 192 ? ['any'] : ['any', 'maskable']).map((purpose) => ({ src: own[n], sizes: `${n}x${n}`, type: 'image/png', purpose }))) : [
         { src: '/favicon-32.png', sizes: '32x32', type: 'image/png', purpose: 'any' },
         { src: '/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
         { src: '/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'maskable' },
@@ -696,9 +731,9 @@ export async function createApp(overrides = {}) {
         { src: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png', purpose: 'any' },
         { src: '/brand-mark.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
       ],
-      theme_color: '#03173A',
+      theme_color: layout.theme?.light?.project || '#03173A',
       // #0e0f11 is this app's canvas. The landing manifest uses #0d0d0f, which is that page's background.
-      background_color: '#0e0f11',
+      background_color: layout.theme?.light?.canvas || '#0e0f11',
       display: 'standalone',
     });
   });
@@ -713,7 +748,7 @@ export async function createApp(overrides = {}) {
   app.use(versionedPublicScripts(config.publicDir, config.assetVersion));
   app.use(serveStaticNoHtml(config.distDir));
   app.use(serveStaticNoHtml(config.publicDir));
-  app.use(spaFallback(config, layoutService, store, deps.landingService, siteTexts));
+  app.use(spaFallback(config, layoutService, store, deps.landingService, siteTexts, files));
 
   app.use((req, res) => {
     if (req.path.startsWith('/api') || req.path === '/health') {
@@ -724,7 +759,7 @@ export async function createApp(overrides = {}) {
   });
 
   app.use(errorHandler);
-  return { app, store, settings, siteTexts, explorer, rollup, config, mailer, mfa, terms, pin, votePass, writer, plugins, ceremonies: deps.ceremonies, events, notifier, lifecycle, alerts, pollTally: deps.pollTally };
+  return { app, store, settings, siteTexts, files, layoutService, explorer, rollup, config, mailer, mfa, terms, pin, votePass, writer, plugins, ceremonies: deps.ceremonies, events, notifier, lifecycle, alerts, pollTally: deps.pollTally };
 }
 
 export async function startServer(overrides = {}) {
@@ -787,6 +822,7 @@ export async function startServer(overrides = {}) {
       try {
         if (typeof created.store.reloadFromDisk === 'function') await created.store.reloadFromDisk();
         created.settings.attach(created.store);
+        await created.layoutService?.loadFonts();
         if (typeof created.explorer.refresh === 'function') await created.explorer.refresh();
         if (typeof created.store.claimWriter === 'function') await created.store.claimWriter();
         if (typeof created.explorer.claimWriter === 'function') await created.explorer.claimWriter();

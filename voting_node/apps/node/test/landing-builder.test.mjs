@@ -11,6 +11,7 @@ import { after, before, describe, test } from 'node:test';
 
 import { SUPPORTED_LOCALES } from '../public/i18n.js';
 import { safeUrl } from '../public/theme-policy.js';
+import { themeCss } from '../src/layout.mjs';
 import { createApp, withCustomCss, withThemeColors } from '../src/server.mjs';
 import {
   LANDING_LANGS,
@@ -448,10 +449,10 @@ describe('custom CSS link placement', () => {
   });
   test('Appearance colours come before it, so the custom CSS has the last word; neither in safe mode', () => {
     const layout = { theme: { light: { card: '#ffffff' }, dark: {} } };
-    const page = (safeMode) => withCustomCss(withThemeColors(html, { safeMode, layout }), { pathname: '/', file: 'index.html', safeMode, landingService: svc });
+    const page = (safeMode) => withCustomCss(withThemeColors(html, { css: safeMode ? '' : themeCss(layout), layout }), { pathname: '/', file: 'index.html', safeMode, landingService: svc });
     assert.match(page(false), /voter-theme\.css"[\s\S]*\/api\/layout\/theme-[0-9a-f]{16}\.css" data-layout-theme \/>\s+<link [^>]*data-custom-css/);
     assert.equal(page(true), html);
-    assert.equal(withThemeColors(html, { safeMode: false, layout: { theme: { light: {}, dark: {} } } }), html);
+    assert.equal(withThemeColors(html, { css: '' }), html);
   });
   test('never on admin pages, setup, or in safe mode', () => {
     for (const [pathname, file] of [['/site-admin', 'site-admin.html'], ['/admin', 'admin.html'], ['/back-office', 'back-office.html'], ['/office', 'index.html'], ['/office/pages', 'index.html'], ['/setup', 'index.html'], ['/explorer', 'admin.html']]) {

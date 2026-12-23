@@ -133,7 +133,7 @@ export function layoutPublicRouter(deps) {
   });
   // Pages link theme-<hash>.css, which a browser can keep; theme.css is always the current one.
   router.get(/^\/layout\/theme(?:-([0-9a-f]{16}))?\.css$/, (req, res) => {
-    const css = themeCss(layoutService.effective().layout);
+    const css = layoutService.css();
     const current = req.params[0] === cssVersion(css);
     res.set({
       'Content-Type': 'text/css; charset=utf-8',
@@ -146,7 +146,7 @@ export function layoutPublicRouter(deps) {
 }
 
 export function siteAdminRouter(deps) {
-  const { store, config, layoutService, plugins } = deps;
+  const { store, config, layoutService, plugins, files } = deps;
   const router = express.Router();
   router.use(requireSession, requireCsrf);
   const cap = (c) => requireCapability(c);
@@ -213,6 +213,7 @@ export function siteAdminRouter(deps) {
     const { layout, sources } = layoutService.effective();
     res.json({
       saved: layoutService.saved(),
+      files: files?.list() || [],
       effective: layout,
       sources,
       warnings: themeWarnings(layout),
@@ -257,7 +258,7 @@ export function siteAdminRouter(deps) {
         if (v === inherit[field]) v = '';
         nextBranding[field] = v;
       }
-      const input = { ...raw, branding: nextBranding };
+      const input = { ...raw, branding: nextBranding, assets: raw.assets ?? before.assets };
       const brandingChanged = [...Object.keys(BRANDING_FIELDS), 'logoUrl'].some(
         (field) => brandingLayer(nextBranding)[field] !== (before.branding[field] || ''),
       );

@@ -6,6 +6,7 @@
 // edit made meanwhile by someone else (or a bot) is never overwritten.
 
 import { t } from '/i18n.js';
+import { uploadPicture } from '/site-files.js';
 import { present } from '/nodes.js';
 
 const API = '/api/landing';
@@ -230,6 +231,37 @@ function contrast(a, b) {
 }
 
 /** Build one field; returns { node, read() }. */
+/** Address fields that want a picture: one can be uploaded right there. */
+const PICTURES = new Set(['imageUrl', 'backgroundImage', 'url']);
+function pictureButton(input) {
+  const file = h('input', { type: 'file', accept: 'image/*', class: 'visually-hidden', tabindex: '-1', 'aria-hidden': 'true' });
+  file.addEventListener('change', async () => {
+    if (!file.files[0]) return;
+    say(t('landing.admin.uploading', 'Uploading\u2026'));
+    try {
+      input.value = (await uploadPicture({ h, call, say }, file.files[0], { max: 2000 })).url;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      say(t('landing.admin.uploaded', 'The picture is uploaded.'));
+    } catch (err) {
+      say(err.message, true);
+    }
+    file.value = '';
+  });
+  return h('span', {}, file, h('button', { type: 'button', class: 'btn btn-secondary', text: t('landing.admin.upload', 'Upload a picture'), onclick: () => file.click() }));
+}
+/** The browser's own colour picker next to the text field. */
+function colourButton(input, label) {
+  const pick = h('input', { type: 'color', 'aria-label': label.textContent, value: /^#[0-9a-f]{6}$/i.test(input.value) ? input.value : '#ffffff' });
+  pick.addEventListener('input', () => {
+    input.value = pick.value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  input.addEventListener('change', () => {
+    if (/^#[0-9a-f]{6}$/i.test(input.value)) pick.value = input.value;
+  });
+  return pick;
+}
+
 function field(name, kind, opt, required, value) {
   const id = nextId(name);
   const label = h('label', { for: id, text: `${fieldLabel(name)}${required ? ` (${t('landing.admin.required')})` : ''}` });
@@ -274,7 +306,8 @@ function field(name, kind, opt, required, value) {
   const hintKey = { url: 'landing.admin.urlHint', markdown: 'landing.admin.markdownHint', code: 'landing.admin.htmlHint' }[kind];
   const hint = hintKey ? h('p', { class: 'sa-hint', id: `${id}-hint`, text: t(hintKey) }) : null;
   if (hint) input.setAttribute('aria-describedby', `${id}-hint`);
-  return { node: h('div', { class: 'sa-field' }, label, input, hint), read: () => input.value, input };
+  const picker = kind === 'url' && PICTURES.has(name) ? pictureButton(input) : kind === 'color' ? colourButton(input, label) : null;
+  return { node: h('div', { class: 'sa-field' }, label, picker ? h('div', { class: 'sa-row' }, input, picker) : input, hint), read: () => input.value, input };
 }
 
 /** A repeatable group (hero buttons, feature cards, FAQ entries). */
