@@ -7,9 +7,12 @@ import { brandName } from "./brand.js";
 import { bindCivicId, bindSmartCard, bindWeb3Wallet, isMfaChallenge, provideMfaEmail, registerEthAccount, removeBoundEmail, removePasskey, setActiveEthAddress, setPrimaryEmail, startEmailRegister, verifyMfaCode } from "./identity-methods.js";
 import { renderPinManager } from "./pin-pad.js";
 import { atEmailCap, atPasskeyCap, identityCapNote, renderCivicCredentials, renderEmailAccounts, renderEthAccounts, renderPasskeyAccounts } from "./identity-accounts.js";
-import { mountSignInPanel } from "./signin.js";
+import { mountSignInPanel, notifySession } from "./signin.js";
 import { renderRollPanel, rollErrorText } from "./civic-roll.js";
 import { renderProxyPanel } from "./proxy-voting.js";
+
+/** What to go on with when the page is drawn anew for somebody who has just registered on it. */
+let carried = null;
 
 export async function renderRegister(main, ctx) {
   const {
@@ -37,16 +40,23 @@ export async function renderRegister(main, ctx) {
   const matchPre = electionRefEquals
     ? elections.find((e) => electionRefEquals(e, preselect))
     : elections.find((e) => e.id === preselect);
+  const before = carried;
+  carried = null;
   const state = {
     busy: false,
     error: "",
-    info: "",
+    info: before?.info || "",
     record: publicRecord,
     identity: me?.identity || me?.me?.identity || null,
-    methodTab: "email",
+    methodTab: before?.methodTab || "email",
     mfa: null,
     pin: null,
-    selected: matchPre?.id || elections.find((e) => e.state <= 2)?.id || elections[0]?.id || "",
+    selected:
+      elections.find((e) => e.id === before?.selected)?.id ||
+      matchPre?.id ||
+      elections.find((e) => e.state <= 2)?.id ||
+      elections[0]?.id ||
+      "",
     acceptedTerms: false,
     passkeyName: publicRecord?.displayName || "voter",
     prepared: null,
@@ -867,6 +877,16 @@ export async function renderRegister(main, ctx) {
     }
   }
 
+  /**
+   * A visitor who registers here is signed in from then on. The app draws the page anew for them,
+   * with the vote PIN and the way onto a roll, which visitors do not get.
+   */
+  function signedInHere(detail) {
+    if (me?.user) return;
+    carried = { info: state.info, methodTab: state.methodTab, selected: state.selected };
+    notifySession(detail);
+  }
+
   async function applyAuthResult(result, okMessage) {
     if (isMfaChallenge(result)) {
       state.mfa = result;
@@ -876,6 +896,7 @@ export async function renderRegister(main, ctx) {
     state.mfa = null;
     state.identity = result.identity;
     state.info = okMessage;
+    signedInHere({ user: result.user, identity: result.identity });
   }
 
   function requireTerms() {
@@ -1024,6 +1045,7 @@ export async function renderRegister(main, ctx) {
       state.identity = result.identity;
       state.info = `Signed in as ${result.user?.handle || "registered"}.`;
       announce(state.info);
+      signedInHere({ user: result.user, identity: result.identity });
     } catch (err) {
       state.error = err.message || "Invalid code.";
     } finally {
@@ -1163,6 +1185,7 @@ export async function renderRegister(main, ctx) {
         state.info = "Passkey created on this device. The Node did not finish the session: " + record.finishError;
       } else {
         state.info = "Passkey created. Identity commitment is ready. The trapdoor is not displayed.";
+        signedInHere({ method: "passkey" });
       }
       announce("Passkey created. Commitment ready.");
     } catch (err) {

@@ -53,18 +53,48 @@ export function renderPinPad(h, {
   ensurePinGuard();
   const digits = [...(layout || STANDARD_PAD)];
   while (digits.length < 10) digits.push(String(digits.length % 10));
-  const current = String(value || "").replace(/\D/g, "").slice(0, maxLength);
+  let current = String(value || "").replace(/\D/g, "").slice(0, maxLength);
+
+  const dotsShown = h("p", { class: "pin-dots", "aria-live": "polite" });
+  const countShown = h("p", { class: "visually-hidden" });
+  const confirmButton = h("button", {
+    type: "button",
+    class: "btn",
+    text: confirmText,
+    onClick: () => {
+      if (current.length < minLength || current.length > maxLength) return;
+      onConfirm && onConfirm(current);
+    },
+  });
+  const clearButton = h("button", { type: "button", class: "btn btn-secondary", text: "Clear", onClick: () => set("") });
+
+  function show() {
+    dotsShown.textContent = current ? dots(current) : "○".repeat(minLength);
+    countShown.textContent = current ? `${current.length} digits entered` : "No digits entered";
+    confirmButton.disabled = Boolean(disabled || current.length < minLength);
+    clearButton.disabled = Boolean(disabled || !current);
+  }
+
+  // The pad shows a tap by itself and at once. If it waited until the page is drawn anew, quick
+  // taps would be lost, and the key that was pressed would lose the focus.
+  function set(next) {
+    current = next;
+    show();
+    onChange && onChange(current);
+  }
 
   function pushDigit(d) {
     if (disabled) return;
     if (current.length >= maxLength) return;
-    onChange && onChange(current + String(d));
+    set(current + String(d));
   }
 
   function backspace() {
     if (disabled) return;
-    onChange && onChange(current.slice(0, -1));
+    set(current.slice(0, -1));
   }
+
+  show();
 
   function key(label, opts = {}) {
     return h("button", {
@@ -93,15 +123,8 @@ export function renderPinPad(h, {
       role: "group",
       "aria-labelledby": labelledBy,
     },
-    h("p", {
-      class: "pin-dots",
-      "aria-live": "polite",
-      text: current ? dots(current) : "○".repeat(minLength),
-    }),
-    h("p", {
-      class: "visually-hidden",
-      text: current ? `${current.length} digits entered` : "No digits entered",
-    }),
+    dotsShown,
+    countShown,
     ...rows.map((row) =>
       h(
         "div",
@@ -133,23 +156,8 @@ export function renderPinPad(h, {
     h(
       "div",
       { class: "toolbar pin-pad-actions" },
-      h("button", {
-        type: "button",
-        class: "btn",
-        disabled: Boolean(disabled || current.length < minLength),
-        text: confirmText,
-        onClick: () => {
-          if (current.length < minLength || current.length > maxLength) return;
-          onConfirm && onConfirm(current);
-        },
-      }),
-      h("button", {
-        type: "button",
-        class: "btn btn-secondary",
-        disabled: Boolean(disabled || !current),
-        text: "Clear",
-        onClick: () => onChange && onChange(""),
-      })
+      confirmButton,
+      clearButton
     ),
     scramble
       ? h("p", {
@@ -185,6 +193,10 @@ export function renderPinManager(h, {
     forgotEmail: "",
     busy: false,
   });
+  // Between two answers of the Node only this part of the page changes, so only it is drawn anew.
+  // `pinUi.redraw` belongs to the one on the page now; an answer may come after a later drawing.
+  const redraw = () => pinUi.redraw();
+
   const bound = Boolean(identity?.pinBound);
   const resetGranted = Boolean(identity?.pinResetGranted);
   const locked = Boolean(busy || pinUi.busy);
@@ -210,7 +222,7 @@ export function renderPinManager(h, {
     } catch {
       pinUi[field] = { layout: STANDARD_PAD, scramble: purpose === "vote" || purpose === "verify" };
     }
-    onUpdated && (await onUpdated());
+    redraw();
   }
 
   if (bound && !resetGranted && !pinUi.currentKeypad && !pinUi.loadingCurrent) {
@@ -235,21 +247,20 @@ export function renderPinManager(h, {
     confirmText: pinUi.confirmDigits ? "Save PIN" : "Continue",
     onChange: (next) => {
       pinUi.digits = next;
-      onUpdated && onUpdated();
     },
     onConfirm: (pin) => {
       if (!pinUi.confirmDigits) {
         pinUi.confirmDigits = pin;
         pinUi.digits = "";
         pinUi.info = "Enter the same PIN again to confirm.";
-        onUpdated && onUpdated();
+        redraw();
         return;
       }
       if (pin !== pinUi.confirmDigits) {
         pinUi.error = "PIN confirmation does not match. Try again.";
         pinUi.digits = "";
         pinUi.confirmDigits = "";
-        onUpdated && onUpdated();
+        redraw();
         return;
       }
       run(async () => {
@@ -280,17 +291,16 @@ export function renderPinManager(h, {
         confirmText: "Use this current PIN",
         onChange: (next) => {
           pinUi.currentDigits = next;
-          onUpdated && onUpdated();
         },
         onConfirm: (pin) => {
           pinUi.currentDigits = pin;
           pinUi.info = "Current PIN captured. Enter a new PIN below.";
-          onUpdated && onUpdated();
+          redraw();
         },
       })
     : null;
 
-  return h(
+  const section = h(
     "section",
     { class: "panel pin-panel", "aria-labelledby": "vote-pin-heading" },
     h("h2", { id: "vote-pin-heading", text: "Vote PIN" }),
@@ -367,4 +377,6 @@ export function renderPinManager(h, {
       ? h("p", { class: "field-hint", text: `PIN last set ${String(identity.pinSetAt).slice(0, 10)}.` })
       : null
   );
+  pinUi.redraw = () => section.replaceWith(renderPinManager(h, { api, identity, ui, announce, onUpdated, busy }));
+  return section;
 }

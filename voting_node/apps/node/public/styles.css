@@ -741,6 +741,15 @@ textarea {
   font-size: 1.18rem;
   margin: 0 0 0.35rem;
 }
+/* Browsers put a legend on the upper edge of its box. The question belongs inside the card. */
+.question legend {
+  float: left;
+  width: 100%;
+  padding: 0;
+}
+.question legend + * {
+  clear: both;
+}
 
 .choice-list {
   display: grid;

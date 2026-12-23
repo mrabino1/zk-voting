@@ -633,7 +633,6 @@ export async function renderVote(main, ctx) {
         confirmText: state.busy ? "Checking PIN…" : "Confirm PIN and continue",
         onChange: (next) => {
           state.pinDigits = next;
-          paint();
         },
         onConfirm: (pin) => submitPinThenBallot(pin),
       }),

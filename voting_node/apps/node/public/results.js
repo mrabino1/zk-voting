@@ -415,7 +415,7 @@ export async function renderResults(main, ctx) {
   }
 
   if (payload.choiceBlocks) {
-    children.push(choiceBlocksSection(payload.choiceBlocks, h, formatTime));
+    children.push(choiceBlocksSection(payload.choiceBlocks, h, formatTime, available));
   }
 
   if (available && Array.isArray(results.questions)) {
@@ -481,9 +481,12 @@ function questionWithDefaults(q) {
   };
 }
 
-function choiceBlocksSection(choiceBlocks, h, formatTime) {
+function choiceBlocksSection(choiceBlocks, h, formatTime, final) {
   if (!choiceBlocks || !Array.isArray(choiceBlocks.blocks)) return null;
-  const rows = choiceBlocks.blocks.map((block) => {
+  // Once the final count is there, sums that were not opened before stay closed: nobody waits for them.
+  const blocks = final ? choiceBlocks.blocks.filter((block) => block.questions?.length) : choiceBlocks.blocks;
+  if (final && !blocks.length) return null;
+  const rows = blocks.map((block) => {
     const start = formatTime(block.hourStart);
     const end = formatTime(block.hourEnd);
     const questions =
@@ -500,7 +503,8 @@ function choiceBlocksSection(choiceBlocks, h, formatTime) {
     return h(
       "section",
       { class: "choice-block" },
-      h("h3", { text: `${start} – ${end}` }),
+      // A site that does not publish by the hour has one block, without hours.
+      block.hourEnd ? h("h3", { text: `${start} – ${end}` }) : null,
       h("p", { class: "field-hint", text: t("results.blockBallots", { count: block.ballots }) }),
       ...questions
     );

@@ -1177,8 +1177,11 @@ export function electionsRouter(deps) {
       }
       const now = config.nowFn();
       const state = electionState(election, now);
-      if (now < tallyAllowedAt(election, config.tallyChallengeSeconds)) {
-        throw new HttpError(400, 'election still open', { code: 'NOT_CLOSED', state });
+      const countFrom = tallyAllowedAt(election, config.tallyChallengeSeconds);
+      if (now < countFrom) {
+        const from = new Date(countFrom * 1000).toISOString();
+        const why = now < Number(election.cutoffTime) ? 'election still open' : 'voting has ended, but objections come before the count';
+        throw new HttpError(400, `${why}; it can be counted from ${from} on`, { code: 'NOT_CLOSED', state, countFrom });
       }
       let nums;
       let source = 'sum_only';
