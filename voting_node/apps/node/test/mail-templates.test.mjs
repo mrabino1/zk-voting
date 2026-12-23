@@ -250,7 +250,9 @@ describe('role-promotion mail API', () => {
     assert.equal(webhookPosts[0].json.nfp, true);
     assert.equal(webhookPosts[0].json.templateId, 'role_promoted.clerk');
     assert.equal(webhookPosts[0].json.to, 'north.clerk@example.gov');
-    assert.match(webhookPosts[0].json.text, /Demo jurisdiction/);
+    // The body that every site begins with goes by the name of the site.
+    assert.match(webhookPosts[0].json.text, /ZK-Voting/);
+    assert.doesNotMatch(webhookPosts[0].json.text, /Demo jurisdiction/);
     assert.match(webhookPosts[0].json.html, /NOT FOR PROFIT/);
   });
 

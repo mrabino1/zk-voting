@@ -4,7 +4,7 @@
  * winners and ties. A poll may also show almost-live hourly choice sums.
  */
 
-import { civicContestCard, contestPhaseStrip, practiceNotice } from "./contests.js";
+import { civicContestCard, contestPhaseStrip, contestPlace, practiceNotice } from "./contests.js";
 import { electionTypeLabel, resultsAreSealed, sealedUntilLabel } from "./election-type-ui.js";
 import { t } from "./i18n.js";
 import { cancelledNotice } from "./civic-roll.js";
@@ -284,7 +284,7 @@ export async function renderResults(main, ctx) {
       h(
         "div",
         { class: "page-head" },
-        h("p", { class: "kicker", text: election.jurisdiction || election.jurisdictionId || t("results.observers") }),
+        h("p", { class: "kicker", text: contestPlace(election) }),
         h("h1", { text: election.title || t("sample.electionFallback", { id: electionId }) }),
         h(
           "p",
@@ -325,7 +325,7 @@ export async function renderResults(main, ctx) {
     h(
       "div",
       { class: "page-head" },
-      h("p", { class: "kicker", text: election.jurisdiction || election.jurisdictionId || t("results.title") }),
+      h("p", { class: "kicker", text: contestPlace(election) }),
       h("h1", { text: election.title || t("sample.electionFallback", { id: electionId }) }),
       h(
         "p",

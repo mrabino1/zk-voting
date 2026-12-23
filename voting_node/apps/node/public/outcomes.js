@@ -5,6 +5,7 @@
  * Never shows how a person voted.
  */
 
+import { contestPlace } from "./contests.js";
 import { resultsAreSealed, sealedUntilLabel } from "./election-type-ui.js";
 import { parts, t } from "./i18n.js";
 import { present } from "./nodes.js";
@@ -92,7 +93,7 @@ function outcomeCard(row, ctx) {
   return h(
     "article",
     { class: "election-card outcomes-card", role: "listitem" },
-    h("p", { class: "kicker", text: row.jurisdictionId || t("explorer.election") }),
+    h("p", { class: "kicker", text: contestPlace(row) }),
     h("h3", { text: row.title }),
     h(
       "p",

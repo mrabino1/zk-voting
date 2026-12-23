@@ -5,6 +5,7 @@
 
 import { createHmac, randomUUID } from 'node:crypto';
 
+import { bodyName } from './bodies.mjs';
 import { sanitizeText } from './cms.mjs';
 import { electionState } from './electionState.mjs';
 import { HttpError } from './http.mjs';
@@ -155,7 +156,7 @@ export function outcomePdfIntegrity(secret, fields) {
 function jurisdictionName(store, election) {
   if (!election?.jurisdictionId) return null;
   const row = store?.getJurisdiction?.(election.jurisdictionId);
-  return row?.name || election.jurisdictionId;
+  return bodyName(row) || election.jurisdictionId;
 }
 
 export function officialOutcomeFacts(election, deps = {}, now) {

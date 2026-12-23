@@ -112,6 +112,9 @@ function stateLabel(state) {
   return text === key ? state : text;
 }
 
+/** The name of the body that holds the poll, as in the form's list; nothing where the list does not have it. */
+const bodyLabel = (id) => (id && [...document.querySelectorAll("#p-jurisdiction option")].find((o) => o.value === id)?.textContent) || "";
+
 function weightLabel(poll) {
   return poll.weightSource === "erc20_votes" ? t("pollAdmin.credentialVotes") : t("pollAdmin.credentialHold");
 }
@@ -319,7 +322,7 @@ export async function mountTokenPolls(root, { request, me, token }) {
       }),
       el("p", {
         class: "field-hint",
-        text: [poll.tokenSymbol || "", weightLabel(poll), poll.jurisdictionId || ""].filter(Boolean).join(" · "),
+        text: [poll.tokenSymbol || "", weightLabel(poll), bodyLabel(poll.jurisdictionId)].filter(Boolean).join(" · "),
       }),
     ];
     if (state === "ANNOUNCED" && poll.snapshotTime != null) {

@@ -4,6 +4,7 @@
 import { Router } from 'express';
 
 import { requireAuth, requireAnyJurisdictionRole } from '../auth.mjs';
+import { bodyName } from '../bodies.mjs';
 import {
   SHARED_DEPLOYMENT_NOTE,
   canEditSiteIdentity,
@@ -143,7 +144,7 @@ export function pagesRouter(deps) {
         pages,
         jurisdictions: clerkJurisdictions(store, req.user).map((j) => ({
           id: j.id,
-          name: j.name,
+          name: bodyName(j),
         })),
         canEditSite: canEditSiteIdentity(req.user),
         note: SHARED_DEPLOYMENT_NOTE,

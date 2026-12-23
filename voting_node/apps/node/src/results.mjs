@@ -5,6 +5,7 @@
 import proofHelpers from '@zk-voting/proof-helpers';
 
 import { presentTally } from './ballot.mjs';
+import { bodyOfVote } from './bodies.mjs';
 import { electionState, publicElection } from './electionState.mjs';
 import { electionTypeName, electionTypeOf, isPollElection, sealedResultsBody } from './electionType.mjs';
 import { buildPollChoiceView } from './pollChoiceBlocks.mjs';
@@ -330,6 +331,7 @@ export function presentResults(election, deps, opts = {}) {
       publishedAcceptedBallots,
       resultsSealed: true,
     });
+    dto.jurisdictionName = bodyOfVote(deps.store, election);
     const seal = sealedResultsBody(election, now);
     return {
       ...dto,
@@ -375,6 +377,7 @@ export function presentResults(election, deps, opts = {}) {
     publishedAcceptedBallots,
     resultsSealed: false,
   });
+  dto.jurisdictionName = bodyOfVote(deps.store, election);
   const results = buildResults(election, { now, publishedAcceptedBallots });
   const choiceBlocks = isPollElection(election) ? buildPollChoiceView(election, deps, now) : null;
   if (choiceBlocks && isPollElection(election)) {

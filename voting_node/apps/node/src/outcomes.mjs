@@ -242,6 +242,7 @@ export function presentOutcomeSummary(election, deps, opts = {}) {
     ...publicIdFields(election),
     title: election.title,
     jurisdictionId: election.jurisdictionId,
+    jurisdictionName: dto.jurisdictionName,
     phase,
     phaseLabel: PHASE_LABELS[phase],
     state,

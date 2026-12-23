@@ -2,6 +2,7 @@
 // 0=Created 1=RollFrozen 2=Open 3=Closed 4=Tallied
 // Public acceptedBallots is the last hourly snapshot, never a live tick.
 
+import { bodyOfVote } from './bodies.mjs';
 import { presentAspects, presentTally, withQuestionMethods } from './ballot.mjs';
 import { disclosureSettings, publicDisclosureView, sealDisclosureView, withDisclosedCount } from './disclosure.mjs';
 import { electionDisclosurePolicy } from './store.mjs';
@@ -240,6 +241,7 @@ export function presentElection(election, deps, opts = {}) {
   });
   dto.disclosure = withDisclosedCount(dto.disclosure, publishedAcceptedBallots);
   dto.practice = Boolean(deps.rollup?.practiceOf?.(election));
+  dto.jurisdictionName = bodyOfVote(deps.store, election);
   if (
     !dto.resultsSealed &&
     opts.user &&
@@ -259,6 +261,7 @@ export function presentResults(election, deps, opts = {}) {
       electionId: String(election.id),
       title: election.title,
       jurisdictionId: election.jurisdictionId,
+      jurisdictionName: dto.jurisdictionName,
       state: dto.state,
       stateName: dto.stateName,
       acceptedBallots: dto.acceptedBallots,

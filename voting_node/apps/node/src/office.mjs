@@ -4,6 +4,7 @@
 // of a poll closes when its voting starts, and a poll is counted when the time for objections is
 // over. A civic vote on the rollup does its part of that by itself already (rollup/civicVote.mjs).
 
+import { bodyName } from './bodies.mjs';
 import { getBranding } from './branding.mjs';
 import { publicEligibilitySummary, rollCloseTime } from './civicRoll.mjs';
 import { countPoll } from './countPoll.mjs';
@@ -118,7 +119,7 @@ export function createOffice(deps) {
       const place = votingSetupStatus(deps);
       return {
         mayMake: bodies.length > 0 || isPlatformOperator(user),
-        bodies: bodies.map((j) => ({ id: j.id, name: j.name })),
+        bodies: bodies.map((j) => ({ id: j.id, name: bodyName(j) })),
         civicVotes: v2,
         practice: v2 && place.practice,
         network: v2 ? place.networks.find((n) => n.id === place.network)?.name || null : null,

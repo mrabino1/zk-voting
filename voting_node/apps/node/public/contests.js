@@ -198,7 +198,7 @@ export function shortContestId(id) {
 
 /** Civic elections and token polls share this card. Count copy stays with the caller. */
 export function contestPlace(election) {
-  const raw = String(election?.jurisdiction || "").trim();
+  const raw = String(election?.jurisdictionName || election?.jurisdiction || "").trim();
   const id = String(election?.jurisdictionId || "").trim();
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-/i;
   if (raw && !uuid.test(raw)) return raw;

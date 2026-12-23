@@ -40,6 +40,7 @@ import {
   mintShortCode,
   parseLocalElectionId,
 } from './electionIds.mjs';
+import { FIRST_BODY_NAME, bodyName } from './bodies.mjs';
 import { DEMO_JURISDICTION_ID, canonicalJurisdictionId } from './recordIds.mjs';
 import { HttpError } from './http.mjs';
 import { migratePasskeyCoseAlgs, PASSKEY_SCHEMA_VERSION, stampCredentialAlg } from './passkeyAlgorithms.mjs';
@@ -698,7 +699,7 @@ export class Store {
     if (this.data.jurisdictions.length === 0) {
       this.data.jurisdictions.push({
         id: DEMO_JURISDICTION_ID,
-        name: 'Demo jurisdiction',
+        name: FIRST_BODY_NAME,
         metadataURI: '',
         officers: [],
         createdAt: new Date().toISOString(),
@@ -1429,7 +1430,7 @@ export class Store {
         if (this.officerMatchesUser(grant, user)) {
           out.push({
             jurisdictionId: jurisdiction.id,
-            jurisdictionName: jurisdiction.name,
+            jurisdictionName: bodyName(jurisdiction),
             role: grant.role,
             grantedAt: grant.grantedAt || null,
             address: grant.address || '',
