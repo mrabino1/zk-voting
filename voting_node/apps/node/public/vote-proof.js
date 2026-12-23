@@ -8,7 +8,15 @@
  * is swapped in. Missing keys fall back to a mock proof only on chain 31337.
  */
 
+import { t } from "./i18n.js";
+
 const LOCAL_DEV_CHAIN_ID = 31337;
+
+/** Without the files under /zk/ (docs/CEREMONY.md) there is no proof, and a real chain takes no ballot without one. */
+const unavailable = () =>
+  Object.assign(new Error(t("vote.proofUnavailable", "This device could not make the proof that goes with your ballot, so nothing was sent. Load the page again. If it still fails, tell the election office.")), {
+    code: "VOTE_PROOF_UNAVAILABLE",
+  });
 
 export function mockProofAllowedForChain(chainId) {
   return Number(chainId) === LOCAL_DEV_CHAIN_ID;
@@ -74,15 +82,12 @@ export async function proveVote({ witness, publicInputs, chainId } = {}) {
     }
   } catch (err) {
     if (!allowMock) {
-      throw new Error(
-        `VOTE_PROOF_UNAVAILABLE. In-browser Groth16 did not run (${err?.message || err}). A dev zkey is produced by circuits:smoke and is not a ceremony.`
-      );
+      console.warn("no proof was made in this browser:", err?.message || err);
+      throw unavailable();
     }
   }
   if (!allowMock) {
-    throw new Error(
-      "VOTE_PROOF_UNAVAILABLE. This chain does not accept a mock vote proof. Run circuits:smoke and serve the dev wasm and zkey, then replace them with a ceremony Vote(20) zkey."
-    );
+    throw unavailable();
   }
   return mockProof(publicInputs);
 }

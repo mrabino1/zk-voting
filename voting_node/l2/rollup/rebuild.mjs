@@ -25,7 +25,7 @@ import { decodeFunctionData, parseEventLogs } from 'viem';
 
 import * as bc from '../../apps/node/public/ballot-crypto.js';
 import { keccak256 } from '../../apps/node/public/keccak.js';
-import { batchCommitment, chain, storedBatchHash } from './batch.mjs';
+import { batchCommitment, chain, placeOf, storedBatchHash } from './batch.mjs';
 import { ROLLUP_ABI } from './l1.mjs';
 import { Operator } from './operator.mjs';
 import { OP, concat, decodeRequest, fromHex, splitOps, toHex } from './pubdata.mjs';
@@ -200,6 +200,7 @@ const sameAccumulator = (a, b) => JSON.stringify(bc.toJSONSafe(a)) === JSON.stri
  * be rebuilt to the root L1 holds (the report says why).
  */
 export async function replayFromL1(l1, { fromBlock = 0n, toBlock, step, ballotSources = { byCommitment: new Map(), queued: new Map() }, nodeReceipts = [], now = Date.now() } = {}) {
+  const place = await placeOf(l1, await l1.publicClient.getChainId());
   const history = await readRollupHistory(l1, { fromBlock, toBlock, step });
   const report = {
     rollup: l1.address,
@@ -327,6 +328,7 @@ export async function replayFromL1(l1, { fromBlock = 0n, toBlock, step, ballotSo
       throw new Error(`batch ${number}: the replayed state root differs from the one L1 stored`);
     }
     const commitment = batchCommitment({
+      ...place,
       prevStateRoot: prevRoot,
       newStateRoot: ev.stateRoot,
       batchNumber: BigInt(number),

@@ -114,6 +114,8 @@ export function recordFilled(names, from) {
 
 /** "environment" (typed by the operator), "platform", "setup", or "unset". */
 export function settingSource(name, env = process.env) {
-  if (filledAtBoot.has(name)) return filledAtBoot.get(name);
+  if (filledAtBoot.get(name)) return filledAtBoot.get(name);
+  // Older example files had this line; it is the default, and fixes nothing.
+  if (name === 'POLLS_ENABLED' && /^(0|false|no|off)$/i.test(String(env[name] ?? '').trim())) return 'unset';
   return isBlank(env[name]) ? 'unset' : 'environment';
 }

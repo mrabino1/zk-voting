@@ -18,20 +18,49 @@ function envKeys(compose) {
 test('docker-compose.tailscale.yml uses every variable docker-compose.yml uses', () => {
   const base = envKeys(read('docker-compose.yml'));
   const ts = envKeys(read('docker-compose.tailscale.yml'));
-  const missing = [...base].filter((k) => !ts.has(k));
+  // There the site's port is always for this machine only.
+  const missing = [...base].filter((k) => !ts.has(k) && k !== 'ZK_VOTING_BIND');
   assert.deepEqual(missing, [], `copy these into docker-compose.tailscale.yml: ${missing.join(', ')}`);
 });
 
-test('compose bundles postgres alpine and requires the operator to set credentials', () => {
+// A line in .env does nothing for a variable the Compose file does not list, and nothing says so.
+// These change how the site looks, what it reveals about voters, or who may frame it.
+test('settings an operator puts in .env reach the node in every Compose file', () => {
+  const wanted = [
+    'CLIENT_BRAND_NAME', 'CLIENT_LOGO_URL', 'CLIENT_BRAND_URL', 'CLIENT_BRAND_SUBTITLE',
+    'LANDING_FILE', 'CUSTOM_CSS_FILE', 'CUSTOM_HEADER_FILE', 'CUSTOM_FOOTER_FILE', 'LAYOUT_FILE', 'LAYOUT_OVERRIDE_MODULE',
+    'PLUGINS_ALLOW_UPLOAD', 'PLUGINS_SAFE_MODE', 'PLUGIN_UPDATE_INTERVAL_MS',
+    'FRAME_ANCESTORS', 'CORS_ALLOWED_ORIGINS', 'WEBAUTHN_HOST_SUFFIXES',
+    'RESULTS_MIN_VOTES', 'DISCLOSURE_INTERVAL_SECONDS', 'DISCLOSURE_DELAY_SECONDS', 'DISCLOSURE_MIN_BLOCK_VOTES', 'TALLY_CHALLENGE_SECONDS', 'ALLOW_REVOTE',
+    'NOTIFY_SCAN_SECONDS', 'NOTIFY_DIGEST_MINUTES', 'NOTIFY_EMAIL_PER_MINUTE', 'ALERT_WEBHOOK_URL', 'ALERT_WEBHOOK_SECRET',
+  ];
+  const docs = read(`${dir}/configuration.md`);
+  for (const file of ['docker-compose.yml', 'docker-compose.tailscale.yml', 'docker-compose.coolify.yml']) {
+    const compose = read(file);
+    const node = /\n  node:\n([\s\S]*?)\n  [a-z0-9_-]+:\n/.exec(compose)[1];
+    assert.deepEqual(wanted.filter((k) => !new RegExp(`^ +${k}: \\$\\{${k}`, 'm').test(node)), [], file);
+  }
+  assert.deepEqual(wanted.filter((k) => !docs.includes(`\`${k}\``)), [], 'documented in configuration.md');
+});
+
+test('compose needs one setting, the password of its own Postgres, and shows nobody the database', () => {
   for (const file of ['docker-compose.yml', 'docker-compose.tailscale.yml']) {
     const text = read(file);
     assert.match(text, /image: postgres:16-alpine/, file);
-    assert.match(text, /POSTGRES_USER: \$\{POSTGRES_USER:\?/, file);
-    assert.match(text, /POSTGRES_PASSWORD: \$\{POSTGRES_PASSWORD:\?/, file);
-    assert.match(text, /POSTGRES_DB: \$\{POSTGRES_DB:\?/, file);
-    assert.match(text, /DATABASE_URL: \$\{DATABASE_URL:\?/, file);
+    const needed = new Set([...text.matchAll(/\$\{([A-Z0-9_]+):\?/g)].map((m) => m[1]).filter((k) => !k.startsWith('TS_')));
+    assert.deepEqual([...needed], ['POSTGRES_PASSWORD'], file);
     assert.match(text, /postgres-data:\/var\/lib\/postgresql\/data/, file);
-    assert.equal(text.includes('5432:5432'), false, file);
+    assert.equal(/5432:5432|8545:8545|8546:8546/.test(text), false, file);
+  }
+  assert.equal(/\$\{[A-Z0-9_]+:\?/.test(read('docker-compose.coolify.yml')), false, 'Coolify makes the passwords');
+});
+
+test('the node, the l2 and the installer share one settings volume in every Compose file', () => {
+  for (const file of ['docker-compose.yml', 'docker-compose.tailscale.yml', 'docker-compose.coolify.yml']) {
+    const text = read(file);
+    assert.equal(text.match(/INSTALL_DIR: \/install/g)?.length, 2, file);
+    assert.equal(text.match(/- install:\/install/g)?.length, 2, file);
+    assert.match(text, /RESTART_ON_SETUP: "1"/, file);
   }
 });
 

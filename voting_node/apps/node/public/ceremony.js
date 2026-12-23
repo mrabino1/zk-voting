@@ -93,7 +93,7 @@ async function renderList() {
               )
             )
           )
-        : el("p", { class: "empty" }, "No ceremony is open on this Node yet. The platform host starts one per circuit.")
+        : el("p", { class: "empty" }, "There is none on this site.")
     ),
     explainer()
   );
@@ -103,22 +103,20 @@ function explainer() {
   return el(
     "section",
     { class: "panel prose", "aria-labelledby": "cer-why-h" },
-    el("h2", { id: "cer-why-h" }, "Why a ceremony?"),
+    el("h2", { id: "cer-why-h" }, "What was this for?"),
     el(
       "p",
       {},
-      "zk-voting proves ballots and tallies with Groth16 zero-knowledge proofs. Groth16 needs secret setup randomness for each circuit. ",
-      "Whoever knew all of it could forge proofs. The ceremony splits that secret across many people: each adds fresh randomness and throws it away."
+      "The project's first circuits proved ballots and tallies with Groth16 proofs. Those need secret randomness for each circuit, and whoever knew all of it could forge proofs. ",
+      "The ceremony spread that secret over many people: each added fresh randomness and threw it away."
     ),
     el(
-      "ul",
+      "p",
       {},
-      el("li", {}, "Your contribution runs in this browser tab. Your randomness is never sent to the server."),
-      el("li", {}, "The server checks each upload against the previous one before accepting it."),
-      el("li", {}, "A public random beacon, fixed in advance, seals the result after the last contribution."),
-      el("li", {}, "Anyone can re-verify the full chain from the transcript.")
+      "Since December 2026 the curve of those proofs, BN254, counts as broken: they can be forged, however carefully a ceremony was held. Civic votes are proved in another way, which needs no such setup."
     ),
-    el("p", {}, el("a", { href: "/docs/ceremony" }, "How the ceremony works"), " (operator docs)")
+    el("p", {}, "Anyone can still check from a transcript that every contribution is there, in order and unchanged."),
+    el("p", {}, el("a", { href: "/docs/ceremony" }, "More about the ceremony"), " (guide for operators)")
   );
 }
 
@@ -464,7 +462,7 @@ async function renderDetail(id) {
         "section",
         { class: "panel", "aria-labelledby": "final-h" },
         el("h2", { id: "final-h" }, "Final keys"),
-        el("p", { class: "notice notice-warn" }, "Exported for human review. Nothing here is deployed or trusted until the platform host has reviewed it."),
+        el("p", { class: "notice notice-warn" }, "Do not use these keys: proofs made with them can be forged. Nothing here is deployed."),
         el(
           "ul",
           { class: "link-rows" },

@@ -17,9 +17,11 @@ import {
   resolveEmailLoginPerson,
   resolveSmartCardLoginPerson,
   resolveWeb3LoginPerson,
+  userEmail,
   verifyWeb3Bind,
 } from '../identity.mjs';
 import { isRole } from '../roles.mjs';
+import { needWay } from '../signInWays.mjs';
 import { requireAcceptedTerms } from '../terms.mjs';
 
 export function authRouter(deps) {
@@ -128,6 +130,7 @@ export function authRouter(deps) {
 
   router.post(
     '/web3/challenge',
+    needWay(config, 'wallet'),
     asyncHandler(async (req, res) => {
       const address = normalizeEthAddress(req.body?.address);
       const issued = web3Challenges.issueWeb3Login({
@@ -141,6 +144,7 @@ export function authRouter(deps) {
 
   router.post(
     '/web3/login',
+    needWay(config, 'wallet'),
     asyncHandler(async (req, res) => {
       const address = normalizeEthAddress(req.body?.address);
       const signature = req.body?.signature;
@@ -170,6 +174,7 @@ export function authRouter(deps) {
 
   router.post(
     '/email/start',
+    needWay(config, 'email'),
     asyncHandler(async (req, res) => {
       const email = normalizeEmail(req.body?.email);
       const user = resolveEmailLoginPerson(store, email);
@@ -183,6 +188,7 @@ export function authRouter(deps) {
 
   router.post(
     '/smart-card/challenge',
+    needWay(config, 'card'),
     asyncHandler(async (req, res) => {
       const fingerprint = req.body?.fingerprint
         ? normalizeFingerprint(req.body.fingerprint)
@@ -196,6 +202,7 @@ export function authRouter(deps) {
 
   router.post(
     '/smart-card/login',
+    needWay(config, 'card'),
     asyncHandler(async (req, res) => {
       const nonce = req.body?.nonce;
       const pending =
@@ -234,19 +241,18 @@ export function authRouter(deps) {
 
   router.post(
     '/civic-id/login',
+    needWay(config, 'document'),
     asyncHandler(async (req, res) => {
       const kind = req.body?.kind;
       const issuer = req.body?.issuer;
       const documentNumber = req.body?.documentNumber;
       const user = resolveCivicIdLoginPerson(store, { kind, issuer, documentNumber });
-      if (!user) {
+      // Anybody may know the number. The code goes to an address that is on the account already;
+      // without one, this way is as unknown as a number that nobody has.
+      if (!user || !userEmail(user)) {
         throw new HttpError(404, 'unknown credential', { code: 'UNKNOWN_CREDENTIAL' });
       }
-      const payload = await mfa.completeFactor(res, {
-        user,
-        factor: 'civic_id',
-        email: req.body?.email,
-      });
+      const payload = await mfa.completeFactor(res, { user, factor: 'civic_id' });
       res.json(payload);
     }),
   );

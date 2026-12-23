@@ -14,6 +14,8 @@ import { SHARED_DEPLOYMENT_NOTE } from '../cms.mjs';
 import { listAggregators } from '../guardians/aggregate.mjs';
 import { pingDatabase } from '../db.mjs';
 import { pollsHealth } from '../pollMonitor.mjs';
+import { offeredWays } from '../signInWays.mjs';
+import { versionOf } from '../updates.mjs';
 
 async function l2Probe(deps) {
   const rollup = deps.rollup;
@@ -33,6 +35,10 @@ async function l2Probe(deps) {
 
 export function healthRouter(deps) {
   const router = Router();
+  // Which state of the source this is. prover.sh takes the same one.
+  router.get('/api/version', (_req, res) => {
+    res.set('Cache-Control', 'no-store').json({ ...versionOf(deps.config), nfp: true });
+  });
   router.get(['/health', '/api/health'], asyncHandler(async (req, res) => {
     const [db, l2, polls] = await Promise.all([
       pingDatabase(deps.config),
@@ -94,8 +100,9 @@ export function configRouter(deps) {
           origin: deps.config.voteFqdn ? `https://${deps.config.voteFqdn}` : null,
           note: deps.config.voteFqdn
             ? 'VOTE_FQDN is the public voting authority for this Node. Passkeys, the browser origin, and official links use this hostname.'
-            : 'VOTE_FQDN is unset. This process is a local demo on localhost. A jurisdiction sets VOTE_FQDN to its voting subdomain (vote.domain.tld).',
+            : 'This site has no address of its own yet (VOTE_FQDN), so it can be used on this computer only.',
         },
+        isDemo: deps.config.isDemo === true,
         clientBrand: deps.config.clientBrand || { active: false, name: '', logoUrl: '', href: '', subtitle: '' },
         chainId: deps.config.chainId,
         pollsEnabled: Boolean(deps.config.pollsEnabled),
@@ -117,12 +124,13 @@ export function configRouter(deps) {
           configured: Boolean(deps.rollup?.enabled),
           address: deps.rollup?.client?.address || null,
           chainId: deps.rollup?.client?.chainId || null,
-          version: deps.config.rollup?.version || 1,
-          note: deps.rollup?.enabled
-            ? 'Civic votes settle on ZkVotingRollup, the one L1 contract. Results are decrypted only as the final sum and certified on L1. Polls stay on this node.'
-            : deps.config.rollup?.version === 2
-              ? 'The rollup is ZkVotingRollupV2. Its L2 operator settles batches, but this node cannot publish v2 elections yet (the browser voter proof and the guardian tools move to v2 next). Polls work.'
-              : 'No rollup connection (ROLLUP_ADDRESS, L1_RPC). Polls work; civic votes cannot be published until the node is connected.',
+          version: deps.rollup?.version || deps.config.rollup?.version || 1,
+          l2Id: deps.rollup?.client?.l2Id ?? null,
+          note: !deps.rollup?.enabled
+            ? 'Civic votes are not set up on this site yet (/setup). Polls work.'
+            : deps.rollup.version === 2
+              ? "Civic votes are on this site's own L2, on ZkVotingRollupV2. Every ballot is made and proved on the voter's device, and L1 checks the result. Polls stay on this node."
+              : 'Civic votes settle on ZkVotingRollup, the one L1 contract. Results are decrypted only as the final sum and certified on L1. Polls stay on this node.',
         },
         allowRevote: deps.config.allowRevote === true,
         coercion: {
@@ -133,7 +141,7 @@ export function configRouter(deps) {
           schema: 'zk-voting.receipt.v1',
           proveChoice: false,
           email: true,
-          emailVendor: 'ses',
+          emailVendor: mailTransport(deps.config),
           verifyPath: '/receipt',
           pdfProtected: true,
           pdfModify: false,
@@ -193,28 +201,29 @@ export function configRouter(deps) {
             scrambleOnVote: true,
             keyboardEntry: false,
           },
-          note: 'A person may verify email, Web3 wallet, smart-card reader, driver’s license or passport, and passkey. Up to 5 passkeys, 5 emails, 5 smart cards, and 5 licenses/passports; exactly one email is primary. Extra Ethereum addresses must be signature-verified. Only one Ethereum address is active. Profile setup includes a 4–8 digit vote PIN, entered on a scrambled phone keypad at ballot submit (no keyboard). A voter requests election registration; a registrar or clerk of that election’s jurisdiction approves. Civil officers may revoke an expired card or license. Document images and full ID numbers are not stored.',
+          note: 'A person may verify email, Web3 wallet, smart-card reader, driver’s license or passport, and passkey. Up to 5 passkeys, 5 emails, 5 smart cards, and 5 licenses/passports; exactly one email is primary. Extra Ethereum addresses must be signature-verified. Only one Ethereum address is active. For polls there is a 4–8 digit vote PIN, set on the profile and typed on a scrambled phone keypad when the ballot is handed in (no keyboard). A voter requests election registration; a registrar or clerk of that election’s jurisdiction approves. Civil officers may revoke an expired card or license. Document images and full ID numbers are not stored.',
         },
         tally: {
-          schemes: ['sum_only', 'opens_ballots'],
-          defaultScheme: 'sum_only',
+          schemes: deps.config.allowMockProofs ? ['sum_only', 'site_key', 'opens_ballots'] : ['site_key', 'opens_ballots'],
+          defaultScheme: deps.config.allowMockProofs ? 'sum_only' : 'site_key',
           demoEncryption: 'p256-ecies-aesgcm-v1',
           guardians: 'p256-feldman-dkg-v1',
           aggregation: 'undecided',
           aggregators: listAggregators(),
           production: false,
-          note: 'opens_ballots encrypts to a Feldman t-of-n guardian public key (NON-PRODUCTION). Decrypting takes t verified partials; the Node does not hold a tally private key. Homomorphic aggregation and a mixnet are an open product decision and neither is selected. sum_only still accepts any counts that sum to acceptedBallots. Circuit public signals (tally.circom) are versioned separately from Tally.sol mock inputs.',
+          note: 'Ballots are encrypted in the browser with a proof that each one is a valid vote. Only their sum is opened, with a proof anyone can check (tally.proof). site_key: this node holds the key, so its operator could open a single ballot, but not say whose it is. opens_ballots: t of n guardians hold the key together and the node does not have it (NON-PRODUCTION).',
         },
         proving: {
-          path: 'in-progress',
-          ceremony: 'not-done',
+          // The project's first circuits. The keys stay for whoever reads them.
+          path: 'retired',
+          ceremony: 'retired',
           mockVerifierDefault: deps.config.useMockVerifier === true,
           provingPath: Boolean(deps.config.provingPath),
           hashScheme: deps.config.hashScheme || 'zk-voting.hash.keccak-dev-v1',
           circuitHashScheme: 'zk-voting.hash.poseidon-bn254-x5-t3-v1',
           poseidonWired: true,
           groth16: 'untrusted-local-fixture-or-missing-keys',
-          note: 'Poseidon(2) matches the vote circuit, proof-helpers, PoseidonHasher, and demo passkey commitments (prf-hkdf-poseidon-v3). Unit tests still use MockVerifier. The committed Groth16 check is an untrusted local setup, not a ceremony. The Node Merkle tree stays keccak-dev-v1.',
+          note: 'Retired in December 2026: the first circuits (Groth16 on BN254) and their ceremony. No vote that is counted uses them. Civic votes are proved with Plonky2, which needs no trusted setup, and the ballots of polls carry proofs on P-256 (tally). hashScheme is that of this node\'s own Merkle trees.',
         },
         ballot: {
           methods: ['plurality', 'ranked_choice'],
@@ -228,13 +237,10 @@ export function configRouter(deps) {
         },
         auth: {
           allowDevLogin: Boolean(deps.config.allowDevLogin),
-          passkeyLogin: true,
-          web3Login: true,
-          emailLogin: true,
-          smartCardLogin: true,
-          civicIdLogin: true,
+          ...offeredWays(deps.config, { mail: Boolean(deps.mailer?.ready) }),
           requireEmailMfa: Boolean(deps.config.requireEmailMfa),
-          emailMfaVendor: mailTransport(deps.config) || 'ses',
+          // "ses", "smtp" or null: whichever mail service this site has.
+          emailMfaVendor: mailTransport(deps.config),
           sesConfigured: Boolean(deps.config.sesFromAddress && deps.config.awsRegion),
           smtpConfigured: Boolean(deps.config.smtpHost && deps.config.smtpFrom),
           allowSmartCardMock: Boolean(deps.config.allowSmartCardMock),
@@ -246,9 +252,9 @@ export function configRouter(deps) {
             hashOf: 'pdf-bytes',
             plainTextHashOf: 'terms-markdown',
             notifyOnSignIn: true,
-            note: 'Acceptance records SHA-256 of the exact Terms PDF bytes (the SES attachment). plainTextSha256 is SHA-256 of the /terms plain text. Sign-in emails that PDF and a /terms link once per member per plain-text hash, and stores the hash only after a successful send.',
+            note: 'Acceptance records SHA-256 of the exact Terms PDF bytes (the attachment of the mail). plainTextSha256 is SHA-256 of the /terms plain text. Sign-in emails that PDF and a /terms link once per member per plain-text hash, and stores the hash only after a successful send.',
           },
-          note: 'Sign in with email, a bound Ethereum wallet (signature), a smart-card reader, or a hashed driver’s license/passport. Every path completes with an email one-time code via AWS SES when MFA is on. A vote PIN is set on the profile and entered on a scrambled keypad at ballot submit. Dev login is a local/test fallback only.',
+          note: 'Sign in with a passkey, email, a bound Ethereum wallet (signature), a smart-card reader, or a hashed driver’s license/passport, as far as this site offers them. Where requireEmailMfa is on, every way but the dev login also takes a one-time code by email; an email address, a license and a passport always do. Any mail service will do. For polls a vote PIN is set on the profile and typed on a scrambled keypad when the ballot is handed in. Dev login is a local/test fallback only.',
         },
       });
     }),

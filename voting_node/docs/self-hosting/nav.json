@@ -12,6 +12,7 @@
         { "slug": "tailscale", "title": "Tailscale sidecar" },
         { "slug": "configuration", "title": "Configuration reference" },
         { "slug": "first-launch", "title": "First launch" },
+        { "slug": "prover", "title": "A machine for proofs" },
         { "slug": "health-checks", "title": "Health checks" }
       ]
     },
@@ -27,15 +28,15 @@
       ]
     },
     {
-      "title": "Trusted setup",
-      "pages": [
-        { "slug": "ceremony", "title": "Groth16 ceremony" }
-      ]
-    },
-    {
       "title": "Community",
       "pages": [
         { "slug": "discourse", "title": "Community forum (Discourse)" }
+      ]
+    },
+    {
+      "title": "Retired",
+      "pages": [
+        { "slug": "ceremony", "title": "Groth16 ceremony" }
       ]
     }
   ]

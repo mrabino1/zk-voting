@@ -4,7 +4,7 @@ export default {
   "faq": {
     "meta": {
       "title": "Câu hỏi thường gặp · {brand}",
-      "description": "Câu hỏi về {brand}: lá phiếu kín, thăm dò và bỏ phiếu, tự lưu trữ, và những gì dự án này không làm. Không có gì để gửi vào."
+      "description": "Câu hỏi về {brand}: lá phiếu kín, thăm dò và bỏ phiếu công dân, tự lưu trữ, và những gì dự án này không làm. Ở đây không phải gửi tiền vào."
     },
     "navLabel": "Các mục câu hỏi thường gặp",
     "menu": "Mục",
@@ -23,7 +23,7 @@ export default {
       "resources": "Tài nguyên",
       "home": "Trang chủ",
       "faq": "Câu hỏi này",
-      "poll": "Thăm dò và bỏ phiếu",
+      "poll": "Thăm dò và bỏ phiếu công dân",
       "vision": "Tầm nhìn",
       "host": "Tự lưu trữ",
       "forum": "Diễn đàn cộng đồng",
@@ -37,10 +37,10 @@ export default {
       "terminalComment": "# chạy nút của bạn",
       "title": "Cách triển khai",
       "nav": "Cách triển khai",
-      "lede": "Tự chạy nút. Đừng triển khai một nhóm vốn, một cầu, hay một đợt bán token. Những phần đó không có trong phần mềm này.",
+      "lede": "Tự chạy nút. Đừng triển khai nhóm vốn, cầu nối hay đợt bán token. Phần mềm này không có những thứ đó.",
       "start": {
         "q": "Làm thế nào để khởi động một nút?",
-        "a": "Từ bản mã đã lấy về, sao chép tệp môi trường mẫu, rồi khởi động cả bộ dịch vụ. Nút trả lời một lần kiểm tra tình trạng. Trang web này chỉ là phần giải thích. Nó không phải nút."
+        "a": "Hãy lấy mã nguồn và chạy một tập lệnh. Nó hỏi địa chỉ của trang web, tạo các mật khẩu, khởi động mọi thứ bằng Docker, và in ra một liên kết. Phần còn lại bạn chọn trong trình duyệt. Trang web này chỉ để giải thích. Nó không phải là nút."
       },
       "platforms": {
         "q": "Những nền tảng nào?",
@@ -48,17 +48,17 @@ export default {
       },
       "not": {
         "q": "Tôi không nên triển khai gì?",
-        "a": "Đừng triển khai một nhóm cho vay, một cầu để gửi tiền, hay một đợt bán token. Phần mềm này không gồm chúng. Hãy ghim các hợp đồng cho nút của nhóm đó, và đừng coi bản demo là một lễ đã xong."
+        "a": "Đừng triển khai nhóm cho vay, cầu nối để gửi tiền, hay đợt bán token. Phần mềm này không có những thứ đó. Cũng đừng đưa hợp đồng của riêng bạn lên mạng công cộng: các cuộc bỏ phiếu công dân của mọi nhóm được thiết kế để dùng chung một hợp đồng, và trang thiết lập biết hợp đồng đó."
       }
     },
     "welcome": {
       "title": "Chào mừng",
       "nav": "Chào mừng",
       "lede": "Ghi chú cho cử tri, người phụ trách, và người đang quyết định có lưu trữ một nút hay không. Đây không phải giao thức cho vay. Không có gì để gửi vào.",
-      "p1": "{brand} là cách phi lợi nhuận, mã nguồn mở để một nhóm tự tổ chức bầu cử và thăm dò của mình. Bầu cử dân sự là một người một phiếu, và lựa chọn được thiết kế để không công bố. Riêng biệt, bên chủ trì có thể mở một tín hiệu token mang tính tư vấn trên Ethereum mainnet. Tín hiệu đó không phải bầu cử dân sự: trọng số đến từ một ERC-20 tại một khối đã hoàn tất, không có đăng ký, ký là miễn phí, và lựa chọn được công khai.",
-      "p2": "Các trang này theo trang đích. Chúng giải thích thăm dò khác bỏ phiếu thế nào, cái gì công khai, cái gì được thiết kế để giữ riêng, và một nhóm tự lưu trữ nút của mình ra sao. Chúng không phải lời hứa rằng một lần triển khai thỏa một đạo luật bầu cử.",
+      "p1": "{brand} là cách làm phi lợi nhuận, mã nguồn mở để một nhóm tự tổ chức bầu cử và thăm dò của mình. Cuộc bỏ phiếu công dân là mỗi người một phiếu, và chỉ tổng số phiếu được mở. Ngoài ra, bên vận hành có thể tổ chức tín hiệu token để tham khảo trên Ethereum mainnet. Tín hiệu đó không phải là bầu cử công dân: trọng số đến từ một ERC-20 tại một khối đã hoàn tất, không có đăng ký, ký là miễn phí, và lựa chọn luôn công khai.",
+      "p2": "Các trang này bổ sung cho trang chủ. Chúng giải thích cuộc thăm dò khác cuộc bỏ phiếu công dân thế nào, điều gì công khai, điều gì được thiết kế để giữ kín, và một nhóm tự lưu trữ nút của mình ra sao. Chúng không hứa rằng một lần triển khai là đáp ứng luật bầu cử.",
       "disclaimerTitle": "Tuyên bố",
-      "disclaimer": "Trang này là thông tin chung. Đây không phải tư vấn pháp lý và không phải chứng nhận. {brand} đang được phát triển. Kiểm thử dùng bộ xác minh giả, và lễ thiết lập tin cậy chưa diễn ra. Đừng dùng hôm nay cho một cuộc bầu có hiệu lực ràng buộc. Một cuộc bỏ phiếu được thông qua không bao giờ tự thực thi điều gì."
+      "disclaimer": "Trang web này là thông tin chung. Nó không phải là tư vấn pháp lý và không phải là chứng nhận. {brand} đang được phát triển tích cực, và chưa có ai ngoài dự án kiểm toán nó. Hiện giờ, đừng dùng nó cho cuộc bầu cử có giá trị ràng buộc. Một cuộc bỏ phiếu được thông qua không bao giờ tự động thực thi điều gì."
     },
     "quick-links": {
       "title": "Liên kết nhanh",
@@ -69,63 +69,63 @@ export default {
     "glossary": {
       "title": "Thuật ngữ",
       "nav": "Thuật ngữ",
-      "lede": "Định nghĩa ngắn. Chúng khớp trang đích, và bỏ ra những gì dự án này không làm.",
+      "lede": "Các định nghĩa ngắn. Chúng khớp với trang chủ, và không nói đến những gì dự án này không làm.",
       "note": "Định nghĩa được giản lược và có thể không phải đặc tả đầy đủ.",
       "civic": {
-        "term": "Bầu cử dân sự",
-        "def": "Một người một phiếu, có đăng ký, và lá phiếu kín."
+        "term": "Bầu cử công dân",
+        "def": "Mỗi người một phiếu, có đăng ký, và bỏ phiếu kín."
       },
       "signal": {
         "term": "Tín hiệu token",
-        "def": "Một thăm dò tư vấn được cân bằng bằng một ERC-20 tại một khối Ethereum đã hoàn tất. Không có đăng ký, và lựa chọn được công khai. Nó không dùng L2 dân sự."
+        "def": "Cuộc thăm dò để tham khảo, có trọng số theo một ERC-20 tại một khối Ethereum đã hoàn tất. Không có đăng ký, và lựa chọn luôn công khai. Nó không dùng L2 công dân."
       },
       "poll": {
         "term": "Thăm dò",
-        "def": "Một cuộc bầu dân sự công bố số đếm theo từng lựa chọn theo lịch hằng giờ có độ trễ sau một cửa. Tỷ lệ tham gia dùng chính lịch hằng giờ đó."
+        "def": "Cuộc bỏ phiếu do trang web kiểm phiếu. Sau khi đạt ngưỡng, nó công bố số phiếu của từng lựa chọn và số người tham gia theo từng giờ, có độ trễ."
       },
       "vote": {
-        "term": "Bỏ phiếu",
-        "def": "Một cuộc bầu dân sự giữ các lựa chọn được niêm phong đến hạn chót. Tỷ lệ tham gia được công bố theo lịch hằng giờ có độ trễ. Không có số đếm tạm theo từng lựa chọn."
+        "term": "Cuộc bỏ phiếu công dân",
+        "def": "Cuộc bỏ phiếu được kiểm phiếu trên Ethereum. Không ai thấy tình hình phiếu trước khi kết thúc, và bao giờ cũng chỉ mở tổng số."
       },
       "roll": {
-        "term": "Danh sách",
-        "def": "Tập hợp đủ tư cách của một cuộc bầu. Nó lưu các cam kết danh tính, không lưu tên, địa chỉ ví, hay số giấy tờ."
+        "term": "Danh sách cử tri",
+        "def": "Những người được bỏ phiếu trong một cuộc bầu cử, dưới dạng con số. Danh sách không có tên, địa chỉ ví hay số giấy tờ."
       },
       "commitment": {
-        "term": "Cam kết danh tính",
-        "def": "Giá trị được ghi trên danh sách. Nó không phải địa chỉ ví và không phải số giấy tờ."
+        "term": "Mục trong danh sách cử tri",
+        "def": "Con số do chính thiết bị của cử tri tạo ra cho một cuộc bầu cử. Đó không phải là địa chỉ ví, cũng không phải là số giấy tờ, và trong cuộc bầu cử khác, cùng một người có con số khác."
       },
       "revote": {
         "term": "Bỏ phiếu lại",
-        "def": "Người vận hành quyết định khi tạo có cho phép bỏ phiếu lại hay không, và thiết lập này không thể thay đổi sau đó. Nếu được phép, lá phiếu cuối cùng trước hạn chót được tính. Nếu không, lá phiếu thứ hai bị từ chối."
+        "def": "Không thể trong cuộc bỏ phiếu công dân: mỗi người có một lá phiếu, và không thể thay đổi sau khi nộp. Cuộc thăm dò có thể cho phép, nếu trang web đã chọn như vậy trước khi bắt đầu. Khi đó lá phiếu cuối cùng được tính."
       },
       "gate": {
-        "term": "Cửa",
+        "term": "Ngưỡng",
         "def": "Với một cuộc thăm dò, số đếm theo từng lựa chọn được giữ ẩn cho đến khi 100 cử tri đã bỏ lá phiếu đầu tiên của mình, hoặc đến thời điểm kết thúc dự kiến, tùy điều nào đến trước."
       },
       "block": {
-        "term": "Khối hằng giờ",
-        "def": "Một lát đã công bố của số đếm theo từng lựa chọn trong một cuộc thăm dò. Giờ có ít hơn 10 lá phiếu được gộp tiếp cho đến khi một khối có ít nhất 10. Một khối đã công bố được thiết kế để giữ nguyên như lần đầu công bố."
+        "term": "Số liệu từng giờ",
+        "def": "Phần số phiếu theo từng lựa chọn của một cuộc thăm dò được công bố một lần. Giờ nào có ít hơn 10 lá phiếu thì được gộp với giờ sau, cho đến khi có ít nhất 10. Số liệu đã công bố được thiết kế để giữ nguyên như lần đầu công bố."
       },
       "receipt": {
-        "term": "Biên nhận",
-        "def": "Bằng chứng rằng một lá phiếu đã được chấp nhận. Đó là các mã băm, được thiết kế để không cho thấy bạn đã bầu thế nào."
+        "term": "Biên lai",
+        "def": "Cho thấy lá phiếu đã được chấp nhận. Nó không cho thấy bạn đã bỏ phiếu thế nào."
       },
       "guardian": {
         "term": "Người giám hộ",
-        "def": "Một trong các bên k-of-n, những người chỉ có thể giải mã một cuộc bỏ phiếu ở dạng tổng hợp tại hạn chót. Thiết kế không cho người vận hành phần khóa nào."
+        "def": "Người giữ một phần khóa của cuộc bỏ phiếu công dân. Sau khi kết thúc, nhiều người giám hộ cùng nhau mở tổng số, và Ethereum chỉ chấp nhận tổng số có kèm bằng chứng. Người vận hành không có phần nào của khóa."
       },
       "l2": {
-        "term": "L2 dân sự",
-        "def": "Bộ sắp thứ tự và bộ chứng minh được làm riêng, do một nhóm chạy cho các cuộc bầu của mình. Nó quyết toán các lô lên Ethereum. Nó không phải một chuỗi đa dụng."
+        "term": "L2 công dân",
+        "def": "Thứ mà một nhóm vận hành cho các cuộc bỏ phiếu công dân của mình: bên vận hành nhận các lá phiếu đã mã hóa, cộng chúng lại, và đưa lên Ethereum kèm bằng chứng. Nó không phải là chuỗi khối đa dụng."
       },
       "uuid": {
-        "term": "UUID cuộc bầu",
-        "def": "Định danh công khai của một cuộc bầu, duy nhất trong L2 đó. Ethereum khóa một lô bằng mã băm của ID L2 và UUID này."
+        "term": "Bộ chứng minh",
+        "def": "Chương trình chứng minh rằng các lá phiếu đã mã hóa được cộng đúng. Nó chạy trên máy chủ của nhóm, hoặc trên một máy Linux riêng với các cuộc bỏ phiếu lớn hơn. Nó không bao giờ thấy ai đã bỏ phiếu thế nào."
       },
       "mock": {
-        "term": "Bộ xác minh giả",
-        "def": "Vật thay thế dùng trong kiểm thử cho một lần kiểm chứng minh thật. Với nó, việc từ chối cử tri chưa được duyệt trước chưa được thực thi."
+        "term": "Chuỗi khối dùng để thử",
+        "def": "Một chuỗi khối nhỏ có sẵn trong mỗi nút, để dùng thử. Hợp đồng của nó tin vào nút, và các trang đều ghi rõ điều này ở mỗi cuộc bỏ phiếu như vậy."
       }
     },
     "general": {
@@ -134,73 +134,73 @@ export default {
       "lede": "Dự án là gì, nó tốn gì, và nó từ chối khẳng định gì.",
       "what": {
         "q": "{brand} là gì?",
-        "a": "Một hệ thống bỏ phiếu mã nguồn mở, phi lợi nhuận, nhóm nào cũng tự chạy được. Bằng chứng không tiết lộ tri thức được thiết kế để cho thấy chỉ người hợp lệ đã bỏ phiếu, mỗi người một lần, và kết quả kiểm phiếu đã công bố khớp với các lá phiếu. Kiểm thử hiện dùng bộ xác minh giả. Lựa chọn cá nhân được thiết kế để không bị công bố."
+        "a": "Một hệ thống bỏ phiếu mã nguồn mở, phi lợi nhuận, mà nhóm nào cũng tự vận hành được. Bằng chứng không tiết lộ tri thức cho thấy chỉ những người có trong danh sách cử tri đã bỏ phiếu, mỗi người một lần, và tổng số là tổng các lá phiếu của họ. Lựa chọn của từng người không bao giờ được công bố. Chưa có ai ngoài dự án kiểm toán nó."
       },
       "features": {
         "q": "Các tính năng chính là gì?",
-        "a": "Tự lưu trữ, và một người một phiếu trong bầu cử dân sự. Một tín hiệu token tư vấn riêng, không phải lá phiếu kín. Thăm dò có số đếm lựa chọn theo giờ có độ trễ sau một cửa, và bỏ phiếu giữ kín đến hạn chót. Đăng ký và mã truất quyền được công khai. Biên nhận là mã băm. Giấy phép AGPL, không phí cho cử tri, và không có token sản phẩm."
+        "a": "Tự lưu trữ, với mọi thứ được chọn trong trình duyệt, và mỗi người một phiếu trong cuộc bỏ phiếu công dân do Ethereum kiểm tra. Các cuộc thăm dò cho thấy tình hình phiếu theo từng giờ, sau khi đạt ngưỡng. Một tín hiệu token riêng để tham khảo, không phải là bỏ phiếu kín. Lý do công khai cho mọi trường hợp bị từ chối. Biên lai không cho thấy bạn đã bỏ phiếu thế nào. Mười ngôn ngữ. Giấy phép AGPL, cử tri không mất phí, và không có token của sản phẩm."
       },
       "who": {
         "q": "Dành cho ai?",
-        "a": "Bất kỳ tổ chức nào cần một danh sách, một lá phiếu, và một kết quả người ta kiểm được: thành phố, quận, công đoàn, hợp tác xã, ban, trường, câu lạc bộ, và người quan sát."
+        "a": "Bất kỳ tổ chức nào cần danh sách cử tri, lá phiếu và một kết quả mà mọi người kiểm tra được: thành phố, quận huyện, công đoàn, hợp tác xã, hội đồng, trường học, câu lạc bộ, và người quan sát."
       },
       "fees": {
         "q": "Phí là bao nhiêu?",
-        "a": "Cử tri không bị tính phí. Không có khoản gửi vào, không có phí khởi tạo, và không có lãi. Bên chủ trì trả cho máy chủ của mình. Trên L2 dân sự, khóa Ethereum chỉ đủ vốn tối thiểu của người vận hành trả phí gửi các lô. Trong một tín hiệu token, ký lá phiếu là miễn phí. Ủy quyền token đó mới là giao dịch tốn gas."
+        "a": "Cử tri không bị tính phí. Không có tiền gửi, không có phí cho vay, và không có lãi. Bên vận hành trả tiền cho máy chủ của mình. Trên L2 công dân, tài khoản Ethereum chỉ có số vốn tối thiểu của người vận hành trả phí gửi các lô. Với tín hiệu token, ký lá phiếu là miễn phí. Ủy quyền token đó mới là giao dịch tốn gas."
       },
       "audit": {
         "q": "Nó đã được kiểm toán chưa?",
-        "a": "Chưa, với tư cách một hệ thống đã hoàn thiện. Mã được công khai theo AGPL-3.0-or-later. Kiểm thử dùng bộ xác minh giả, đường chứng minh đầu tiên đang được làm, và lễ thiết lập tin cậy chưa diễn ra. Không có chương trình thưởng lỗi trả tiền."
+        "a": "Chưa. Chưa có ai ngoài dự án kiểm toán nó. Mã nguồn được công khai theo giấy phép AGPL-3.0-or-later. Cho đến khi được kiểm toán, các cuộc bỏ phiếu công dân chỉ chạy trên chuỗi khối dùng để thử hoặc mạng thử nghiệm. Không có chương trình trả thưởng cho người tìm ra lỗi."
       },
       "down": {
         "q": "Nếu trang web này sập thì sao?",
-        "a": "Trang web này chỉ giải thích dự án. Cuộc bầu của một nhóm chạy trên nút mà nhóm đó lưu trữ. Phần mềm là mã nguồn mở, nên người khác có thể phục vụ cùng các trang từ kho mã. Một nút cũng có thể ở trên một mạng riêng."
+        "a": "Trang web này chỉ giải thích dự án. Cuộc bầu cử của một nhóm chạy trên nút mà nhóm đó lưu trữ. Phần mềm là mã nguồn mở, nên người khác có thể phục vụ cùng các trang từ kho mã. Một nút cũng có thể ở trên một mạng riêng."
       },
       "admin": {
-        "q": "Có ai kiểm soát mọi cuộc bầu không?",
-        "a": "Không. Mỗi nhóm chạy nút của mình và sở hữu danh sách của mình. Người phụ trách trên nút đó tạo cuộc bầu, đóng băng danh sách, ghi các trường hợp truất quyền, và đăng kết quả kiểm phiếu. Những việc đó không phải cửa sau để công bố lựa chọn."
+        "q": "Có ai kiểm soát mọi cuộc bầu cử không?",
+        "a": "Không. Mỗi nhóm tự vận hành nút của mình và sở hữu danh sách cử tri của mình. Người phụ trách trên nút đó tạo các cuộc bỏ phiếu, duyệt người tham gia, và ghi lại lý do công khai khi từ chối ai đó. Không điều nào trong số đó là cửa sau để xem các lựa chọn, và trong cuộc bỏ phiếu công dân, không ai trong số họ có thể thay đổi kết quả."
       }
     },
     "elections": {
       "title": "Bầu cử",
       "nav": "Bầu cử",
-      "lede": "Một cuộc bầu có danh sách và lá phiếu. Không phải một nhóm thanh khoản.",
+      "lede": "Một cuộc bỏ phiếu có danh sách cử tri và lá phiếu. Không phải một nhóm thanh khoản.",
       "what": {
-        "q": "Một cuộc bầu ở đây là gì?",
-        "a": "Một cuộc có danh sách, lá phiếu, và kết quả được công bố. Khi tạo, người vận hành chọn thăm dò hoặc bỏ phiếu, và có cho phép bỏ phiếu lại hay không. Thiết lập này không thể thay đổi sau đó."
+        "q": "Một cuộc bầu cử ở đây là gì?",
+        "a": "Một cuộc bỏ phiếu có danh sách cử tri, lá phiếu và kết quả được công bố. Người tạo chọn cuộc thăm dò hoặc cuộc bỏ phiếu công dân. Khi mọi người đã bỏ phiếu thì không gì trong đó thay đổi được nữa."
       },
       "many": {
-        "q": "Một nút có chạy được nhiều cuộc bầu không?",
-        "a": "Có. Một L2 dân sự có thể chứa số cuộc bầu bất kỳ. Ai cũng chạy được một L2 dân sự, và không có giới hạn số lượng tồn tại."
+        "q": "Một nút có chạy được nhiều cuộc bầu cử không?",
+        "a": "Có. Một L2 công dân chứa được bao nhiêu cuộc bầu cử cũng được. Ai cũng có thể vận hành một L2 công dân, và số lượng không có giới hạn."
       },
       "id": {
-        "q": "Một cuộc bầu được định danh thế nào?",
-        "a": "Bằng một UUID cuộc bầu, duy nhất trong L2 đó. Các lô quyết toán lên Ethereum được khóa bằng hash(L2 ID, election UUID), nên hai nhóm không dùng chung một sổ chỉ vì tái sử dụng một tên."
+        "q": "Một cuộc bầu cử được định danh thế nào?",
+        "a": "Bằng một số riêng trên trang web. Cuộc bỏ phiếu công dân còn có một số trên hợp đồng chung, nằm dưới số của L2 của nhóm, nên hai nhóm không dùng chung một hồ sơ chỉ vì đặt cùng tên."
       },
       "districts": {
         "q": "Khu vực có lồng nhau được không?",
-        "a": "Có. Một thành phố, quận hoặc khu vực có thể tổ chức bầu cử và trưng cầu với khu vực lồng nhau, biện pháp và điều khoản. Cấu trúc đó nằm trên danh sách của nhóm. Nó không phải một chuỗi riêng."
+        "a": "Có. Một thành phố, quận hoặc khu vực có thể tổ chức bầu cử và trưng cầu với nhiều cấp khu vực, dự luật và điều khoản. Cấu trúc đó nằm trong danh sách cử tri của nhóm. Nó không phải là một chuỗi khối riêng."
       }
     },
     "registration": {
       "title": "Đăng ký",
       "nav": "Đăng ký",
-      "lede": "Gia nhập một danh sách. Không có gì được gửi vào và không có gì được cho vay.",
+      "lede": "Vào danh sách cử tri. Không có gì phải gửi vào và không có gì được cho vay.",
       "join": {
-        "q": "Một người gia nhập bầu cử dân sự thế nào?",
-        "a": "Họ đăng ký bằng khóa truy cập, ví, thư, hoặc giấy tờ. Danh sách lưu một cam kết danh tính. Đăng ký cho một cuộc bầu không đưa người đó vào mọi cuộc trên nút."
+        "q": "Làm sao để tham gia một cuộc bầu cử công dân?",
+        "a": "Họ đăng ký bằng passkey hoặc mã gửi qua email; trang web cũng có thể cho dùng ví Ethereum. Người phụ trách duyệt họ. Đăng ký cho một cuộc bầu cử không có nghĩa là được ghi danh vào mọi cuộc bỏ phiếu trên nút."
       },
       "stored": {
-        "q": "Danh sách lưu gì?",
-        "a": "Một cam kết danh tính. Không phải tên, không phải địa chỉ ví, và không phải số giấy tờ."
+        "q": "Danh sách cử tri lưu những gì?",
+        "a": "Một con số do chính thiết bị của cử tri tạo ra cho cuộc bầu cử này. Không phải tên, không phải địa chỉ ví, và không phải số giấy tờ."
       },
       "deposit": {
         "q": "Đăng ký có phải là gửi tiền vào không?",
         "a": "Không. Không có gì có giá trị bị khóa, giữ hộ, hay cho vay. Không có tài sản thế chấp và không có khoảng giá."
       },
       "token": {
-        "q": "Số dư token có đưa tôi vào danh sách không?",
-        "a": "Không, với bầu cử dân sự. Tín hiệu token là riêng: nắm giữ ERC-20 đã chọn tại một khối đã hoàn tất là chứng chỉ, không có đăng ký, và lựa chọn được công khai."
+        "q": "Số dư token có đưa tôi vào danh sách cử tri không?",
+        "a": "Không, với bầu cử công dân. Tín hiệu token là chuyện khác: nắm giữ ERC-20 đã chọn tại một khối đã hoàn tất là điều kiện để tham gia, không cần đăng ký, và lựa chọn luôn công khai."
       }
     },
     "ballots": {
@@ -208,29 +208,29 @@ export default {
       "nav": "Lá phiếu",
       "lede": "Đánh dấu một lựa chọn và chứng minh bạn được phép đánh dấu nó.",
       "cast": {
-        "q": "Một lá phiếu được bỏ thế nào?",
-        "a": "Cử tri đánh dấu một lựa chọn và gửi một chứng minh được thiết kế để cho thấy họ có trong danh sách đã đóng băng và không bị truất quyền. Cử tri không bị tính phí cho lần gửi đó."
+        "q": "Lá phiếu được nộp thế nào?",
+        "a": "Cử tri đánh dấu lựa chọn. Thiết bị của chính họ niêm phong lá phiếu, chứng minh rằng nó hợp lệ và đến từ một người có trong danh sách cử tri, rồi gửi đi không kèm tên. Cử tri không phải trả tiền cho việc này."
       },
       "change": {
         "q": "Tôi có thể đổi phiếu của mình không?",
-        "a": "Chỉ khi người vận hành đã cho phép bỏ phiếu lại lúc cuộc bầu được tạo. Người vận hành quyết định khi tạo có cho phép bỏ phiếu lại hay không, và thiết lập này không thể thay đổi sau đó. Nếu được phép, lá phiếu cuối cùng trước hạn chót được tính. Nếu không, lá phiếu thứ hai bị từ chối."
+        "a": "Không, trong cuộc bỏ phiếu công dân: mỗi người có một lá phiếu, và không thể thay đổi sau khi nộp. Cuộc thăm dò có thể cho phép, nếu trang web đã chọn như vậy trước khi bắt đầu. Khi đó lá phiếu cuối cùng được tính."
       },
       "proof": {
-        "q": "Chứng minh cho thấy gì?",
-        "a": "Rằng một người hợp lệ đã bỏ phiếu, một lần, theo cách cuộc bầu đó cho phép, và lá phiếu đúng dạng. Nó được thiết kế để không cho thấy lựa chọn nào đã được đánh dấu. Với bộ xác minh giả trong kiểm thử, bước kiểm này chưa được thực thi."
+        "q": "Bằng chứng cho thấy gì?",
+        "a": "Rằng lá phiếu đến từ một người có trong danh sách cử tri và chưa bỏ phiếu, và lá phiếu đúng quy cách. Nó không cho thấy đó là ai, hay đã chọn gì. Không có bằng chứng này, Ethereum không chấp nhận gì cả."
       },
       "back": {
         "q": "Tôi nhận lại gì?",
-        "a": "Một biên nhận gồm các mã băm, được thiết kế để không cho thấy bạn đã bầu thế nào. Mọi lá phiếu, kể cả phiếu bỏ lại, đều nhận một biên nhận."
+        "a": "Một biên lai cho thấy lá phiếu của bạn đã được ghi nhận. Nó không cho thấy bạn đã bỏ phiếu thế nào."
       }
     },
     "polls": {
       "title": "Thăm dò",
       "nav": "Thăm dò",
-      "lede": "Một cuộc bầu dân sự có thể hiện số đếm lựa chọn đang chạy, có độ trễ, sau một cửa.",
+      "lede": "Cuộc bỏ phiếu do trang web kiểm phiếu, và có thể cho thấy tình hình phiếu theo từng giờ, sau khi đạt ngưỡng.",
       "what": {
         "q": "Thăm dò là gì?",
-        "a": "Một cuộc bầu dân sự công bố số đếm theo từng lựa chọn theo lịch hằng giờ có độ trễ sau một cửa. Tỷ lệ tham gia được công bố theo lịch hằng giờ có độ trễ cho cả thăm dò và bỏ phiếu."
+        "a": "Cuộc bỏ phiếu do trang web kiểm phiếu. Sau khi đạt ngưỡng, nó công bố số phiếu của từng lựa chọn và số người tham gia theo từng giờ, có độ trễ. Tạo cuộc thăm dò nhanh hơn tạo cuộc bỏ phiếu công dân, nhưng tính riêng tư yếu hơn: trang web có thể mở một lá phiếu riêng lẻ, tuy lá phiếu không cho biết nó là của ai."
       },
       "when": {
         "q": "Số đếm theo từng lựa chọn xuất hiện khi nào?",
@@ -238,57 +238,57 @@ export default {
       },
       "small": {
         "q": "Nếu một giờ có ít phiếu thì sao?",
-        "a": "Giờ có ít hơn 10 lá phiếu được gộp tiếp cho đến khi một khối có ít nhất 10."
+        "a": "Giờ nào có ít hơn 10 lá phiếu thì được gộp với giờ sau, cho đến khi có ít nhất 10."
       },
       "blocks": {
-        "q": "Các khối hằng giờ đã công bố có đổi không?",
-        "a": "Không. Các khối hằng giờ đã công bố được thiết kế để giữ nguyên như lần đầu công bố. Nếu đã cho phép bỏ phiếu lại, các lá phiếu thay thế chỉ xuất hiện trong kết quả kiểm phiếu cuối."
+        "q": "Số liệu từng giờ đã công bố có thay đổi không?",
+        "a": "Không. Nếu được phép bỏ phiếu lại, lá phiếu được thay chỉ thể hiện trong lần kiểm phiếu cuối cùng."
       }
     },
     "votes": {
-      "title": "Bỏ phiếu",
-      "nav": "Bỏ phiếu",
-      "lede": "Một cuộc bầu dân sự mà các lựa chọn giữ kín đến hạn chót.",
+      "title": "Bỏ phiếu công dân",
+      "nav": "Bỏ phiếu công dân",
+      "lede": "Cuộc bỏ phiếu được kiểm phiếu trên Ethereum, và được niêm phong cho đến khi kết thúc.",
       "what": {
-        "q": "Bỏ phiếu là gì?",
-        "a": "Một cuộc bầu dân sự giữ các lựa chọn được niêm phong đến hạn chót. Tỷ lệ tham gia được công bố theo lịch hằng giờ có độ trễ. Không có số đếm tạm theo từng lựa chọn."
+        "q": "Cuộc bỏ phiếu công dân là gì?",
+        "a": "Cuộc bỏ phiếu được kiểm phiếu trên Ethereum. Không ai thấy tình hình phiếu trước khi kết thúc, kể cả người vận hành trang web. Sau đó chỉ mở tổng số, và Ethereum kiểm tra bằng chứng của nó."
       },
       "read": {
         "q": "Khi nào có thể đọc các lựa chọn?",
-        "a": "Tại hạn chót, và chỉ ở dạng tổng hợp. Các lựa chọn được mã hóa bằng một khóa công khai đăng trên L2. Khóa riêng tương ứng được chia cho những người giám hộ bằng chia sẻ bí mật Shamir, được thiết kế để không một bên nào, kể cả người vận hành, có thể giải mã sớm. Thiết kế không cho người vận hành phần khóa nào."
+        "a": "Sau khi kết thúc, và chỉ có tổng số. Mỗi người giám hộ tạo một phần của khóa trong trình duyệt của mình, và toàn bộ khóa không bao giờ nằm ở một nơi. Nhiều người giám hộ cùng nhau mở tổng số. Người vận hành không có phần nào của khóa. Khi có quá ít lá phiếu, tổng số được giữ niêm phong mãi mãi."
       },
       "why": {
-        "q": "Vì sao chọn bỏ phiếu thay vì thăm dò?",
-        "a": "Khi một số đếm lựa chọn đang chạy sẽ tạo thêm áp lực. Không thứ gì cử tri nhận được được thiết kế để chứng minh lựa chọn của họ cho người gây áp lực."
+        "q": "Vì sao chọn cuộc bỏ phiếu công dân thay vì cuộc thăm dò?",
+        "a": "Khi quyết định là quan trọng, hoặc khi việc công bố số phiếu giữa chừng có thể gây áp lực. Không ai phải tin người vận hành trang web: kết quả kiểm phiếu sai thì không có bằng chứng."
       },
       "rank": {
-        "q": "Một cuộc bỏ phiếu có thể là xếp hạng lựa chọn không?",
-        "a": "Có, dưới dạng tùy chọn bật. Xếp hạng lựa chọn cũng có trong thăm dò. Trong một cuộc bỏ phiếu niêm phong, người giám hộ khi đó thấy từng thứ hạng, không thấy danh tính."
+        "q": "Có thể xếp thứ tự lựa chọn trong cuộc bỏ phiếu công dân không?",
+        "a": "Không, với cuộc bỏ phiếu công dân: mỗi câu hỏi chỉ nhận một câu trả lời. Có thể xếp thứ tự lựa chọn trong các cuộc thăm dò."
       }
     },
     "results": {
       "title": "Kết quả",
       "nav": "Kết quả",
-      "lede": "Cái được thấy khi một cuộc còn mở, và cái được đăng sau hạn chót.",
+      "lede": "Những gì xem được khi cuộc bỏ phiếu đang diễn ra, và những gì được công bố sau khi kết thúc.",
       "open": {
-        "q": "Cái gì được công bố khi một cuộc còn mở?",
-        "a": "Tỷ lệ tham gia được công bố theo lịch hằng giờ có độ trễ cho cả hai loại. Một cuộc thăm dò cũng công bố số đếm theo từng lựa chọn theo lịch đó khi 100 cử tri đã bỏ lá phiếu đầu tiên của mình, hoặc khi đến thời điểm kết thúc dự kiến, tùy điều nào đến trước. Một cuộc bỏ phiếu chỉ công bố lựa chọn khi hết hạn."
+        "q": "Điều gì được công bố khi cuộc bỏ phiếu đang diễn ra?",
+        "a": "Với cuộc bỏ phiếu công dân, không có gì về tình hình phiếu. Có thể xem trên Ethereum đã có bao nhiêu lá phiếu ở đó. Cuộc thăm dò công bố số người tham gia theo từng giờ, và số phiếu của từng lựa chọn khi 100 cử tri đã nộp lá phiếu đầu tiên hoặc khi đến giờ kết thúc đã định, tùy điều nào đến trước."
       },
       "deadline": {
-        "q": "Điều gì xảy ra tại hạn chót?",
-        "a": "Không nhận thêm lá phiếu nào. Một lô cuối lên Ethereum tại hạn chót. Một cửa sổ phản đối, bắt buộc dài hơn không, đứng trước kết quả kiểm phiếu cuối."
+        "q": "Điều gì xảy ra sau khi kết thúc?",
+        "a": "Không nhận thêm lá phiếu nào. Lô cuối cùng của cuộc bỏ phiếu công dân được gửi lên Ethereum. Sau đó những người giám hộ mở phần của mình, và ngay khi đủ số người, Ethereum kiểm tra bằng chứng của tổng số. Cuộc thăm dò do trang web kiểm phiếu."
       },
       "extra": {
-        "q": "Lô bổ sung là gì?",
-        "a": "Sau thời gian gia hạn, bất kỳ ai cũng có thể đăng một lô cuối còn thiếu và lô bổ sung, trước kết quả kiểm phiếu cuối."
+        "q": "Nếu người vận hành hoặc một người giám hộ biến mất thì sao?",
+        "a": "Ai cũng có thể làm tiếp thay người vận hành, với những gì có trên Ethereum. Một cuộc bỏ phiếu chỉ cần một số người giám hộ của nó, ví dụ ba trong năm người. Nếu quá ít người trong số họ có mặt, kết quả vẫn được niêm phong."
       },
       "execute": {
         "q": "Kết quả kiểm phiếu có thi hành quyết định không?",
-        "a": "Không. Một cuộc bỏ phiếu được thông qua không bao giờ tự thực thi điều gì. Kết quả kiểm được. Hành động theo đó vẫn thuộc về con người."
+        "a": "Không. Một cuộc bỏ phiếu được thông qua không bao giờ tự động thực thi điều gì. Kết quả kiểm tra được. Hành động theo đó vẫn thuộc về con người."
       },
       "check": {
-        "q": "Người ngoài kiểm thế nào?",
-        "a": "Bất kỳ ai cũng có thể kiểm tra tổng số đã công bố khớp với các lá phiếu được chấp nhận. Một kiểm toán viên độc lập được thiết kế để có thể dựng lại kết quả đã công bố mà không cần cơ sở dữ liệu riêng của người vận hành. Cho đến khi có bộ xác minh tổng hợp thật, phần kiểm đếm được kiểm bằng cách cộng các bản mã trên chuỗi."
+        "q": "Người ngoài kiểm tra bằng cách nào?",
+        "a": "Với cuộc bỏ phiếu công dân, Ethereum đã kiểm tra bằng chứng của mọi lô lá phiếu và của kết quả. Ai cũng có thể kiểm tra tại đó rằng đây đúng là cuộc bỏ phiếu mà những người giám hộ đã ký, bằng một chương trình nhỏ mã nguồn mở và không cần hỏi trang web. Kết quả của cuộc thăm dò kèm theo bằng chứng do trình duyệt kiểm tra."
       }
     },
     "privacy": {
@@ -296,71 +296,71 @@ export default {
       "nav": "Riêng tư",
       "lede": "Lựa chọn là bí mật. Quy trình là phần công khai.",
       "private": {
-        "q": "Cái gì được thiết kế để giữ riêng?",
-        "a": "Lựa chọn trên một lá phiếu dân sự. Nó được thiết kế để không bao giờ là một trường đọc được trong giao dịch hay cơ sở dữ liệu. Biên nhận là mã băm, được thiết kế để không cho thấy bạn đã bầu thế nào."
+        "q": "Điều gì được thiết kế để giữ kín?",
+        "a": "Ai đó đã chọn gì. Lá phiếu được niêm phong trên thiết bị của chính cử tri, và trong cuộc bỏ phiếu công dân không lá phiếu riêng lẻ nào bị mở ra. Cũng không biết được ai đã nộp lá phiếu nào. Biên lai không cho thấy bạn đã bỏ phiếu thế nào."
       },
       "public": {
         "q": "Cái gì công khai?",
-        "a": "Đăng ký và mã truất quyền là công khai. Tỷ lệ tham gia được công bố theo lịch hằng giờ có độ trễ cho cả hai loại. Một cuộc thăm dò cũng công bố số đếm theo từng lựa chọn theo lịch đó khi 100 cử tri đã bỏ lá phiếu đầu tiên của mình, hoặc khi đến thời điểm kết thúc dự kiến, tùy điều nào đến trước. Kết quả kiểm phiếu cuối cũng công khai."
+        "a": "Có bao nhiêu người được duyệt hay bị từ chối, và vì sao. Danh sách cử tri của cuộc bỏ phiếu công dân, dưới dạng các con số không kèm tên. Các câu hỏi, thời gian, và kết quả cùng bằng chứng. Cuộc thăm dò còn công bố số người tham gia và số phiếu của từng lựa chọn theo từng giờ, sau khi đạt ngưỡng."
       },
       "delay": {
         "q": "Vì sao phải chờ mới công bố tỷ lệ tham gia?",
-        "a": "Để việc rời nơi bỏ phiếu không khớp được với một nhịp đếm trực tiếp. Độ trễ đó chính là lịch hằng giờ. Số đếm không được đệm thêm."
+        "a": "Để không ai có thể ghép một người vừa rời điểm bỏ phiếu với con số tăng lên đúng lúc đó. Độ trễ chính là việc công bố theo từng giờ. Số liệu không bị độn thêm phiếu giả."
       },
       "signal": {
         "q": "Tín hiệu token có riêng tư không?",
-        "a": "Không. Trong một tín hiệu token, lựa chọn được công khai. Lá phiếu kín thuộc về bầu cử dân sự."
+        "a": "Không. Trong tín hiệu token, lựa chọn luôn công khai. Bỏ phiếu kín chỉ có trong bầu cử công dân."
       }
     },
     "officers": {
       "title": "Người phụ trách",
       "nav": "Người phụ trách",
-      "lede": "Nhóm lưu trữ nút sở hữu danh sách. Người phụ trách có việc phải làm, không có khóa chủ.",
+      "lede": "Nhóm lưu trữ nút sở hữu danh sách cử tri. Người phụ trách có việc phải làm, không có khóa vạn năng.",
       "who": {
         "q": "Ai vận hành một nút?",
-        "a": "Nhóm lưu trữ nó. Họ sở hữu nút, danh sách, và sổ. Không cần tài khoản nhà cung cấp để bắt đầu, và không bị khóa vào nhà cung cấp."
+        "a": "Nhóm lưu trữ nó. Họ sở hữu nút, danh sách cử tri và hồ sơ. Không cần tài khoản nhà cung cấp để bắt đầu, và không bị trói vào nhà cung cấp."
       },
       "jobs": {
         "q": "Người phụ trách làm gì?",
-        "a": "Họ tạo cuộc bầu và lá phiếu, đóng băng danh sách, duyệt đăng ký, ghi một trường hợp truất quyền kèm mã lý do công khai, và đăng kết quả kiểm phiếu sau hạn chót. Bên chủ trì cũng có thể xuất bản các trang của mình."
+        "a": "Họ tạo cuộc bỏ phiếu, mời người giám hộ, duyệt người tham gia, và ghi lại lý do công khai khi từ chối hoặc loại ai đó. Họ có thể hủy cuộc bỏ phiếu trước khi nó bắt đầu. Bên vận hành cũng có thể đăng các trang của riêng mình."
       },
       "read": {
         "q": "Người phụ trách có đọc được người ta đã bầu thế nào không?",
-        "a": "Đó không phải thiết kế. Các lựa chọn của một cuộc bỏ phiếu được mã hóa tới khóa của người giám hộ, và người vận hành không có phần khóa. Một cuộc thăm dò công bố các số tổng hợp. Người phụ trách không nhận được luồng trực tiếp riêng về các lựa chọn."
+        "a": "Không, trong cuộc bỏ phiếu công dân: lá phiếu được niêm phong bằng khóa của những người giám hộ, và người vận hành không có phần nào của khóa đó. Chỉ khi nhiều người giám hộ cùng với người vận hành hợp sức thì mới có thể mở các lá phiếu riêng lẻ, và những lá phiếu này cũng không cho biết chúng là của ai. Trong cuộc thăm dò, trang web giữ khóa."
       }
     },
     "dq": {
       "title": "Truất quyền",
       "nav": "Truất quyền",
-      "lede": "Loại một người là thay đổi công khai, có mã. Đó không phải một cờ im lặng.",
+      "lede": "Loại một người là thay đổi công khai, kèm mã lý do. Đó không phải là một dấu lặng lẽ.",
       "why": {
         "q": "Vì sao một người đã đăng ký có thể bị loại?",
         "a": "Đã đăng ký không đồng nghĩa với đủ tư cách. Người phụ trách có thể loại một người theo mã lý do đã nêu, ví dụ chưa đủ tuổi, không cư trú, trùng lặp, hoặc lệnh của tòa. Mã được công khai nên một cuộc thanh lọc không thể giấu."
       },
       "evidence": {
-        "q": "Bằng chứng đi đâu?",
-        "a": "Bằng chứng cá nhân ở ngoài chuỗi. Sổ công khai là mã lý do và một mã băm của bằng chứng, để một lần xem xét sau có thể khớp một hồ sơ niêm phong với những gì đã được đăng."
+        "q": "Chứng cứ được giữ ở đâu?",
+        "a": "Chứng cứ cá nhân không được đưa lên chuỗi khối và không xuất hiện trên các trang công khai. Hồ sơ công khai là mã lý do và dấu vân tay số của chứng cứ, để lần xem xét sau có thể đối chiếu tệp được niêm phong với những gì đã ghi."
       },
       "barred": {
         "q": "Người bị loại vẫn bỏ phiếu được chứ?",
-        "a": "Không. Tập hợp đủ tư cách là những người đã đăng ký và hiện không bị truất quyền. Chứng minh được thiết kế để đòi hỏi tư cách thành viên của tập hợp đó. Với bộ xác minh giả trong kiểm thử, bước kiểm này chưa được thực thi."
+        "a": "Không. Chỉ người có trong danh sách cử tri mới tạo được bằng chứng hợp lệ, và Ethereum không chấp nhận lá phiếu nào không có bằng chứng. Danh sách cử tri được chốt ít lâu trước khi bắt đầu."
       }
     },
     "receipts": {
-      "title": "Biên nhận",
-      "nav": "Biên nhận",
-      "lede": "Chứng minh bạn đã bỏ phiếu. Không phải chứng minh lựa chọn bạn đã đánh dấu.",
+      "title": "Biên lai",
+      "nav": "Biên lai",
+      "lede": "Cho thấy lá phiếu của bạn đã được ghi nhận. Không cho thấy bạn đã chọn gì.",
       "what": {
-        "q": "Trên một biên nhận có gì?",
-        "a": "Các mã băm cho thấy một lá phiếu đã được chấp nhận. Đủ để tra cứu, không phải lựa chọn đã được đánh dấu. Nếu một màn hình nói bạn đã chọn lựa chọn nào, đó là một lỗi."
+        "q": "Trên biên lai có gì?",
+        "a": "Các con số cho thấy một lá phiếu đã được chấp nhận. Đủ để tra cứu, nhưng không có lựa chọn đã đánh dấu. Nếu màn hình cho biết bạn đã chọn gì thì đó là lỗi."
       },
       "check": {
-        "q": "Tôi kiểm nó đã được tính thế nào?",
-        "a": "Trên nút đã chạy cuộc bầu, mở trang biên nhận và dán chứng minh, hoặc dùng tệp nút đã đưa cho bạn. Lần kiểm trả lời lá phiếu đó đã được chấp nhận hay chưa. Nó không hiện một ứng viên."
+        "q": "Làm sao kiểm tra lá phiếu của tôi có được tính không?",
+        "a": "Trên nút đã tổ chức cuộc bỏ phiếu, mở trang biên lai và dán biên lai, hoặc dùng tệp mà nút đã đưa cho bạn. Trang cho biết lá phiếu đó đã được chấp nhận hay chưa. Nó không cho thấy ai đã bỏ phiếu thế nào."
       },
       "pressure": {
-        "q": "Có ai đòi biên nhận của tôi như bằng chứng lựa chọn của tôi được không?",
-        "a": "Biên nhận được thiết kế để không cho thấy bạn đã bầu thế nào. Nó không thể làm hài lòng người đòi bằng chứng về một lựa chọn. Sự từ chối đó là cố ý."
+        "q": "Có ai có thể đòi biên lai của tôi làm bằng chứng về lựa chọn của tôi không?",
+        "a": "Biên lai không cho thấy bạn đã bỏ phiếu thế nào, nên nó không thể làm vừa lòng người đòi bằng chứng về lựa chọn. Nhưng không phần mềm nào bảo vệ được người bị theo dõi khi đang bỏ phiếu, hay ngăn được người muốn cho xem những gì thiết bị của chính họ biết."
       }
     },
     "token": {
@@ -373,7 +373,7 @@ export default {
       },
       "signal": {
         "q": "Vậy tín hiệu token là gì?",
-        "a": "Một chế độ tư vấn tùy chọn trên Ethereum mainnet. Bên chủ trì chọn một ERC-20 có sẵn. Trọng số đến từ token đó tại một khối đã hoàn tất. Quyền biểu quyết được ủy quyền được đọc ở đó. Đây không phải lá phiếu kín, không dùng danh sách dân sự, và kết quả không thực thi điều gì."
+        "a": "Một chế độ tham khảo tùy chọn trên Ethereum mainnet. Bên vận hành chọn một ERC-20 có sẵn. Trọng số đến từ token đó tại một khối đã hoàn tất. Quyền biểu quyết được ủy quyền được đọc ở đó. Đây không phải là bỏ phiếu kín, không dùng danh sách cử tri của bầu cử công dân, và kết quả không thực thi điều gì."
       },
       "markets": {
         "q": "Có chương trình khuyến khích hoặc nhóm thanh khoản không?",
@@ -400,52 +400,52 @@ export default {
     "runs": {
       "title": "Nó chạy ở đâu",
       "nav": "Nó chạy ở đâu",
-      "lede": "Lá phiếu dân sự quyết toán lên Ethereum. Không có cầu giữa các thị trường cho vay, vì không có thị trường cho vay.",
+      "lede": "Các cuộc bỏ phiếu công dân được kiểm phiếu trên Ethereum. Không có cầu nối giữa các thị trường cho vay, vì không có thị trường cho vay.",
       "land": {
-        "q": "Lá phiếu dân sự đáp xuống đâu?",
-        "a": "Trên L2 dân sự của nhóm, một bộ sắp thứ tự và bộ chứng minh được làm riêng. Các lô cuối quyết toán lên Ethereum để sổ còn sau bất kỳ người vận hành nào. Hoạt động hằng ngày không phải một chuỗi đa dụng, và nó không bắc cầu cho tiền gửi vào."
+        "q": "Lá phiếu của bỏ phiếu công dân được gửi đến đâu?",
+        "a": "Đến L2 của chính nhóm; L2 đưa chúng lên một hợp đồng chung trên Ethereum theo từng lô, mỗi lô kèm một bằng chứng. Nhờ vậy kết quả vẫn còn đó dù một người vận hành nào đó không còn nữa. Đây không phải là chuỗi khối đa dụng, và nó không làm cầu nối cho tiền gửi."
       },
       "signal": {
-        "q": "Tín hiệu token đáp xuống đâu?",
-        "a": "Chỉ trên Ethereum mainnet. Chế độ đó cần một RPC Ethereum mainnet. Nó không dùng L2 dân sự."
+        "q": "Tín hiệu token được gửi đến đâu?",
+        "a": "Chỉ đến Ethereum mainnet. Chế độ đó cần một RPC Ethereum mainnet. Nó không dùng L2 công dân."
       },
       "addresses": {
-        "q": "Có một danh sách địa chỉ hợp đồng chính thức không?",
-        "a": "Không có một triển khai toàn cục duy nhất được công bố ở đây thành bảng để chép. Mỗi nhóm ghim các hợp đồng mà nút của mình dùng. Nút demo dùng để thử phần mềm, không dùng cho một cuộc bầu đưa vào vận hành."
+        "q": "Hợp đồng ở đâu?",
+        "a": "Một hợp đồng sẽ phục vụ tất cả. Nó chưa có trên Ethereum mainnet vì chưa được kiểm toán. Địa chỉ của nó sẽ được công bố trên trang này, trong README của kho mã và trong một bản phát hành có chữ ký. Hãy so sánh ít nhất hai nơi trước khi tin một địa chỉ."
       },
       "rebuild": {
-        "q": "Kết quả dựng lại được nếu một nút biến mất không?",
-        "a": "Quyết toán lên Ethereum là điều làm việc đó thành có thể. Kết quả được thiết kế để dựng lại từ dữ liệu của L2 hoặc từ sổ L1. Một gốc chưa chứng minh không công bố gì và có thể hoàn lại sau thời hạn."
+        "q": "Nếu một nút biến mất thì sao?",
+        "a": "Những kết quả đã có trên Ethereum thì ở lại đó. Cuộc bỏ phiếu đang diễn ra có thể được người khác tiếp tục, với những gì có trên Ethereum; chỉ những lá phiếu chưa đến đó mới bị mất. Các cuộc thăm dò nằm trên máy chủ của chính nhóm, nên nhóm cần giữ bản sao lưu."
       }
     },
     "fits": {
-      "title": "Nó gắn với nhau thế nào",
-      "nav": "Nó gắn với nhau thế nào",
-      "lede": "Nhiều L2 dân sự độc lập. Một sổ chung trên Ethereum.",
+      "title": "Các phần ghép với nhau thế nào",
+      "nav": "Các phần ghép với nhau thế nào",
+      "lede": "Nhiều L2 công dân độc lập. Một hợp đồng chung trên Ethereum.",
       "picture": {
         "q": "Bức tranh lớn là gì?",
-        "a": "Ai cũng có thể chạy một L2 dân sự, và không có giới hạn số lượng tồn tại. Mỗi L2 có thể chứa số cuộc bầu bất kỳ. Mỗi L2 quyết toán các lô phiếu của mình lên Ethereum, khóa bằng hash(L2 ID, election UUID)."
+        "a": "Ai cũng có thể vận hành một L2 công dân, và số lượng không có giới hạn. Mỗi L2 chứa được bao nhiêu cuộc bầu cử cũng được. Tất cả đều đưa các lô của mình lên một hợp đồng chung, nơi mỗi L2 có số riêng và không L2 nào động được đến L2 khác."
       },
       "inside": {
         "q": "Bên trong một L2 xảy ra gì?",
-        "a": "Cử tri ở rìa bỏ phiếu miễn phí. Chỉ cử tri đã duyệt trước được nhận. Bộ sắp thứ tự gom các phiếu. L2 tính gốc trạng thái và phần kiểm đếm. L1 ghi gốc đó mỗi giờ và được thiết kế để kiểm tra một chứng minh của phép tính sau, theo thứ tự. Cho đến khi có bộ xác minh tổng hợp thật, phần kiểm đếm được kiểm bằng cách cộng các bản mã trên chuỗi."
+        "a": "Cử tri bỏ phiếu miễn phí, trên thiết bị của chính mình. Người vận hành xếp các lá phiếu đã mã hóa thành lô, cộng chúng lại, và chứng minh rằng mình đã cộng đúng. Ethereum kiểm tra từng bằng chứng và giữ các tổng đã mã hóa. Sau khi kết thúc, những người giám hộ chỉ mở tổng số, và Ethereum cũng kiểm tra tổng số đó."
       },
       "drawing": {
         "q": "Sơ đồ ở đâu?",
-        "a": "Trang chủ vẽ nó: một cái nhìn rộng của nhiều L2, một cái nhìn L2 của một ban bầu cử, và đường một cuộc thăm dò cùng một cuộc bỏ phiếu đi tới kết quả kiểm phiếu cuối. Những hình đó là sơ đồ giao thức."
+        "a": "Trang chủ có hình vẽ: cái nhìn rộng về nhiều L2, cái nhìn vào L2 của một ban bầu cử, và hành trình của một lá phiếu trong cuộc bỏ phiếu công dân."
       }
     },
     "roadmap": {
       "title": "Lộ trình",
       "nav": "Lộ trình",
-      "lede": "Cái đúng trên nhánh phát triển này, và cái một kết quả kiểm phiếu sẽ không bắt đầu làm về sau.",
+      "lede": "Những gì đúng vào hôm nay, và những gì kết quả sẽ không bắt đầu làm sau này.",
       "today": {
         "q": "Hôm nay cái gì là đúng?",
-        "a": "Bạn có thể đọc trang này và thử bản demo bỏ phiếu. Kiểm thử dùng bộ xác minh giả. Lễ thiết lập tin cậy chưa diễn ra. Đừng dùng hôm nay cho một cuộc bầu có hiệu lực ràng buộc."
+        "a": "Bạn có thể cài một nút, thiết lập nó trong trình duyệt, và dùng nó để tổ chức các cuộc thăm dò và bỏ phiếu công dân, trên chuỗi khối dùng để thử hoặc mạng thử nghiệm. Trên mạng thử nghiệm, mỗi lần kiểm phiếu đều có thể có bằng chứng; còn chuỗi khối dùng để thử thì tin lời của nút. Chưa có gì được người khác kiểm toán. Hiện giờ, đừng dùng nó cho cuộc bầu cử có giá trị ràng buộc."
       },
       "proving": {
-        "q": "Đường chứng minh là gì?",
-        "a": "Một lần kiểm chứng minh thật đang được làm. Với bộ xác minh giả trong kiểm thử, việc từ chối cử tri chưa được duyệt trước chưa được thực thi. Đừng mô tả một bản demo cục bộ là đã sẵn sàng cho một cuộc bầu có hiệu lực ràng buộc."
+        "q": "Cần có gì trước khi tổ chức một cuộc bầu cử có giá trị ràng buộc?",
+        "a": "Trước hết là kiểm toán bởi chuyên gia, bắt đầu từ các mạch chứng minh, rồi đến hợp đồng chung trên Ethereum mainnet. Cho đến lúc đó, nút không thể chọn mainnet cho các cuộc bỏ phiếu công dân. Không cần nghi thức thiết lập tin cậy: các bằng chứng này không dùng đến nó."
       },
       "never": {
         "q": "Một kết quả sẽ không làm gì?",
@@ -458,14 +458,14 @@ export default {
       "lede": "Kho mã là bộ khởi đầu. Hãy tách nhánh, và giữ nhãn phi lợi nhuận.",
       "repo": {
         "q": "Trong kho mã có gì?",
-        "a": "Nút, L2 dân sự, các hợp đồng và các mạch, cùng nhau, theo AGPL-3.0-or-later. Một nhóm không được dự kiến phải phụ thuộc vào bản dựng riêng của một nhà cung cấp. Hãy tách nhánh và giữ nhãn phi lợi nhuận."
+        "a": "Nút, phần vận hành L2, bộ chứng minh, các hợp đồng, và những gì chạy trên thiết bị của cử tri, tất cả ở cùng một nơi, theo giấy phép AGPL-3.0-or-later. Một nhóm không nên phải phụ thuộc vào bản dựng riêng của nhà cung cấp. Hãy tách nhánh, và giữ nhãn phi lợi nhuận."
       },
       "read": {
         "q": "Tôi nên đọc gì trước?",
         "a": "README ở gốc kho mã, rồi các hướng dẫn tự lưu trữ. Mọi nút đang chạy phục vụ các hướng dẫn đó tại /docs."
       },
       "agpl": {
-        "q": "AGPL đòi hỏi gì ở bên chủ trì?",
+        "q": "AGPL đòi hỏi gì ở bên vận hành?",
         "a": "Nếu bạn chạy một nút đã sửa như một dịch vụ mạng, hãy đưa mã nguồn tương ứng cho những người dùng dịch vụ đó."
       }
     }

@@ -53,6 +53,16 @@ async function degradedOperator(reason = 'genesis_not_found') {
 class MemStore {
   constructor() {
     this.elections = new Map();
+    this.spent = new Set();
+  }
+  votePassSpent(id, hash) {
+    return this.spent.has(`${id}:${hash}`);
+  }
+  async spendVotePass(id, hash) {
+    this.spent.add(`${id}:${hash}`);
+  }
+  async unspendVotePass(id, hash) {
+    this.spent.delete(`${id}:${hash}`);
   }
   add(election) {
     this.elections.set(election.id, election);
@@ -117,7 +127,7 @@ describe('node handles a degraded L2 operator', () => {
       log: (line) => logs.push(line),
     });
     const castError = await rollup
-      .castBallot('e1', { nullifier: '5', ciphertexts: [[[1n, 2n], [3n, 4n]]], proof: { a: 1n } })
+      .castBallot('e1', { nullifier: '5', ciphertexts: [[[1n, 2n], [3n, 4n]]], proof: { a: 1n } }, { passHash: 'ab'.repeat(32) })
       .then(
         () => {
           throw new Error('expected the degraded operator to reject the ballot');
@@ -127,6 +137,7 @@ describe('node handles a degraded L2 operator', () => {
     assert.equal(castError.status, 503);
     assert.equal(castError.extra.code, 'L2_DEGRADED');
     assert.equal(castError.extra.mode, 'degraded');
+    assert.equal(store.spent.size, 0, 'the voter keeps the pass');
     assert.match(castError.message, /L2 operator is degraded/);
     assert.equal(castError.message.includes(SECRET), false);
     assert.equal(castError.message.includes(KEY), false);

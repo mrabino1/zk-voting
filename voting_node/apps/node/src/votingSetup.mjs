@@ -1,85 +1,101 @@
 // NOT FOR PROFIT — civic public good, not a commercial product.
 //
-// /setup, "How will civic votes be counted?": the choice a person deploying a fork makes
-// without knowing chain ids, contract addresses or environment variables.
+// Where civic votes are counted: a choice that whoever installs this makes in the browser, without
+// knowing chain ids, contract addresses or environment variables.
 //
-//   polls       Polls only. Counted on this node; no blockchain. Civic votes are off.
-//   local-test  The built-in test chain (Compose services l1 + l1-deploy, chain 31337).
-//               Free practice elections; nothing of value at stake.
-//   shared      The one shared ZkVotingRollup on a public network from networks.json.
-//               This node gets its own keys; the person funds them with ETH for gas.
+//   polls       Polls only, counted on this server. No civic votes.
+//   local-test  The practice chain inside this installation (rollup/localChain.mjs). Free, and
+//               nothing is at stake.
+//   shared      A public network from networks.json. This site runs an L2 of its own there.
 //
-// Settings land in INSTALL_DIR/voting.json (packages/chain-client/install.js). The node and
-// the l2 operator read them at start-up after the environment, so a value set in the
-// environment always wins and is shown here as fixed.
+// The first two apply at once. On a public network somebody has to send ETH first, and starting
+// the L2 takes some minutes. So that choice is prepared next to the current one, in
+// INSTALL_DIR/voting-next.json, and takes its place in voting.json when the L2 is there. The node
+// and the l2 operator read voting.json when they start, after the environment
+// (packages/chain-client/install.js): what somebody has set there always wins and is shown as fixed.
 
-import fs from 'node:fs';
+import { rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import os from 'node:os';
 import path from 'node:path';
 
-import { decodeFunctionResult, encodeFunctionData, keccak256, pad, parseAbi, stringToHex } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 
+import { DEPLOY_GAS, DEPLOYABLE, deployV2, startL2 } from '../../../l2/rollup/v2/deploy.mjs';
+import { createL1V2 } from '../../../l2/rollup/v2/l1.mjs';
+import { serverUrl } from './config.mjs';
 import { HttpError } from './http.mjs';
 import { settingSource } from './platformEnv.mjs';
+import { gasOfAnElection, priceOf } from './rollup/purse.mjs';
 
 const install = createRequire(import.meta.url)('@zk-voting/chain-client/install');
+const { INSTALL_FILES: FILES } = install;
 
-/** Settings that decide where civic votes settle. If the operator typed any, setup leaves them alone. */
+/** Settings that decide where civic votes settle. If somebody typed one, setup leaves them alone. */
 export const ROLLUP_ENV = Object.freeze([
   'L1_RPC',
   'L1_CHAIN_ID',
   'ROLLUP_ADDRESS',
   'ROLLUP_DEPLOYMENT_FILE',
+  'ROLLUP_VERSION',
+  'ROLLUP_L2_ID',
   'ROLLUP_JURISDICTION_ID',
   'ROLLUP_DEPLOY_BLOCK',
   'ROLLUP_PRIVATE_KEY',
   'OPERATOR_PRIVATE_KEY',
 ]);
 
-function addressOf(key) {
-  try {
-    return /^0x[0-9a-fA-F]{64}$/.test(String(key || '')) ? privateKeyToAccount(key).address : null;
-  } catch {
-    return null;
-  }
-}
+/** Proofs are made on this server, or on others that it is told about (ZKV_PROVER_WORKERS). */
+export const PROOFS_NEED_GB = 12;
+
+const addressOf = (key) => privateKeyToAccount(key).address;
 
 /** Public view of networks.json for the setup screen. */
 export function networksForSetup() {
-  return install.listNetworks().map((n) => ({
-    id: n.id,
-    name: n.name,
-    chainId: n.chainId,
-    kind: n.kind,
-    builtIn: Boolean(n.builtIn),
-    summary: n.summary,
-    available: Boolean(n.civicVotes?.available) && Boolean(n.rollup?.address),
-    rollupVersion: Number(n.rollup?.version) || 1,
-    availabilityNote: n.civicVotes?.note || '',
-    explorer: n.explorer || null,
-    rpcHints: n.rpcHints || [],
-    faucet: n.faucet || null,
-    joinPolicy: n.joinPolicy || null,
-  }));
+  return install.listNetworks().map((n) => {
+    const listed = Boolean(n.rollup?.address);
+    // Until there is a shared contract on a test network, a site puts one there itself.
+    const ownContract = !n.builtIn && !listed && DEPLOYABLE.includes(Number(n.chainId));
+    return {
+      id: n.id,
+      name: n.name,
+      chainId: n.chainId,
+      kind: n.kind,
+      builtIn: Boolean(n.builtIn),
+      summary: n.summary,
+      available: Boolean(n.civicVotes?.available) && (listed || ownContract),
+      ownContract,
+      availabilityNote: n.civicVotes?.note || '',
+      explorer: n.explorer || null,
+      rpcHints: n.rpcHints || [],
+      browserRpcs: n.browserRpcs || [],
+      faucet: n.faucet || null,
+    };
+  });
 }
 
-/** Names of rollup settings the operator fixed in the environment (not filled by setup). */
+/** Names of rollup settings that are fixed in the environment (not filled by setup). */
 export function envLockedRollupSettings(env = process.env) {
   const locked = ROLLUP_ENV.filter((name) => settingSource(name, env) === 'environment');
-  // The operator key lives in the l2 container only; docker-compose.coolify.yml tells the
-  // node whether it is set (OPERATOR_PRIVATE_KEY_SET), never its value.
+  // The operator key lives in the l2 container only; the compose files tell the node whether it is
+  // set (OPERATOR_PRIVATE_KEY_SET), never its value.
   if (!locked.includes('OPERATOR_PRIVATE_KEY') && /^(1|true)$/i.test(String(env.OPERATOR_PRIVATE_KEY_SET || '').trim())) {
     locked.push('OPERATOR_PRIVATE_KEY');
   }
   return locked;
 }
 
-/** Elections already published to L1 under the current settings. Changing the mode would strand them. */
-export function publishedCivicVotes(store) {
+/**
+ * Civic votes that need the network that this site uses now: their questions are fixed, and they
+ * are not counted yet. Votes on the first rollup are not among them. They are on the practice
+ * chain of this installation, which runs whatever new votes are on.
+ */
+export function unfinishedCivicVotes(store) {
   const rows = typeof store?.listElections === 'function' ? store.listElections() : [];
-  return rows.filter((e) => e?.rollup?.electionId).map((e) => ({ id: e.id, title: e.title }));
+  return rows.filter((e) => e?.rollup?.version === 2 && e.rollup.plan && !e.rollup.result && !e.cancelled).map((e) => ({ id: e.id, title: e.title }));
 }
+
+const readNext = (dir) => (dir ? install.readJsonFile(dir, FILES.nextVoting) : null);
 
 /**
  * What /setup shows for this step.
@@ -88,34 +104,29 @@ export function publishedCivicVotes(store) {
 export function votingSetupStatus(deps, env = process.env) {
   const dir = deps.installDir || '';
   const saved = dir ? install.readVotingConfig(dir) : null;
+  const next = readNext(dir);
   const locked = envLockedRollupSettings(env);
   let mode = saved?.mode || null;
   // Configured by hand in the environment, without /setup: describe what is there.
   if (!mode && locked.length) mode = 'environment';
-  const keys = {};
-  if (dir && saved?.mode === 'shared') {
-    const read = (name) => {
-      try {
-        return fs.readFileSync(path.join(dir, name), 'utf8').trim();
-      } catch {
-        return '';
-      }
-    };
-    keys.nodeAddress = addressOf(read(install.INSTALL_FILES.nodeKey));
-    keys.operatorAddress = addressOf(read(install.INSTALL_FILES.operatorKey));
-  }
+  const shared = saved?.mode === 'shared' ? saved : null;
   return {
     available: Boolean(dir),
     mode,
-    network: saved?.network || (saved?.mode === 'local-test' ? 'local-test' : null),
-    l1Rpc: saved?.mode === 'shared' ? redactRpc(saved.l1Rpc) : null,
-    jurisdictionId: saved?.mode === 'shared' ? saved.jurisdictionId || null : null,
+    network: shared?.network || (saved?.mode === 'local-test' ? 'local-test' : null),
+    l1Rpc: shared ? redactRpc(shared.l1Rpc) : null,
+    l2Id: shared?.l2Id ?? null,
+    contract: shared?.rollupAddress ?? null,
+    practice: saved?.mode === 'local-test' || Boolean(shared?.practice),
+    browserRpcs: shared?.browserRpcs || [],
+    relay: shared?.relay || null,
     savedAt: saved?.savedAt || null,
+    next: next ? { network: next.network, practice: Boolean(next.practice) } : null,
     lockedByEnvironment: locked,
-    keys,
-    published: publishedCivicVotes(deps.store),
+    unfinished: unfinishedCivicVotes(deps.store),
     restartsAutomatically: typeof deps.requestRestart === 'function',
     networks: networksForSetup(),
+    machine: { memoryGb: Math.round(os.totalmem() / 2 ** 30), processors: os.availableParallelism(), proofsNeedGb: PROOFS_NEED_GB },
   };
 }
 
@@ -130,149 +141,7 @@ export function redactRpc(url) {
   }
 }
 
-/** Ask an RPC endpoint for its chain id. */
-export async function rpcChainId(url, { fetchImpl = fetch, timeoutMs = 8000 } = {}) {
-  const res = await fetchImpl(url, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_chainId', params: [] }),
-    signal: AbortSignal.timeout(timeoutMs),
-    redirect: 'error',
-  });
-  if (!res.ok) throw new Error(`the RPC answered HTTP ${res.status}`);
-  // Never echo the response body: the address is typed by a person and could point anywhere.
-  const body = await res.json().catch(() => {
-    throw new Error('the address did not answer like an Ethereum RPC');
-  });
-  if (!body || typeof body.result !== 'string') throw new Error('the RPC did not return a chain id');
-  return Number(BigInt(body.result));
-}
-
-function validRpcUrl(raw) {
-  const value = String(raw || '').trim();
-  let url;
-  try {
-    url = new URL(value);
-  } catch {
-    return null;
-  }
-  if (url.protocol !== 'https:' || url.username || url.password) return null;
-  return value;
-}
-
-/**
- * Save the voting mode. Throws HttpError with a plain-English message a non-technical
- * person can act on.
- * @param {{ mode: string, network?: string, l1Rpc?: string }} body
- */
-export async function saveVotingMode(deps, body, { env = process.env, fetchImpl = fetch } = {}) {
-  const dir = deps.installDir || '';
-  if (!dir) {
-    throw new HttpError(409, 'This deployment has no shared settings volume, so setup cannot change how civic votes are counted. Use docker-compose.coolify.yml, or set the rollup variables in the environment.', {
-      code: 'SETUP_NO_INSTALL_DIR',
-    });
-  }
-  const locked = envLockedRollupSettings(env);
-  if (locked.length) {
-    throw new HttpError(409, `These are fixed in your hosting environment, so setup leaves them alone: ${locked.join(', ')}. Remove them there to choose here instead.`, {
-      code: 'SETUP_ROLLUP_FIXED_BY_ENV',
-      locked,
-    });
-  }
-  const published = publishedCivicVotes(deps.store);
-  const current = install.readVotingConfig(dir);
-  const mode = String(body?.mode || '');
-  if (!install.VOTING_MODES.includes(mode)) {
-    throw new HttpError(400, 'Choose polls only, the built-in test chain, or a shared Ethereum network.', { code: 'SETUP_BAD_MODE' });
-  }
-  const sameAsNow = current && current.mode === mode && (mode !== 'shared' || current.network === body?.network);
-  if (published.length && !sameAsNow) {
-    throw new HttpError(409, `${published.length} civic vote${published.length === 1 ? ' is' : 's are'} already on the current chain. Changing how votes are counted now would strand ${published.length === 1 ? 'it' : 'them'}.`, {
-      code: 'SETUP_CIVIC_VOTES_PUBLISHED',
-      published,
-    });
-  }
-
-  if (mode === 'polls') return install.writeVotingConfig(dir, { mode });
-
-  if (mode === 'local-test') {
-    const local = install.findNetwork('local-test');
-    try {
-      const chainId = await rpcChainId(install.LOCAL_TEST_CHAIN.l1Rpc, { fetchImpl, timeoutMs: 4000 });
-      if (chainId !== local.chainId) throw new Error(`it reports chain ${chainId}`);
-    } catch (err) {
-      throw new HttpError(409, `The built-in test chain is not running in this deployment (${err.message}). It is part of docker-compose.coolify.yml, and of docker-compose.yml with COMPOSE_PROFILES=local-l1.`, {
-        code: 'SETUP_TEST_CHAIN_DOWN',
-      });
-    }
-    return install.writeVotingConfig(dir, { mode });
-  }
-
-  // shared
-  const network = install.findNetwork(String(body?.network || ''));
-  if (!network || network.builtIn) {
-    throw new HttpError(400, 'Choose one of the listed public networks.', { code: 'SETUP_BAD_NETWORK' });
-  }
-  const view = networksForSetup().find((n) => n.id === network.id);
-  if (!view.available) {
-    throw new HttpError(409, view.availabilityNote || `${network.name} is not available yet.`, { code: 'SETUP_NETWORK_UNAVAILABLE' });
-  }
-  const l1Rpc = validRpcUrl(body?.l1Rpc);
-  if (!l1Rpc) {
-    throw new HttpError(400, `Paste the full RPC address for ${network.name}, starting with https://`, { code: 'SETUP_BAD_RPC' });
-  }
-  let chainId;
-  try {
-    chainId = await rpcChainId(l1Rpc, { fetchImpl });
-  } catch (err) {
-    throw new HttpError(400, `Could not reach that RPC address: ${err.message}. Check it is copied in full.`, { code: 'SETUP_RPC_UNREACHABLE' });
-  }
-  if (chainId !== network.chainId) {
-    throw new HttpError(400, `That RPC address is for chain ${chainId}, not ${network.name} (chain ${network.chainId}). Use an address for ${network.name}.`, {
-      code: 'SETUP_RPC_WRONG_CHAIN',
-      chainId,
-    });
-  }
-  // Where to start looking for the governor's approval (approvalStatus below): the block
-  // the keys were made at. Kept when the same network is saved again.
-  const sameNetwork = current?.mode === 'shared' && current.network === network.id;
-  let watchFromBlock = sameNetwork ? current.watchFromBlock : undefined;
-  if (watchFromBlock === undefined) {
-    watchFromBlock = await rpcCall(l1Rpc, 'eth_blockNumber', [], { fetchImpl })
-      .then((hex) => Number(BigInt(hex)))
-      .catch(() => undefined);
-  }
-  return install.writeVotingConfig(dir, {
-    mode,
-    network: network.id,
-    chainId: network.chainId,
-    l1Rpc,
-    rollupAddress: network.rollup.address,
-    rollupVersion: network.rollup.version ?? undefined,
-    deployBlock: network.rollup.deployBlock ?? undefined,
-    // A jurisdiction already found for these keys stays.
-    jurisdictionId: sameNetwork ? current.jurisdictionId : undefined,
-    watchFromBlock,
-  });
-}
-
-// ------------------------------------------------------------------ governor approval
-//
-// On a shared network the contract's governor must (1) approve this site's L2 operator
-// account (setOperator) and (2) create a jurisdiction whose admin makes this site's node
-// account a clerk (setClerk). Both show on L1. /setup polls approvalStatus() while it
-// waits, and saves the jurisdiction id as soon as it appears, so nobody has to copy it
-// into ROLLUP_JURISDICTION_ID by hand.
-
-const ROLLUP_READ_ABI = parseAbi([
-  'function isOperator(address) view returns (bool)',
-  'function isClerk(bytes32, address) view returns (bool)',
-  'function jurisdiction(bytes32) view returns (address admin, string name)',
-]);
-export const CLERK_SET_TOPIC = keccak256(stringToHex('ClerkSet(bytes32,address,bool)'));
-export const JURISDICTION_CREATED_TOPIC = keccak256(stringToHex('JurisdictionCreated(bytes32,address,string)'));
-
-/** One JSON-RPC call. Never echoes the response body. */
+/** One JSON-RPC call. Never echoes the response body: the address is typed by a person and could point anywhere. */
 export async function rpcCall(url, method, params, { fetchImpl = fetch, timeoutMs = 10_000 } = {}) {
   const res = await fetchImpl(url, {
     method: 'POST',
@@ -289,101 +158,250 @@ export async function rpcCall(url, method, params, { fetchImpl = fetch, timeoutM
   return body?.result;
 }
 
-async function readRollup(url, to, functionName, args, opts) {
-  const data = encodeFunctionData({ abi: ROLLUP_READ_ABI, functionName, args });
-  const raw = await rpcCall(url, 'eth_call', [{ to, data }, 'latest'], opts);
-  return decodeFunctionResult({ abi: ROLLUP_READ_ABI, functionName, data: raw });
+/** Ask an RPC endpoint for its chain id. */
+export async function rpcChainId(url, opts = {}) {
+  const result = await rpcCall(url, 'eth_chainId', [], { timeoutMs: 8000, ...opts });
+  if (typeof result !== 'string') throw new Error('the RPC did not return a chain id');
+  return Number(BigInt(result));
 }
 
-/** Logs with `topic2` as the second indexed argument, newest range first, in chunks a public RPC accepts. */
-async function findLogs(url, { address, topic0, topic2, fromBlock, toBlock }, opts) {
-  const filter = (from, to) => ({
-    address,
-    topics: [topic0, null, topic2],
-    fromBlock: `0x${from.toString(16)}`,
-    toBlock: `0x${to.toString(16)}`,
-  });
-  try {
-    return await rpcCall(url, 'eth_getLogs', [filter(fromBlock, toBlock)], opts);
-  } catch {
-    // Many providers cap the block range. Walk back in steps of 10,000 blocks.
+const listOf = (raw) => (Array.isArray(raw) ? raw : String(raw || '').split(/[\s,]+/)).map((s) => String(s).trim()).filter(Boolean);
+
+/**
+ * Save where civic votes are counted. Throws HttpError in words that a person can act on.
+ * @param {{ mode: string, network?: string, l1Rpc?: string, practice?: boolean, relay?: string,
+ *   browserRpcs?: string[] | string }} body
+ * @returns {Promise<{ applied: boolean, mode: string, network: string | null }>} `applied`: it is in
+ *   voting.json, so the containers have to start anew
+ */
+export async function saveVotingMode(deps, body, { env = process.env, fetchImpl = fetch } = {}) {
+  const dir = deps.installDir || '';
+  if (!dir) {
+    throw new HttpError(409, 'This installation has no shared settings volume, so this cannot be saved here. Use one of the compose files that come with it, or set the rollup variables in the environment.', {
+      code: 'SETUP_NO_INSTALL_DIR',
+    });
   }
-  const out = [];
-  const step = 10_000n;
-  let reads = 0;
-  for (let hi = toBlock; hi >= fromBlock && reads < 100; hi -= step, reads += 1) {
-    const lo = hi - step + 1n > fromBlock ? hi - step + 1n : fromBlock;
-    const logs = await rpcCall(url, 'eth_getLogs', [filter(lo, hi)], opts);
-    if (Array.isArray(logs)) out.push(...logs);
-    if (lo === fromBlock) break;
+  const locked = envLockedRollupSettings(env);
+  if (locked.length) {
+    throw new HttpError(409, `These are fixed in your hosting environment, so setup leaves them alone: ${locked.join(', ')}. Remove them there to choose here instead.`, {
+      code: 'SETUP_ROLLUP_FIXED_BY_ENV',
+      locked,
+    });
+  }
+  const current = install.readVotingConfig(dir);
+  const mode = String(body?.mode || '');
+  if (!install.VOTING_MODES.includes(mode)) {
+    throw new HttpError(400, 'Choose polls only, the practice chain, or a public Ethereum network.', { code: 'SETUP_BAD_MODE' });
+  }
+  if (jobs.get(dir)?.working) throw new HttpError(409, 'Your L2 is being started at the moment. Wait until that is done.', { code: 'SETUP_L2_STARTING' });
+
+  if (mode !== 'shared') {
+    if (current?.mode !== mode) refuseIfUnfinished(deps.store);
+    if (mode === 'local-test') await practiceChainAnswers(fetchImpl);
+    install.writeVotingConfig(dir, { mode });
+    rmSync(path.join(dir, FILES.nextVoting), { force: true });
+    return { applied: true, mode, network: null };
+  }
+
+  const network = install.findNetwork(String(body?.network || ''));
+  if (!network || network.builtIn) {
+    throw new HttpError(400, 'Choose one of the listed public networks.', { code: 'SETUP_BAD_NETWORK' });
+  }
+  const view = networksForSetup().find((n) => n.id === network.id);
+  if (!view.available) {
+    throw new HttpError(409, view.availabilityNote || `${network.name} is not available yet.`, { code: 'SETUP_NETWORK_UNAVAILABLE' });
+  }
+  const running = current?.mode === 'shared' && current.network === network.id && current.l2Id ? current : null;
+  const waiting = readNext(dir)?.network === network.id ? readNext(dir) : null;
+
+  // An address that was saved is shown without its key, so an empty field means: that one.
+  const l1Rpc = String(body?.l1Rpc || '').trim() ? serverUrl(body.l1Rpc) : (waiting ?? running)?.l1Rpc;
+  if (!l1Rpc) {
+    throw new HttpError(400, `Paste the full RPC address for ${network.name}, starting with https://`, { code: 'SETUP_BAD_RPC' });
+  }
+  let chainId;
+  try {
+    chainId = await rpcChainId(l1Rpc, { fetchImpl });
+  } catch (err) {
+    throw new HttpError(400, `Could not reach that RPC address: ${err.message}. Check it is copied in full.`, { code: 'SETUP_RPC_UNREACHABLE' });
+  }
+  if (chainId !== network.chainId) {
+    throw new HttpError(400, `That RPC address is for chain ${chainId}, not ${network.name} (chain ${network.chainId}). Use an address for ${network.name}.`, {
+      code: 'SETUP_RPC_WRONG_CHAIN',
+      chainId,
+    });
+  }
+  const browserRpcs = listOf(body?.browserRpcs ?? view.browserRpcs);
+  if (!browserRpcs.length || !browserRpcs.every(serverUrl)) {
+    throw new HttpError(400, 'Name at least one public RPC address for voters\u2019 browsers, each starting with https://', { code: 'SETUP_BAD_BROWSER_RPC' });
+  }
+  const relay = String(body?.relay || '').trim();
+  if (relay && !serverUrl(relay)) throw new HttpError(400, 'The address of a relay starts with https://', { code: 'SETUP_BAD_RELAY' });
+  const servers = { l1Rpc, browserRpcs, relay: relay || undefined };
+
+  if (running) {
+    install.writeVotingConfig(dir, { ...running, ...servers });
+    return { applied: true, mode, network: network.id };
+  }
+  refuseIfUnfinished(deps.store);
+  const practice = view.ownContract ? body?.practice !== false : undefined;
+  install.ensureKey(dir, 'node');
+  install.ensureKey(dir, 'operator');
+  install.writeJsonFile(dir, FILES.nextVoting, {
+    mode,
+    network: network.id,
+    chainId: network.chainId,
+    ...servers,
+    practice,
+    rollupVersion: 2,
+    rollupAddress: network.rollup.address || undefined,
+    deployBlock: network.rollup.address ? network.rollup.deployBlock ?? 0 : undefined,
+    // What an earlier try has put on the chain stays useful.
+    making: waiting && waiting.practice === practice ? waiting.making : undefined,
+  });
+  jobs.delete(dir);
+  return { applied: false, mode, network: network.id };
+}
+
+function refuseIfUnfinished(store) {
+  const unfinished = unfinishedCivicVotes(store);
+  if (!unfinished.length) return;
+  const one = unfinished.length === 1;
+  throw new HttpError(
+    409,
+    `${one ? 'A civic vote is' : `${unfinished.length} civic votes are`} still going on where votes are counted now: ${unfinished.map((e) => e.title).join(', ')}. Wait until ${one ? 'it is' : 'they are'} counted, or cancel ${one ? 'it' : 'them'}.`,
+    { code: 'SETUP_CIVIC_VOTES_UNFINISHED', unfinished },
+  );
+}
+
+async function practiceChainAnswers(fetchImpl) {
+  try {
+    const chainId = await rpcChainId(install.LOCAL_TEST_CHAIN.l1Rpc, { fetchImpl, timeoutMs: 4000 });
+    if (chainId !== install.findNetwork('local-test').chainId) throw new Error(`it reports chain ${chainId}`);
+  } catch (err) {
+    throw new HttpError(409, `The practice chain is not running in this installation (${err.message}). It is the service "l1" of the compose files.`, { code: 'SETUP_TEST_CHAIN_DOWN' });
+  }
+}
+
+// --------------------------------------------------------------- this site's own L2
+
+/** install dir → what is being done, or has gone wrong. It starts again where it stopped. */
+const jobs = new Map();
+const plain = (err) => String(err?.shortMessage || err?.message || err).slice(0, 300);
+
+function parts(deps) {
+  const dir = deps.installDir || '';
+  const next = readNext(dir);
+  if (!next) throw new HttpError(409, 'Choose a public network first.', { code: 'SETUP_NO_NETWORK' });
+  const [nodeKey, operatorKey] = [install.ensureKey(dir, 'node'), install.ensureKey(dir, 'operator')];
+  const own = !next.rollupAddress;
+  const gas = gasOfAnElection(next.practice);
+  const start = (own && !next.making?.rollup ? (next.practice ? DEPLOY_GAS.mock : DEPLOY_GAS.proofs) : 0n) + DEPLOY_GAS.startL2;
+  return { dir, next, nodeKey, operatorKey, own, start, first: gas.site + gas.operator };
+}
+
+/** How far it is: which account to send ETH to, how much, and what is being done. */
+export async function nextStatus(deps, { env = process.env } = {}) {
+  const { dir, next, nodeKey, operatorKey, own, start, first } = parts(deps);
+  const network = networksForSetup().find((n) => n.id === next.network);
+  const job = jobs.get(dir) || {};
+  const out = {
+    network: next.network,
+    name: network?.name || next.network,
+    explorer: network?.explorer || null,
+    faucet: network?.faucet || null,
+    practice: Boolean(next.practice),
+    ownContract: own,
+    account: addressOf(nodeKey),
+    operator: addressOf(operatorKey),
+    contract: next.rollupAddress || next.making?.rollup || null,
+    working: Boolean(job.working),
+    doing: job.doing || null,
+    done: job.done || 0,
+    of: job.of || 0,
+    problem: job.problem || null,
+  };
+  try {
+    const l1 = createL1V2({ rpcUrl: next.l1Rpc, chainId: next.chainId, rollup: out.contract || out.account, l2Id: 0, env });
+    const [balance, gasPrice] = await Promise.all([l1.publicClient.getBalance({ address: out.account }), l1.publicClient.getGasPrice()]);
+    const price = priceOf(gasPrice);
+    Object.assign(out, {
+      balanceWei: String(balance),
+      gasPriceWei: String(gasPrice),
+      startWei: String(start * price),
+      /** With this the first vote is paid for as well. */
+      neededWei: String((start + first) * price),
+      enough: balance >= start * price,
+    });
+  } catch (err) {
+    out.problem ??= `The RPC address does not answer: ${plain(err)}`;
   }
   return out;
 }
 
 /**
- * Has the governor approved this site yet? Reads L1 with the saved RPC. When a
- * jurisdiction lists the node account as clerk, its id is saved to voting.json and
- * `saved` is true (the caller restarts so the node and l2 pick it up).
+ * Starts this site's L2 on the network that was chosen, and puts the contract there first where
+ * no shared one is listed. Returns at once; nextStatus() says how it goes.
+ * @returns {Promise<void>} for tests: resolves when it is over
  */
-export async function approvalStatus(deps, { env = process.env, fetchImpl = fetch } = {}) {
-  const dir = deps.installDir || '';
-  const cfg = dir ? install.readVotingConfig(dir) : null;
-  if (cfg?.mode !== 'shared') return { applies: false };
-  const status = votingSetupStatus(deps, env);
-  const nodeAddress = status.keys?.nodeAddress || null;
-  const operatorAddress = status.keys?.operatorAddress || null;
-  const out = {
-    applies: true,
-    nodeAddress,
-    operatorAddress,
-    operatorApproved: null,
-    jurisdictionId: cfg.jurisdictionId || null,
-    nodeIsClerk: null,
-    adminOf: [],
-    ready: false,
-    saved: false,
-    error: null,
-    checkedAt: new Date().toISOString(),
+export async function startNext(deps, { env = process.env, onDone = () => {} } = {}) {
+  const { dir, next, nodeKey, operatorKey, own } = parts(deps);
+  if (jobs.get(dir)?.working) throw new HttpError(409, 'That is being done already.', { code: 'SETUP_L2_STARTING' });
+  refuseIfUnfinished(deps.store);
+  const status = await nextStatus(deps, { env });
+  if (status.enough === undefined) throw new HttpError(409, status.problem, { code: 'SETUP_RPC_UNREACHABLE' });
+  if (!status.enough) throw new HttpError(409, 'There is not enough ETH on the account yet.', { code: 'SETUP_NOT_FUNDED' });
+
+  const operator = addressOf(operatorKey);
+  const steps = [];
+  if (own && !next.making?.rollup) for (let n = 1; n <= 4; n += 1) steps.push(`contract ${n}`);
+  steps.push('l2');
+  const job = { working: true, done: 0, of: steps.length, doing: steps[0] };
+  jobs.set(dir, job);
+  const step = () => {
+    job.done += 1;
+    job.doing = steps[job.done] ?? null;
   };
-  if (!cfg.l1Rpc || !cfg.rollupAddress || !nodeAddress || !operatorAddress) {
-    out.error = 'The shared network settings are incomplete. Save the network again.';
-    return out;
-  }
-  const opts = { fetchImpl };
-  try {
-    out.operatorApproved = Boolean(await readRollup(cfg.l1Rpc, cfg.rollupAddress, 'isOperator', [operatorAddress], opts));
-    if (out.jurisdictionId) {
-      out.nodeIsClerk = Boolean(await readRollup(cfg.l1Rpc, cfg.rollupAddress, 'isClerk', [out.jurisdictionId, nodeAddress], opts));
-    } else {
-      const latest = BigInt(await rpcCall(cfg.l1Rpc, 'eth_blockNumber', [], opts));
-      const from = BigInt(cfg.watchFromBlock ?? cfg.deployBlock ?? 0);
-      const nodeTopic = pad(nodeAddress.toLowerCase(), { size: 32 });
-      const clerkLogs = await findLogs(cfg.l1Rpc, { address: cfg.rollupAddress, topic0: CLERK_SET_TOPIC, topic2: nodeTopic, fromBlock: from, toBlock: latest }, opts);
-      // Newest first: the jurisdiction this node is a clerk of now.
-      const ids = [...new Set((clerkLogs || []).map((l) => l.topics?.[1]).filter(Boolean).reverse())];
-      for (const id of ids) {
-        if (await readRollup(cfg.l1Rpc, cfg.rollupAddress, 'isClerk', [id, nodeAddress], opts)) {
-          out.jurisdictionId = id;
-          out.nodeIsClerk = true;
-          break;
-        }
-      }
-      if (!out.jurisdictionId) {
-        out.nodeIsClerk = false;
-        const adminLogs = await findLogs(cfg.l1Rpc, { address: cfg.rollupAddress, topic0: JURISDICTION_CREATED_TOPIC, topic2: nodeTopic, fromBlock: from, toBlock: latest }, opts);
-        out.adminOf = [...new Set((adminLogs || []).map((l) => l.topics?.[1]).filter(Boolean))];
-      }
-      if (out.jurisdictionId && settingSource('ROLLUP_JURISDICTION_ID', env) !== 'environment') {
-        const fresh = install.readVotingConfig(dir);
-        if (fresh?.mode === 'shared' && !fresh.jurisdictionId && fresh.network === cfg.network) {
-          install.writeVotingConfig(dir, { ...fresh, jurisdictionId: out.jurisdictionId });
-          out.saved = true;
-        }
-      }
+  const common = { rpcUrl: next.l1Rpc, chainId: next.chainId, privateKey: nodeKey, env };
+  const work = async () => {
+    let { rollupAddress, deployBlock } = next;
+    if (own) {
+      const before = Object.keys(next.making || {}).filter((k) => k !== 'deployBlock').length;
+      job.done = next.making?.rollup ? 0 : before;
+      job.doing = steps[job.done];
+      const made = await deployV2({
+        ...common,
+        mock: Boolean(next.practice),
+        done: next.making || {},
+        onStep: (making) => {
+          install.writeJsonFile(dir, FILES.nextVoting, { ...readNext(dir), making });
+          step();
+        },
+      });
+      ({ rollup: rollupAddress, deployBlock } = made);
     }
-  } catch (err) {
-    out.error = `Could not read the shared contract: ${String(err?.shortMessage || err?.message || err).slice(0, 160)}`;
-  }
-  out.ready = Boolean(out.operatorApproved && out.jurisdictionId && out.nodeIsClerk);
-  return out;
+    const l2Id = await startL2({ ...common, rollup: rollupAddress, operator });
+    step();
+    const { making: _done, savedAt: _then, version: _v, ...settled } = readNext(dir);
+    install.writeVotingConfig(dir, { ...settled, rollupAddress, deployBlock, l2Id });
+    rmSync(path.join(dir, FILES.nextVoting), { force: true });
+    return { l2Id, contract: rollupAddress, network: next.network };
+  };
+  return work().then(
+    async (made) => {
+      jobs.delete(dir);
+      await onDone(made);
+    },
+    (err) => {
+      Object.assign(job, { working: false, problem: plain(err) });
+    },
+  );
+}
+
+/** Forgets the network that was being prepared. Its account keeps its key, and its ETH. */
+export function forgetNext(deps) {
+  const dir = deps.installDir || '';
+  if (jobs.get(dir)?.working) throw new HttpError(409, 'Your L2 is being started at the moment. Wait until that is done.', { code: 'SETUP_L2_STARTING' });
+  if (dir) rmSync(path.join(dir, FILES.nextVoting), { force: true });
+  jobs.delete(dir);
 }

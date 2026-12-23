@@ -146,4 +146,14 @@ describe('client host footer (VOTE_FQDN set)', () => {
     assert.doesNotMatch(footer, /mailto:/);
     assert.match(footer, /powered by/);
   });
+
+  test('always offers the source, also when the project link is hidden (AGPL)', async () => {
+    const { renderPublicHtml } = await import('../src/publicAssets.mjs');
+    for (const page of ['index.html', 'explorer.html', 'docs.html']) {
+      const html = await readFile(path.join(here, '../public', page), 'utf8');
+      const footer = renderPublicHtml(html, { voteFqdn: 'demo.example.org', projectUrl: '', sourceUrl: 'https://github.com/city/fork' }).match(/<footer[\s\S]*?<\/footer>/)[0];
+      assert.match(footer, /href="https:\/\/github\.com\/city\/fork"[^>]*>Source code/, page);
+      assert.doesNotMatch(footer, /powered by/);
+    }
+  });
 });

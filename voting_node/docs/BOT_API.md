@@ -86,7 +86,7 @@ Machine-readable copies:
 - `POST /api/auth/smart-card/challenge` (API key refused). Issue a smart-card sign-in challenge.
 - `POST /api/auth/smart-card/login` (API key refused). Complete smart-card sign-in.
 - `POST /api/auth/civic-id/login` (API key refused). Sign in with a hashed driver license or passport already bound to the person.
-- `GET /api/auth/mfa/status` (API key refused). Whether email MFA is required and whether SES is configured.
+- `GET /api/auth/mfa/status` (API key refused). Whether this sign-in still waits for a code by email, and whether one was sent.
 - `POST /api/auth/mfa/email` (API key refused). Send or confirm the email factor during sign-in.
 - `POST /api/auth/mfa/resend` (API key refused). Resend the email one-time code.
 - `POST /api/auth/mfa/verify` (API key refused). Verify the email one-time code and receive the session cookie. Body: code.
@@ -187,6 +187,7 @@ Machine-readable copies:
 - `GET /api/elections/:id/rollup` (key read). A civic vote on ZkVotingRollup: L1 status, guardians and their commitments, the final sum once closed, and the certified totals.
 - `GET /api/elections/:id/rollup/ballot-context` (key read). What a browser needs to encrypt a ballot: L1 election id, chain id, rollup address, joint key, options.
 - `GET /api/elections/:id/rollup/receipts/:nullifier` (key read). Where a ballot is: pending, committed or settled on L1 (batch number and transaction), or rejected.
+- `POST /api/elections/:id/rollup/receipts` (key read). The same, with the nullifier in the body so it does not end up in a web address or a log. Body: { nullifier }. This is what the site uses.
 - `POST /api/elections/:id/rollup/prepare` (clerk or tally_operator, signed in). Set the guardian threshold and the anonymity floor of a civic vote before it is published. Body: threshold, minBallots.
 - `POST /api/elections/:id/rollup/guardians` (tally_operator, signed in). Before the vote is published: enroll a guardian by Baby Jubjub identity key, or invite one by email (they make their key in the browser at /guardian/:id). Body: label, identityKey [x, y] | email.
 - `GET /api/elections/:id/rollup/guardians/roster` (tally_operator or clerk, signed in). Guardian roster with invite status, deadlines and the audit trail of enrolments, removals and replacements.
@@ -284,13 +285,13 @@ Machine-readable copies:
 - `GET /api/explorer/nullifiers/:value` (key read). Whether a nullifier was accepted. The nullifier does not reveal the choice or the person.
 - `GET /api/explorer/search` (key read). Search blocks, transactions, and elections.
 - `GET /api/explorer/elections/:id` (key read). Explorer view of one election.
-- `GET /api/explorer/rollup` (key read). Rollup batches from the L2 operator: number, state root, operations, and the L1 commit and execute transactions. No live ballot count.
+- `GET /api/explorer/rollup` (key read). What the L2 operator has brought to Ethereum for civic votes: each batch with its time, how many ballots and requests it holds, its L1 transactions, and whether it is final. status.trustedSettlement true: the contract believes the operator and checks no proof. first: the same for the first contract, while this site has votes on it. No ballots, no names, no live ballot count.
 ### Polls
 
 - `GET /api/polls` (key read). Token polls when POLLS_ENABLED is on. Polls are signal, not binding elections. Omitted from the Node when the flag is off. Drafts are not listed. Archived polls are hidden unless ?archived=only or ?archived=all.
 - `GET /api/polls/:id` (key read). One token poll. A draft answers 404. state is ANNOUNCED, SCHEDULED, OPEN, CLOSED, TALLYING, TALLIED, or CANCELLED. A cancelled poll carries the public reason. corrections lists any notice that supersedes a published resultHash.
-- `POST /api/polls` (API key refused). Create a draft token poll. The site owner account only, in a signed-in browser. An API key is refused. The draft is not public until it is scheduled. Body: title, pollType, options, startTime, cutoffTime, weightSource, weighting, snapshotTime or snapshotBlock (erc20_votes), quorum, passThresholdBps, minBallotWeight, summary, body, tags, discussionUrl, jurisdictionId (optional label).
-- `PATCH /api/polls/:id` (API key refused). Edit a draft, announced, or scheduled poll. The site owner account only, in a signed-in browser. An API key is refused. An announced or scheduled poll gets a new pollParamsHash. Body: any create field.
+- `POST /api/polls` (API key refused). Create a draft token poll. The site owner account only, in a signed-in browser. An API key is refused. The draft is not public until it is scheduled. Body: title, pollType, options, startTime, cutoffTime, weightSource, holdFrom start or vote (balance_hold: tokens held since voting opened, or since the ballot), weighting, snapshotTime or snapshotBlock (erc20_votes), quorum, passThresholdBps, minBallotWeight, summary, body, tags, discussionUrl, jurisdictionId (optional label).
+- `PATCH /api/polls/:id` (API key refused). Edit a draft, announced, or scheduled poll. The site owner account only, in a signed-in browser. An API key is refused. An announced or scheduled poll gets a new pollParamsHash. An announced snapshotTime cannot move (409 SNAPSHOT_ANNOUNCED). Body: any create field.
 - `DELETE /api/polls/:id` (API key refused). Delete a draft. The site owner account only, in a signed-in browser. An API key is refused. A scheduled or open poll is cancelled instead.
 - `POST /api/polls/:id/schedule` (API key refused). Publish a draft and commit pollParamsHash. The site owner account only, in a signed-in browser. An API key is refused. A start time in the past is refused with START_IN_PAST unless startNow is true. An erc20_votes poll with a future snapshotTime becomes ANNOUNCED until that block is final. Body: startNow (optional).
 - `POST /api/polls/:id/resolve-snapshot` (API key refused). Fix the snapshot block of an announced erc20_votes poll now, if a finalized block is past snapshotTime. The site owner account only, in a signed-in browser. An API key is refused. The Node also does this on its own.
@@ -300,10 +301,10 @@ Machine-readable copies:
 - `GET /api/polls/:id/weight` (key read). Read-only token weight for an address. The Node does not move tokens. erc20_votes reports getPastVotes at the Ethereum snapshot.
 - `GET /api/polls/:id/delegates` (key read). Delegates with nonzero getPastVotes at an erc20_votes snapshot. Absent on balance-hold polls.
 - `GET /api/polls/:id/snapshot-proof` (key read). Poseidon membership proof that an address and its voting power are in the snapshot root. Query: address.
-- `GET /api/polls/:id/typed-data` (key read). EIP-712 typed data a holder signs, with its digest (what a Safe or other ERC-1271 wallet signs over). Query: address, choices (format 1) or answers as JSON (format 2: several questions, approval or weighted).
+- `GET /api/polls/:id/typed-data` (key read). EIP-712 typed data a holder signs, with its digest (what a Safe or other ERC-1271 wallet signs over). The message shows the poll title and the chosen labels and covers pollParamsHash. Query: address, choices (format 1) or answers as JSON (format 2: several questions, approval or weighted).
 - `POST /api/polls/:id/typed-data` (key read). The same typed data, with the selection in the body: { address, choices } or { address, answers: [{ questionId, choices, shares }] }, optional issuedAt.
 - `POST /api/polls/proposals/typed-data` (key read). POLL_PROPOSERS=holders or both: the EIP-712 TokenPollProposal an ERC-20 holder signs. Body: { proposer, params, issuedAt? }. Answers with draftHash and digest. Nothing is stored.
-- `POST /api/polls/proposals` (key voter). POLL_PROPOSERS=holders or both: create and schedule a poll from a holder's signed proposal. The holder needs POLL_PROPOSAL_THRESHOLD at the latest finalized block. No account on this site is required.
+- `POST /api/polls/proposals` (key voter). POLL_PROPOSERS=holders or both: create and schedule a poll from a holder's signed proposal. The holder needs POLL_PROPOSAL_THRESHOLD at the latest finalized block. An erc20_votes proposal needs a snapshotTime in the future. No account on this site is required.
 - `POST /api/polls/:id/ballots` (key voter). Submit a signed token-poll ballot. No account on this site is required. A read-only key is refused.
 - `POST /api/polls/:id/tally` (key officer, signed in). A tally operator (for the poll jurisdiction or the whole site) or a platform admin posts the official tally of a closed token poll. Other accounts receive 403. Counts come from accepted ballots. A cancelled poll is never tallied.
 - `GET /api/polls/:id/results` (key read). Token poll results after tally.

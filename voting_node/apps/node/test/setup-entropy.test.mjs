@@ -1,8 +1,8 @@
 // NOT FOR PROFIT — civic public good, not a commercial product.
-// First-run setup steps 3–4: entropy ceremony host and setup entropy. One
-// accessor (entropyInfo): ZK_ENTROPY / ENTROPY_CEREMONY_URL in env win over
-// the setup screen; the value is shown only to the super admin. The vendored
-// browser library must stay identical to zk-entropy/src/index.js.
+// Entropy ceremony host and setup entropy, retired with the Groth16 ceremony: no page asks for
+// them, the API stays. One accessor (entropyInfo): ZK_ENTROPY / ENTROPY_CEREMONY_URL in env win
+// over what was saved; the value is shown only to the super admin. The vendored browser library
+// must stay identical to zk-entropy/src/index.js.
 
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
@@ -196,7 +196,7 @@ describe('zk-entropy in the demo', () => {
   });
 });
 
-describe('first-run setup entropy (steps 3–4)', () => {
+describe('setup entropy, which only the retired ceremony reads', () => {
   test('super admin saves the ceremony host and pastes its output; value is super-admin only', async () => {
     const { api, config, dir } = await boot({ allowDevLogin: true });
     const { jar } = await createAdmin(api);
@@ -299,11 +299,10 @@ describe('first-run setup entropy (steps 3–4)', () => {
     assert.equal(mine.json.entropy.value, envValue, 'env wins over the stored value');
   });
 
-  test('setup page wires steps 3–4 and the contribution page has the validated paste field', async () => {
-    const app = await readFile(path.join(here, '../public/app.js'), 'utf8');
-    assert.match(app, /setupExtraSteps: \[\.\.\.entropySetupSteps, \.\.\.siteSetupSteps\]/);
-    const steps = await readFile(path.join(here, '../public/setup-entropy.js'), 'utf8');
-    assert.match(steps, /export const entropySetupSteps = \[ceremonyStep, entropyStep\]/);
+  test('the setup asks for no entropy; the contribution page has the validated paste field', async () => {
+    for (const file of ['app.js', 'setup.js', 'setup-site.js', 'setup-voting.js', 'site-admin.js']) {
+      assert.doesNotMatch(await readFile(path.join(here, '../public', file), 'utf8'), /entropy|trusted.setup|\/ceremony/i, file);
+    }
     const cer = await readFile(path.join(here, '../public/ceremony.js'), 'utf8');
     assert.match(cer, /id: "contrib-entropy"/);
     assert.match(cer, /parseEntropyString\(raw, \{ allowHex: true \}\)/);

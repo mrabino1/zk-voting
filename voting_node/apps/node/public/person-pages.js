@@ -3,6 +3,7 @@
  * /profile lists addresses with verification color. /verify is where the code is entered.
  */
 
+import { parts, regionTag, t } from "./i18n.js";
 import { mountSignInPanel } from "./signin.js";
 import {
   provideMfaEmail,
@@ -17,7 +18,7 @@ import { emailVerificationStatus } from "./email-verify-status.js";
 function formatWhen(ms) {
   if (!ms) return "";
   try {
-    return new Date(ms).toLocaleString();
+    return new Date(ms).toLocaleString(regionTag());
   } catch {
     return "";
   }
@@ -37,12 +38,12 @@ async function loadEmailChallenge(api) {
 
 function statusBadge(h, kind) {
   if (kind === "verified") {
-    return h("span", { class: "pill-status status-verified", text: "Verified" });
+    return h("span", { class: "pill-status status-verified", text: t("register.verifiedLabel") });
   }
   if (kind === "sent") {
-    return h("span", { class: "pill-status status-code-sent", text: "Code sent" });
+    return h("span", { class: "pill-status status-code-sent", text: t("profile.codeSent", "Code sent") });
   }
-  return h("span", { class: "pill-status status-unverified", text: "Unverified" });
+  return h("span", { class: "pill-status status-unverified", text: t("identity.unverified", "Not confirmed") });
 }
 
 function renderProgress(h, view) {
@@ -52,7 +53,7 @@ function renderProgress(h, view) {
     h(
       "div",
       { class: "verify-progress-meta" },
-      h("span", { "aria-live": "polite", text: `${view.done} of ${view.total} verified` }),
+      h("span", { "aria-live": "polite", text: t("profile.progress", "{done} of {total} confirmed", { done: view.done, total: view.total }) }),
       h("span", {
         class: `verify-pct ${view.complete ? "is-complete" : "is-incomplete"}`,
         text: `${view.pct}%`,
@@ -66,7 +67,7 @@ function renderProgress(h, view) {
         "aria-valuenow": String(view.pct),
         "aria-valuemin": "0",
         "aria-valuemax": "100",
-        "aria-label": "Email verification progress",
+        "aria-label": t("profile.progressLabel", "Confirmed addresses"),
       },
       h("span", { style: { width: `${view.pct}%` } })
     )
@@ -94,16 +95,16 @@ function renderHub(h, view, { ctaHref, ctaLabel } = {}) {
         { class: "verify-hub-copy" },
         h("h2", {
           id: "verify-hub-title",
-          text: complete ? "Email verified" : "Verification required",
+          text: complete ? t("profile.verified", "Confirmed") : t("profile.required", "Not all are confirmed yet"),
         }),
         h("p", {
           text: complete
-            ? "Every address on this person is verified. Sign-in codes and notices use the primary address."
-            : "A verified address is green. An address still waiting on a code is red. Sending the code does not verify it.",
+            ? t("profile.verifiedText", "Every address of yours is confirmed. Codes and messages go to the main one.")
+            : t("profile.requiredText", "Green addresses are confirmed. Red ones still wait for the code that we send to them."),
         })
       ),
       !complete && ctaHref
-        ? h("a", { class: "btn", href: ctaHref, "data-nav": "", text: ctaLabel || "Go to verification" })
+        ? h("a", { class: "btn", href: ctaHref, "data-nav": "", text: ctaLabel || t("profile.toVerification", "Enter a code") })
         : null
     ),
     renderProgress(h, view)
@@ -119,11 +120,11 @@ function renderSentNotice(h, view) {
   return h(
     "div",
     { class: "notice notice-sent", role: "status" },
-    h("p", {}, h("strong", { text: label }), " Code sent — enter it on the verification page. The address stays unverified until that code is accepted."),
+    h("p", {}, parts(t("profile.codeSentTo", "{address}: the code is on its way. Enter it to confirm the address."), { address: h("strong", { text: label }) })),
     h(
       "p",
       { class: "toolbar" },
-      h("a", { class: "btn", href: "/verify", "data-nav": "", text: "Go to verification" })
+      h("a", { class: "btn", href: "/verify", "data-nav": "", text: t("profile.toVerification", "Enter a code") })
     )
   );
 }
@@ -133,7 +134,7 @@ function gateSignedOut(main, h, { title, lede }) {
     h(
       "div",
       { class: "page-head" },
-      h("p", { class: "kicker", text: "Registered person" }),
+      h("p", { class: "kicker", text: t("profile.kicker", "Your account") }),
       h("h1", { text: title }),
       h("p", { class: "lede", text: lede })
     ),
@@ -145,8 +146,8 @@ function gateSignedOut(main, h, { title, lede }) {
 export async function renderProfilePage(main, { h, api, me, onRefresh }) {
   if (!me?.user) {
     gateSignedOut(main, h, {
-      title: "Profile",
-      lede: "Sign in to see which email addresses are verified.",
+      title: t("chrome.navProfile"),
+      lede: t("profile.signedOut", "Sign in to see your email addresses."),
     });
     return;
   }
@@ -162,7 +163,7 @@ export async function renderProfilePage(main, { h, api, me, onRefresh }) {
         "li",
         { class: waiting ? "email-row is-waiting" : "email-row" },
         h("span", { class: "identity-list-main", text: row.email }),
-        row.primary ? h("span", { class: "pill-primary", text: "Primary" }) : null,
+        row.primary ? h("span", { class: "pill-primary", text: t("identity.primary", "Main") }) : null,
         statusBadge(h, row.verified ? "verified" : "unverified"),
         waiting ? statusBadge(h, "sent") : null,
         !row.primary && row.verified
@@ -170,7 +171,7 @@ export async function renderProfilePage(main, { h, api, me, onRefresh }) {
               class: "btn btn-secondary",
               type: "button",
               disabled: ui.busy,
-              text: "Make primary",
+              text: t("identity.makePrimary", "Make it the main one"),
               onClick: () => run(() => setPrimaryEmail(api, { id: row.id })),
             })
           : null,
@@ -178,8 +179,8 @@ export async function renderProfilePage(main, { h, api, me, onRefresh }) {
           class: "btn btn-secondary",
           type: "button",
           disabled: ui.busy || Boolean(row.primary),
-          title: row.primary ? "Set another verified address as primary before removing this one" : "Remove this email",
-          text: "Remove",
+          title: row.primary ? t("profile.primaryFirst", "Make another confirmed address the main one before you remove this") : t("identity.removeEmail", "Remove this address"),
+          text: t("guardian.office.remove"),
           onClick: () => run(() => removeBoundEmail(api, row.id)),
         })
       );
@@ -193,7 +194,7 @@ export async function renderProfilePage(main, { h, api, me, onRefresh }) {
           h("span", { class: "identity-list-main", text: view.pending.label }),
           statusBadge(h, "unverified"),
           view.pending.codeSent ? statusBadge(h, "sent") : null,
-          h("a", { class: "btn", href: "/verify", "data-nav": "", text: "Enter code" })
+          h("a", { class: "btn", href: "/verify", "data-nav": "", text: t("profile.enterCode", "Enter code") })
         )
       );
     }
@@ -202,40 +203,40 @@ export async function renderProfilePage(main, { h, api, me, onRefresh }) {
       h(
         "div",
         { class: "page-head" },
-        h("p", { class: "kicker", text: "Registered person" }),
-        h("h1", { text: "Profile" }),
+        h("p", { class: "kicker", text: t("profile.kicker", "Your account") }),
+        h("h1", { text: t("chrome.navProfile") }),
         h("p", {
           class: "lede",
-          text: "Email addresses for this person. Green is verified. Red is not. A blue note means a code is waiting on the verification page.",
+          text: t("profile.lede", "Your email addresses. Green ones are confirmed, red ones are not. Blue: a code is on its way."),
         })
       ),
-      renderHub(h, view, { ctaHref: "/verify", ctaLabel: "Go to verification" }),
+      renderHub(h, view, { ctaHref: "/verify", ctaLabel: t("profile.toVerification", "Enter a code") }),
       h(
         "section",
         { class: "panel", "aria-labelledby": "profile-email-title" },
         h(
           "div",
           { class: "verify-section-head" },
-          h("h2", { id: "profile-email-title", text: "Emails" }),
+          h("h2", { id: "profile-email-title", text: t("identity.emails", "Email addresses") }),
           h("span", { class: "pill-count", text: `${view.count}/${view.cap}` })
         ),
         h("p", {
           class: "field-hint",
-          text: "Login, MFA, and the Terms PDF use the primary address. You may bind up to 5. Exactly one is primary.",
+          text: t("profile.emailsHelp", "Codes and messages go to the main address. You can have up to 5."),
         }),
         renderSentNotice(h, view),
         rows.length
-          ? h("ul", { class: "identity-list", "aria-label": "Email addresses" }, ...rows)
-          : h("p", { class: "field-hint", text: "No email bound yet. Add one and confirm the code on the verification page." }),
+          ? h("ul", { class: "identity-list", "aria-label": t("profile.emailsLabel", "Email addresses") }, ...rows)
+          : h("p", { class: "field-hint", text: t("profile.noEmail", "No email address yet. Add one, and confirm it with the code that we send to it.") }),
         view.atCap
           ? h("p", {
               class: "notice notice-warn",
-              text: `Email cap reached (${view.cap}). Remove one before adding another.`,
+              text: t("profile.cap", "You have {cap} addresses, and more are not possible. Remove one to add another.", { cap: view.cap }),
             })
           : view.outstanding
             ? h("p", {
                 class: "field-hint",
-                text: "Finish the code that was just sent before adding another address.",
+                text: t("profile.finishFirst", "Enter the code that was just sent before you add another address."),
               })
             : ui.showAdd
               ? h(
@@ -252,7 +253,7 @@ export async function renderProfilePage(main, { h, api, me, onRefresh }) {
                       });
                     },
                   },
-                  h("label", { class: "field", for: "profile-add-email" }, "Add an email", h("input", {
+                  h("label", { class: "field", for: "profile-add-email" }, t("profile.addEmail", "Add an email address"), h("input", {
                     id: "profile-add-email",
                     name: "email",
                     type: "email",
@@ -270,13 +271,13 @@ export async function renderProfilePage(main, { h, api, me, onRefresh }) {
                       class: "btn",
                       type: "submit",
                       disabled: ui.busy,
-                      text: ui.busy ? "Sending…" : "Send verify code",
+                      text: ui.busy ? t("feedback.submitting") : t("profile.sendCode", "Send a code"),
                     }),
                     h("button", {
                       class: "btn btn-secondary",
                       type: "button",
                       disabled: ui.busy,
-                      text: "Cancel",
+                      text: t("common.cancel"),
                       onClick: () => {
                         ui.showAdd = false;
                         ui.draft = "";
@@ -288,7 +289,7 @@ export async function renderProfilePage(main, { h, api, me, onRefresh }) {
               : h("button", {
                   class: "btn btn-secondary",
                   type: "button",
-                  text: "Add an email",
+                  text: t("profile.addEmail", "Add an email address"),
                   onClick: () => {
                     ui.showAdd = true;
                     paint();
@@ -308,7 +309,7 @@ export async function renderProfilePage(main, { h, api, me, onRefresh }) {
       if (onRefresh) await onRefresh();
     } catch (err) {
       ui.busy = false;
-      ui.error = err.message || "Request failed.";
+      ui.error = err.message || t("desk.requestFailed", "That did not work.");
       paint();
     }
   }
@@ -334,8 +335,8 @@ function renderOpenCard(h, { title, address, badge, body }) {
 export async function renderEmailVerifyPage(main, { h, api, me, onRefresh }) {
   if (!me?.user) {
     gateSignedOut(main, h, {
-      title: "Verify email",
-      lede: "Sign in, then enter the code sent to an unverified address.",
+      title: t("chrome.navVerify"),
+      lede: t("verifyEmail.signedOut", "Sign in, then enter the code that we sent you."),
     });
     return;
   }
@@ -353,13 +354,13 @@ export async function renderEmailVerifyPage(main, { h, api, me, onRefresh }) {
       h(
         "div",
         { class: "notice notice-sent" },
-        h("p", {}, h("strong", { text: address || "Your email" }), " — we emailed a 6-digit code."),
+        h("p", {}, parts(t("profile.weEmailed", "We have sent a code of 6 digits to {address}."), { address: h("strong", { text: address || t("profile.yourEmail", "Your email") }) })),
         h("p", {
           text: expiresAt
-            ? `Enter it below. This code expires ${formatWhen(expiresAt)}.`
-            : "Enter it below. Codes expire after 10 minutes.",
+            ? t("verifyEmail.expires", "Enter it below. It works until {when}.", { when: formatWhen(expiresAt) })
+            : t("verifyEmail.expiresSoon", "Enter it below. A code works for 10 minutes."),
         }),
-        sentAt ? h("p", { class: "field-hint", text: `Sent ${formatWhen(sentAt)}.` }) : null
+        sentAt ? h("p", { class: "field-hint", text: t("verifyEmail.sentAt", "Sent {when}.", { when: formatWhen(sentAt) }) }) : null
       ),
       h(
         "form",
@@ -370,11 +371,11 @@ export async function renderEmailVerifyPage(main, { h, api, me, onRefresh }) {
             const code = event.target.code?.value?.trim();
             run(async () => {
               await verifyMfaCode(api, code);
-              ui.info = "Email verified.";
+              ui.info = t("verifyEmail.done", "The address is confirmed.");
             });
           },
         },
-        h("label", { class: "field", for: "verify-otp" }, "One-time code", h("input", {
+        h("label", { class: "field", for: "verify-otp" }, t("signin.oneTimeCode", "One-time code"), h("input", {
           id: "verify-otp",
           name: "code",
           class: "otp-input",
@@ -387,16 +388,16 @@ export async function renderEmailVerifyPage(main, { h, api, me, onRefresh }) {
         h(
           "div",
           { class: "toolbar" },
-          h("button", { class: "btn", type: "submit", disabled: ui.busy, text: ui.busy ? "Checking…" : "Verify" }),
+          h("button", { class: "btn", type: "submit", disabled: ui.busy, text: ui.busy ? t("common.checking") : t("verifyEmail.verify", "Confirm") }),
           h("button", {
             class: "btn btn-secondary",
             type: "button",
             disabled: ui.busy,
-            text: "Resend code",
+            text: t("signin.resendCode", "Send the code again"),
             onClick: () =>
               run(async () => {
                 await resendMfaCode(api);
-                ui.info = "A new code was sent. The previous code no longer works.";
+                ui.info = t("verifyEmail.resent", "A new code is on its way. The one before does not work any more.");
               }),
           })
         )
@@ -413,7 +414,7 @@ export async function renderEmailVerifyPage(main, { h, api, me, onRefresh }) {
           event.preventDefault();
           const email = existing || event.target.email?.value?.trim();
           if (!looksLikeEmail(email)) {
-            ui.error = "Enter a valid email address.";
+            ui.error = t("verifyEmail.badEmail", "That is not an email address.");
             paint();
             return;
           }
@@ -421,8 +422,8 @@ export async function renderEmailVerifyPage(main, { h, api, me, onRefresh }) {
         },
       },
       existing
-        ? h("p", { text: "This address is saved but not verified. Send a code, then enter it here." })
-        : h("label", { class: "field", for: "verify-email" }, "Email", h("input", {
+        ? h("p", { text: t("verifyEmail.notYet", "This address is not confirmed yet. Send a code to it, then enter it here.") })
+        : h("label", { class: "field", for: "verify-email" }, t("guardian.office.guardianEmail"), h("input", {
             id: "verify-email",
             name: "email",
             type: "email",
@@ -433,7 +434,7 @@ export async function renderEmailVerifyPage(main, { h, api, me, onRefresh }) {
         class: "btn",
         type: "submit",
         disabled: ui.busy,
-        text: ui.busy ? "Sending…" : label,
+        text: ui.busy ? t("feedback.submitting") : label,
       }))
     );
   }
@@ -445,7 +446,7 @@ export async function renderEmailVerifyPage(main, { h, api, me, onRefresh }) {
       if (waiting) {
         tiles.push(
           renderOpenCard(h, {
-            title: "Confirm this address",
+            title: t("verifyEmail.confirm", "Confirm this address"),
             address: row.email,
             badge: statusBadge(h, "unverified"),
             body: codeForm(row.email),
@@ -459,20 +460,20 @@ export async function renderEmailVerifyPage(main, { h, api, me, onRefresh }) {
             h(
               "div",
               { class: "verify-section-head" },
-              h("h2", { text: row.primary ? "Primary email" : "Email" }),
+              h("h2", { text: row.primary ? t("verifyEmail.primary", "Main email address") : t("guardian.office.guardianEmail") }),
               statusBadge(h, "verified")
             ),
             h("p", { class: "verify-address", text: row.email }),
-            h("p", { class: "field-hint", text: "Verified. This inbox can receive sign-in codes." })
+            h("p", { class: "field-hint", text: t("verifyEmail.canReceive", "Confirmed. Codes and messages can go here.") })
           )
         );
       } else {
         tiles.push(
           renderOpenCard(h, {
-            title: "Unverified email",
+            title: t("verifyEmail.unverified", "Not confirmed yet"),
             address: row.email,
             badge: statusBadge(h, "unverified"),
-            body: sendForm({ label: "Send verify code", existing: row.email }),
+            body: sendForm({ label: t("profile.sendCode", "Send a code"), existing: row.email }),
           })
         );
       }
@@ -481,7 +482,7 @@ export async function renderEmailVerifyPage(main, { h, api, me, onRefresh }) {
     if (view.pending) {
       tiles.push(
         renderOpenCard(h, {
-          title: view.pending.needsEmail ? "Email needed" : "Confirm this address",
+          title: view.pending.needsEmail ? t("verifyEmail.needed", "An email address is needed") : t("verifyEmail.confirm", "Confirm this address"),
           address: view.pending.needsEmail ? "" : view.pending.label,
           badge: statusBadge(h, view.pending.codeSent ? "unverified" : "unverified"),
           body: view.pending.needsEmail
@@ -495,27 +496,27 @@ export async function renderEmailVerifyPage(main, { h, api, me, onRefresh }) {
                     run(() => provideMfaEmail(api, email));
                   },
                 },
-                h("label", { class: "field", for: "verify-need-email" }, "Email", h("input", {
+                h("label", { class: "field", for: "verify-need-email" }, t("guardian.office.guardianEmail"), h("input", {
                   id: "verify-need-email",
                   name: "email",
                   type: "email",
                   autocomplete: "email",
                   required: true,
                 })),
-                h("button", { class: "btn", type: "submit", disabled: ui.busy, text: "Send code" })
+                h("button", { class: "btn", type: "submit", disabled: ui.busy, text: t("signin.sendCode", "Send code") })
               )
             : view.pending.codeSent
               ? codeForm(view.pending.label)
-              : sendForm({ label: "Send verify code", existing: view.pending.email || "" })
+              : sendForm({ label: t("profile.sendCode", "Send a code"), existing: view.pending.email || "" })
         })
       );
     } else if (!view.emails.length) {
       tiles.push(
         renderOpenCard(h, {
-          title: "Verify an email",
+          title: t("verifyEmail.first", "Confirm your email address"),
           address: "",
           badge: statusBadge(h, "unverified"),
-          body: sendForm({ label: "Send verify code" }),
+          body: sendForm({ label: t("profile.sendCode", "Send a code") }),
         })
       );
     }
@@ -524,16 +525,16 @@ export async function renderEmailVerifyPage(main, { h, api, me, onRefresh }) {
       h(
         "div",
         { class: "page-head" },
-        h("p", { class: "kicker", text: "Registered person" }),
-        h("h1", { text: "Verify email" }),
+        h("p", { class: "kicker", text: t("profile.kicker", "Your account") }),
+        h("h1", { text: t("chrome.navVerify") }),
         h("p", {
           class: "lede",
-          text: "Gold means this step is still open. Blue means the code is in the inbox. Green means the address is verified.",
+          text: t("verifyEmail.lede", "We send you a code. When you enter it here, we know that the address is yours."),
         }),
         h(
           "p",
           { class: "toolbar" },
-          h("a", { class: "btn btn-secondary", href: "/profile", "data-nav": "", text: "Profile" })
+          h("a", { class: "btn btn-secondary", href: "/profile", "data-nav": "", text: t("chrome.navProfile") })
         )
       ),
       renderHub(h, view),
@@ -541,9 +542,9 @@ export async function renderEmailVerifyPage(main, { h, api, me, onRefresh }) {
         ? h(
             "section",
             { class: "panel verify-done" },
-            h("h2", { text: "Verification complete" }),
-            h("p", { text: "There is no code waiting. Add another address from Profile if you need one." }),
-            h("a", { class: "btn btn-secondary", href: "/profile", "data-nav": "", text: "Manage emails" })
+            h("h2", { text: t("verifyEmail.complete", "All done") }),
+            h("p", { text: t("verifyEmail.completeText", "No code is waiting. You can add another address under Profile.") }),
+            h("a", { class: "btn btn-secondary", href: "/profile", "data-nav": "", text: t("verifyEmail.manage", "My email addresses") })
           )
         : null,
       ...tiles,
@@ -562,7 +563,7 @@ export async function renderEmailVerifyPage(main, { h, api, me, onRefresh }) {
       if (onRefresh) await onRefresh();
     } catch (err) {
       ui.busy = false;
-      ui.error = err.message || "Request failed.";
+      ui.error = err.message || t("desk.requestFailed", "That did not work.");
       paint();
     }
   }

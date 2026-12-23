@@ -79,7 +79,7 @@ abstract contract RollupTest is Test {
         c.startTime = uint64(block.timestamp + 2 days);
         c.cutoffTime = uint64(block.timestamp + 3 days);
         c.questionSizes = sizes1(3);
-        c.minBallots = 3;
+        c.minBallots = 5;
         c.registrar = registrar;
         c.officer = officer;
         c.guardians = guardianKeys;

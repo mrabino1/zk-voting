@@ -254,6 +254,21 @@ export class WriterLease {
     }
   }
 
+  /**
+   * The data this holder just opened was last written under `epoch`. Data restored from a backup
+   * or moved to a new host arrives with the old host's count, while the lock starts at 1 again;
+   * without this every write would look like a stale one. Only the holder may move the count on.
+   */
+  advancePast(epoch) {
+    const seen = Math.floor(Number(epoch) || 0);
+    if (!this.held || seen <= this.epoch) return this.epoch;
+    this.assertFence();
+    this.epoch = seen + 1;
+    this._writeEpoch(this.epoch);
+    this._writeOwner(this.epoch);
+    return this.epoch;
+  }
+
   startHeartbeat() {
     if (this._timer) return;
     this._timer = setInterval(() => {

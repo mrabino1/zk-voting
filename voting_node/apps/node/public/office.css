@@ -679,3 +679,49 @@ textarea.builder-body {
   padding: 0.2rem 0.6rem;
   font-size: 0.9em;
 }
+
+/* Guardian page: the key to compare, and the command that checks it on Ethereum. */
+.guardian-fingerprint,
+.guardian-check {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* Where a vote or a guardian is: the same strip as on the voters' pages (voter-theme.css). */
+.phase-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  list-style: none;
+  padding: 0;
+  margin: 0.25rem 0 0.75rem;
+}
+
+.phase-step {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0.2rem 0.8rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.phase-step.is-done {
+  color: var(--ink);
+}
+
+.phase-step.is-done::before {
+  content: "✓ ";
+}
+
+.phase-step.is-current {
+  border-color: var(--gold);
+  background: color-mix(in srgb, var(--gold) 14%, var(--paper));
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.guardian-papers {
+  border-inline-start: 3px solid var(--line);
+  padding-inline-start: 1rem;
+  margin: 0 0 1rem;
+}

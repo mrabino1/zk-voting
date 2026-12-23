@@ -2,7 +2,8 @@
 // Plurality tally decrypts the product of one-hot ciphertexts.
 // Individual envelopes are not opened here. Sealed rankings open in rankedTally.mjs.
 
-import { aggregateCiphertexts, decryptAggregateCounts } from './aggregateBallot.mjs';
+import { ballotSetHash } from '../public/tally-proof.js';
+import { aggregateCiphertexts, aggregateOptionId, decryptAggregateCounts, parseAggregateEnvelope } from './aggregateBallot.mjs';
 import { HttpError } from './http.mjs';
 import { TALLY_SCHEME_OPENS_BALLOTS, countsEqual, expectedCountLength } from './tallyCrypto.mjs';
 
@@ -87,13 +88,26 @@ export async function openBallots(election, envelopes, partialGroups, questions,
       acceptedBallots: expected,
     });
   }
+  const nSlots = Math.max(expectedCountLength(questions || election.questions), 1);
+  const ciphertexts = live.map((env) => ciphertextForTally(env));
+  const proofBase = {
+    scheme: ceremony.scheme,
+    tallyPubKey: ceremony.publicKey,
+    threshold: ceremony.threshold,
+    verificationKeys: ceremony.verificationKeys,
+    ballots: live.length,
+  };
+  if (!live.length) {
+    // Nobody voted: nothing to add up or open.
+    const zeros = Array(nSlots).fill(0);
+    return { counts: zeros, nSlots, aggregation: 'homomorphic', proof: { ...proofBase, sum: zeros.map(() => null), shares: [] } };
+  }
   let product;
   try {
-    product = aggregateCiphertexts(live.map((env) => ciphertextForTally(env)));
+    product = aggregateCiphertexts(ciphertexts);
   } catch (err) {
     httpFromCrypto(err);
   }
-  const nSlots = Math.max(expectedCountLength(questions || election.questions), 1);
   if (product.nOptions !== nSlots) {
     throw new HttpError(400, 'aggregate envelope width does not match the ballot', {
       code: 'OPTION_RANGE',
@@ -115,10 +129,22 @@ export async function openBallots(election, envelopes, partialGroups, questions,
   } catch (err) {
     httpFromCrypto(err);
   }
+  const sumTags = new Set(counts.map((_, j) => aggregateOptionId(j)));
   return {
     counts,
     nSlots,
     aggregation: 'homomorphic',
+    // Public: the encrypted sum and the shares that open it. verifyTallyProof checks them.
+    proof: {
+      ...proofBase,
+      ballotSetHash: await ballotSetHash(ciphertexts.map((c) => parseAggregateEnvelope(c).ballotHash)),
+      sum: product.options.map((o) => ({ c1: o.c1Hex, c2: o.c2Hex })),
+      shares: (partialGroups || [])
+        .map((g) => ({ index: Number(g.index), partials: (g.partials || []).filter((row) => sumTags.has(row.ballotHash)) }))
+        .filter((g) => g.partials.length === counts.length)
+        .sort((a, b) => a.index - b.index)
+        .slice(0, ceremony.threshold),
+    },
   };
 }
 

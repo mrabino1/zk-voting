@@ -1,26 +1,33 @@
 /**
  * NOT FOR PROFIT — ZK-Voting is a civic public good. Not a commercial product.
  *
- * A named host is the operator's install: their hostname, their database,
- * their pages. The Demo label is only for a process that has not set VOTE_FQDN.
+ * Every installation is the site of whoever runs it. The Demo label and the sample elections are
+ * for a demo (IS_DEMO=1) that has no address of its own. A site with an address (VOTE_FQDN) also
+ * drops the project's banner and footer for its own.
  */
+
+import { t } from "./i18n.js";
 
 export function namedVotingHost(config) {
   return Boolean(String(config?.vote?.fqdn || "").trim());
 }
 
-/** True only after config loaded and the host has no voting hostname. */
-export function showsDemoChrome(config) {
-  return Boolean(config) && !namedVotingHost(config);
+/** Somebody's own site. False for a demo, and while /api/config has not answered yet. */
+export function ownSite(config) {
+  return Boolean(config) && (namedVotingHost(config) || config.isDemo !== true);
 }
 
-/** The Northbridge sample roll is only for an unnamed demo. A VOTE_FQDN install never shows it. */
+export function showsDemoChrome(config) {
+  return Boolean(config) && !ownSite(config);
+}
+
+/** Invented elections are for a demo only: on a site of somebody's own an empty list is empty. */
 export function allowSampleRoll(config) {
-  return !namedVotingHost(config);
+  return showsDemoChrome(config);
 }
 
 export function footerMetaKey(config) {
-  return namedVotingHost(config) ? "chrome.footerMetaHost" : "chrome.footerMeta";
+  return ownSite(config) ? "chrome.footerMetaHost" : "chrome.footerMeta";
 }
 
 function clientBrandOf(config) {
@@ -85,7 +92,7 @@ export function paintClientHost(doc, config) {
     } catch {
       /* keep as given */
     }
-    a.append(img, doc.createTextNode(`powered by ${host}`));
+    a.append(img, doc.createTextNode(t("chrome.poweredBy", "powered by {host}", { host })));
     p.append(a);
     footer.append(p);
   }

@@ -2,6 +2,7 @@
 
 import { Router } from 'express';
 
+import { bodyName } from '../bodies.mjs';
 import { asyncHandler, HttpError } from '../http.mjs';
 import { requireAuth, requireRole, requireSuperAdmin, publicUser } from '../auth.mjs';
 import { REASON_CODES } from '../reasonCodes.mjs';
@@ -14,7 +15,7 @@ function publicJurisdiction(row) {
   if (!row) return null;
   return {
     id: row.id,
-    name: row.name,
+    name: bodyName(row),
     metadataURI: row.metadataURI || '',
     l1JurisdictionId: row.l1JurisdictionId || null,
   };
@@ -54,7 +55,7 @@ async function grantResponse(deps, req, result) {
     skipReason: result.user ? (result.created ? null : 'already_granted') : 'no_user',
     contactEmail: req.body?.contactEmail,
     jurisdictionId: result.jurisdiction.id,
-    jurisdictionName: result.jurisdiction.name,
+    jurisdictionName: bodyName(result.jurisdiction),
     grantedByHandle: req.user.handle,
   });
   return {

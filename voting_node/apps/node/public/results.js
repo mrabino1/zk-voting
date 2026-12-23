@@ -4,12 +4,31 @@
  * winners and ties. A poll may also show almost-live hourly choice sums.
  */
 
-import { civicContestCard, contestPhaseStrip } from "./contests.js";
+import { civicContestCard, contestPhaseStrip, contestPlace, practiceNotice } from "./contests.js";
 import { electionTypeLabel, resultsAreSealed, sealedUntilLabel } from "./election-type-ui.js";
 import { t } from "./i18n.js";
 import { cancelledNotice } from "./civic-roll.js";
+import { listOf, outcomeText } from "./outcome-text.js";
 import { renderRollupResults } from "./rollup-results.js";
 import { isRollupVote } from "./rollup-vote.js";
+import { verifyTallyProof } from "./tally-proof.js";
+import { present } from "./nodes.js";
+
+/** The reader's own check, in this browser, that the counts are what the encrypted ballots add up to. */
+function tallyProofNote(h, election, electionId) {
+  const { tally } = election;
+  const note = h("p", { class: "notice", role: "status", "data-tally-proof": "", text: t("results.proofChecking") });
+  verifyTallyProof({ electionId, tallyPubKey: election.tallyPubKey, counts: tally?.counts, proof: tally?.proof }).then((check) => {
+    note.className = check.ok ? "notice" : "notice notice-error";
+    note.dataset.tallyProof = check.ok ? "ok" : "failed";
+    note.textContent = check.ok
+      ? t("results.proofOk", { ballots: String(tally.proof.ballots) })
+      : tally?.proof
+        ? t("results.proofBad", { error: check.error })
+        : t("results.proofNone");
+  });
+  return note;
+}
 
 function percent(share) {
   if (share == null || !Number.isFinite(Number(share))) return "—";
@@ -19,25 +38,25 @@ function percent(share) {
 function emptyCopy(status) {
   if (status === "open") {
     return {
-      title: "Voting is open",
-      body: "Option counts in the final tally appear after a tally is posted. Public turnout is the last hourly snapshot, so a person leaving a voting office cannot be matched to a live jurisdiction tick.",
+      title: t("results.votingOpen"),
+      body: t("results.emptyOpenBody"),
     };
   }
   if (status === "awaiting_tally" || status === "closed") {
     return {
-      title: "Awaiting final tally",
-      body: "Polls are closed. Option counts and a declared winner are published when the tally operator posts a valid tally.",
+      title: t("results.emptyClosedTitle"),
+      body: t("results.emptyClosedBody"),
     };
   }
   if (status === "roll_frozen") {
     return {
-      title: "Roll frozen",
-      body: "Voting has not opened. The final tally appears after the poll closes and a tally is posted.",
+      title: t("results.rollFrozen"),
+      body: t("results.emptySoonBody"),
     };
   }
   return {
-    title: "Results not posted",
-    body: "This election has no final tally yet. Option counts are not estimated from live ballots.",
+    title: t("results.notPosted"),
+    body: t("results.emptyGeneric"),
   };
 }
 
@@ -48,27 +67,26 @@ function outcomeBanner(question, h) {
     return h(
       "div",
       { class: "notice notice-warn", role: "status" },
-      h("p", { text: outcome.note || "Ranked-choice winner is not computed on this page." })
+      h("p", { text: outcomeText(outcome) })
     );
   }
   if (outcome.status === "tie") {
     return h(
       "div",
       { class: "notice notice-warn results-tie", role: "status" },
-      h("p", { class: "results-kicker", text: "Tie" }),
-      h("p", { text: outcome.note })
+      h("p", { class: "results-kicker", text: t("results.tie") }),
+      h("p", { text: outcomeText(outcome) })
     );
   }
   if (outcome.status === "winner") {
-    const names = (outcome.winners || []).map((w) => w.label).join(", ") || outcome.winner?.label;
     const irv = outcome.method === "irv" || question.method === "irv";
     return h(
       "div",
       { class: "notice notice-ok results-winner", role: "status" },
-      h("p", { class: "results-kicker", text: irv ? "IRV winner" : outcome.winners?.length > 1 ? "Plurality winners" : "Plurality winner" }),
-      h("p", { text: outcome.note || `${names} declared.` }),
+      h("p", { class: "results-kicker", text: irv ? t("results.irvWinner", "Winner by order of choice") : t("results.pluralityWinner") }),
+      h("p", { text: outcomeText(outcome) }),
       outcome.tieBroken
-        ? h("p", { class: "field-hint", text: "First-place tie broken by lexicographic option id." })
+        ? h("p", { class: "field-hint", text: t("results.lexTie") })
         : null
     );
   }
@@ -76,7 +94,7 @@ function outcomeBanner(question, h) {
     return h(
       "div",
       { class: "notice", role: "status" },
-      h("p", { text: outcome.note || "No votes were counted for any option." })
+      h("p", { text: outcomeText(outcome) })
     );
   }
   return null;
@@ -113,6 +131,7 @@ function optionRow(opt, question, h) {
 function irvRoundsTable(question, h) {
   const rounds = question.rounds || question.outcome?.rounds;
   if (!Array.isArray(rounds) || !rounds.length) return null;
+  const label = (id) => question.options.find((o) => String(o.id) === String(id))?.label || String(id);
   return h(
     "div",
     { class: "table-wrap" },
@@ -125,11 +144,11 @@ function irvRoundsTable(question, h) {
         h(
           "tr",
           {},
-          h("th", { text: "Round" }),
-          h("th", { text: "Continuing" }),
-          h("th", { text: "Exhausted" }),
-          h("th", { text: "Eliminated" }),
-          h("th", { text: "Counts" })
+          h("th", { text: t("results.round") }),
+          h("th", { text: t("results.continuing") }),
+          h("th", { text: t("results.exhausted") }),
+          h("th", { text: t("results.eliminated") }),
+          h("th", { text: t("results.counts") })
         )
       ),
       h(
@@ -142,8 +161,8 @@ function irvRoundsTable(question, h) {
             h("td", { text: String(round.round) }),
             h("td", { text: String(round.continuing ?? "—") }),
             h("td", { text: String(round.exhausted ?? "—") }),
-            h("td", { text: round.eliminated || "—" }),
-            h("td", { text: round.counts ? JSON.stringify(round.counts) : "—" })
+            h("td", { text: round.eliminated ? label(round.eliminated) : "—" }),
+            h("td", { text: round.counts ? Object.entries(round.counts).map(([id, count]) => `${label(id)}: ${count}`).join(" · ") : "—" })
           )
         )
       )
@@ -157,18 +176,18 @@ function questionBlock(question, h) {
   return h(
     "section",
     { class: "question results-question", "aria-labelledby": `results-q-${question.id}` },
-    h("h2", { id: `results-q-${question.id}`, text: question.prompt || "Question" }),
+    h("h2", { id: `results-q-${question.id}`, text: question.prompt || t("results.questionFallback") }),
     h(
       "p",
       {
         class: "field-hint",
         text: irv
-          ? "Instant-runoff (ranked choice)."
+          ? t("results.irvMethod")
           : ranked
-            ? "Ranked-choice / IRV is not computed here."
+            ? t("results.irvMissing")
             : question.seats > 1
-              ? `Plurality, ${question.seats} seats.`
-              : "Plurality (most votes).",
+              ? t("results.pluralitySeats", { count: question.seats })
+              : t("results.plurality"),
       }
     ),
     outcomeBanner(question, h),
@@ -182,7 +201,7 @@ function questionBlock(question, h) {
         h(
           "thead",
           {},
-          h("tr", {}, h("th", { text: "Option" }), h("th", { text: "Count" }), h("th", { text: "Share" }), h("th", { class: "visually-hidden", text: "Share bar" }))
+          h("tr", {}, h("th", { text: t("results.option") }), h("th", { text: t("results.count") }), h("th", { text: t("results.share") }), h("th", { class: "visually-hidden", text: t("results.shareBar") }))
         ),
         h("tbody", {}, ...question.options.map((opt) => optionRow(opt, question, h)))
       )
@@ -212,14 +231,14 @@ export async function renderResults(main, ctx) {
     const loaded = await loadElection(electionId);
     if (!loaded.election) {
       main.replaceChildren(
-        h("div", { class: "page-head" }, h("h1", { text: "Election not found" }), h("p", { text: `No election ${electionId} on this Node.` })),
-        h("p", {}, h("a", { class: "btn", href: "/", "data-nav": "", text: "Back to elections" }))
+        h("div", { class: "page-head" }, h("h1", { text: t("common.electionNotFound") }), h("p", { text: t("common.noElectionOnNode", { id: electionId }) })),
+        h("p", {}, h("a", { class: "btn", href: "/", "data-nav": "", text: t("common.backToElections") }))
       );
       return;
     }
     source = loaded.source;
     const election = loaded.election;
-    const st = electionStateInfo(election.state);
+    const st = electionStateInfo(election.state, election.cancelled);
     const status =
       election.state === 4 ? "tallied" : election.state === 3 ? "awaiting_tally" : election.state === 2 ? "open" : election.state === 1 ? "roll_frozen" : "created";
     payload = {
@@ -230,7 +249,7 @@ export async function renderResults(main, ctx) {
         status,
         message:
           source === "sample"
-            ? "This is the built-in sample roll. The final tally loads from the Node at GET /api/elections/:id/results."
+            ? t("results.sampleApi")
             : emptyCopy(status).body,
         questions: (election.questions || SAMPLE_QUESTIONS).map((q) => ({
           id: q.id,
@@ -257,7 +276,7 @@ export async function renderResults(main, ctx) {
     return;
   }
   const results = payload.results || {};
-  const st = electionStateInfo(election.state);
+  const st = electionStateInfo(election.state, election.cancelled);
   const sealed = resultsAreSealed(election) || resultsAreSealed(results);
   if (sealed) {
     const endText = sealedUntilLabel(election.sealedUntil ? election : { ...election, sealedUntil: election.cutoffTime }, formatTime);
@@ -265,8 +284,8 @@ export async function renderResults(main, ctx) {
       h(
         "div",
         { class: "page-head" },
-        h("p", { class: "kicker", text: election.jurisdiction || election.jurisdictionId || t("results.observers") }),
-        h("h1", { text: election.title || `Election ${electionId}` }),
+        h("p", { class: "kicker", text: contestPlace(election) }),
+        h("h1", { text: election.title || t("sample.electionFallback", { id: electionId }) }),
         h(
           "p",
           { class: "cluster" },
@@ -274,6 +293,7 @@ export async function renderResults(main, ctx) {
           h("span", { class: "status-pill status-created", text: electionTypeLabel(election) })
         ),
         contestPhaseStrip(h, election, { tabs: true }),
+        practiceNotice(h, election),
         h(
           "ul",
           { class: "meta-list" },
@@ -305,35 +325,36 @@ export async function renderResults(main, ctx) {
     h(
       "div",
       { class: "page-head" },
-      h("p", { class: "kicker", text: election.jurisdiction || election.jurisdictionId || "Election results" }),
-      h("h1", { text: election.title || `Election ${electionId}` }),
+      h("p", { class: "kicker", text: contestPlace(election) }),
+      h("h1", { text: election.title || t("sample.electionFallback", { id: electionId }) }),
       h(
         "p",
         { class: "cluster" },
         h("span", { class: `status-pill ${st.className}`, text: st.label }),
         available
-          ? h("span", { class: "status-pill status-tallied", text: "Final tally" })
-          : h("span", { class: "status-pill status-created", text: "No tally yet" }),
-        source === "sample" ? h("span", { class: "status-pill status-created", text: "Sample" }) : null
+          ? h("span", { class: "status-pill status-tallied", text: t("results.certified") })
+          : h("span", { class: "status-pill status-created", text: t("results.noTally") }),
+        source === "sample" ? h("span", { class: "status-pill status-created", text: t("common.sample") }) : null
       ),
       contestPhaseStrip(h, election, { tabs: true }),
+        practiceNotice(h, election),
       h(
         "ul",
         { class: "meta-list" },
-        h("li", {}, h("span", { class: "lbl", text: "Election id" }), h("span", { text: String(election.id || election.electionId) })),
-        h("li", {}, h("span", { class: "lbl", text: "Opens" }), h("span", { text: formatTime(election.startTime) })),
-        h("li", {}, h("span", { class: "lbl", text: "Cutoff" }), h("span", { text: formatTime(election.cutoffTime) })),
+        h("li", {}, h("span", { class: "lbl", text: t("results.electionId") }), h("span", { text: String(election.id || election.electionId) })),
+        h("li", {}, h("span", { class: "lbl", text: t("results.opens") }), h("span", { text: formatTime(election.startTime) })),
+        h("li", {}, h("span", { class: "lbl", text: t("results.cutoff") }), h("span", { text: formatTime(election.cutoffTime) })),
         h(
           "li",
           {},
-          h("span", { class: "lbl", text: "Published ballots" }),
+          h("span", { class: "lbl", text: t("results.publishedBallots") }),
           h("span", { text: String(election.acceptedBallots ?? results.publishedAcceptedBallots ?? "—") })
         ),
         available
           ? h(
               "li",
               {},
-              h("span", { class: "lbl", text: "Tally posted" }),
+              h("span", { class: "lbl", text: t("results.tallyPosted") }),
               h("span", { text: formatTime(results.tallyPostedAt || election.tally?.postedAt) })
             )
           : null,
@@ -341,8 +362,8 @@ export async function renderResults(main, ctx) {
           ? h(
               "li",
               {},
-              h("span", { class: "lbl", text: "Excluded ballots" }),
-              h("span", { text: `${results.excludedCount} not counted` })
+              h("span", { class: "lbl", text: t("results.excluded", "Ballots that do not count") }),
+              h("span", { text: t("results.notCounted", "{count} do not count", { count: results.excludedCount }) })
             )
           : null
       ),
@@ -350,25 +371,26 @@ export async function renderResults(main, ctx) {
         "p",
         {
           class: "field-hint",
-          text: "Choice-level data is never shown here. Explorer vote proofs wait until the hour closes and the disclosure delay elapses.",
+          text: t("results.privacy"),
         }
       )
     ),
   ];
 
   if (Number(results.excludedCount) > 0) {
-    const reasons = (results.excludedReasons || [])
-      .map((row) => `${row.count} — ${row.reason}`)
-      .join("; ");
+    // "excluded" says nothing that the sentence does not say already.
+    const reasons = listOf((results.excludedReasons || []).filter((row) => row.reason !== "excluded").map((row) => `${row.reason}: ${row.count}`));
     children.push(
       h(
         "div",
         { class: "notice", role: "status" },
-        h("h2", { text: "Excluded ballots" }),
+        h("h2", { text: t("results.excluded", "Ballots that do not count") }),
         h(
           "p",
           {
-            text: `${results.excludedCount} accepted ballot${Number(results.excludedCount) === 1 ? "" : "s"} not counted. ${Number(results.excludedCount) === 1 ? "It was" : "They were"} not posted to the chain. ${reasons}`,
+            text: Number(results.excludedCount) === 1
+              ? t("results.oneExcluded", "One accepted ballot does not count. {reasons}", { reasons })
+              : t("results.manyExcluded", "Accepted ballots that do not count: {count}. {reasons}", { count: results.excludedCount, reasons }),
           }
         )
       )
@@ -380,7 +402,7 @@ export async function renderResults(main, ctx) {
       h(
         "div",
         { class: "notice notice-warn", role: "status" },
-        h("p", { text: results.message })
+        h("p", { text: t("results.sampleApi") })
       )
     );
   } else if (!available) {
@@ -389,22 +411,23 @@ export async function renderResults(main, ctx) {
         "div",
         { class: "notice notice-warn empty-results", role: "status" },
         h("h2", { text: empty.title }),
-        h("p", { text: results.message || empty.body })
+        h("p", { text: results.hiddenUntil ? t("results.gate", "The numbers for each answer stay hidden until {count} people have voted, or until the poll ends.", { count: results.hiddenUntil }) : empty.body })
       )
     );
   } else {
-    children.push(h("p", { class: "lede", text: results.message }));
+    children.push(h("p", { class: "lede", text: t("results.countedLede", "This is the count of all ballots, made after the end. It never shows who chose what. Ballots that do not count are left out.") }));
+    children.push(tallyProofNote(h, election, String(election.electionId || election.id)));
   }
 
   if (payload.choiceBlocks) {
-    children.push(choiceBlocksSection(payload.choiceBlocks, h, formatTime));
+    children.push(choiceBlocksSection(payload.choiceBlocks, h, formatTime, available));
   }
 
   if (available && Array.isArray(results.questions)) {
     children.push(...results.questions.map((q) => questionBlock(questionWithDefaults(q), h)));
   } else if (Array.isArray(results.questions) && results.questions.length) {
     children.push(
-      h("h2", { text: "Questions on this ballot" }),
+      h("h2", { text: t("results.questions") }),
       ...results.questions.map((q) =>
         h(
           "section",
@@ -424,19 +447,19 @@ export async function renderResults(main, ctx) {
     h(
       "div",
       { class: "toolbar" },
-      h("a", { class: "btn btn-secondary", href: "/", "data-nav": "", text: "All elections" }),
+      h("a", { class: "btn btn-secondary", href: "/", "data-nav": "", text: t("common.allElections") }),
       h(
         "a",
         {
           class: "btn btn-secondary",
           href: `/outcomes/${encodeURIComponent(election.id || electionId)}`,
           "data-nav": "",
-          text: "Outcomes monitor",
+          text: t("outcomes.monitor", "Results that were checked"),
         }
       ),
       h(
         "a",
-        { class: "btn btn-secondary", href: `/vote/${encodeURIComponent(election.id || electionId)}`, "data-nav": "", text: "Ballot" }
+        { class: "btn btn-secondary", href: `/vote/${encodeURIComponent(election.id || electionId)}`, "data-nav": "", text: t("results.ballot") }
       ),
       h(
         "a",
@@ -444,14 +467,14 @@ export async function renderResults(main, ctx) {
           class: "btn btn-secondary",
           href: `/elections/${encodeURIComponent(election.id || electionId)}/info`,
           "data-nav": "",
-          text: "Candidate / measure info",
+          text: t("results.candidateInfo"),
         }
       ),
-      h("a", { class: "btn btn-secondary", href: payload.explorerPath || `/explorer#/election/${encodeURIComponent(election.id || electionId)}`, text: "Explorer" })
+      h("a", { class: "btn btn-secondary", href: payload.explorerPath || `/explorer#/election/${encodeURIComponent(election.id || electionId)}`, text: t("results.explorer") })
     )
   );
 
-  main.replaceChildren(...children);
+  main.replaceChildren(...present(children));
   showCancelled();
 }
 
@@ -463,9 +486,12 @@ function questionWithDefaults(q) {
   };
 }
 
-function choiceBlocksSection(choiceBlocks, h, formatTime) {
+function choiceBlocksSection(choiceBlocks, h, formatTime, final) {
   if (!choiceBlocks || !Array.isArray(choiceBlocks.blocks)) return null;
-  const rows = choiceBlocks.blocks.map((block) => {
+  // Once the final count is there, sums that were not opened before stay closed: nobody waits for them.
+  const blocks = final ? choiceBlocks.blocks.filter((block) => block.questions?.length) : choiceBlocks.blocks;
+  if (final && !blocks.length) return null;
+  const rows = blocks.map((block) => {
     const start = formatTime(block.hourStart);
     const end = formatTime(block.hourEnd);
     const questions =
@@ -482,7 +508,8 @@ function choiceBlocksSection(choiceBlocks, h, formatTime) {
     return h(
       "section",
       { class: "choice-block" },
-      h("h3", { text: `${start} – ${end}` }),
+      // A site that does not publish by the hour has one block, without hours.
+      block.hourEnd ? h("h3", { text: `${start} – ${end}` }) : null,
       h("p", { class: "field-hint", text: t("results.blockBallots", { count: block.ballots }) }),
       ...questions
     );
@@ -510,25 +537,25 @@ export async function renderResultsIndex(main, ctx) {
   const { elections, source } = showArchived ? await loadArchivedElections(ctx) : await loadElections();
   const list =
     elections.length === 0
-      ? h("div", { class: "notice notice-warn" }, h("p", { text: source === "unavailable" ? "The election list could not be loaded." : "No elections are published on this Node yet." }))
+      ? h("div", { class: "notice notice-warn" }, h("p", { text: source === "unavailable" ? t("elections.notLoaded", "The list of votes could not be loaded.") : t("elections.none", "There are no votes here yet.") }))
       : h(
           "div",
           { class: "contest-grid", role: "list" },
           ...elections.map((election) => {
-            const st = electionStateInfo(election.state);
+            const st = electionStateInfo(election.state, election.cancelled);
             return civicContestCard(h, election, {
               formatTime,
               state: st,
               typeLabel: electionTypeLabel(election),
               href: `/elections/${encodeURIComponent(election.id)}/results`,
               sealedText: resultsAreSealed(election) ? sealedUntilLabel(election, formatTime) : "",
-              foot: resultsAreSealed(election) ? t("results.sealedStatus") : election.state >= 4 ? "Final tally" : "Results status",
+              foot: resultsAreSealed(election) ? t("results.sealedStatus") : election.state >= 4 ? t("results.certifiedResults") : t("results.resultsStatus"),
               actions: [
                 h("a", {
                   class: election.state >= 4 ? "btn" : "btn btn-secondary",
                   href: `/elections/${encodeURIComponent(election.id)}/results`,
                   "data-nav": "",
-                  text: resultsAreSealed(election) ? t("results.sealedStatus") : election.state >= 4 ? "Final tally" : "Results status",
+                  text: resultsAreSealed(election) ? t("results.sealedStatus") : election.state >= 4 ? t("results.certifiedResults") : t("results.resultsStatus"),
                 }),
               ],
             });
@@ -539,8 +566,8 @@ export async function renderResultsIndex(main, ctx) {
     h(
       "div",
       { class: "page-head" },
-      h("p", { class: "kicker", text: "Observers" }),
-      h("h1", { text: "Election results" }),
+      h("p", { class: "kicker", text: t("results.observers") }),
+      h("h1", { text: t("results.title") }),
       h(
         "p",
         {
@@ -549,10 +576,10 @@ export async function renderResultsIndex(main, ctx) {
         }
       ),
       ctx.pollsEnabled
-        ? h("p", {}, h("a", { href: "/polls", "data-nav": "", text: "Token polls use the same board." }))
+        ? h("p", {}, h("a", { href: "/polls", "data-nav": "", text: t("results.tokenPolls", "Polls among token holders are on the same page.") }))
         : null,
       source === "sample"
-        ? h("div", { class: "notice notice-warn" }, h("p", { text: "Showing the built-in sample roll because /api/elections is not available." }))
+        ? h("div", { class: "notice notice-warn" }, h("p", { text: t("results.sampleNote") }))
         : null,
       source === "sample"
         ? null

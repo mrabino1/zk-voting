@@ -15,11 +15,15 @@ export const EVENTS = Object.freeze({
   ELECTION_CLOSED: 'election.closed',
   ELECTION_RESULTS: 'election.results_published',
   REGISTRATION_PENDING: 'registration.pending_digest',
-  // Civic votes on the rollup (emitted by RollupService.tick).
+  // It is some guardians' turn in a civic vote: { electionId, duty: deal | sign | open, waiting }.
+  GUARDIAN_DUTY: 'guardian.duty',
+  // Civic votes on the rollup (emitted by the services in src/rollup).
   ROLLUP_OBSERVED: 'rollup.observed',
   ROLLUP_THRESHOLD_NOT_MET: 'rollup.threshold_not_met',
   ROLLUP_TICK_OK: 'rollup.tick_ok',
   ROLLUP_TICK_FAILED: 'rollup.tick_failed',
+  // Ballots that came in time and did not get to L1 in time: { electionId, count }.
+  BALLOTS_TOO_LATE: 'rollup.ballots_too_late',
   // ERC-20 polls.
   POLL_SCHEDULED: 'poll.scheduled',
   POLL_OPENED: 'poll.opened',

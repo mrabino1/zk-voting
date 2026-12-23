@@ -11,14 +11,12 @@
  * - saltIdentity = HKDF-SHA-256(ikm=credentialId, salt/info domain "zk-voting:identity:v1", binding=jurisdictionId)
  * - Authenticators that return only one PRF eval are prompted a second time with saltIdentity.
  *   ZK-Voting will not derive the trapdoor from the account seed or account PRF output.
- * - The seed stands in for a secp256k1 private key. This file does not ship a
- *   curve implementation, so it cannot emit an uncompressed public key.
- * - getAddress() therefore returns `0x` + first 20 bytes of SHA-256(seed) and
- *   labels the scheme `zk-voting-local-address`.
- * - Production (Ethereum) addresses are keccak256(uncompressed secp256k1 pubkey)[12:32].
- *   A compact keccak256 remains for ballot hashes. The identity commitment is Poseidon.
+ * - The seed stands in for a secp256k1 private key. Nothing signs with it: this file has no such
+ *   curve. The account's address is a label, `0x` + first 20 bytes of SHA-256(seed), under the
+ *   scheme `zk-voting-local-address`. It is no Ethereum address.
+ * - A compact keccak256 remains for ballot hashes. The identity commitment is Poseidon.
  * - NEVER render a seed phrase. The seed never leaves RAM except as AES-GCM ciphertext
- *   in IndexedDB. signUserOp() unwraps, HMAC-signs, then zeroes the seed.
+ *   in IndexedDB.
  *
  * IndexedDB `zk-voting-wallet` schema version 2. Record `version` 3 stores a Poseidon
  * identity commitment (`prf-hkdf-poseidon-v3`). v1 wraps derived the ZK identity from
@@ -28,6 +26,7 @@
 
 import { brandName } from "./brand.js";
 import { encryptAggregateBallot } from "./aggregate-ballot.js";
+import { t } from "./i18n.js";
 import { P256_G, p256Mul, pointToRaw, randomScalar } from "./p256-math.js";
 import { keccak256, keccak256Hex } from "./keccak.js";
 import { POSEIDON_HASH_SCHEME, poseidonCommitmentHex } from "./poseidon.js";
@@ -75,12 +74,13 @@ export function privateChoiceRandomness() {
 }
 const PRF_ENABLE_INFO = "zk-voting:prf-enable:v1";
 
-export const STALE_WALLET_MESSAGE =
-  "This browser has a v1 passkey wrap or a pre-Poseidon identity commitment (IndexedDB zk-voting-wallet). v1 derived the ZK trapdoor from the same seed as the account key. v2 hashed the leaf with keccak256. The demo leaf is now Poseidon(trapdoor, nullifierSecret), the same hash as the vote circuit. Reset the device wallet and create a new passkey. The identity commitment will change; any prior demo roll entry will not match.";
+export const staleWalletMessage = () =>
+  t("passkey.staleRecord", "The passkey in this browser is from an old version. Make a new one, and register again for votes that have not started yet.");
 
 export const ADDRESS_SCHEME = "zk-voting-local-address";
-export const PRODUCTION_ADDRESS_NOTE =
-  "Production uses keccak256(uncompressed secp256k1 public key), then takes the last 20 bytes (Ethereum). This demo cannot multiply on secp256k1 without a curve library, so getAddress() returns SHA-256(seed)[0:20] labeled zk-voting-local-address.";
+export const productionAddressNote = () => t("wallet.productionNote");
+const noIdentityPrfNote = () =>
+  t("passkey.noIdentityPrf", "This passkey cannot make a secret for your ballot. Take another one: the passkey of a phone, or of a newer computer, can.");
 
 const textEncoder = new TextEncoder();
 
@@ -187,7 +187,7 @@ export function ballotHashHex(ciphertextBytes) {
 function openDb() {
   return new Promise((resolve, reject) => {
     if (typeof indexedDB === "undefined") {
-      reject(new Error("IndexedDB is required to hold the wrapped passkey seed."));
+      reject(new Error(t("passkey.noStorage", "This browser does not let the page keep anything, and your key needs a place. Private windows often do that: open the page in a normal one.")));
       return;
     }
     const req = indexedDB.open(DB_NAME, DB_VERSION);
@@ -197,7 +197,7 @@ function openDb() {
       } catch {
         /* ignore */
       }
-      reject(new Error("IndexedDB open timed out."));
+      reject(new Error(t("passkey.storageSlow", "This browser did not answer in time. Load the page again.")));
     }, 4000);
     req.onupgradeneeded = () => {
       const db = req.result;
@@ -212,7 +212,7 @@ function openDb() {
     };
     req.onerror = () => {
       clearTimeout(timer);
-      reject(req.error || new Error("IndexedDB open failed"));
+      reject(req.error || new Error(t("passkey.storageFailed", "This browser could not open its storage. Load the page again.")));
     };
   });
 }
@@ -429,7 +429,7 @@ async function decryptSeed(aesKey, wrapped) {
   const seed = new Uint8Array(
     await crypto.subtle.decrypt({ name: "AES-GCM", iv }, aesKey, ciphertext)
   );
-  if (seed.length !== 32) throw new Error("Unwrapped seed was not 32 bytes.");
+  if (seed.length !== 32) throw new Error(t("passkey.badSeed", "The key on this device is damaged. Make a new passkey."));
   return seed;
 }
 
@@ -469,7 +469,7 @@ export async function deriveOrUnwrapSecp256k1(prfOutput, opts = {}) {
   const existing = opts.existing !== undefined ? opts.existing : await idbGet();
   if (existing?.wrappedSeed && existing.wrapScheme === "prf-hkdf-aes-gcm") {
     if (existing.version && existing.version < WALLET_RECORD_VERSION) {
-      throw new Error(STALE_WALLET_MESSAGE);
+      throw new Error(staleWalletMessage());
     }
     return decryptSeed(aesKey, existing.wrappedSeed);
   }
@@ -497,7 +497,7 @@ async function publicFromSeed(seed) {
   return {
     address,
     addressScheme: ADDRESS_SCHEME,
-    productionAddressNote: PRODUCTION_ADDRESS_NOTE,
+    productionAddressNote: productionAddressNote(),
   };
 }
 
@@ -552,6 +552,23 @@ function prfEnableSalt() {
   });
 }
 
+/** An error of ours that says by its code that it was called off: its words may be in any language. */
+function cancelled(text) {
+  const err = new Error(text);
+  err.code = "PASSKEY_CANCELLED";
+  return err;
+}
+
+/**
+ * Did the person, the browser or a wallet call it off? Our own errors have a code for it. Those
+ * of browsers, wallets and the Node are known by their words, which never pass through t().
+ * @param {unknown} err
+ */
+export function wasCancelled(err) {
+  if (typeof err?.code === "string") return err.code === "PASSKEY_CANCELLED";
+  return err?.name === "AbortError" || /cancel|not allowed|abort/i.test(String(err?.message || ""));
+}
+
 /**
  * Map a WebAuthn or setup rejection to a sentence a visitor can act on.
  * @param {unknown} err
@@ -561,30 +578,30 @@ export function webAuthnErrorMessage(err) {
   const name = err?.name || "";
   const message = String(err?.message || "");
   if (code === "PASSKEY_NOT_READY" || message === "PASSKEY_NOT_READY") {
-    return "The passkey prompt is not ready yet. Stay on this page and click again.";
+    return t("passkey.notReady", "Not ready yet. Stay on this page and click again.");
   }
   if (code === "SETUP_TOKEN_REQUIRED") {
-    return "Enter the setup token from the server log, or the SETUP_TOKEN value, and try again.";
+    return t("passkey.setupToken", "Enter the setup code. It is in the link that ./setup.sh printed, or in the log of the server.");
   }
   if (code === "SETUP_TOKEN_USED") {
-    return "That setup token was already used. If SETUP_TOKEN is unset, restart the server and use the new token from its log.";
+    return t("passkey.setupTokenUsed", "That setup code has been used already. Start the server anew and take the new one from its log.");
   }
   if (code === "SETUP_ADMIN_EXISTS") {
-    return "A super admin already exists. First-run setup is closed. Sign in instead.";
+    return t("passkey.setupClosed", "This site has an administrator already. Sign in instead.");
   }
-  if (/not focused|does not have focus/i.test(message)) {
-    return "The browser blocked the passkey because this page was not focused. Click the page, then try again.";
+  if (code === "PASSKEY_NOT_FOCUSED" || /not focused|does not have focus/i.test(message)) {
+    return t("passkey.notFocused", "The browser stopped it because another window was in front. Click this page and try again.");
   }
   if (name === "NotAllowedError") {
-    return "The passkey prompt was blocked or dismissed. Click this page, then try again.";
+    return t("passkey.blocked", "It was stopped or closed. Click this page and try again.");
   }
   if (name === "SecurityError") {
-    return "The browser blocked the passkey for this address. Open the voting site directly, then try again.";
+    return t("passkey.wrongAddress", "Your passkey belongs to another address. Open the voting site itself and try again.");
   }
-  if (name === "AbortError" || /cancel|not allowed|abort/i.test(message)) {
-    return "The passkey prompt was cancelled.";
+  if (wasCancelled(err)) {
+    return t("passkey.cancelled", "You have cancelled it.");
   }
-  return message || "That did not work.";
+  return message || t("passkey.failed", "That did not work.");
 }
 
 function passkeyNotReady() {
@@ -697,7 +714,7 @@ function creationPublicKey(serverOptions, prfOk, evalFirst, evalSecond) {
  */
 export async function prepareRegistrationCeremony(serverOptions = {}) {
   if (!hasWebAuthn()) {
-    throw new Error("This browser does not support passkeys (WebAuthn).");
+    throw new Error(t("passkey.unsupported", "This browser cannot use passkeys. Take a newer one."));
   }
   const prfOk = await isPrfSupported();
   const evalFirst =
@@ -731,7 +748,7 @@ export function startRegistrationCeremony(prepared, trigger) {
     throw err;
   }
   return finishCeremony(promise, (credential) => {
-    if (!credential) throw new Error("Passkey creation was cancelled.");
+    if (!credential) throw cancelled(t("passkey.creationCancelled", "You have cancelled it. There is no new passkey."));
     credential._zkVotingPrfEvalFirst = prepared.evalFirst;
     if (prepared.evalSecond) credential._zkVotingPrfEvalSecond = prepared.evalSecond;
     return credential;
@@ -745,7 +762,7 @@ export function startRegistrationCeremony(prepared, trigger) {
 export async function createCredential(serverOptions = {}) {
   const prepared = await prepareRegistrationCeremony(serverOptions);
   const credential = await enqueueWebAuthn(() => navigator.credentials.create({ publicKey: prepared.publicKey }));
-  if (!credential) throw new Error("Passkey creation was cancelled.");
+  if (!credential) throw cancelled(t("passkey.creationCancelled", "You have cancelled it. There is no new passkey."));
   credential._zkVotingPrfEvalFirst = prepared.evalFirst;
   if (prepared.evalSecond) credential._zkVotingPrfEvalSecond = prepared.evalSecond;
   return credential;
@@ -776,7 +793,7 @@ async function assertionWithPrf(credentialId, evalFirst, extra = {}) {
     extensions: Object.keys(evalExt).length ? { prf: { eval: evalExt } } : {},
   };
   const assertion = await enqueueWebAuthn(() => navigator.credentials.get({ publicKey }));
-  if (!assertion) throw new Error("Passkey assertion was cancelled.");
+  if (!assertion) throw cancelled(t("passkey.assertionCancelled", "You have cancelled it."));
   return assertion;
 }
 
@@ -863,7 +880,7 @@ async function provisionFromCredential(credential, { displayName, chainId, juris
       });
     } catch (err) {
       const msg = String(err?.message || err);
-      if (/cancelled|not allowed|abort/i.test(msg)) throw err;
+      if (err?.code === "PASSKEY_CANCELLED" || /cancelled|not allowed|abort/i.test(msg)) throw err;
       evaluated = null;
     }
 
@@ -872,7 +889,7 @@ async function provisionFromCredential(credential, { displayName, chainId, juris
 
     if (prfAccount && !prfIdentity) {
       throw new Error(
-        `This authenticator returned an account PRF output but not an identity-domain PRF output. ${brandName()} will not derive the trapdoor from the account key.`
+        t("passkey.oneDomainOnly", "This passkey cannot make a secret for your ballot. Take another one: the passkey of a phone, or of a newer computer, can.")
       );
     }
 
@@ -918,8 +935,7 @@ async function provisionFromCredential(credential, { displayName, chainId, juris
             jurisdictionId: ctx.jurisdictionId,
           }),
           publicParts,
-          fallbackNote:
-            "IDENTITY_PRF_REQUIRED. The account seed can be wrapped after userVerification, but this authenticator did not return an identity-domain PRF output. The credential id is not a vote identity.",
+          fallbackNote: noIdentityPrfNote(),
         })
       );
     }
@@ -933,9 +949,9 @@ async function provisionFromCredential(credential, { displayName, chainId, juris
 
 async function unwrapWalletMaterial({ needIdentity = false } = {}) {
   const rec = await idbGet();
-  if (!rec?.wrappedSeed) throw new Error("No passkey wallet on this device. Register first.");
+  if (!rec?.wrappedSeed) throw new Error(t("passkey.noWallet", "There is no passkey on this device. Register first."));
   if (!isCurrentWalletRecord(rec)) {
-    throw new Error(STALE_WALLET_MESSAGE);
+    throw new Error(staleWalletMessage());
   }
   const credentialId = rec.credentialId ? base64urlToBytes(rec.credentialId) : null;
   const chainId = rec.chainId ?? DEFAULT_CHAIN_ID;
@@ -955,19 +971,19 @@ async function unwrapWalletMaterial({ needIdentity = false } = {}) {
       prfAccount = evaluated.prfAccount;
       prfIdentity = evaluated.prfIdentity;
       if (!prfAccount) {
-        throw new Error("This authenticator did not return a PRF output; cannot unwrap the seed.");
+        throw new Error(t("passkey.noPrfOutput", "This passkey did not give the key for your ballot. Try again, or take the device that you registered with."));
       }
       seed = await unwrapSeedWithAccountPrf(prfAccount, rec.wrappedSeed);
       if (needIdentity) {
         if (!prfIdentity) {
           throw new Error(
-            `This authenticator did not return a PRF output for the identity domain. ${brandName()} will not derive the trapdoor from the account key.`
+            t("passkey.noIdentityOutput", "This passkey did not give the key for your ballot. Try again, or take the device that you registered with.")
           );
         }
         identity = await deriveIdentitySecrets(prfIdentity);
         if (rec.identityCommitment && identity.commitment !== rec.identityCommitment) {
           throw new Error(
-            "Identity commitment from the identity PRF domain does not match the stored wallet. Reset the demo wallet and register again."
+            t("passkey.commitmentDiffers", "This passkey is not the one that you registered with. Take that one, or ask the election office to register you anew.")
           );
         }
       }
@@ -977,7 +993,7 @@ async function unwrapWalletMaterial({ needIdentity = false } = {}) {
       seed = await decryptSeed(aesKey, rec.wrappedSeed);
       if (needIdentity) {
         throw new Error(
-          "IDENTITY_PRF_REQUIRED. This authenticator has no identity-domain PRF output. The credential id is not used as a vote identity."
+          t("passkey.noIdentityDomain", "This passkey cannot make a secret for your ballot. Take another one: the passkey of a phone, or of a newer computer, can.")
         );
       }
     }
@@ -1008,14 +1024,15 @@ export async function getPublicRecord() {
       credentialId: rec.credentialId,
       address: rec.address,
       addressScheme: rec.addressScheme || ADDRESS_SCHEME,
-      productionAddressNote: rec.productionAddressNote || PRODUCTION_ADDRESS_NOTE,
+      // The wallet keeps its notes in the words of that day; a page shows them in the reader's language.
+      productionAddressNote: productionAddressNote(),
       identityCommitment: rec.identityCommitment,
       hasher: rec.hasher,
       identityScheme: rec.identityScheme || "account-seed-hkdf-v1",
       prfSupported: Boolean(rec.prfSupported),
       prfSecondSupported: rec.prfSecondSupported ?? null,
       wrapScheme: rec.wrapScheme,
-      fallbackNote: rec.fallbackNote || null,
+      fallbackNote: rec.fallbackNote ? noIdentityPrfNote() : null,
       displayName: rec.displayName || null,
       createdAt: rec.createdAt,
       walletRecordVersion: rec.version || 1,
@@ -1023,7 +1040,7 @@ export async function getPublicRecord() {
       chainId: rec.chainId ?? null,
       jurisdictionId: rec.jurisdictionId || null,
       staleWrap,
-      migrationNote: staleWrap ? STALE_WALLET_MESSAGE : null,
+      migrationNote: staleWrap ? staleWalletMessage() : null,
     };
   } catch {
     return null;
@@ -1035,26 +1052,10 @@ export async function hasWallet() {
   return Boolean(rec?.identityCommitment) && !rec.staleWrap;
 }
 
-/**
- * Address of the passkey-held account.
- * Demo: 0x + SHA-256(seed)[0:20], scheme zk-voting-local-address.
- * Production: keccak256(uncompressed secp256k1 pubkey)[12:32].
- */
-export async function getAddress() {
-  const rec = await getPublicRecord();
-  if (!rec?.address) throw new Error("No passkey wallet on this device. Register first.");
-  if (rec.staleWrap) throw new Error(STALE_WALLET_MESSAGE);
-  return {
-    address: rec.address,
-    scheme: rec.addressScheme,
-    productionNote: rec.productionAddressNote,
-  };
-}
-
 export async function getIdentityCommitment() {
   const rec = await getPublicRecord();
-  if (!rec?.identityCommitment) throw new Error("No passkey wallet on this device. Register first.");
-  if (rec.staleWrap) throw new Error(STALE_WALLET_MESSAGE);
+  if (!rec?.identityCommitment) throw new Error(t("passkey.noWallet", "There is no passkey on this device. Register first."));
+  if (rec.staleWrap) throw new Error(staleWalletMessage());
   return rec.identityCommitment;
 }
 
@@ -1158,10 +1159,20 @@ async function registerPasskeyAfterGesture(
       });
     } catch (err) {
       if (strict) throw err;
-      finishError = err.message || "Passkey finish did not complete on the Node.";
+      finishError = err.message || t("passkey.finishFailed", "The site did not answer. Try again.");
     }
   }
   return { ...publicRecord, finishError, finishResult };
+}
+
+/**
+ * Extension results without any PRF output. Those outputs are the voter's secrets: browsers
+ * hand them over as ArrayBuffers, which JSON drops, but a password manager's or polyfill's
+ * strings and byte arrays would be sent.
+ */
+export function extensionResultsForServer(credential) {
+  const { prf, ...rest } = credential.getClientExtensionResults?.() || {};
+  return prf ? { ...rest, prf: { enabled: Boolean(prf.enabled ?? prf.results) } } : rest;
 }
 
 function serializeAttestation(credential, publicRecord) {
@@ -1171,7 +1182,7 @@ function serializeAttestation(credential, publicRecord) {
     rawId: bytesToBase64url(credential.rawId),
     type: credential.type,
     authenticatorAttachment: credential.authenticatorAttachment || null,
-    clientExtensionResults: credential.getClientExtensionResults?.() || {},
+    clientExtensionResults: extensionResultsForServer(credential),
     response: {
       clientDataJSON: bytesToBase64url(att.clientDataJSON),
       attestationObject: bytesToBase64url(att.attestationObject),
@@ -1188,7 +1199,7 @@ export function serializeAssertion(credential) {
     rawId: bytesToBase64url(credential.rawId),
     type: credential.type,
     authenticatorAttachment: credential.authenticatorAttachment || null,
-    clientExtensionResults: credential.getClientExtensionResults?.() || {},
+    clientExtensionResults: extensionResultsForServer(credential),
     response: {
       clientDataJSON: bytesToBase64url(res.clientDataJSON),
       authenticatorData: bytesToBase64url(res.authenticatorData),
@@ -1241,7 +1252,7 @@ export function startAssertionCeremony(prepared, trigger) {
     throw err;
   }
   return finishCeremony(promise, (assertion) => {
-    if (!assertion) throw new Error("Passkey sign-in was cancelled.");
+    if (!assertion) throw cancelled(t("passkey.signInCancelled", "You have cancelled it. You are not signed in."));
     return assertion;
   });
 }
@@ -1268,7 +1279,7 @@ async function loginPasskeyAfterGesture({ api, handle, assertionPromise }) {
     });
     const prepared = await prepareAssertionCeremony(server);
     assertion = enqueueWebAuthn(() => navigator.credentials.get({ publicKey: prepared.publicKey })).then((value) => {
-      if (!value) throw new Error("Passkey sign-in was cancelled.");
+      if (!value) throw cancelled(t("passkey.signInCancelled", "You have cancelled it. You are not signed in."));
       return value;
     });
   }
@@ -1277,44 +1288,6 @@ async function loginPasskeyAfterGesture({ api, handle, assertionPromise }) {
     method: "POST",
     body: serializeAssertion(credential),
   });
-}
-
-/**
- * PRF-unwrap the seed, HMAC-SHA256 the UserOp hash, drop the key from memory.
- * Production signs with secp256k1 over the ERC-4337 UserOp hash (or WebAuthn P-256).
- *
- * @param {string | BufferSource} hash
- */
-export async function signUserOp(hash) {
-  const rec = await idbGet();
-  if (!rec) throw new Error("No passkey wallet on this device. Register first.");
-  const { seed } = await unwrapWalletMaterial({ needIdentity: false });
-  try {
-    const msg =
-      typeof hash === "string"
-        ? hash.startsWith("0x")
-          ? hexToBytes(hash)
-          : textEncoder.encode(hash)
-        : coerceBytes(hash);
-    const key = await crypto.subtle.importKey(
-      "raw",
-      seed,
-      { name: "HMAC", hash: "SHA-256" },
-      false,
-      ["sign"]
-    );
-    const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, msg));
-    return {
-      signature: "0x" + bytesToHex(sig),
-      algorithm: "HMAC-SHA256-demo",
-      address: rec.address,
-      addressScheme: rec.addressScheme || ADDRESS_SCHEME,
-      userOpHash: keccak256Hex(msg),
-      note: "Demo signature. Production signs the ERC-4337 UserOp hash with secp256k1, or verifies a WebAuthn assertion on PasskeyAccount.",
-    };
-  } finally {
-    zeroFill(seed);
-  }
 }
 
 /**
@@ -1339,7 +1312,7 @@ export async function authorizeBallot({
   let nullifierSecret = identity.nullifierSecret;
   try {
     if (!identity?.nullifierSecret) {
-      throw new Error("IDENTITY_PRF_REQUIRED. Refusing to vote without an identity-domain PRF output.");
+      throw new Error(t("passkey.noVoteKey", "This passkey did not give the key for your ballot, so nothing was sent. Take the device that you registered with."));
     }
     // A proxy ballot (proxy-voting.js) passes its own scope so its nullifier differs from
     // the proxy's own ballot in the same election.
@@ -1403,10 +1376,29 @@ export async function rollupNullifier(l1ElectionId) {
   const { seed, identity } = await unwrapWalletMaterial({ needIdentity: true });
   try {
     if (!identity?.nullifierSecret) {
-      throw new Error("IDENTITY_PRF_REQUIRED. Refusing to vote without an identity-domain PRF output.");
+      throw new Error(t("passkey.noVoteKey", "This passkey did not give the key for your ballot, so nothing was sent. Take the device that you registered with."));
     }
     const nullifier = BigInt(electionNullifierHex(identity.nullifierSecret, String(l1ElectionId))).toString();
     return { nullifier, identityCommitment: identity.commitment };
+  } finally {
+    zeroFill(seed);
+    zeroFill(identity?.trapdoor);
+    zeroFill(identity?.nullifierSecret);
+  }
+}
+
+/**
+ * A poll ballot's nullifier, Poseidon(nullifierSecret, scope), as 0x hex. `scope` is the
+ * poll's local id, or a proxy ballot's own scope. Nothing else leaves this function.
+ */
+export async function pollNullifier(scope) {
+  if (scope == null || !/^\d+$/.test(String(scope))) throw new Error("pollNullifier needs the poll's numeric id.");
+  const { seed, identity } = await unwrapWalletMaterial({ needIdentity: true });
+  try {
+    if (!identity?.nullifierSecret) {
+      throw new Error(t("passkey.noVoteKey", "This passkey did not give the key for your ballot, so nothing was sent. Take the device that you registered with."));
+    }
+    return electionNullifierHex(identity.nullifierSecret, String(scope));
   } finally {
     zeroFill(seed);
     zeroFill(identity?.trapdoor);
@@ -1419,5 +1411,5 @@ export async function resetWallet() {
 }
 
 export function webAuthnUnavailableMessage() {
-  return `${brandName()} requires a device passkey (WebAuthn) with a resident key and user verification. Use a current browser (Safari 16+, Chrome 108+, Firefox 122+, Edge) on a device with a platform authenticator. No seed phrase is ever shown.`;
+  return t("wallet.webAuthnUnavailable");
 }

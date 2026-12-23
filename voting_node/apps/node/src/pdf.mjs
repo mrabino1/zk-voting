@@ -25,30 +25,62 @@ export const PDF_PASSWORD_PAD = Buffer.from([
   0x2e, 0x00, 0xb6, 0xd0, 0x68, 0x3e, 0x80, 0x2f, 0x0c, 0xa9, 0xfe, 0x64, 0x53, 0x69, 0x7a,
 ]);
 
-function latin1(text) {
-  return String(text || '')
-    .replace(/[^\x09\x0a\x0d\x20-\x7e]/g, (ch) => {
-      const map = {
-        '\u2018': "'",
-        '\u2019': "'",
-        '\u201c': '"',
-        '\u201d': '"',
-        '\u2013': '-',
-        '\u2014': '-',
-        '\u2022': '*',
-        '\u2026': '...',
-        '\u00a0': ' ',
-      };
-      return map[ch] || '?';
-    });
+/** Letters the built-in font has beyond ASCII, and the byte each one is (/WinAnsiEncoding). */
+const WIN_ANSI = new Map(
+  Array.from({ length: 128 }, (_, i) => [new TextDecoder('windows-1252').decode(Uint8Array.of(128 + i)), 128 + i]).filter(
+    ([ch]) => ch >= '\u00a0',
+  ),
+);
+/** Written in ASCII since the first release; kept, so old receipts still print the same bytes. */
+const TYPOGRAPHY = new Map(Object.entries({ '\u2018': "'", '\u2019': "'", '\u201c': '"', '\u201d': '"', '\u2013': '-', '\u2014': '-', '\u2022': '*', '\u2026': '...', '\u00a0': ' ' }));
+const PLAIN = new Map(Object.entries({ 'ł': 'l', 'Ł': 'L', 'đ': 'd', 'Đ': 'D', 'ı': 'i', 'ħ': 'h', 'Ħ': 'H' }));
+
+const isAscii = (ch) => /^[\x09\x0a\x0d\x20-\x7e]$/.test(ch);
+
+/** Can the font print all of it as it is, with every accent? */
+export const fontHas = (text) => [...String(text || '').normalize('NFC')].every((ch) => isAscii(ch) || TYPOGRAPHY.has(ch) || WIN_ANSI.has(ch));
+
+/** One character as the font can print it, or null when it has nothing close. */
+function printableChar(ch) {
+  if (isAscii(ch)) return ch;
+  const known = TYPOGRAPHY.get(ch) ?? (WIN_ANSI.has(ch) ? ch : PLAIN.get(ch));
+  if (known != null) return known;
+  const bare = ch.normalize('NFKD').replace(/\p{M}/gu, '');
+  return bare && [...bare].every((c) => isAscii(c) || WIN_ANSI.has(c)) ? bare : null;
+}
+
+/**
+ * `text` in characters the font has. An accent it lacks is dropped ("ő" prints as "o"). A script
+ * it lacks is written as code points, so that in an official result two names never look the same.
+ */
+function printable(text) {
+  let out = '';
+  let missing = [];
+  const flush = () => {
+    if (missing.length) out += `[${missing.join(' ')}]`;
+    missing = [];
+  };
+  for (const ch of String(text || '').normalize('NFC')) {
+    const c = printableChar(ch);
+    if (c == null) {
+      missing.push(`U+${ch.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}`);
+      continue;
+    }
+    flush();
+    out += c;
+  }
+  flush();
+  return out;
 }
 
 function pdfEscape(text) {
-  return latin1(text).replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
+  return printable(text)
+    .replace(/[\\()]/g, '\\$&')
+    .replace(/[^\x00-\x7f]/g, (ch) => `\\${WIN_ANSI.get(ch).toString(8)}`);
 }
 
 export function wrapPdfLine(text, max = PDF_MAX_CHARS) {
-  const raw = latin1(text).replace(/\s+/g, ' ').trim();
+  const raw = printable(text).replace(/\s+/g, ' ').trim();
   if (!raw) return [''];
   const words = raw.split(' ');
   const lines = [];
@@ -259,7 +291,11 @@ function hexLiteral(buf) {
 }
 
 function encryptedPdfString(fileKey, objectNumber, text) {
-  return hexLiteral(encryptPdfBytes(fileKey, objectNumber, Buffer.from(latin1(text), 'latin1')));
+  // Document properties: plain bytes for ASCII, else UTF-16, which holds every script.
+  const s = String(text || '');
+  const ascii = [...s].every((ch) => isAscii(ch) || TYPOGRAPHY.has(ch));
+  const bytes = ascii ? Buffer.from(printable(s), 'latin1') : Buffer.from(`\ufeff${s}`, 'utf16le').swap16();
+  return hexLiteral(encryptPdfBytes(fileKey, objectNumber, bytes));
 }
 
 function objectBuffer(id, body) {
@@ -408,11 +444,16 @@ export function buildDeterministicPdf({
       `<< /Filter /Standard /V 2 /R 3 /Length 128 /P ${permissions} /O ${hexLiteral(ownerEntry)} /U ${hexLiteral(userEntry)} >>`;
   }
 
+  const streams = Array.from({ length: pageCount }, (_, i) =>
+    i < pageRows.length ? contentStream(pageRows[i]) : authenticityContentStream(authenticity),
+  );
+  const accented = streams.some((stream) => /\\[23][0-7]{2}/.test(stream));
+
   const bodies = new Array(maxId + 1);
   bodies[catalogId] = `<< /Type /Catalog /Pages ${pagesId} 0 R >>`;
   bodies[pagesId] =
     `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${pageCount} >>`;
-  bodies[fontId] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>';
+  bodies[fontId] = `<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica${accented ? ' /Encoding /WinAnsiEncoding' : ''} >>`;
   if (locked) {
     bodies[infoId] =
       `<< /Title ${encryptedPdfString(fileKey, infoId, title)} /Author ${encryptedPdfString(fileKey, infoId, author)} /Creator ${encryptedPdfString(fileKey, infoId, `${author} node`)} /Producer ${encryptedPdfString(fileKey, infoId, `${author} node NOT FOR PROFIT`)} /CreationDate ${encryptedPdfString(fileKey, infoId, pdfDate(created))} /ModDate ${encryptedPdfString(fileKey, infoId, pdfDate(created))} >>`;
@@ -425,8 +466,7 @@ export function buildDeterministicPdf({
   for (let i = 0; i < pageCount; i += 1) {
     bodies[pageIds[i]] =
       `<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${PAGE_W} ${PAGE_H}] /Contents ${contentIds[i]} 0 R /Resources << /Font << /F1 ${fontId} 0 R >> >> >>`;
-    const stream =
-      i < pageRows.length ? contentStream(pageRows[i]) : authenticityContentStream(authenticity);
+    const stream = streams[i];
     if (locked) {
       const cipher = encryptPdfBytes(fileKey, contentIds[i], Buffer.from(stream, 'utf8'));
       bodies[contentIds[i]] = streamBuffer(`<< /Length ${cipher.length} >>\nstream\n`, cipher);

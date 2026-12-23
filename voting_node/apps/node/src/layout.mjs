@@ -23,6 +23,7 @@ import {
   isSafeBrandText,
 } from './branding.mjs';
 import { HttpError } from './http.mjs';
+import { completePalette, contrast, derivedTokens, parseColor } from './palette.mjs';
 
 export const LAYOUT_VERSION = 1;
 /**
@@ -81,6 +82,8 @@ export function defaultLayout() {
     theme: { light: {}, dark: {} },
     // Empty strings mean "not renamed": the env / built-in default applies.
     branding: { productName: '', shortName: '', tagline: '', logoUrl: '' },
+    // Uploaded files (files.mjs), by their SHA-256.
+    assets: { icons: {}, share: '', fonts: {} },
   };
 }
 
@@ -110,6 +113,21 @@ export function brandingLayer(input) {
     out.logoUrl = logo;
   }
   return out;
+}
+
+/** The site's icon in the sizes that browsers and phones ask for. All of them, or none. */
+export const ICON_SIZES = Object.freeze([32, 180, 192, 512]);
+export const FONT_SLOTS = Object.freeze(['text', 'bold', 'heading']);
+
+function assetsLayer(input) {
+  const sha = (value, field) => {
+    const s = String(value ?? '').trim();
+    if (s && !/^[0-9a-f]{64}$/.test(s)) throw new HttpError(400, `${field} is not an uploaded file`, { code: 'LAYOUT_INVALID', field });
+    return s;
+  };
+  const icons = Object.fromEntries(ICON_SIZES.map((n) => [n, sha(input?.icons?.[n], 'icon')]).filter(([, s]) => s));
+  if (Object.keys(icons).length && Object.keys(icons).length !== ICON_SIZES.length) throw new HttpError(400, 'an icon is needed in every size', { code: 'LAYOUT_INVALID', field: 'icon' });
+  return { icons, share: sha(input?.share, 'share picture'), fonts: Object.fromEntries(FONT_SLOTS.map((k) => [k, sha(input?.fonts?.[k], 'font')]).filter(([, s]) => s)) };
 }
 
 /** Fill empty branding fields from the env / built-in defaults. */
@@ -259,6 +277,7 @@ export function validateLayout(input) {
   }
   base.theme = theme(input.theme || {});
   base.branding = brandingLayer(input.branding || {});
+  base.assets = assetsLayer(input.assets || {});
   return base;
 }
 
@@ -286,6 +305,10 @@ export function mergeLayout(base, layer) {
     }
     out.branding = next;
   }
+  if (layer.assets) {
+    const { icons = {}, share = '', fonts = {} } = layer.assets;
+    out.assets = { icons: Object.keys(icons).length ? icons : out.assets?.icons || {}, share: share || out.assets?.share || '', fonts: { ...out.assets?.fonts, ...fonts } };
+  }
   if (layer.theme) {
     out.theme = {
       light: { ...out.theme.light, ...(layer.theme.light || {}) },
@@ -304,7 +327,12 @@ function readFileLayer(file) {
     return null;
   }
   try {
-    return validateLayout(JSON.parse(raw));
+    const written = JSON.parse(raw);
+    const layer = validateLayout(written);
+    // What the file does not mention is left to the database (validateLayout fills it in).
+    if (!written.nav) delete layer.nav;
+    else if (!written.nav.placement) delete layer.nav.placement;
+    return layer;
   } catch (err) {
     console.warn(`[layout] ignoring invalid layout file: ${err.message}`);
     return null;
@@ -326,7 +354,8 @@ async function loadCodeOverride(file) {
  * Layout service. `filters` are synchronous functions from enabled plugins or
  * repo code; each must return a layout and the result is re-validated.
  */
-export async function createLayoutService({ store, config }) {
+/** @param {{ store: object, config: object, files?: object }} deps `files`: files.mjs */
+export async function createLayoutService({ store, config, files = null }) {
   const codeOverride = await loadCodeOverride(config.layoutOverrideModule);
   const filters = new Map();
 
@@ -374,8 +403,34 @@ export async function createLayoutService({ store, config }) {
     return { layout, sources };
   }
 
+  // The site's own fonts are in its stylesheet, not at an address of their own: custom CSS could
+  // ask for a font only where an answer is marked, and the request would tell which one it is.
+  let fonts = '';
+  async function loadFonts() {
+    const chosen = effective().layout.assets?.fonts || {};
+    const face = async (slot, family, weight) => {
+      const bytes = chosen[slot] && (await files?.read(chosen[slot]));
+      const info = bytes && files.info(chosen[slot]);
+      return info ? `@font-face { font-family: "${family}"; font-weight: ${weight}; font-display: swap; src: url(data:${info.type};base64,${bytes.toString('base64')}) format("${info.ext}"); }\n` : '';
+    };
+    const [text, bold, heading] = await Promise.all([
+      face('text', 'site-text', chosen.bold ? '100 500' : '100 900'),
+      face('bold', 'site-text', '600 900'),
+      face('heading', 'site-heading', '100 900'),
+    ]);
+    const rest = 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
+    fonts =
+      text + bold + heading +
+      (text || bold ? `:root { --font-sans: "site-text", ${rest}; }\n` : '') +
+      (heading ? `h1, h2, h3, .brand-name { font-family: "site-heading", var(--font-sans); }\n` : '');
+  }
+  await loadFonts();
+
   return {
     effective,
+    /** The stylesheet that every page links: the picked colours, and the site's own fonts. */
+    css: () => themeCss(effective().layout) + fonts,
+    loadFonts,
     saved: () => dbLayer() || defaultLayout(),
     hasFileOverride: () => Boolean(readFileLayer(config.layoutFile)),
     hasCodeOverride: () => Boolean(codeOverride),
@@ -387,37 +442,52 @@ export async function createLayoutService({ store, config }) {
     },
     async save(input) {
       const layout = validateLayout(input);
+      const { icons, share, fonts: chosen } = layout.assets;
+      for (const sha of [...Object.values(icons), share, ...Object.values(chosen)]) {
+        if (sha && files && !files.info(sha)) throw new HttpError(400, 'one of the files is not there any more; upload it again', { code: 'LAYOUT_INVALID' });
+      }
       store.data.layout = layout;
       await store.persist();
+      await loadFonts();
       return layout;
     },
     async reset() {
       store.data.layout = null;
       await store.persist();
+      await loadFonts();
     },
   };
 }
 
 /** Theme tokens as an external stylesheet (CSP-safe: no inline styles). */
 export function themeCss(layout) {
-  const block = (tokens) =>
-    Object.entries(tokens || {})
-      .filter(([k, v]) => THEME_TOKENS[k] && (() => {
+  const valid = (tokens) =>
+    Object.fromEntries(
+      Object.entries(tokens || {}).filter(([k, v]) => {
+        if (!THEME_TOKENS[k]) return false;
         try {
           validateThemeValue(k, v);
           return true;
         } catch {
           return false;
         }
-      })())
-      .map(([k, v]) => `  --${k}: ${v};`)
-      .join('\n');
-  const light = block(layout.theme?.light);
-  const dark = block(layout.theme?.dark);
-  let css = '/* Theme tokens (generated from the site layout). */\n';
-  if (light) css += `:root {\n${light}\n}\n`;
-  if (dark) css += `@media (prefers-color-scheme: dark) {\n  :root {\n${dark.replace(/^/gm, '  ')}\n  }\n}\n`;
-  return css;
+      }),
+    );
+  const block = (tokens, indent) => {
+    const { light, entries } = derivedTokens(tokens);
+    const lines = [...Object.entries(tokens), ...entries].map(([k, v]) => `--${k}: ${v};`);
+    if (light != null) lines.unshift(`color-scheme: ${light ? 'light' : 'dark'};`);
+    return `${indent}:root {\n${lines.map((l) => `${indent}  ${l}`).join('\n')}\n${indent}}\n`;
+  };
+  const light = valid(layout.theme?.light);
+  const dark = valid(layout.theme?.dark);
+  let css = '';
+  // A visitor who asks for more contrast keeps the high-contrast palette of styles.css.
+  if (Object.keys(light).length) css += `@media not (prefers-contrast: more) {\n${block(light, '  ')}}\n`;
+  if (Object.keys(dark).length) {
+    css += `@media (prefers-color-scheme: dark) and (not (prefers-contrast: more)) {\n${block({ ...light, ...dark }, '  ')}}\n`;
+  }
+  return css && `/* Theme tokens (generated from the site layout; src/palette.mjs adds what was not picked). */\n${css}`;
 }
 
 /** Strip widgets/items the viewer's audience should not see. */
@@ -435,35 +505,33 @@ export function layoutForAudience(layout, viewer) {
   return out;
 }
 
-/** WCAG relative-luminance contrast for #rgb/#rrggbb pairs; null when not comparable. */
+/** WCAG contrast of two CSS colours (hex or rgb()); null when not comparable. */
 export function contrastRatio(a, b) {
-  const lum = (hex) => {
-    let h = String(hex || '').replace('#', '');
-    if (h.length === 3) h = h.split('').map((c) => c + c).join('');
-    if (!/^[0-9a-f]{6}$/i.test(h)) return null;
-    const ch = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((c) =>
-      c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4,
-    );
-    return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
-  };
-  const la = lum(a);
-  const lb = lum(b);
-  if (la == null || lb == null) return null;
-  const [hi, lo] = la > lb ? [la, lb] : [lb, la];
-  return (hi + 0.05) / (lo + 0.05);
+  const [x, y] = [parseColor(a), parseColor(b)];
+  return x && y ? contrast(x, y) : null;
 }
 
-/** Warn (not block) when theme tokens drop text contrast below WCAG AA. */
+/** Warn (not block) when picked colours leave text below WCAG AA. */
 export function themeWarnings(layout) {
   const warnings = [];
-  for (const mode of ['light', 'dark']) {
-    const t = layout.theme?.[mode] || {};
-    for (const [fg, bg] of [['fg', 'canvas'], ['fg', 'card'], ['muted', 'card'], ['project-text', 'card']]) {
-      if (!t[fg] || !t[bg]) continue;
-      const ratio = contrastRatio(t[fg], t[bg]);
-      if (ratio != null && ratio < 4.5) {
-        warnings.push(`${mode}: --${fg} on --${bg} contrast ${ratio.toFixed(2)}:1 is below 4.5:1`);
-      }
+  const light = layout.theme?.light || {};
+  const dark = layout.theme?.dark || {};
+  for (const [mode, tokens] of [['light', light], ['dark', Object.keys(dark).length ? { ...light, ...dark } : {}]]) {
+    const palette = completePalette(tokens);
+    if (!palette) continue;
+    const { colors, picked } = palette;
+    for (const [fg, bg] of [
+      ['fg', 'canvas'],
+      ['fg', 'card'],
+      ['muted', 'canvas'],
+      ['muted', 'card'],
+      ['project-text', 'canvas'],
+      ['project-text', 'card'],
+      ['org', 'card'],
+    ]) {
+      if (!colors[fg] || !colors[bg] || !(picked.has(fg) || picked.has(bg))) continue;
+      const ratio = contrast(colors[fg], colors[bg]);
+      if (ratio < 4.5) warnings.push(`${mode}: --${fg} on --${bg} contrast ${ratio.toFixed(2)}:1 is below 4.5:1`);
     }
   }
   return warnings;

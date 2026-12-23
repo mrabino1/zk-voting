@@ -443,21 +443,22 @@ describe('platform super-admin API', { concurrency: false }, () => {
   });
 
   test('writes are audited, dry-run does not persist, and forbidden fields are rejected', async () => {
-    const beforeWindow = store.data.runtime?.feedbackRateWindowSeconds;
+    const saved = () => store.data.settings?.FEEDBACK_RATE_WINDOW_SECONDS?.value;
+    assert.equal(saved(), undefined);
     const dry = await api('POST', '/api/_sa/v1/config', {
       headers: { authorization: `Bearer ${broad}` },
       body: { feedbackRateWindowSeconds: 7200, dryRun: true },
     });
     assert.equal(dry.status, 200, dry.text);
     assert.equal(dry.json.applied, false);
-    assert.equal(store.data.runtime?.feedbackRateWindowSeconds, beforeWindow);
+    assert.equal(saved(), undefined);
     const applied = await api('POST', '/api/_sa/v1/config', {
       headers: { authorization: `Bearer ${broad}` },
       body: { feedbackRateWindowSeconds: 7200, logLevel: 'warn' },
     });
     assert.equal(applied.status, 200, applied.text);
     assert.equal(applied.json.config.feedbackRateWindowSeconds, 7200);
-    assert.equal(store.data.runtime.feedbackRateWindowSeconds, 7200);
+    assert.equal(saved(), 7200, 'where Site admin > Settings shows it');
     const rejected = await api('POST', '/api/_sa/v1/config', {
       headers: { authorization: `Bearer ${broad}` },
       body: { relayerPrivateKey: '0xsecret' },

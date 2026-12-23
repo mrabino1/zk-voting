@@ -1,20 +1,25 @@
 {
-  "$comment": "NOT FOR PROFIT — civic public good. The networks the first-run setup screen (/setup) offers for civic votes, and the one shared ZkVotingRollup on each. A fork inherits this file and picks up new deployments by merging upstream. Change an address only from the project's official announcement (see the root README, 'Canonical contract address'). Every L2 settles on the same audited contract; a fork never deploys its own on a public network. rollup.version is the contract generation (1 ZkVotingRollup, 2 ZkVotingRollupV2). A fork testing its own deployment can merge entries over this file with ZK_VOTING_NETWORKS_FILE instead of editing it.",
+  "$comment": "NOT FOR PROFIT — civic public good. The networks that /setup offers for civic votes. rollup.address is the one shared ZkVotingRollupV2 on that network, where every site starts an L2 of its own (registerL2 is open to everybody); change it only from the project's official announcement (see the root README, 'Canonical contract address'). While a test network has none, a site puts the contract there itself, from packages/chain-client/contracts/v2.json. browserRpcs are asked by voters' browsers, so they must be open to everybody and allow requests from other sites. A fork picks up new deployments by merging upstream, or merges its own entries over this file with ZK_VOTING_NETWORKS_FILE.",
   "version": 1,
   "networks": [
     {
       "id": "local-test",
-      "name": "Built-in test chain",
+      "name": "Practice chain",
       "chainId": 31337,
       "kind": "test",
       "builtIn": true,
-      "summary": "A private Ethereum test chain that runs inside this deployment. Free, nothing to sign up for, nothing of value at stake. Use it to learn the system and run practice elections.",
-      "civicVotes": { "available": true, "note": "Runs with a stand-in batch verifier that the contract accepts only on this chain id." },
-      "rollup": { "address": "deployment-file", "deployBlock": 0 },
+      "summary": "A private Ethereum chain inside this installation. Free, nothing to sign up for, nothing at stake.",
+      "civicVotes": {
+        "available": true,
+        "note": "Its contract believes what this server says: proofs would prove nothing on a chain that the server runs itself."
+      },
+      "rollup": {
+        "address": "deployment-file",
+        "version": 2
+      },
       "explorer": null,
       "rpcHints": [],
-      "faucet": null,
-      "joinPolicy": "automatic"
+      "faucet": null
     },
     {
       "id": "sepolia",
@@ -22,19 +27,47 @@
       "chainId": 11155111,
       "kind": "test",
       "builtIn": false,
-      "summary": "Ethereum's public test network. Test ETH is free from a faucet and has no value. Use it to rehearse with other organisations before mainnet.",
+      "summary": "Ethereum's public test network. ETH there is free and has no value. Use it to rehearse in public before Ethereum mainnet.",
       "civicVotes": {
-        "available": false,
-        "note": "Not available yet. The shared rollup is not deployed on Sepolia. The next one is ZkVotingRollupV2 (smart-contracts/script/DeployV2.s.sol); its batch proofs are Plonky2 (FRI), so there is no trusted-setup ceremony. Once it is deployed, its address goes in rollup.address with rollup.version 2."
+        "available": true,
+        "note": ""
       },
-      "rollup": { "address": null, "deployBlock": null, "version": 2 },
+      "rollup": {
+        "address": null,
+        "deployBlock": null,
+        "version": 2
+      },
       "explorer": "https://sepolia.etherscan.io",
       "rpcHints": [
-        "Get a free RPC URL for Sepolia from any Ethereum node provider; paste the https:// URL they give you.",
-        "Public endpoints such as https://ethereum-sepolia-rpc.publicnode.com work for trying things out, but are rate-limited."
+        "Any Ethereum node provider gives you one for free; paste the https:// address for Sepolia.",
+        "https://ethereum-sepolia-rpc.publicnode.com works without signing up, for trying things out."
       ],
-      "faucet": "https://cloud.google.com/application/web3/faucet/ethereum/sepolia",
-      "joinPolicy": "governor-approval"
+      "browserRpcs": ["https://ethereum-sepolia-rpc.publicnode.com", "https://sepolia.drpc.org"],
+      "faucet": "https://cloud.google.com/application/web3/faucet/ethereum/sepolia"
+    },
+    {
+      "id": "hoodi",
+      "name": "Ethereum Hoodi (public test network)",
+      "chainId": 560048,
+      "kind": "test",
+      "builtIn": false,
+      "summary": "Ethereum's test network for operators. ETH there is free and has no value.",
+      "civicVotes": {
+        "available": true,
+        "note": ""
+      },
+      "rollup": {
+        "address": null,
+        "deployBlock": null,
+        "version": 2
+      },
+      "explorer": "https://hoodi.etherscan.io",
+      "rpcHints": [
+        "Any Ethereum node provider gives you one for free; paste the https:// address for Hoodi.",
+        "https://rpc.hoodi.ethpandaops.io works without signing up, for trying things out."
+      ],
+      "browserRpcs": ["https://rpc.hoodi.ethpandaops.io", "https://hoodi.drpc.org"],
+      "faucet": "https://hoodi.ethpandaops.io/"
     },
     {
       "id": "mainnet",
@@ -42,19 +75,23 @@
       "chainId": 1,
       "kind": "production",
       "builtIn": false,
-      "summary": "Real elections. Every L2 settles on the one audited ZkVotingRollup. Your node pays real ETH for gas; voters never pay.",
+      "summary": "Real elections. The fees are paid in real ETH by this site; voters never pay.",
       "civicVotes": {
         "available": false,
-        "note": "Not available yet. The audited shared ZkVotingRollup is not deployed on mainnet (root README, 'Canonical contract address')."
+        "note": "Not available yet: the contract has to be audited by an independent firm first. Then every site can start its L2 here with an update."
       },
-      "rollup": { "address": null, "deployBlock": null, "version": 2 },
+      "rollup": {
+        "address": null,
+        "deployBlock": null,
+        "version": 2
+      },
       "explorer": "https://etherscan.io",
       "rpcHints": [
-        "Use an RPC URL from an Ethereum node provider you trust, or your own node. Paste the https:// URL.",
-        "Avoid free public endpoints for a real election: they are rate-limited and you cannot rely on them on election day."
+        "Use an address from an Ethereum node provider you trust, or your own node.",
+        "Free public ones are not good enough for election day."
       ],
-      "faucet": null,
-      "joinPolicy": "governor-approval"
+      "browserRpcs": ["https://ethereum-rpc.publicnode.com", "https://eth.drpc.org"],
+      "faucet": null
     }
   ]
 }

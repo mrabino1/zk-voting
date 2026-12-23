@@ -9,6 +9,7 @@
  * Nothing here reads or shows a choice.
  */
 
+import { errorText } from "./errors.js";
 import { t } from "./i18n.js";
 
 const STATUSES = ["pending", "accepted", "used", "declined", "revoked"];
@@ -35,7 +36,7 @@ export function proxyStatusText(status) {
 export function proxyErrorText(err) {
   const code = err?.data?.code || err?.code;
   if (code && ERROR_CODES.includes(code)) return t(`proxy.errors.${code}`);
-  return err?.message || t("proxy.errors.generic");
+  return errorText(err, t("proxy.errors.generic"));
 }
 
 /** The ballot page for a proxy voting on a member's behalf. */

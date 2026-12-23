@@ -8,6 +8,10 @@
 //     host.slot('banner', (el, ctx) => { el.append(...); });
 //   }
 
+import { onLocaleChange, t } from './i18n.js';
+import { isBallotPath } from './router.js';
+import { isSafeMode } from './safe-mode.js';
+
 const REGION_SLOTS = ['banner', 'header', 'sidebar', 'home', 'footer'];
 const DEFAULT_PRODUCT_NAME = 'ZK-Voting';
 let cached = null;
@@ -16,6 +20,7 @@ export async function fetchLayout() {
   if (cached) return cached;
   cached = fetch('/api/layout', { credentials: 'same-origin', headers: { accept: 'application/json' } })
     .then((r) => (r.ok ? r.json() : null))
+    .then((data) => (data && isSafeMode() ? { ...data, plugins: [] } : data))
     .catch(() => null);
   return cached;
 }
@@ -65,6 +70,7 @@ const loadedModules = new Map();
 export async function loadPlugin(plugin) {
   if (loadedModules.has(plugin.name)) return loadedModules.get(plugin.name);
   const slots = new Map();
+  document.documentElement.dataset.plugins = 'loaded';
   const p = (async () => {
     if (plugin.styles) {
       const link = document.createElement('link');
@@ -154,7 +160,11 @@ function regionHost(region) {
   const host = document.createElement(region === 'sidebar' ? 'aside' : 'div');
   host.className = `layout-region layout-region-${region}`;
   host.dataset.layoutRegion = region;
-  if (region === 'sidebar') host.setAttribute('aria-label', 'More');
+  if (region === 'sidebar') {
+    const name = () => host.setAttribute('aria-label', t("layout.more", "More"));
+    name();
+    onLocaleChange(name);
+  }
   return host;
 }
 
@@ -317,27 +327,29 @@ function applyBranding(layout) {
   }
 }
 
-function applyTheme() {
-  if (document.querySelector('link[data-layout-theme]')) return;
-  const link = document.createElement('link');
-  link.rel = 'stylesheet';
-  link.href = '/api/layout/theme.css';
-  link.dataset.layoutTheme = '';
-  document.head.append(link);
-}
-
 /**
- * Apply theme, branding, nav and regions to the current page.
+ * Apply branding, nav and regions to the current page. The server links the theme colours.
  * Site admin passes `{ nav: false, regions: false }` so its own chrome stays fixed.
  */
 export async function applyLayout({ nav = true, regions = true } = {}) {
+  if (isSafeMode()) {
+    document.querySelector('link[data-layout-theme]')?.remove();
+    return null;
+  }
   const data = await fetchLayout();
   if (!data?.layout) return null;
-  const { layout, plugins = [] } = data;
-  applyTheme();
+  const { layout } = data;
+  let { plugins = [] } = data;
+  if (plugins.length && isBallotPath(location.pathname)) {
+    // Code that runs next to a ballot could read the choice before it is encrypted.
+    plugins = [];
+    document.documentElement.dataset.plugins = 'kept-out';
+  }
   applyBranding(layout);
   if (nav) applyNav(layout);
   if (!regions) return data;
+  // A plugin may be a stylesheet only, with nothing to place.
+  for (const plugin of plugins) if (plugin.styles) loadPlugin(plugin);
   for (const region of REGION_SLOTS) {
     const widgets = layout.regions?.[region] || [];
     const slotPlugins = plugins.filter((p) => (p.slots || []).includes(region));

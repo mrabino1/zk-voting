@@ -40,14 +40,14 @@ test('unconfigured operator stands by, shares the token, and restarts when setup
       health = await fetch(`http://127.0.0.1:${port}/health`).then((r) => r.json()).catch(() => null);
     }
     assert.equal(health?.status, 'standby', out);
-    assert.match(out, /Choose how civic votes are counted on the \/setup page/);
+    assert.match(out, /Choose where civic votes are counted on the \/setup page/);
     const token = readFileSync(path.join(installDir, install.INSTALL_FILES.ballotToken), 'utf8').trim();
     assert.match(token, /^[0-9a-f]{64}$/);
 
     install.writeVotingConfig(installDir, { mode: 'polls' });
     const code = await Promise.race([exited, new Promise((r) => setTimeout(() => r('timeout'), 9000))]);
     assert.equal(code, 0, `expected a clean exit to restart, got ${code}\n${out}`);
-    assert.match(out, /voting mode changed on \/setup; restarting/);
+    assert.match(out, /changed in the browser; restarting/);
   } finally {
     child.kill();
     rmSync(installDir, { recursive: true, force: true });

@@ -9,20 +9,21 @@ import { createRequire } from 'node:module';
 import cors from 'cors';
 import express from 'express';
 
-import { attachAuth, enforceApiKeyAccess, isBallotRequest } from './auth.mjs';
+import { attachAuth, enforceApiKeyAccess, isUnloggedRequest } from './auth.mjs';
 import { corsOptionsDelegate } from './corsPolicy.mjs';
 import { installConsoleCapture, recordLog, setLogLevel, watchSecrets } from './superAdmin/logs.mjs';
 import { superAdminRouter } from './routes/superAdmin.mjs';
-import { createRollupClient } from './rollup/client.mjs';
-import { RollupService } from './rollup/service.mjs';
+import { createRollups } from './rollup/index.mjs';
+import { ensureLocalRollup } from './rollup/localChain.mjs';
 import { createEventBus, EVENTS } from './events.mjs';
 import { createNotifier } from './notify.mjs';
 import { createLifecycle } from './lifecycle.mjs';
 import { createAlerts } from './alerts.mjs';
 import { alertsRouter } from './routes/alerts.mjs';
 import { rollupRouter } from './routes/rollup.mjs';
+import { BALLOT_FILES, ballotFile, l2Router } from './routes/l2.mjs';
 import { civicRollRouter } from './routes/civicRoll.mjs';
-import { getConfig } from './config.mjs';
+import { getConfig, secondsSetting } from './config.mjs';
 import { announceGeneratedSetupToken } from './setupToken.mjs';
 import { Explorer } from './explorer.mjs';
 import { errorHandler } from './http.mjs';
@@ -34,6 +35,11 @@ import { installChainIdAccessor } from './setup.mjs';
 import { registerDemoPurgeSchedule } from './demoPurge.mjs';
 import { createPinService } from './pin.mjs';
 import { createTermsService } from './terms.mjs';
+import { createTermsVersions } from './termsVersions.mjs';
+import { createSettings } from './settings.mjs';
+import { useOwnTexts } from './ownTexts.mjs';
+import { createSiteTexts, withSiteTexts } from './siteTexts.mjs';
+import { HTML_LANG } from '../public/i18n.js';
 import { Store } from './store.mjs';
 import { applyPlatformEnv, recordFilled } from './platformEnv.mjs';
 import { applySiteIdentityHtml, resolveSiteIdentity, withIdentityMeta } from './siteIdentity.mjs';
@@ -70,10 +76,20 @@ import { createCeremonyService } from './ceremony/service.mjs';
 import { ceremonyCsp, ceremonyHtmlFile, snarkjsVendorRoute } from './ceremony/web.mjs';
 import { zkArtifactRoute } from './voteProof.mjs';
 import { layoutPublicRouter, siteAdminRouter } from './routes/siteAdmin.mjs';
+import { siteProofsRouter } from './routes/siteProofs.mjs';
+import { siteSettingsRouter } from './routes/siteSettings.mjs';
+import { siteTextsRouter } from './routes/siteTexts.mjs';
+import { filesRouter, publicFiles } from './routes/files.mjs';
+import { createOffice } from './office.mjs';
+import { createUpdates } from './updates.mjs';
+import { createSiteTally } from './siteTally.mjs';
+import { officeRouter } from './routes/office.mjs';
+import { siteTermsRouter } from './routes/siteTerms.mjs';
+import { createFiles } from './files.mjs';
 import { backupRouter } from './routes/backup.mjs';
 import { escapeHtml, getBranding, renderBrandedHtml, setBrandingProvider } from './branding.mjs';
 import { createLayoutService } from './layout.mjs';
-import { createLandingService } from './landing.mjs';
+import { createLandingService, cssVersion } from './landing.mjs';
 import { customCssRoute, landingRouter } from './routes/landing.mjs';
 import { createPluginManager } from './plugins/manager.mjs';
 import { canonicalPublicPath } from '../public/audience.js';
@@ -124,9 +140,57 @@ function htmlCandidate(config, pathname) {
 const OFFICE_PAGE_RE = /^\/(admin|back-office|office|site-admin)(\/|$)/i;
 
 /**
+ * CSP for every page: scripts only from this origin, never inline and no eval, so markup that
+ * slips past a sanitizer cannot run. Styles, images and fonts may come from any https host,
+ * because custom CSS and landing sections may use them. No other site may frame a page (a
+ * framed ballot can be click-jacked) unless FRAME_ANCESTORS names it.
+ */
+export function pageCsp(config = {}) {
+  const { version, browserRpcs = [], relay = null } = config.rollup || {};
+  // Voters' devices make their ballots with WebAssembly, and ask Ethereum themselves.
+  const onDevice = Number(version) === 2;
+  const elsewhere = onDevice ? [...new Set([...browserRpcs, ...(relay ? [relay] : [])].map((url) => new URL(url).origin))] : [];
+  return [
+    "default-src 'self'",
+    onDevice ? "script-src 'self' 'wasm-unsafe-eval'" : "script-src 'self'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' https: data: blob:",
+    "font-src 'self' data:",
+    "media-src 'self' https:",
+    ["connect-src 'self'", ...elsewhere].join(' '),
+    "worker-src 'self' blob:",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'self'",
+    `frame-ancestors ${config.frameAncestors?.length ? `'self' ${config.frameAncestors.join(' ')}` : "'none'"}`,
+  ].join('; ');
+}
+
+/** Pages where someone signs in, holds a key or runs the site: no other site may frame them, whatever FRAME_ANCESTORS says. */
+const NEVER_FRAMED_RE = /^\/(admin|back-office|office|site-admin|setup|guardian|signin|register|me|profile)(\/|$)/i;
+
+/** Headers every page gets. The ceremony and site-admin pages set a CSP of their own first. */
+function setPageSecurityHeaders(req, res, config) {
+  if (!res.getHeader('Content-Security-Policy')) {
+    res.setHeader('Content-Security-Policy', pageCsp(NEVER_FRAMED_RE.test(req.path || '') ? { ...config, frameAncestors: [] } : config));
+  }
+  // The same rule for old browsers. X-Frame-Options cannot name an allowed site, so it is left
+  // out only where the policy above names one.
+  if (/frame-ancestors 'none'/.test(String(res.getHeader('Content-Security-Policy')))) res.setHeader('X-Frame-Options', 'DENY');
+  // The address of a receipt or ballot page is nobody else's business.
+  res.setHeader('Referrer-Policy', 'same-origin');
+}
+
+/** A logo on another host (Appearance > Branding) shows on the strict pages too: that host, images only. */
+function allowLogoHost(res, logoUrl) {
+  const csp = String(res.getHeader('Content-Security-Policy') || '');
+  if (!/^https:/i.test(logoUrl || '') || /img-src [^;]*https:/.test(csp)) return;
+  res.setHeader('Content-Security-Policy', csp.replace("img-src 'self'", `img-src 'self' ${new URL(logoUrl).origin}`));
+}
+
+/**
  * Strict CSP for the site-admin page and plugin pages: external scripts and
- * styles from this origin only, no inline script, no eval. (Other pages have
- * no CSP today; see docs/plugins/README.md "Open decisions".)
+ * styles from this origin only, no inline script, no eval.
  */
 export const SITE_ADMIN_CSP = [
   "default-src 'self'",
@@ -221,15 +285,26 @@ const BRAND_ICON_LINKS = [
   '<link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32"/>',
   '<link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180"/>',
   '<link rel="manifest" href="/site.webmanifest"/>',
-].join('\n    ');
+];
 
-function withBrandIcons(html) {
-  if (/rel="(?:icon|manifest|apple-touch-icon)"/.test(html)) return html;
-  return html.replace(/<head([^>]*)>/i, (match) => `${match}\n    ${BRAND_ICON_LINKS}`);
+/** @param {Record<string, string>} [icons] size → address, when the site has its own */
+function withBrandIcons(html, icons = null) {
+  const own = icons && [`<link rel="icon" href="${icons[32]}" type="image/png" sizes="32x32"/>`, `<link rel="icon" href="${icons[192]}" type="image/png" sizes="192x192"/>`, `<link rel="apple-touch-icon" href="${icons[180]}" sizes="180x180"/>`, BRAND_ICON_LINKS[3]];
+  if (/rel="(?:icon|manifest|apple-touch-icon)"/.test(html)) {
+    if (!own) return html;
+    html = html.replace(/\s*<link\b[^>]*rel="(?:icon|manifest|apple-touch-icon)"[^>]*>/g, '');
+  }
+  return html.replace(/<head([^>]*)>/i, (match) => `${match}\n    ${(own || BRAND_ICON_LINKS).join('\n    ')}`);
 }
 
-function brandHtml(html, branding) {
-  let out = withBrandIcons(renderBrandedHtml(html, branding));
+/** What other sites and messengers show for a link to this one. */
+function withSharePicture(html, picture) {
+  if (!picture || /property="og:image"/.test(html)) return html;
+  return html.replace(/<\/head>/i, () => `    <meta property="og:image" content="${escapeHtml(picture)}"/>\n    <meta name="twitter:card" content="summary_large_image"/>\n  </head>`);
+}
+
+function brandHtml(html, branding, { icons = null, share = '' } = {}) {
+  let out = withSharePicture(withBrandIcons(renderBrandedHtml(html, branding), icons), share);
   if (!/<meta name="brand-name"/.test(out)) {
     const meta =
       `<meta name="brand-name" content="${escapeHtml(branding.name)}"/>\n` +
@@ -256,9 +331,46 @@ function withNavPlacement(html, placement) {
 const NO_CUSTOM_CSS_RE = /^\/(admin|back-office|office|site-admin|setup)(\/|$)/i;
 const NO_CUSTOM_CSS_FILES = new Set(['admin.html', 'back-office.html', 'site-admin.html', 'admin-ceremony.html']);
 
+/**
+ * The site's own words, and its language for whoever has not chosen one (public/i18n.js). Not on
+ * the pages of whoever runs it, and not in safe mode: something odd in them must not lock anybody out.
+ */
+export function withLanguage(html, { pathname, file, safeMode, siteTexts, defaultLanguage = 'en' }) {
+  if (safeMode || !siteTexts || NO_CUSTOM_CSS_RE.test(pathname) || NO_CUSTOM_CSS_FILES.has(path.basename(file || ''))) return html;
+  const first = defaultLanguage === 'en' ? html : html.replace(/<html\b([^>]*?) lang="en"/i, (_m, rest) => `<html${rest} lang="${HTML_LANG[defaultLanguage]}"${defaultLanguage === 'ar' ? ' dir="rtl"' : ''}`);
+  return withSiteTexts(first, siteTexts.forPages());
+}
+
 /** `?safe_mode=1` (Discourse-style recovery): the built-in page, no custom CSS / HTML / sections. */
 export function isSafeMode(query) {
   return /^(1|true|yes|on)$/i.test(String(query?.safe_mode ?? query?.safeMode ?? ''));
+}
+
+/** Add a stylesheet link after the page's last one. */
+function linkAfterStyles(html, link) {
+  const head = /<\/head>/i.exec(html);
+  if (!head) return html;
+  const before = html.slice(0, head.index);
+  let last = null;
+  for (const m of before.matchAll(/<link\b[^>]*rel=["']?stylesheet["']?[^>]*>/gi)) last = m;
+  if (!last) return `${before}    ${link}\n  ${html.slice(head.index)}`;
+  const at = last.index + last[0].length;
+  return `${html.slice(0, at)}\n    ${link}${html.slice(at)}`;
+}
+
+/**
+ * Link the Appearance colours on every page, before it paints and before the custom CSS, which
+ * therefore has the last word. Nothing is linked while no colour is set.
+ */
+export function withThemeColors(html, { css = '', layout = null }) {
+  if (!css) return html;
+  // The bar of the browser on a phone takes the colour of the page.
+  const { light = {}, dark = {} } = layout?.theme || {};
+  const tinted = html.replace(/(<meta name="theme-color" content=")([^"]+)("(?: media="\(prefers-color-scheme: (light|dark)\)")?)/g, (all, a, _old, c, mode) => {
+    const colour = (mode === 'dark' && dark.canvas) || light.canvas;
+    return colour ? `${a}${escapeHtml(colour)}${c}` : all;
+  });
+  return linkAfterStyles(tinted, `<link rel="stylesheet" href="/api/layout/theme-${cssVersion(css)}.css" data-layout-theme />`);
 }
 
 /** Link the custom stylesheet after the page's last stylesheet (public and voter pages only). */
@@ -272,19 +384,16 @@ export function withCustomCss(html, { pathname, file, safeMode, landingService }
     return html;
   }
   if (!css) return html;
-  const link = `<link rel="stylesheet" href="/site/custom-${landingService.cssVersion()}.css" data-custom-css />`;
-  const head = /<\/head>/i.exec(html);
-  if (!head) return html;
-  const before = html.slice(0, head.index);
-  const re = /<link\b[^>]*rel=["']?stylesheet["']?[^>]*>/gi;
-  let last = null;
-  for (const m of before.matchAll(re)) last = m;
-  if (!last) return `${before}    ${link}\n  ${html.slice(head.index)}`;
-  const at = last.index + last[0].length;
-  return `${html.slice(0, at)}\n    ${link}${html.slice(at)}`;
+  return linkAfterStyles(html, `<link rel="stylesheet" href="/site/custom-${landingService.cssVersion()}.css" data-custom-css />`);
 }
 
-function spaFallback(config, layoutService, store, landingService = null) {
+/** size → address, or null when the site has no icon of its own. */
+function ownIcons(layout, files) {
+  const icons = Object.entries(layout?.assets?.icons || {}).map(([size, sha]) => [size, files?.url(sha)]);
+  return icons.length && icons.every(([, url]) => url) ? Object.fromEntries(icons) : null;
+}
+
+function spaFallback(config, layoutService, store, landingService = null, siteTexts = null, files = null) {
   const currentBranding = () => {
     const b = layoutService.effective().layout.branding;
     const client = config.clientBrand;
@@ -306,11 +415,19 @@ function spaFallback(config, layoutService, store, landingService = null) {
       branding = getBranding();
     }
     let placement = 'top';
+    let layout = null;
+    const own = { icons: null, share: '' };
     try {
-      placement = layoutService.effective().layout.nav?.placement || 'top';
+      layout = layoutService.effective().layout;
+      placement = layout.nav?.placement || 'top';
+      own.icons = ownIcons(layout, files);
+      const share = files?.url(layout.assets?.share);
+      if (share) own.share = `${String(config.publicBaseUrl || '').replace(/\/+$/, '')}${share}`;
     } catch {
       /* keep the default */
     }
+    setPageSecurityHeaders(req, res, config);
+    allowLogoHost(res, branding.logoUrl);
     for (const file of htmlCandidate(config, req.path)) {
       if (fs.existsSync(file)) {
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
@@ -324,20 +441,28 @@ function spaFallback(config, layoutService, store, landingService = null) {
           identity = null;
         }
         fs.promises.readFile(file, 'utf8').then(
-          (html) => res.send(renderPublicHtml(withCustomCss(withIdentityMeta(applySiteIdentityHtml(withNavPlacement(brandHtml(html, branding), placement), identity), identity), {
+          (page) => {
+            const html = withLanguage(page, { pathname: canonicalPublicPath(req.path), file, safeMode: isSafeMode(req.query), siteTexts, defaultLanguage: config.defaultLanguage });
+            res.send(renderPublicHtml(withCustomCss(withThemeColors(withIdentityMeta(applySiteIdentityHtml(withNavPlacement(brandHtml(html, branding, own), placement), identity), identity), {
+            css: isSafeMode(req.query) ? '' : layoutService.css(),
+            layout,
+          }), {
             pathname: canonicalPublicPath(req.path),
             file,
             safeMode: isSafeMode(req.query),
             landingService,
           }), {
             voteFqdn: config.voteFqdn,
+            isDemo: config.isDemo === true,
             assetVersion: config.assetVersion,
             clientBrand: config.clientBrand,
             logoUrl: branding.logoUrl,
+            sourceUrl: identity ? identity.sourceUrl : '',
             projectUrl: identity ? identity.projectUrl : undefined,
             contactEmail: identity ? identity.contactEmail : '',
             contractingCta: identity ? identity.contractingCta : false,
-          })),
+          }));
+          },
           (err) => next(err),
         );
         return;
@@ -357,21 +482,22 @@ export async function createApp(overrides = {}) {
     ...configOverrides
   } = overrides;
   const config = getConfig(configOverrides);
-  config.assetVersion = assetVersion(config.publicDir);
+  config.assetVersion = assetVersion(config.publicDir, BALLOT_FILES.map(ballotFile));
   watchSecrets([config.setupToken]);
   announceGeneratedSetupToken(config);
   const writer = openNodeWriter(config);
   config.writerActive = writer.active;
   config.writerLeaseHandle = writer.lease;
-  const store = await Store.open(config);
+  // What is saved in the site's data goes on top of the environment as soon as the store is open.
+  const settings = createSettings({ config, overrides: configOverrides });
+  const store = await Store.open(config, { onLoaded: (opened) => settings.attach(opened) });
+  const siteTexts = createSiteTexts({ store, config });
+  useOwnTexts((locale, key) => siteTexts.own(locale, key));
   // One chain id accessor: env CHAIN_ID > first-run setup choice > 27427.
   installChainIdAccessor(config, store);
   store.writerActive = writer.active;
   store.lease = writer.lease;
   const runtime = store.data.runtime || {};
-  if (runtime.feedbackRateWindowSeconds) {
-    config.feedbackRateWindowSeconds = runtime.feedbackRateWindowSeconds;
-  }
   if (runtime.logLevel) {
     config.logLevel = runtime.logLevel;
     try {
@@ -409,18 +535,14 @@ export async function createApp(overrides = {}) {
   });
   const passkeys = createPasskeyService(config, store, passkeyHooks);
   const mailer = configOverrides.mailer || createMailer(config);
-  const terms = configOverrides.terms || createTermsService({ store, mailer, config });
+  const files = createFiles({ store, config });
+  const termsVersions = createTermsVersions({ store, config, files });
+  await termsVersions.load();
+  const terms = configOverrides.terms || createTermsService({ store, mailer, config, getDocument: termsVersions.document, agreed: termsVersions.agreed });
   const mfa = createMfaService({ config, store, mailer, terms });
   const pin = createPinService({ store, config });
   const votePass = createVotePassService(config, { store });
-  const rollup =
-    rollupOverride ||
-    new RollupService({
-      store,
-      client: createRollupClient(config.rollup),
-      config,
-      log: (msg) => console.warn(msg),
-    });
+  const rollup = rollupOverride || createRollups({ store, config, nowFn: config.nowFn, log: (msg) => console.warn(msg) });
   const tokenRegistry = tokenRegistryOverride || createTokenRegistry(config);
   // Event bus → notifications (in-app + email per person) and operator alerts.
   const events = createEventBus({ log: (msg) => console.warn(msg) });
@@ -430,6 +552,10 @@ export async function createApp(overrides = {}) {
   const alerts = createAlerts({ store, config, events, notifier, rollup, writer, mailer, log: (msg) => console.warn(msg), ...(alertFetch ? { fetchFn: alertFetch } : {}) });
   const deps = {
     config,
+    settings,
+    siteTexts,
+    files,
+    termsVersions,
     store,
     explorer,
     rollup,
@@ -465,7 +591,10 @@ export async function createApp(overrides = {}) {
     store,
     ...(typeof config.ceremonyNowMs === 'function' ? { now: config.ceremonyNowMs } : {}),
   });
-  const layoutService = await createLayoutService({ store, config });
+  deps.siteTally = createSiteTally(config, { store });
+  deps.office = createOffice(deps);
+  deps.updates = createUpdates({ config, store });
+  const layoutService = await createLayoutService({ store, config, files });
   const plugins = await createPluginManager({ store, config, layout: layoutService });
   deps.layoutService = layoutService;
   // Landing page builder + custom CSS / header / footer (src/landing.mjs). Bad fork files log and fall back.
@@ -480,6 +609,11 @@ export async function createApp(overrides = {}) {
     return { name: b.productName, shortName: b.shortName, tagline: b.tagline };
   });
   deps.plugins = plugins;
+  let updateInterval = config.pluginUpdateIntervalMs;
+  settings.onChange(() => {
+    if (updateInterval !== config.pluginUpdateIntervalMs) plugins.rearmUpdates();
+    updateInterval = config.pluginUpdateIntervalMs;
+  });
   // Token-poll tally job (src/pollTally.mjs). The tick is armed by startServer on the writer.
   deps.pollTally = createPollTallyService(deps);
   // A tally job that fails or needs review notifies the super admin and tally operators.
@@ -490,7 +624,13 @@ export async function createApp(overrides = {}) {
   const app = express();
   app.locals.quiet = Boolean(config.quiet);
   app.disable('x-powered-by');
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    next();
+  });
   if (config.trustProxy) app.set('trust proxy', config.trustProxy);
+  // Before the accounts, the log and everything else that could tell who sends a ballot.
+  app.use(l2Router({ config, fetchImpl: overrides.l2Fetch }));
 
   app.use(cors(corsOptionsDelegate(config)));
   app.use('/api/feedback', (req, res, next) => {
@@ -519,9 +659,9 @@ export async function createApp(overrides = {}) {
 
   if (!config.quiet) {
     app.use((req, res, next) => {
-      // Ballot unlinkability: never log the ballot POST (no line, no timestamp),
+      // Ballot unlinkability: no line and no timestamp for a request about one ballot,
       // so access logs cannot be lined up with vote-pass issuance or sessions.
-      if (isBallotRequest(req)) return next();
+      if (isUnloggedRequest(req)) return next();
       const t = Date.now();
       res.on('finish', () => {
         const line = `[zk-voting] ${req.method} ${req.originalUrl} ${res.statusCode} ${Date.now() - t}ms`;
@@ -541,6 +681,7 @@ export async function createApp(overrides = {}) {
   app.use('/api/setup', setupRouter(deps));
   app.use('/api/auth', authRouter(deps));
   app.use('/api/elections/:id/rollup', rollupRouter(deps));
+  app.use('/api/office', officeRouter(deps));
   app.use('/api', civicRollRouter(deps));
   app.use('/api/elections', electionsRouter(deps));
   if (config.pollsReady) {
@@ -564,6 +705,12 @@ export async function createApp(overrides = {}) {
   app.use('/api', configRouter(deps));
   app.use('/api', botDocsRouter());
   app.use('/api/site-admin/backup', backupRouter(deps));
+  app.use('/api/site-admin/settings', siteSettingsRouter(deps));
+  app.use('/api/site-admin/proofs', siteProofsRouter(deps));
+  app.use('/api/site-admin/texts', siteTextsRouter(deps));
+  app.use('/api/site-admin/files', filesRouter(deps));
+  app.use('/api/site-admin/terms', siteTermsRouter(deps));
+  app.get('/files/:name', publicFiles(deps));
   app.use('/api/site-admin', siteAdminRouter(deps));
   app.use('/api', layoutPublicRouter(deps));
   app.use('/api/landing', landingRouter(deps));
@@ -585,12 +732,14 @@ export async function createApp(overrides = {}) {
 
   app.get('/site.webmanifest', (_req, res) => {
     const branding = getBranding();
+    const { layout } = layoutService.effective();
+    const own = ownIcons(layout, files);
     res.set('Cache-Control', 'no-cache');
     res.type('application/manifest+json');
     res.json({
       name: branding.name,
       short_name: branding.shortName,
-      icons: [
+      icons: own ? [32, 180, 192, 512].flatMap((n) => (n < 192 ? ['any'] : ['any', 'maskable']).map((purpose) => ({ src: own[n], sizes: `${n}x${n}`, type: 'image/png', purpose }))) : [
         { src: '/favicon-32.png', sizes: '32x32', type: 'image/png', purpose: 'any' },
         { src: '/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
         { src: '/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'maskable' },
@@ -599,9 +748,9 @@ export async function createApp(overrides = {}) {
         { src: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png', purpose: 'any' },
         { src: '/brand-mark.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
       ],
-      theme_color: '#03173A',
+      theme_color: layout.theme?.light?.project || '#03173A',
       // #0e0f11 is this app's canvas. The landing manifest uses #0d0d0f, which is that page's background.
-      background_color: '#0e0f11',
+      background_color: layout.theme?.light?.canvas || '#0e0f11',
       display: 'standalone',
     });
   });
@@ -616,7 +765,7 @@ export async function createApp(overrides = {}) {
   app.use(versionedPublicScripts(config.publicDir, config.assetVersion));
   app.use(serveStaticNoHtml(config.distDir));
   app.use(serveStaticNoHtml(config.publicDir));
-  app.use(spaFallback(config, layoutService, store, deps.landingService));
+  app.use(spaFallback(config, layoutService, store, deps.landingService, siteTexts, files));
 
   app.use((req, res) => {
     if (req.path.startsWith('/api') || req.path === '/health') {
@@ -627,7 +776,7 @@ export async function createApp(overrides = {}) {
   });
 
   app.use(errorHandler);
-  return { app, store, explorer, rollup, config, mailer, mfa, terms, pin, votePass, writer, plugins, ceremonies: deps.ceremonies, events, notifier, lifecycle, alerts, pollTally: deps.pollTally };
+  return { app, store, office: deps.office, siteTally: deps.siteTally, settings, siteTexts, files, layoutService, termsVersions, explorer, rollup, config, mailer, mfa, terms, pin, votePass, writer, plugins, ceremonies: deps.ceremonies, events, notifier, lifecycle, alerts, pollTally: deps.pollTally };
 }
 
 export async function startServer(overrides = {}) {
@@ -649,7 +798,9 @@ export async function startServer(overrides = {}) {
   let rollupTimer = null;
   const armRollupTick = () => {
     if (rollupTimer || !created.rollup?.enabled || created.config.writerActive === false) return;
-    const seconds = Math.max(5, Number(process.env.ROLLUP_TICK_SECONDS || 15));
+    // Votes that were being prepared before this site moved to ZkVotingRollupV2.
+    created.rollup.adoptDrafts?.().catch((err) => console.error(`civic votes in preparation: ${err.message}`));
+    const seconds = secondsSetting('ROLLUP_TICK_SECONDS', process.env.ROLLUP_TICK_SECONDS, { min: 5, fallback: 15 });
     rollupTimer = setInterval(() => created.rollup.tick(), seconds * 1000);
     if (typeof rollupTimer.unref === 'function') rollupTimer.unref();
   };
@@ -660,7 +811,7 @@ export async function startServer(overrides = {}) {
   const armPollTallyTick = () => {
     if (pollTallyTimer || !created.config.pollsEnabled || !created.pollTally) return;
     if (created.config.writerActive === false) return;
-    const seconds = Math.max(5, Number(created.config.pollTallyTickSeconds || 60));
+    const seconds = secondsSetting('POLL_TALLY_TICK_SECONDS', created.config.pollTallyTickSeconds, { min: 5, fallback: 60 });
     pollTallyTimer = setInterval(() => {
       created.pollTally.tick().catch((err) => console.warn('poll tally tick failed:', err?.message || err));
     }, seconds * 1000);
@@ -671,9 +822,10 @@ export async function startServer(overrides = {}) {
   let opsTimer = null;
   const armOpsTimer = () => {
     if (opsTimer || created.config.writerActive === false || !created.lifecycle) return;
-    const seconds = Math.max(15, Number(process.env.NOTIFY_SCAN_SECONDS || 60));
+    created.siteTally.adopt(created.explorer).catch((err) => console.error(`polls from an older version: ${err.message}`));
+    const seconds = secondsSetting('NOTIFY_SCAN_SECONDS', process.env.NOTIFY_SCAN_SECONDS, { min: 15, fallback: 60 });
     const run = async () => {
-      for (const step of [() => created.alerts.check(), () => created.lifecycle.scan(), () => created.notifier.flush()]) {
+      for (const step of [() => created.alerts.check(), () => created.office.tick(), () => created.lifecycle.scan(), () => created.notifier.flush()]) {
         await step().catch((err) => console.warn(`ops timer: ${err?.message || err}`));
       }
     };
@@ -687,6 +839,9 @@ export async function startServer(overrides = {}) {
       clearInterval(timer);
       try {
         if (typeof created.store.reloadFromDisk === 'function') await created.store.reloadFromDisk();
+        created.settings.attach(created.store);
+        await created.layoutService?.loadFonts();
+        await created.termsVersions?.load();
         if (typeof created.explorer.refresh === 'function') await created.explorer.refresh();
         if (typeof created.store.claimWriter === 'function') await created.store.claimWriter();
         if (typeof created.explorer.claimWriter === 'function') await created.explorer.claimWriter();
@@ -733,6 +888,17 @@ if (isMain) {
   recordFilled(Object.keys(fromPlatform), 'platform');
   const fromSetup = applyInstallEnv(process.env, { role: 'node' });
   recordFilled(fromSetup.filled, 'setup');
+  if (fromSetup.mode === 'local-test') {
+    // The site itself puts the voting contract on the built-in chain, with the first start and
+    // after an update that brings a new one.
+    const place = (waitMs) => ensureLocalRollup({ dir: process.env.INSTALL_DIR, waitMs, log: (line) => console.log(line) });
+    await place(10_000).catch((err) => {
+      console.warn(`civic votes wait: ${err.message}`);
+      // The chain came later than the site: then the site starts anew with it.
+      const timer = setInterval(() => place(0).then(() => process.kill(process.pid, 'SIGTERM'), () => {}), 15_000);
+      timer.unref();
+    });
+  }
   const filled = [...Object.keys(fromPlatform), ...fromSetup.filled];
   if (filled.length) console.log(`settings filled automatically (env still wins): ${filled.sort().join(', ')}`);
   startServer()

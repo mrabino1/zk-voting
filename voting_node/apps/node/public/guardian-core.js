@@ -90,10 +90,29 @@ export function parse(text) {
 
 const sameKey = (a, b) => Array.isArray(a) && Array.isArray(b) && String(a[0]) === String(b[0]) && String(a[1]) === String(b[1]);
 
+/**
+ * The key that counts for a guardian: once the vote is published that is the one on Ethereum
+ * (`l1Key`), whatever the site's own roster says.
+ */
+export function keyInForce(view, g) {
+  return view?.published && Array.isArray(g?.l1Key) ? g.l1Key.map((v) => BigInt(v)) : g?.identityKey;
+}
+
+/** Public key as one hex number (its x coordinate), to read out and compare in full. */
+export function keyFingerprint(key) {
+  return Array.isArray(key) ? `0x${BigInt(key[0]).toString(16).padStart(64, "0")}` : "";
+}
+
+/** Guardians whose key on Ethereum is not the one on the site's roster. Must be empty. */
+export function replacedKeys(view) {
+  if (!view?.published) return [];
+  return (view.guardians || []).filter((g) => Array.isArray(g.l1Key) && Array.isArray(g.identityKey) && !sameKey(g.l1Key, g.identityKey)).map((g) => Number(g.index));
+}
+
 /** The roster entry that holds this identity key, if any. `index` narrows it when given. */
 export function findSlot(view, me, index) {
   const list = view?.guardians || [];
-  return list.find((g) => (index == null || Number(g.index) === Number(index)) && sameKey(g.identityKey, me?.identityKey)) || null;
+  return list.find((g) => (index == null || Number(g.index) === Number(index)) && sameKey(keyInForce(view, g), me?.identityKey)) || null;
 }
 
 export const boxContext = (view, from, to) =>
@@ -104,10 +123,13 @@ const live = (view) => (view.guardians || []).filter((g) => g.identityKey && !g.
 /**
  * What this guardian should do next, from the node's public view and the local file.
  * Steps: create_key, register_key, wait_publish, commit, wait_commits, receive,
- * wait_key, wait_close, decrypt, wait_result, done, halted.
+ * wait_key, wait_close, decrypt, wait_result, done, halted, and key_replaced: Ethereum has
+ * another key than the site shows, for this seat or another one. Nobody should go on then.
  */
 export function nextStep(view, me, index) {
   if (!me) return { step: "create_key" };
+  const replaced = replacedKeys(view);
+  if (replaced.length) return { step: "key_replaced", replaced };
   const slot = findSlot(view, me, index);
   if (!slot) return { step: view?.published ? "not_on_roster" : "register_key" };
   if (!view.published || !view.l1) return { step: "wait_publish", index: slot.index };
@@ -133,6 +155,12 @@ function chainCtx(s, view) {
 }
 
 function requireSlot(view, me, index) {
+  const replaced = replacedKeys(view);
+  if (replaced.length) {
+    throw new Error(
+      `Ethereum has another key for guardian ${replaced.join(", ")} than this site shows. Do not continue: whoever holds that key takes that guardian's part. Tell the other guardians.`,
+    );
+  }
   const slot = findSlot(view, me, index);
   if (!slot) throw new Error("this identity key is not guardian " + index + " of this vote");
   return slot;
@@ -158,7 +186,7 @@ export async function buildCommit({ view, me, index }) {
     const signature = s.signShare({ ctx, electionId, dealer: index, recipient: g.index, share, polynomial });
     const box = await s.sealBox({
       senderSecret: me.identitySecret,
-      recipientKey: g.identityKey,
+      recipientKey: keyInForce(view, g),
       payload: { share, signature },
       context: boxContext(view, index, g.index),
     });
@@ -196,7 +224,7 @@ export async function readInbox({ view, me, index, messages }) {
     try {
       opened = await s.openBox({
         recipientSecret: me.identitySecret,
-        senderKey: dealer.identityKey,
+        senderKey: keyInForce(view, dealer),
         box: msg.box,
         context: boxContext(view, dealer.index, index),
       });

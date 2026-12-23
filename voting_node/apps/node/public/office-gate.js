@@ -5,7 +5,7 @@
  */
 
 import { applyAudienceChrome, isOfficer, signInHref } from "./audience.js";
-import { LOCALE_EVENT } from "./i18n.js";
+import { LOCALE_EVENT, t } from "./i18n.js";
 import { SESSION_EVENT, loadAuthState, logout } from "./signin.js";
 
 function show(el, on) {
@@ -34,7 +34,7 @@ async function refresh() {
 
   if (!isOfficer(me)) {
     if (copy) {
-      copy.textContent = `Signed in as ${state.user.handle} (${state.user.role}). Voting admin is for clerks, registrars, disqualification officers, tally operators, and the platform host.`;
+      copy.textContent = t("office.notForYou", "You are signed in as {name}. These pages are for people who run votes on this site.", { name: state.user.handle });
     }
     show(gate, true);
     show(work, false);

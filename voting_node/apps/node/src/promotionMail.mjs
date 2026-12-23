@@ -4,8 +4,10 @@
 
 import { randomUUID } from 'node:crypto';
 
-import { normalizeEmail } from './identity.mjs';
-import { renderPromotionEmail } from './mailTemplates.mjs';
+import { normalizeEmail, userEmail } from './identity.mjs';
+import { ROLE_KEYS, placeOf, renderPromotionEmail } from './mailTemplates.mjs';
+import { localeOf } from './mails/index.mjs';
+import { tell } from './notify.mjs';
 
 export function publicMailSummary(record) {
   if (!record) return null;
@@ -50,7 +52,7 @@ export async function deliverRolePromotion(
     user.contactEmail = normalizeEmail(contactEmail);
     await store.persist();
   }
-  const to = String(user.contactEmail || '').trim();
+  const to = String(user.contactEmail || userEmail(user) || '').trim();
   if (!to) {
     return { skipped: true, reason: 'no_contact_email' };
   }
@@ -63,6 +65,7 @@ export async function deliverRolePromotion(
     grantedByHandle: grantedByHandle || '',
     publicBaseUrl: config.publicBaseUrl,
     sample: false,
+    locale: localeOf(user, config),
   });
   if (!rendered) {
     return { skipped: true, reason: 'not_a_promotion' };
@@ -79,13 +82,25 @@ export async function deliverRolePromotion(
     createdAt: new Date().toISOString(),
   };
   await store.saveMail(record);
-  await store.addNotification({
+  await tell(store, {
     userId: user.id,
     type: 'role_promoted',
-    title: rendered.notificationTitle,
-    body: rendered.notificationBody,
+    key: 'newOffice',
+    vars: { roleKey: ROLE_KEYS[role], menuKey: 'chrome.navAdmin' },
     electionId: electionId || null,
+    link: placeOf(role),
+    category: 'duties',
   });
+  record.status = 'skipped';
+  if (deps.mailer?.ready || config.captureEmail) {
+    try {
+      await deps.mailer.send({ to, subject: rendered.subject, text: rendered.text, html: rendered.html, meta: { purpose: 'role-promoted', role } });
+      record.status = 'sent';
+    } catch (err) {
+      record.status = 'failed';
+      record.error = String(err?.message || err).slice(0, 300);
+    }
+  }
   const webhook = String(config.mailWebhookUrl || '').trim();
   if (webhook) {
     const res = await fetch(webhook, {
@@ -102,8 +117,6 @@ export async function deliverRolePromotion(
       }),
     });
     record.status = res.ok ? 'sent' : 'failed';
-  } else {
-    record.status = 'sent';
   }
   await store.saveMail(record);
   return { skipped: false, mail: publicMailSummary(record) };

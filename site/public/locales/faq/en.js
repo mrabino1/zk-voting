@@ -40,7 +40,7 @@ export default {
       "lede": "Run the node yourself. Do not deploy a pool, a bridge, or a token sale. Those pieces are not in this software.",
       "start": {
         "q": "How do I start a node?",
-        "a": "From a checkout, copy the example environment file, then start the stack. The node answers a health check. This website is only the explanation. It is not the node."
+        "a": "Get the code and run one script. It asks for the site's address, makes the passwords, starts everything with Docker, and prints a link. You choose the rest in the browser. This website is only the explanation. It is not the node."
       },
       "platforms": {
         "q": "Which platforms?",
@@ -48,17 +48,17 @@ export default {
       },
       "not": {
         "q": "What should I not deploy?",
-        "a": "Do not deploy a lending pool, a bridge for deposits, or a token sale. This software does not include them. Pin the contracts for that group's node, and do not treat the demo as a finished ceremony."
+        "a": "Do not deploy a lending pool, a bridge for deposits, or a token sale. This software does not include them. Do not put a contract of your own on a public network either: civic votes of all groups are meant to share one, and the setup page knows it."
       }
     },
     "welcome": {
       "title": "Welcome",
       "nav": "Welcome",
       "lede": "Notes for voters, officials, and people deciding whether to host a node. This is not a lending protocol. There is nothing to deposit.",
-      "p1": "{brand} is a not-for-profit, open-source way for a group to run its own elections and polls. A civic election is one person, one vote, and the choice is designed to stay unpublished. Separately, a host can run an advisory token signal on Ethereum mainnet. That signal is not a civic election: weight comes from an ERC-20 at one finalized block, there is no registration, signing is free, and the choice stays public.",
+      "p1": "{brand} is a not-for-profit, open-source way for a group to run its own elections and polls. A civic vote is one person, one vote, and only its total is opened. Separately, a host can run an advisory token signal on Ethereum mainnet. That signal is not a civic election: weight comes from an ERC-20 at one finalized block, there is no registration, signing is free, and the choice stays public.",
       "p2": "These pages follow the landing page. They explain how a poll differs from a vote, what is public, what is designed to stay private, and how a group hosts its own node. They are not a promise that a deploy satisfies an elections statute.",
       "disclaimerTitle": "Disclaimer",
-      "disclaimer": "This site is general information. It is not legal advice and it is not a certification. {brand} is under active development. Tests use a mock verifier, and the trusted-setup ceremony has not happened. Do not use it for a binding election today. Passing a vote never auto-executes anything."
+      "disclaimer": "This site is general information. It is not legal advice and it is not a certification. {brand} is under active development, and nobody outside the project has audited it yet. Do not use it for a binding election today. Passing a vote never auto-executes anything."
     },
     "quick-links": {
       "title": "Quick Links",
@@ -81,23 +81,23 @@ export default {
       },
       "poll": {
         "term": "Poll",
-        "def": "A civic contest that publishes per-choice counts on a delayed hourly schedule after a gate. Turnout uses that same hourly schedule."
+        "def": "A contest that the site counts. It publishes per-choice counts and turnout by the hour, with a delay, after a gate."
       },
       "vote": {
         "term": "Vote",
-        "def": "A civic contest that keeps choices sealed until the deadline. Turnout is published on a delayed hourly schedule. There are no interim per-choice counts."
+        "def": "A civic vote: a contest that is counted on Ethereum. Nobody sees how it stands before the end, and only its total is ever opened."
       },
       "roll": {
         "term": "Roll",
-        "def": "The eligible set for one election. It stores identity commitments, not names, wallet addresses, or document numbers."
+        "def": "The people who may vote in one election, as numbers. It holds no names, wallet addresses, or document numbers."
       },
       "commitment": {
-        "term": "Identity commitment",
-        "def": "The value written on the roll. It is not a wallet address and not a document number."
+        "term": "Entry on the roll",
+        "def": "A number that the voter's own device makes for one election. It is not a wallet address and not a document number, and in another election the same person has another one."
       },
       "revote": {
-        "term": "Re-vote",
-        "def": "The operator decides at creation whether re-voting is allowed, and that setting can't be changed afterward. If it is allowed, the last ballot before the deadline counts. If not, a second ballot is rejected."
+        "term": "Voting again",
+        "def": "Not possible in a civic vote: each person has one ballot, and it is final. A poll can allow it, if the site has chosen so before the start. Then the last ballot counts."
       },
       "gate": {
         "term": "Gate",
@@ -109,23 +109,23 @@ export default {
       },
       "receipt": {
         "term": "Receipt",
-        "def": "Evidence that a ballot was accepted. It is hashes, designed so it doesn't show how you voted."
+        "def": "Shows that a ballot was accepted. It doesn't show how you voted."
       },
       "guardian": {
         "term": "Guardian",
-        "def": "One of the k-of-n parties who can decrypt a vote only as an aggregate at the deadline. The design gives the operator no key share."
+        "def": "Somebody who holds a part of the key of a civic vote. Several guardians together open its total after the end, and Ethereum accepts nothing but a total with a proof. The operator has no part of the key."
       },
       "l2": {
         "term": "Civic L2",
-        "def": "A purpose-built sequencer and prover a group runs for its own elections. It settles batches to Ethereum. It is not a general-purpose chain."
+        "def": "What a group runs for its own civic votes: an operator that takes encrypted ballots, adds them up, and brings them to Ethereum with a proof. It is not a general-purpose chain."
       },
       "uuid": {
-        "term": "Election UUID",
-        "def": "The public id of one election, unique within that L2. Ethereum keys a batch by hash of the L2 id and this UUID."
+        "term": "Prover",
+        "def": "The program that proves that encrypted ballots were added up rightly. It runs on the group's server, or on a Linux machine of its own for larger votes. It never sees how anybody voted."
       },
       "mock": {
-        "term": "Mock verifier",
-        "def": "The stand-in used in tests for a real proof check. With it, rejection of a voter who is not pre-approved is not yet enforced."
+        "term": "Practice chain",
+        "def": "A small chain that comes with every node, for trying things out. Its contract believes the node, and the pages say so on every such vote."
       }
     },
     "general": {
@@ -134,11 +134,11 @@ export default {
       "lede": "What the project is, what it costs, and what it refuses to claim.",
       "what": {
         "q": "What is {brand}?",
-        "a": "A not-for-profit, open-source voting system any group can run itself. Zero-knowledge proofs are designed to show that only eligible people voted, each one once, and that the published tally matches the ballots. Tests currently use a mock verifier. Individual choices are designed not to be published."
+        "a": "A not-for-profit, open-source voting system any group can run itself. Zero-knowledge proofs show that only people on the roll have voted, each one once, and that the total is the sum of their ballots. Individual choices are never published. Nobody outside the project has audited it yet."
       },
       "features": {
         "q": "What are the key features?",
-        "a": "Self-hosting, and one person, one vote on a civic election. A separate advisory token signal that is not a secret ballot. Polls with delayed hourly choice counts after a gate, and votes that stay sealed until the deadline. Public registration and disqualification codes. Receipts that are hashes. An AGPL license, no fee for voters, and no product token."
+        "a": "Self-hosting with everything chosen in the browser, and one person, one vote in a civic vote that Ethereum checks. Polls that show how they stand by the hour, after a gate. A separate advisory token signal that is not a secret ballot. Public reasons for whoever was refused. Receipts that don't show how you voted. Ten languages. An AGPL license, no fee for voters, and no product token."
       },
       "who": {
         "q": "Who is it for?",
@@ -150,7 +150,7 @@ export default {
       },
       "audit": {
         "q": "Has it been audited?",
-        "a": "Not as a finished system. The code is public under AGPL-3.0-or-later. Tests use a mock verifier, the first proving path is in progress, and the trusted-setup ceremony has not happened. There is no paid bug-bounty program."
+        "a": "No. Nobody outside the project has audited it yet. The code is public under AGPL-3.0-or-later. Until then civic votes run on a practice chain or a test network only. There is no paid bug-bounty program."
       },
       "down": {
         "q": "What if this website goes down?",
@@ -158,7 +158,7 @@ export default {
       },
       "admin": {
         "q": "Does anyone control every election?",
-        "a": "No. Each group runs its own node and owns its roll. Officials on that node create elections, freeze the roll, record disqualifications, and post the tally. Those jobs are not a back door that publishes choices."
+        "a": "No. Each group runs its own node and owns its roll. Officials on that node make votes, admit people, and record a public reason when they refuse somebody. None of that is a back door that shows choices, and in a civic vote none of them can change the result."
       }
     },
     "elections": {
@@ -167,7 +167,7 @@ export default {
       "lede": "A contest with a roll and a ballot. Not a liquidity pool.",
       "what": {
         "q": "What is an election here?",
-        "a": "A contest with a roll, a ballot, and a published result. When it is created, the operator chooses a poll or a vote, and whether re-voting is allowed. That setting can't be changed afterward."
+        "a": "A contest with a roll, a ballot, and a published result. Whoever makes it chooses a poll or a civic vote. Once people vote, nothing about it can change."
       },
       "many": {
         "q": "Can one node run many elections?",
@@ -175,7 +175,7 @@ export default {
       },
       "id": {
         "q": "How is an election identified?",
-        "a": "By an election UUID, unique within that L2. Batches settled to Ethereum are keyed by hash of the L2 id and the election UUID, so two groups do not share a record just by reusing a name."
+        "a": "By a number of its own on the site. A civic vote also has a number on the shared contract, under the number of the group's L2, so two groups do not share a record just by using the same name."
       },
       "districts": {
         "q": "Can districts be nested?",
@@ -188,11 +188,11 @@ export default {
       "lede": "Joining a roll. Nothing is deposited and nothing is lent.",
       "join": {
         "q": "How does someone join a civic election?",
-        "a": "They register with a passkey, a wallet, email, or an ID. The roll stores an identity commitment. Registering for one election does not enroll someone in every contest on the node."
+        "a": "They register with a passkey or an email code; a site can offer Ethereum wallets as well. An official admits them. Registering for one election does not enroll someone in every contest on the node."
       },
       "stored": {
         "q": "What is stored on the roll?",
-        "a": "An identity commitment. Not a name, not a wallet address, and not a document number."
+        "a": "A number that the voter's own device has made for this election. Not a name, not a wallet address, and not a document number."
       },
       "deposit": {
         "q": "Is registration a deposit?",
@@ -209,28 +209,28 @@ export default {
       "lede": "Marking a choice and proving you were allowed to mark it.",
       "cast": {
         "q": "How is a ballot cast?",
-        "a": "The voter marks a choice and submits a proof designed to show they are on the frozen roll and not disqualified. Voters are not charged for that submission."
+        "a": "The voter marks a choice. Their own device closes the ballot, proves that it is valid and comes from somebody on the roll, and sends it without a name. Voters are not charged for that."
       },
       "change": {
         "q": "Can I change my vote?",
-        "a": "Only if the operator allowed re-voting when the election was created. The operator decides at creation whether re-voting is allowed, and that setting can't be changed afterward. If it is allowed, the last ballot before the deadline counts. If not, a second ballot is rejected."
+        "a": "Not in a civic vote: each person has one ballot, and it is final. A poll can allow it, if the site has chosen so before the start. Then the last ballot counts."
       },
       "proof": {
         "q": "What does the proof show?",
-        "a": "That an eligible person voted, once, in the way that election allows, and that the ballot is well formed. It is designed not to show which option was marked. With the mock verifier in tests, this check is not yet enforced."
+        "a": "That the ballot comes from somebody on the roll who has not voted yet, and that it is well formed. It doesn't show who that is, or which option was marked. Ethereum accepts nothing without it."
       },
       "back": {
         "q": "What do I get back?",
-        "a": "A receipt of hashes, designed so it doesn't show how you voted. Every ballot, including a re-vote, gets one."
+        "a": "A receipt that shows that your ballot is there. It doesn't show how you voted."
       }
     },
     "polls": {
       "title": "Polls",
       "nav": "Polls",
-      "lede": "A civic contest that can show running choice counts, on a delay, after a gate.",
+      "lede": "A contest that the site counts, and that can show how it stands by the hour, after a gate.",
       "what": {
         "q": "What is a poll?",
-        "a": "A civic contest that publishes per-choice counts on a delayed hourly schedule after a gate. Turnout is published on a delayed hourly schedule for both a poll and a vote."
+        "a": "A contest that the site counts. It publishes per-choice counts and turnout by the hour, with a delay, after a gate. It is quicker to make than a civic vote, and its privacy is weaker: the site could open a single ballot, though the ballot doesn't say whose it is."
       },
       "when": {
         "q": "When do choice counts appear?",
@@ -242,28 +242,28 @@ export default {
       },
       "blocks": {
         "q": "Do published hourly blocks change?",
-        "a": "No. Published hourly blocks are designed to stay as first published. If re-voting was allowed, replacement ballots show up only in the final tally."
+        "a": "No. If voting again is allowed, replaced ballots show up only in the final count."
       }
     },
     "votes": {
       "title": "Votes",
       "nav": "Votes",
-      "lede": "A civic contest whose choices stay sealed until the deadline.",
+      "lede": "A civic vote: counted on Ethereum, and closed until its end.",
       "what": {
         "q": "What is a vote?",
-        "a": "A civic contest that keeps choices sealed until the deadline. Turnout is published on a delayed hourly schedule. There are no interim per-choice counts."
+        "a": "A civic vote. Nobody sees how it stands before the end, not even whoever runs the site. Then only the total is opened, and Ethereum checks a proof of it."
       },
       "read": {
         "q": "When can choices be read?",
-        "a": "At the deadline, and only as an aggregate. Choices are encrypted to a public key posted on the L2. The matching private key is split among the guardians with Shamir secret sharing, designed so no single party, including the operator, can decrypt early. The design gives the operator no key share."
+        "a": "After the end, and only the total. Every guardian makes a part of the key in their own browser, and the whole key is never in one place. Several guardians together open the total. The operator has no part of the key. With too few ballots the total stays closed for good."
       },
       "why": {
         "q": "Why choose a vote instead of a poll?",
-        "a": "When a running choice count would add pressure. Nothing a voter is given is designed to prove their choice to someone pressuring them."
+        "a": "When the decision matters, or when a running count would add pressure. Nobody has to believe whoever runs the site: a wrong count has no proof."
       },
       "rank": {
         "q": "Can a vote be ranked choice?",
-        "a": "Yes, as an opt-in. Ranked choice is also available in polls. In a sealed vote, guardians then see individual rankings, not identities."
+        "a": "Not a civic vote: it takes one answer for each question. Ranked choice is available in polls."
       }
     },
     "results": {
@@ -272,15 +272,15 @@ export default {
       "lede": "What is visible while a contest is open, and what is posted after the deadline.",
       "open": {
         "q": "What is published while a contest is open?",
-        "a": "Turnout is published on a delayed hourly schedule for both kinds. A poll also publishes per-choice counts on that schedule once 100 voters have cast their first ballot, or at the scheduled end, whichever comes first. A vote publishes choices only at the deadline."
+        "a": "For a civic vote, nothing about how it stands. How many ballots are on Ethereum can be read there. A poll publishes turnout by the hour, and per-choice counts once 100 voters have cast their first ballot, or at the scheduled end, whichever comes first."
       },
       "deadline": {
-        "q": "What happens at the deadline?",
-        "a": "No more ballots are accepted. One final batch goes to Ethereum at the deadline. A challenge window, which must be longer than zero, comes before the final tally."
+        "q": "What happens after the end?",
+        "a": "No more ballots are accepted. The last batch of a civic vote goes to Ethereum. Then the guardians open their parts, and as soon as enough of them have, Ethereum checks a proof of the total. A poll is counted by the site."
       },
       "extra": {
-        "q": "What is the supplementary batch?",
-        "a": "After the grace period, anyone may post a missing final batch and the supplementary batch, before the final tally."
+        "q": "What if an operator or a guardian disappears?",
+        "a": "Anybody can go on in place of an operator, with what is on Ethereum. A vote needs only some of its guardians, for example three of five. If too few of them come, the result stays closed."
       },
       "execute": {
         "q": "Does the tally carry out the decision?",
@@ -288,7 +288,7 @@ export default {
       },
       "check": {
         "q": "How can an outsider check?",
-        "a": "Anyone can check that the published totals match the accepted ballots. An independent auditor is designed to be able to rebuild a published result without the operator's private database. Until a real aggregate verifier is in place, the tally is checked by summing ciphertexts on chain."
+        "a": "For a civic vote, Ethereum has checked a proof for every batch of ballots and for the result. Anyone can check there that it is the vote that the guardians have signed, with a small open-source program and without asking the site. The result of a poll comes with a proof that the browser checks."
       }
     },
     "privacy": {
@@ -297,15 +297,15 @@ export default {
       "lede": "The choice is the secret. The process is the public part.",
       "private": {
         "q": "What is designed to stay private?",
-        "a": "The option on a civic ballot. It is designed never to be a readable field in a transaction or a database. Receipts are hashes, designed so they don't show how you voted."
+        "a": "What somebody has chosen. The ballot is closed on the voter's own device, and in a civic vote no single ballot is ever opened. Who has cast which ballot is not known either. Receipts don't show how you voted."
       },
       "public": {
         "q": "What is public?",
-        "a": "Registrations and disqualification codes are public. Turnout is published on a delayed hourly schedule for both kinds. A poll also publishes per-choice counts on that schedule once 100 voters have cast their first ballot, or at the scheduled end, whichever comes first. The final tally is public too."
+        "a": "How many people were admitted or refused, and why. The roll of a civic vote, as numbers without names. The questions, the times, and the result with its proof. A poll also publishes turnout and per-choice counts by the hour, after a gate."
       },
       "delay": {
         "q": "Why wait to publish turnout?",
-        "a": "So leaving a polling place cannot be matched to a live tick. The delay is the hourly schedule. Counts are not padded."
+        "a": "So that nobody can match a person who leaves a polling place with a number that goes up at that moment. The delay is the hourly schedule. Counts are not padded."
       },
       "signal": {
         "q": "Is a token signal private?",
@@ -322,11 +322,11 @@ export default {
       },
       "jobs": {
         "q": "What do officials do?",
-        "a": "They create the election and the ballot, freeze the roll, approve registration, record a disqualification with a public reason code, and post the tally after the deadline. A host can also publish its own pages."
+        "a": "They make the vote, invite guardians, admit people, and record a public reason when they refuse or remove somebody. They can call a vote off before it starts. A host can also publish its own pages."
       },
       "read": {
         "q": "Can an officer read how people voted?",
-        "a": "That is not the design. A vote's choices are encrypted to the guardian key, and the operator has no key share. A poll publishes aggregates. Officials do not get a private live feed of choices."
+        "a": "Not in a civic vote: ballots are closed with the guardians' key, and the operator has no part of it. Only several guardians together with the operator could open single ballots, and these don't say whose they are. In a poll the site holds the key."
       }
     },
     "dq": {
@@ -339,28 +339,28 @@ export default {
       },
       "evidence": {
         "q": "Where does the evidence go?",
-        "a": "Personal evidence stays off the chain. The public record is the reason code and a hash of the evidence, so a later review can match a sealed file to what was posted."
+        "a": "Personal evidence stays off the chain and off the public pages. The public record is the reason code and a hash of the evidence, so a later review can match a sealed file to what was recorded."
       },
       "barred": {
         "q": "Can a barred person vote anyway?",
-        "a": "No. The eligible set is people who are registered and not currently disqualified. The proof is designed to require membership in that set. With the mock verifier in tests, this check is not yet enforced."
+        "a": "No. Only people on the roll can make a valid proof, and Ethereum accepts no ballot without one. A roll is final shortly before the start."
       }
     },
     "receipts": {
       "title": "Receipts",
       "nav": "Receipts",
-      "lede": "Proof that you voted. Not proof of the option you marked.",
+      "lede": "It shows that your ballot is there. It does not show the option you marked.",
       "what": {
         "q": "What is on a receipt?",
-        "a": "Hashes that show a ballot was accepted. Enough to look it up, not the option that was marked. If a screen says which option you chose, that is a bug."
+        "a": "Numbers that show that a ballot was accepted. Enough to look it up, not the option that was marked. If a screen says which option you chose, that is a bug."
       },
       "check": {
         "q": "How do I check that it counted?",
-        "a": "On the node that ran the election, open the receipt page and paste the proof, or use the file the node gave you. The check answers whether that ballot was accepted. It does not show a candidate."
+        "a": "On the node that ran the election, open the receipt page and paste the receipt, or use the file that the node gave you. The page says whether that ballot was accepted. It does not show how anybody voted."
       },
       "pressure": {
         "q": "Can someone demand my receipt as proof of my choice?",
-        "a": "A receipt is designed so it doesn't show how you voted. It cannot satisfy someone who demands proof of a choice. That refusal is intentional."
+        "a": "A receipt doesn't show how you voted, so it cannot satisfy somebody who demands proof of a choice. But no software can protect a person who is watched while they vote, or stop somebody who wants to show what their own device knows."
       }
     },
     "token": {
@@ -400,52 +400,52 @@ export default {
     "runs": {
       "title": "Where it runs",
       "nav": "Where it runs",
-      "lede": "Civic ballots settle to Ethereum. There is no bridge between lending markets, because there are no lending markets.",
+      "lede": "Civic votes are counted on Ethereum. There is no bridge between lending markets, because there are no lending markets.",
       "land": {
         "q": "Where do civic ballots land?",
-        "a": "On the group's civic L2, a purpose-built sequencer and prover. Final batches settle to Ethereum so the record outlives any single operator. Day-to-day activity is not a general-purpose chain, and it does not bridge deposits."
+        "a": "On the group's own L2, which brings them to one shared contract on Ethereum in batches, each with a proof. So the result outlives any single operator. It is not a general-purpose chain, and it does not bridge deposits."
       },
       "signal": {
         "q": "Where do token signals land?",
         "a": "On Ethereum mainnet only. That mode needs an Ethereum mainnet RPC. It does not use the civic L2."
       },
       "addresses": {
-        "q": "Is there one list of official contract addresses?",
-        "a": "No single global deployment is published here as a table to copy. Each group pins the contracts its own node uses. The demo node is for trying the software, not for a production election."
+        "q": "Where is the contract?",
+        "a": "One contract will serve everybody. It is not on Ethereum mainnet yet, because it has not been audited. Its address will be published on this page, in the README of the repository and in a signed release. Compare at least two of them before you believe an address."
       },
       "rebuild": {
-        "q": "Can results be rebuilt if a node disappears?",
-        "a": "Settling to Ethereum is what makes that possible. Results are designed to be rebuilt from the L2's data or from the L1 record. An unproven root publishes nothing and can roll back after a timeout."
+        "q": "What if a node disappears?",
+        "a": "Results that Ethereum has stay there. A vote that is going on can be continued by somebody else, with what is on Ethereum; only ballots that had not arrived there yet are lost. Polls are on the group's own server, so it should keep backups."
       }
     },
     "fits": {
       "title": "How it fits",
       "nav": "How it fits",
-      "lede": "Many independent civic L2s. One shared record on Ethereum.",
+      "lede": "Many independent civic L2s. One shared contract on Ethereum.",
       "picture": {
         "q": "What is the large picture?",
-        "a": "Anyone can run a civic L2, and there is no limit on how many exist. Each L2 can hold any number of elections. Every L2 settles its vote batches to Ethereum, keyed by hash of the L2 id and the election UUID."
+        "a": "Anyone can run a civic L2, and there is no limit on how many exist. Each L2 can hold any number of elections. All of them bring their batches to one shared contract, where each L2 has a number of its own and none can touch another."
       },
       "inside": {
         "q": "What happens inside one L2?",
-        "a": "Voters at the edge vote for free. Only pre-approved voters are accepted. The sequencer batches the votes. The L2 computes the state root and the tally. L1 commits that root hourly and is designed to check a proof of the computation later, in order. Until a real aggregate verifier is in place, the tally is checked by summing ciphertexts on chain."
+        "a": "Voters vote for free, on their own devices. The operator puts encrypted ballots into batches, adds them up, and proves that it did so rightly. Ethereum checks each proof and keeps the encrypted sums. After the end the guardians open only the total, and Ethereum checks that as well."
       },
       "drawing": {
         "q": "Where is the diagram?",
-        "a": "The home page draws it: a macro view of many L2s, an L2 view of one election team, and the path a poll and a vote take to the final tally. Those figures are the protocol diagram."
+        "a": "The home page draws it: a macro view of many L2s, an L2 view of one election team, and the way of a ballot in a civic vote."
       }
     },
     "roadmap": {
       "title": "Roadmap",
       "nav": "Roadmap",
-      "lede": "What is true on this development line, and what a tally will not start doing later.",
+      "lede": "What is true today, and what a result will not start doing later.",
       "today": {
         "q": "What is true today?",
-        "a": "You can read this site and try the voting demo. Tests use a mock verifier. The trusted-setup ceremony has not happened. Do not use it for a binding election today."
+        "a": "You can install a node, set it up in the browser, and hold polls and civic votes with it, on a practice chain or a test network. On a test network every count can be proved; the practice chain takes the node's word. Nothing has been audited by others. Do not use it for a binding election today."
       },
       "proving": {
-        "q": "What is the proving path?",
-        "a": "A real proof check is in progress. With the mock verifier in tests, rejection of a voter who is not pre-approved is not yet enforced. Do not describe a local demo as ready for a binding election."
+        "q": "What comes before a binding election?",
+        "a": "An audit by professionals, the circuits first, and then the shared contract on Ethereum mainnet. Until then a node cannot choose mainnet for civic votes. No trusted-setup ceremony is needed: the proofs do without one."
       },
       "never": {
         "q": "What will a result not do?",
@@ -458,7 +458,7 @@ export default {
       "lede": "The repository is the starter kit. Fork it, and keep the not-for-profit label.",
       "repo": {
         "q": "What is in the repository?",
-        "a": "The node, the civic L2, the contracts, and the circuits, together, under AGPL-3.0-or-later. A group is not meant to depend on a vendor's private build. Fork it and keep the not-for-profit label."
+        "a": "The node, the L2 operator, the prover, the contracts, and what runs on voters' devices, together, under AGPL-3.0-or-later. A group is not meant to depend on a vendor's private build. Fork it and keep the not-for-profit label."
       },
       "read": {
         "q": "What should I read first?",

@@ -1,526 +1,907 @@
 //! NOT FOR PROFIT - civic public good, not a commercial product.
 //!
-//! The operator's prover service: the L2 state (Goldilocks Poseidon, ecGFp5 ballots) and the
-//! batch pipeline behind a line-oriented JSON protocol, so the Node operator can drive it as a
-//! child process. One request per line on stdin, one response per line on stdout:
+//! What an operator of an L2 runs next to its Node process (`voting_node/l2/rollup/v2`): the L2
+//! state, the ballots that wait, and the proofs. A line of JSON is a request, a line of JSON is
+//! its answer; `id` says which. Values are hex (`wire.rs`).
 //!
-//!   {"id": 1, "op": "status"}
-//!   {"id": 2, "op": "create", "election_id": 7, "config": "0x…32 bytes", "joint_key": [10 u64],
-//!                             "question_sizes": [3, 2], "start": 50, "cutoff": 500}
-//!   {"id": 3, "op": "register", "election_id": 7, "commitment": "0x…32 bytes"}
-//!   {"id": 4, "op": "disqualify", "election_id": 7, "commitment": "0x…", "reason": 3}
-//!   {"id": 5, "op": "close", "election_id": 7}
-//!   {"id": 6, "op": "ballot", "election_id": 7, "nullifier": [8 u32], "ciphertexts": [[[10],[10]],…],
-//!                             "proof": "0x…plonky2 proof bytes"}
-//!   {"id": 10, "op": "forced", "election_id": 7, "nullifier": [8 u32], "eligible_root": "0x…",
-//!                             "ciphertexts": […]}   an L1 forced ballot (`ForcedBallotQueued`),
-//!                             queued with the priority ops in L1 order
-//!   {"id": 7, "op": "seal", "batch_number": 1, "timestamp": 100, "out_dir": "batches/1"}
-//!                             → roots, ops, commitment, "proof": "0x…" (L1 last layer, also
-//!                               written to out_dir/proof.bin), records
-//!   {"id": 8, "op": "force_prove", <ballot fields>}  → the claim and "proof" for L1's forceBallot
-//!   {"id": 9, "op": "voter_prove", …}     test helper: what a voter's browser computes
+//!   status                          what is there
+//!   request  index, kind, ...       the next request from L1 (kinds: create, page, forced, close)
+//!   ballot   ballot, proof, time    a voter's ballot; answered once its proof is checked
+//!   seal     time, atLeast, requestsOnly   makes a batch of the requests and ballots that wait,
+//!                                   or null; its proof is made in the background. Of an election
+//!                                   with fewer than `atLeast` ballots waiting it takes none
+//!                                   before its last second: L1 gets the sums before and after,
+//!                                   and the difference should not be one person's ballot
+//!   batch    number                 a batch, as `seal` gave it
+//!   proof    number                 a batch's proof, when there is one
+//!   prove    number                 tries again to prove a batch that failed
+//!   settled  number                 L1 has accepted batches up to here: forget their ballots
+//!   blur                            the ballots since the last time get files with new, equal times
+//!   unseal   number                 L1 will not take this batch: undo it and those after it
+//!   import   time, requests, records   a batch that somebody else committed, from L1's data
+//!   election election               its state; `roll election page` a page of its roll
+//!   evidence election, number       the election after that batch, with its path to the state
+//!   find     election, nullifier    where a ballot is
+//!   nullifiers election, number     all that have voted up to that batch
+//!   keys     ceremony, threshold, dealings   the election's keys, and the ceremony's fingerprint
+//!   share    election, number, keys, share   checks one guardian's part
+//!   open     election, number, leastBallots, keys, shares   the totals, and their proof
+//!   force    ballot, proof          the proof with which a voter can go to L1 directly
 //!
-//! Responses: {"id": n, "ok": true, …} or {"id": n, "ok": false, "error": "…"}.
+//! Besides answers it sends events: {"event": "proved" | "failed", "number": n}.
 //!
-//! Priority ops and ballots are queued and applied at `seal` (priority ops first, in arrival
-//! order, as the batch proves them). A forced ballot is applied in the ballot lane (before
-//! the L2 ballots) when the election is open and it was proved against the election's roll,
-//! and is rejected in the priority lane otherwise. A batch ends before a priority op that
-//! touches an election with a forced ballot accepted in that batch, since the ballot lane
-//! runs after the priority lane. A ballot's voter proof is verified on arrival; a ballot
-//! that no longer fits the state at seal time (window over, roll changed) is dropped and
-//! reported. Applied ops are appended to `state_log` so a restart replays the state.
+//! On disk (`dir`, readable by its owner only): `requests` and `batches` hold what L1 has
+//! anyway; `ballots/` one file for each ballot whose batch is not settled. The file is deleted
+//! then, so nobody can later take the encrypted ballots from here. No time is written next to a
+//! ballot, and a batch has its ballots in the order of their nullifiers.
 
-use std::collections::VecDeque;
-use std::fs::OpenOptions;
-use std::io::Write as _;
-use std::path::PathBuf;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Write};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use anyhow::{anyhow, bail, ensure, Context, Result};
-use num::bigint::BigUint;
-use plonky2::field::types::{Field, Field64, PrimeField64};
 use serde_json::{json, Value};
 
-use crate::circuit::Proof;
-use crate::ecgfp5::Point;
-use crate::pipeline::{Pipeline, Shape};
+use crate::config::{Digest, VoterProof};
+use crate::forced::{ballot_bytes, forced_claim};
+use crate::guardian::{ceremony_digest, Keys};
+use crate::pipeline::{Done, Job, Pool, PUBLISH, SLOTS};
 use crate::state::*;
-use crate::voter::{
-    identity_commitment, roll_bits, Ciphertext, SignedBallot, VoterClaim, VoterSecret, VoterStatement,
-};
+use crate::tally::Closed;
+use crate::voter::{commitment, election_key, Ballot, VoterCircuit, VoterClaim, ROLL_DEPTH};
+use crate::wire::*;
 
-pub struct Service {
-    pub pipeline: Pipeline,
-    pub state: State,
-    pub chain_id: u32,
+/// Up to this many ballots go into small steps; more fill a big one faster.
+const SMALL_STEPS_UP_TO: usize = 36;
+
+pub struct Options {
+    pub chain_id: u64,
     pub rollup: [u8; 20],
-    pending_priority: VecDeque<Value>,
-    pending_ballots: VecDeque<SignedBallot>,
-    log_path: Option<PathBuf>,
-    pub batches: u64,
-    /// The last-layer proof of the last `seal` or `force_prove` (fixtures trace it).
-    pub last_l1_proof: Option<crate::keccak_wrap::L1Proof>,
+    pub l2_id: u32,
+    pub dir: PathBuf,
+    /// Ballots in one batch. L1 gets 8 bytes for each, in one transaction of at most 128 KB.
+    pub batch_ballots: usize,
 }
 
-// ------------------------------------------------------------------- encodings
-
-fn hex32(v: &Value) -> Result<[u8; 32]> {
-    let s = v.as_str().ok_or_else(|| anyhow!("expected a hex string"))?;
-    let b = hex_decode(s)?;
-    b.try_into().map_err(|_| anyhow!("expected 32 bytes"))
+/// What a ballot of an election must fit, with every request applied that L1 has.
+struct View {
+    start: u32,
+    end: u32,
+    key: Digest,
+    pages: Tree,
+    entries: BTreeMap<u32, Vec<Digest>>,
+    joint_key: crate::ecgfp5::Point,
+    layout: (u8, u8),
+    closed: bool,
 }
 
-pub fn hex_decode(s: &str) -> Result<Vec<u8>> {
-    let s = s.strip_prefix("0x").unwrap_or(s);
-    ensure!(s.len() % 2 == 0, "odd hex length");
-    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).map_err(Into::into)).collect()
+#[derive(Clone, Debug, PartialEq)]
+enum Stage {
+    Proving,
+    Proved,
+    Failed(String),
+    Settled,
 }
 
-pub fn hex_encode(b: &[u8]) -> String {
-    let mut s = String::with_capacity(2 + 2 * b.len());
-    s.push_str("0x");
-    for x in b {
-        s.push_str(&format!("{x:02x}"));
+struct Batch {
+    time: u32,
+    first_request: usize,
+    requests: usize,
+    records: Vec<Vec<u8>>,
+    claim: BatchClaim,
+    stage: Stage,
+    /// Tells the proof of this batch from that of an undone batch with the same number.
+    serial: u64,
+    /// The elections after it. Kept from the last settled batch on.
+    elections: Option<Arc<Elections>>,
+}
+
+struct Inner {
+    state: L2State,
+    requests: Vec<Request>,
+    next_request: usize,
+    views: HashMap<u32, View>,
+    /// Ballots that wait for a batch: the roll they were made for.
+    waiting: BTreeMap<(u32, u64), Digest>,
+    /// Those of them that came since the last `blur`.
+    fresh: Vec<(u32, u64)>,
+    batches: Vec<Batch>,
+    serial: u64,
+}
+
+pub type Events = Arc<dyn Fn(Value) + Send + Sync>;
+
+#[derive(Clone)]
+pub struct Service(Arc<Shared>);
+
+struct Shared {
+    options: Options,
+    domain: Digest,
+    voter: Arc<VoterCircuit>,
+    pool: Option<Pool>,
+    inner: Mutex<Inner>,
+    events: Events,
+}
+
+fn write_private(path: &Path, content: &[u8]) -> Result<()> {
+    let tmp = path.with_extension("tmp");
+    let mut f = OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
+    f.write_all(content)?;
+    f.sync_data()?;
+    // The time a ballot came in would say when its voter was online.
+    f.set_modified(std::time::SystemTime::UNIX_EPOCH)?;
+    fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+fn append_line(path: &Path, line: &Value) -> Result<()> {
+    let mut f = OpenOptions::new().append(true).create(true).mode(0o600).open(path)?;
+    f.write_all(format!("{line}\n").as_bytes())?;
+    Ok(f.sync_data()?)
+}
+
+fn lines(path: &Path) -> Result<Vec<Value>> {
+    if !path.exists() {
+        return Ok(vec![]);
     }
-    s
+    let text = fs::read_to_string(path)?;
+    let mut out = Vec::new();
+    for (i, line) in text.lines().enumerate() {
+        match serde_json::from_str(line) {
+            Ok(v) => out.push(v),
+            // A line that was being written when the machine stopped.
+            Err(_) if i + 1 == text.lines().count() && !text.ends_with('\n') => break,
+            Err(e) => bail!("{}: line {}: {e}", path.display(), i + 1),
+        }
+    }
+    Ok(out)
 }
 
-fn u64s(v: &Value) -> Result<Vec<u64>> {
-    v.as_array()
-        .ok_or_else(|| anyhow!("expected an array"))?
-        .iter()
-        .map(|x| match x {
-            Value::String(s) => s.parse::<u64>().map_err(Into::into),
-            Value::Number(n) => n.as_u64().ok_or_else(|| anyhow!("bad number")),
-            _ => bail!("expected a number"),
-        })
-        .collect()
+pub fn parse_request(v: &Value) -> Result<Request> {
+    let election = small(v, "election")?;
+    Ok(match text(v, "kind")? {
+        "create" => Request::Create {
+            election,
+            start: small(v, "start")?,
+            end: small(v, "end")?,
+            joint_key: parse_point(text(v, "jointKey")?)?,
+            options: number(v, "options")?.try_into()?,
+            question_starts: number(v, "questionStarts")?.try_into()?,
+        },
+        "page" => {
+            let b = unhex(text(v, "entries")?)?;
+            ensure!(b.len() % 32 == 0 && b.len() <= 32 * PAGE, "a page has at most {PAGE} entries of 32 bytes");
+            let entries = b.chunks(32).map(|c| digest_from_bytes(c.try_into().unwrap())).collect();
+            Request::Page { election, page: small(v, "page")?, entries }
+        }
+        "forced" => Request::Forced {
+            election,
+            nullifier: u64::from_be_bytes(bytes(v, "nullifier")?),
+            roll: digest(v, "roll")?,
+            key: digest(v, "key")?,
+            ballot: Box::new(parse_ballot(&bytes::<640>(v, "ballot")?)?),
+        },
+        "close" => Request::Close { election },
+        other => bail!("unknown kind of request: {other}"),
+    })
 }
 
-fn felt(x: u64) -> Result<F> {
-    ensure!(x < F::ORDER, "not a canonical Goldilocks element");
-    Ok(F::from_canonical_u64(x))
+impl Inner {
+    fn new(domain: Digest) -> Self {
+        Self {
+            state: L2State::new(domain),
+            requests: vec![],
+            next_request: 0,
+            views: HashMap::new(),
+            waiting: BTreeMap::new(),
+            fresh: vec![],
+            batches: vec![],
+            serial: 0,
+        }
+    }
+
+    /// Checks a request against what is known, and keeps it for a batch.
+    fn learn(&mut self, r: Request) -> Result<()> {
+        let id = r.election();
+        if let Request::Create { start, end, joint_key, options, question_starts, .. } = &r {
+            ensure!(!self.views.contains_key(&id), "election {id} exists");
+            let view = View {
+                start: *start,
+                end: *end,
+                key: election_key(*joint_key, *options as usize, *question_starts),
+                pages: Tree::new(ROLL_DEPTH - PAGE_DEPTH, PAGE_DEPTH),
+                entries: BTreeMap::new(),
+                joint_key: *joint_key,
+                layout: (*options, *question_starts),
+                closed: false,
+            };
+            self.views.insert(id, view);
+        }
+        let view = self.views.get_mut(&id).ok_or_else(|| anyhow!("unknown election {id}"))?;
+        match &r {
+            Request::Page { page, entries, .. } => {
+                ensure!((*page as usize) < PAGES && !view.closed, "no such page");
+                view.pages.set(*page as u64, page_root(entries));
+                view.entries.insert(*page, entries.clone());
+            }
+            Request::Close { .. } => {
+                ensure!(!view.closed, "election {id} is closed");
+                view.closed = true;
+            }
+            _ => {}
+        }
+        self.requests.push(r);
+        Ok(())
+    }
+
+    fn last_claim(&self) -> ([u8; 32], Digest) {
+        self.batches.last().map_or((START, L2State::new(ZERO).run.state), |b| (b.claim.queue[1], b.claim.state[1]))
+    }
 }
 
-pub fn point_from(v: &Value) -> Result<Point> {
-    let limbs = u64s(v)?;
-    ensure!(limbs.len() == 10, "a point is 10 limbs");
-    let e: Vec<F> = limbs.iter().map(|&x| felt(x)).collect::<Result<_>>()?;
-    let p = Point::Affine {
-        x: plonky2::field::extension::quintic::QuinticExtension(e[..5].try_into().unwrap()),
-        y: plonky2::field::extension::quintic::QuinticExtension(e[5..].try_into().unwrap()),
-    };
-    ensure!(p.on_curve(), "point is not on the curve");
-    Ok(p)
-}
-
-pub fn point_json(p: Point) -> Value {
-    json!(p.limbs().iter().map(|e| e.to_canonical_u64().to_string()).collect::<Vec<_>>())
-}
-
-/// A digest as 32 bytes (4 canonical big-endian elements).
-pub fn digest_from(v: &Value) -> Result<Digest> {
-    let b = hex32(v)?;
-    let e: Vec<F> = (0..4).map(|i| felt(u64::from_be_bytes(b[8 * i..8 * i + 8].try_into().unwrap()))).collect::<Result<_>>()?;
-    Ok(Digest { elements: e.try_into().unwrap() })
-}
-
-fn ciphertexts_from(v: &Value) -> Result<Vec<Ciphertext>> {
-    v.as_array()
-        .ok_or_else(|| anyhow!("ciphertexts must be an array"))?
-        .iter()
-        .map(|pair| {
-            let a = pair.as_array().ok_or_else(|| anyhow!("a ciphertext is [c1, c2]"))?;
-            ensure!(a.len() == 2, "a ciphertext is [c1, c2]");
-            Ok((point_from(&a[0])?, point_from(&a[1])?))
-        })
-        .collect()
-}
-
-fn ciphertexts_json(cts: &[Ciphertext]) -> Value {
-    json!(cts.iter().map(|(a, b)| json!([point_json(*a), point_json(*b)])).collect::<Vec<_>>())
-}
-
-fn nullifier_from(v: &Value) -> Result<[u32; NULLIFIER_LIMBS]> {
-    let limbs = u64s(v)?;
-    ensure!(limbs.iter().all(|&x| x <= u32::MAX as u64), "nullifier limbs are 32-bit");
-    limbs.iter().map(|&x| x as u32).collect::<Vec<_>>().try_into().map_err(|_| anyhow!("nullifier is 8 limbs"))
-}
-
-fn field_u64(v: &Value, key: &str) -> Result<u64> {
-    v.get(key).and_then(Value::as_u64).ok_or_else(|| anyhow!("missing or bad `{key}`"))
+/// One batch's changes: its steps, and which waiting ballots are in each.
+struct Made {
+    steps: Vec<Step>,
+    ballots: Vec<Vec<(u32, u64)>>,
 }
 
 impl Service {
-    pub fn new(shape: Shape, chain_id: u32, rollup: [u8; 20], log_path: Option<PathBuf>, log: &dyn Fn(&str)) -> Result<Self> {
-        let pipeline = Pipeline::build(shape, log);
-        let mut s = Self {
-            pipeline,
-            state: State::new(),
-            chain_id,
-            rollup,
-            pending_priority: VecDeque::new(),
-            pending_ballots: VecDeque::new(),
-            log_path,
-            batches: 0,
-            last_l1_proof: None,
-        };
-        s.replay(log)?;
-        Ok(s)
+    pub fn open(options: Options, voter: Arc<VoterCircuit>, pool: Option<Pool>, events: Events) -> Result<Self> {
+        fs::create_dir_all(options.dir.join("ballots"))?;
+        fs::create_dir_all(options.dir.join("proofs"))?;
+        let d = domain(options.chain_id, options.rollup, options.l2_id);
+        let place = json!({ "place": hex(&place(options.chain_id, options.rollup, options.l2_id)) });
+        let file = options.dir.join("place");
+        match lines(&file)?.first() {
+            Some(p) => ensure!(*p == place, "{} belongs to another L2", options.dir.display()),
+            None => append_line(&file, &place)?,
+        }
+        let shared = Shared { options, domain: d, voter, pool, inner: Mutex::new(Inner::new(d)), events };
+        let service = Self(Arc::new(shared));
+        service.load()?;
+        Ok(service)
     }
 
-    pub fn domain(&self) -> Digest {
-        domain_of(self.chain_id, &self.rollup)
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.0.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn replay(&mut self, log: &dyn Fn(&str)) -> Result<()> {
-        let Some(path) = self.log_path.clone() else { return Ok(()) };
-        let Ok(text) = std::fs::read_to_string(&path) else { return Ok(()) };
-        let mut n = 0;
-        for line in text.lines().filter(|l| !l.trim().is_empty()) {
-            let v: Value = serde_json::from_str(line)?;
-            match v["op"].as_str() {
-                Some("batch") => self.batches = field_u64(&v, "batch_number")?,
-                Some("ballot") => {
-                    let b = SignedBallot {
-                        election_id: field_u64(&v, "election_id")? as u32,
-                        nullifier: u64s(&v["nullifier"])?.iter().map(|&x| x as u32).collect::<Vec<_>>().try_into().map_err(|_| anyhow!("nullifier"))?,
-                        ciphertexts: ciphertexts_from(&v["ciphertexts"])?,
-                        commitment: digest_from(&v["commitment"])?,
-                        proof: self.dummy_proof(),
-                    };
-                    self.state.apply_ballot(&b, field_u64(&v, "timestamp")?)?;
-                }
-                Some("forced_accepted") => {
-                    let (b, root) = self.forced_from(&v)?;
-                    self.state.apply_forced(&b, root)?;
-                }
-                _ => {
-                    self.apply_priority(&v)?;
-                }
+    fn file(&self, name: &str) -> PathBuf {
+        self.0.options.dir.join(name)
+    }
+
+    fn ballot_file(&self, (election, n): (u32, u64)) -> PathBuf {
+        self.0.options.dir.join("ballots").join(format!("{election}-{n:016x}"))
+    }
+
+    fn proof_file(&self, number: u64) -> PathBuf {
+        self.0.options.dir.join("proofs").join(number.to_string())
+    }
+
+    fn read_ballot(&self, at: (u32, u64)) -> Result<Ballot> {
+        let mut b = [0u8; 640];
+        let path = self.ballot_file(at);
+        File::open(&path).and_then(|mut f| f.read_exact(&mut b)).with_context(|| path.display().to_string())?;
+        parse_ballot(&b)
+    }
+
+    fn read_proof(&self, at: (u32, u64)) -> Result<VoterProof> {
+        let b = fs::read(self.ballot_file(at))?;
+        VoterProof::from_bytes(b[640..].to_vec(), &self.0.voter.data.common)
+    }
+
+    // -------------------------------------------------------------- start
+
+    fn load(&self) -> Result<()> {
+        let mut inner = self.lock();
+        for v in lines(&self.file("requests"))? {
+            inner.learn(parse_request(&v)?)?;
+        }
+        for entry in fs::read_dir(self.file("ballots"))? {
+            let name = entry?.file_name().into_string().unwrap_or_default();
+            let Some((e, n)) = name.split_once('-') else { continue };
+            let (Ok(e), Ok(n)) = (e.parse(), u64::from_str_radix(n, 16)) else { continue };
+            let claim = VoterClaim::of(&self.read_proof((e, n)).with_context(|| name.clone())?.public_inputs);
+            inner.waiting.insert((e, n), claim.roll);
+        }
+        let settled = lines(&self.file("settled"))?.last().and_then(Value::as_u64).unwrap_or(0);
+        for v in lines(&self.file("batches"))? {
+            let number = inner.batches.len() as u64 + 1;
+            ensure!(number == self::number(&v, "number")?, "batches: number {number} is missing");
+            let (time, requests) = (small(&v, "time")?, number_of(&v, "requests")?);
+            let records = records_of(&v)?;
+            let proved = self.proof_file(number).exists();
+            if number <= settled || proved {
+                self.replay(&mut inner, time, requests, records, if number <= settled { Stage::Settled } else { Stage::Proved })?;
+            } else {
+                let made = self.apply_again(&mut inner, time, requests, &records)?;
+                self.prove(&inner, number, made);
             }
-            n += 1;
-        }
-        log(&format!("replayed {n} ops from {}; state root {}", path.display(), hex_encode(&digest_bytes(self.state.root()))));
-        Ok(())
-    }
-
-    /// A forced ballot request as a ballot with the dummy voter proof, and its claimed root.
-    fn forced_from(&self, v: &Value) -> Result<(SignedBallot, Digest)> {
-        let ciphertexts = ciphertexts_from(&v["ciphertexts"])?;
-        Ok((
-            SignedBallot {
-                election_id: field_u64(v, "election_id")? as u32,
-                nullifier: nullifier_from(&v["nullifier"])?,
-                commitment: crate::voter::ballot_commitment(&ciphertexts),
-                ciphertexts,
-                proof: self.dummy_proof(),
-            },
-            digest_from(&v["eligible_root"])?,
-        ))
-    }
-
-    fn dummy_proof(&self) -> Proof {
-        // Replay does not re-verify voter proofs; the state transition needs none.
-        self.pipeline.chunk.dummy_voter_proof().clone()
-    }
-
-    fn append_log(&self, v: &Value) -> Result<()> {
-        if let Some(path) = &self.log_path {
-            let mut f = OpenOptions::new().create(true).append(true).open(path)?;
-            writeln!(f, "{v}")?;
+            ensure!(hex(&inner.batches.last().unwrap().claim.commitment()) == text(&v, "commitment")?, "batch {number} differs");
         }
         Ok(())
     }
 
-    fn apply_priority(&mut self, v: &Value) -> Result<PriorityWitness> {
-        apply_priority(&mut self.state, v)
+    // -------------------------------------------------------------- batches
+
+    fn push(&self, inner: &mut Inner, time: u32, requests: usize, records: Vec<Vec<u8>>, stage: Stage) {
+        let (queue, state) = inner.last_claim();
+        let o = &self.0.options;
+        let claim = BatchClaim {
+            chain_id: o.chain_id,
+            rollup: o.rollup,
+            l2_id: o.l2_id,
+            number: inner.batches.len() as u64 + 1,
+            time,
+            state: [state, inner.state.run.state],
+            queue: [queue, inner.state.run.queue],
+            data: inner.state.run.data,
+        };
+        for at in ballots_in(&records) {
+            inner.waiting.remove(&at);
+        }
+        inner.serial += 1;
+        let serial = inner.serial;
+        let elections = Some(Arc::new(inner.state.elections()));
+        // What came before a settled batch is over.
+        if stage == Stage::Settled {
+            if let Some(b) = inner.batches.last_mut() {
+                b.elections = None;
+            }
+        }
+        inner.batches.push(Batch { time, first_request: inner.next_request, requests, records, claim, stage, serial, elections });
+        inner.next_request += requests;
     }
 
-    /// Check a voter proof and its binding to this deployment; returns the claim.
-    fn check_ballot(&self, b: &SignedBallot) -> Result<VoterClaim> {
-        self.pipeline.voter.data.verify(b.proof.clone()).context("voter proof does not verify")?;
-        let claim = VoterClaim::of(&b.proof.public_inputs);
-        ensure!(claim.domain == self.domain(), "voter proof is for another deployment");
-        ensure!(claim.election_id == b.election_id, "voter proof is for another election");
-        ensure!(claim.nullifier == b.nullifier, "nullifier differs from the proof");
-        ensure!(claim.commitment == b.commitment, "commitment differs from the proof");
-        ensure!(crate::voter::ballot_commitment(&b.ciphertexts) == b.commitment, "ciphertexts do not match the commitment");
-        Ok(claim)
+    /// An election after batch `number`.
+    fn evidence(inner: &Inner, id: u32, number: u64) -> Result<Evidence> {
+        let b = (number as usize).checked_sub(1).and_then(|i| inner.batches.get(i));
+        let elections = b.and_then(|b| b.elections.as_ref()).ok_or_else(|| anyhow!("batch {number} is not kept here"))?;
+        elections.evidence(id).ok_or_else(|| anyhow!("the election is not in a batch yet"))
     }
 
-    fn ballot_from(&self, v: &Value) -> Result<SignedBallot> {
-        let proof_bytes = hex_decode(v["proof"].as_str().ok_or_else(|| anyhow!("missing proof"))?)?;
-        let proof = Proof::from_bytes(proof_bytes, &self.pipeline.voter.data.common).map_err(|e| anyhow!("bad proof: {e}"))?;
-        let ciphertexts = ciphertexts_from(&v["ciphertexts"])?;
-        Ok(SignedBallot {
-            election_id: field_u64(v, "election_id")? as u32,
-            nullifier: u64s(&v["nullifier"])?.iter().map(|&x| x as u32).collect::<Vec<_>>().try_into().map_err(|_| anyhow!("nullifier is 8 limbs"))?,
-            commitment: crate::voter::ballot_commitment(&ciphertexts),
-            ciphertexts,
-            proof,
+    fn take_requests(inner: &Inner, n: usize) -> Result<Vec<Request>> {
+        let r = inner.requests.get(inner.next_request..inner.next_request + n);
+        Ok(r.ok_or_else(|| anyhow!("a batch has requests that are not known here"))?.to_vec())
+    }
+
+    /// Adds a batch from what L1 has of it.
+    fn replay(&self, inner: &mut Inner, time: u32, requests: usize, records: Vec<Vec<u8>>, stage: Stage) -> Result<()> {
+        let r = Self::take_requests(inner, requests)?;
+        inner.state.replay(time, r, &records)?;
+        self.push(inner, time, requests, records, stage);
+        Ok(())
+    }
+
+    /// Makes a batch from requests, and from the ballots that `choose` gives once the requests
+    /// are applied (sorted by election and nullifier). None if both are empty.
+    fn apply(
+        &self,
+        inner: &mut Inner,
+        time: u32,
+        requests: usize,
+        choose: impl FnOnce(&mut Inner) -> Vec<(u32, u64)>,
+    ) -> Result<Option<Made>> {
+        let mut made = Made { steps: vec![], ballots: vec![] };
+        let mut records = vec![];
+        let queue = Self::take_requests(inner, requests)?;
+        inner.state.begin();
+        for r in queue {
+            made.steps.push(inner.state.request(time, r)?);
+            made.ballots.push(vec![]);
+        }
+        let ballots = choose(inner);
+        if made.steps.is_empty() && ballots.is_empty() {
+            return Ok(None);
+        }
+        let state = &mut inner.state;
+        for of_one in ballots.chunk_by(|a, b| a.0 == b.0) {
+            let id = of_one[0].0;
+            for together in of_one.chunks(PUBLISH[0]) {
+                let mut rest = together;
+                while !rest.is_empty() {
+                    let slots = if rest.len() > SMALL_STEPS_UP_TO { SLOTS[0] } else { SLOTS[1] };
+                    let (now, later) = rest.split_at(rest.len().min(slots));
+                    rest = later;
+                    let entry = |at: &(u32, u64)| Ok(Entry { nullifier: at.1, ballot: self.read_ballot(*at)? });
+                    let entries = now.iter().map(entry).collect::<Result<_>>()?;
+                    made.steps.push(state.ballots(time, id, entries, slots)?);
+                    made.ballots.push(now.to_vec());
+                }
+                let slots = if together.len() > PUBLISH[1] { PUBLISH[0] } else { PUBLISH[1] };
+                made.steps.push(state.publish(time, slots)?);
+                made.ballots.push(vec![]);
+                let nullifiers: Vec<u64> = together.iter().map(|b| b.1).collect();
+                records.push(count_record(id, state.election(id).unwrap(), &nullifiers, slots));
+            }
+        }
+        self.push(inner, time, requests, records, Stage::Proving);
+        Ok(Some(made))
+    }
+
+    /// As `apply`, for a batch whose ballots are known.
+    fn apply_again(&self, inner: &mut Inner, time: u32, requests: usize, records: &[Vec<u8>]) -> Result<Made> {
+        let made = self.apply(inner, time, requests, |_| ballots_in(records))?;
+        ensure!(inner.batches.last().is_some_and(|b| b.records == records), "a batch comes out differently");
+        made.ok_or_else(|| anyhow!("an empty batch"))
+    }
+
+    fn seal(&self, time: u32, at_least: usize, requests_only: bool) -> Result<Value> {
+        let mut inner = self.lock();
+        let in_time = |inner: &Inner, id: u32| inner.views.get(&id).is_some_and(|v| time < v.end);
+        // All requests, but the end of an election waits for the ballots that came in before it.
+        let waits = |r: &Request| match r {
+            Request::Close { election } => {
+                !requests_only && in_time(&inner, *election) && inner.waiting.keys().any(|k| k.0 == *election)
+            }
+            _ => false,
+        };
+        let queue = &inner.requests[inner.next_request..];
+        let requests = queue.iter().position(waits).unwrap_or(queue.len());
+        let mut dropped = vec![];
+        let made = self.apply(&mut inner, time, requests, |inner| {
+            let mut chosen = vec![];
+            let mut company: HashMap<u32, usize> = HashMap::new();
+            inner.waiting.keys().for_each(|k| *company.entry(k.0).or_default() += 1);
+            for (at, roll) in inner.waiting.iter().filter(|_| !requests_only) {
+                let view = &inner.views[&at.0];
+                let alone = company[&at.0] < at_least && time + 1 < view.end;
+                let election = inner.state.election(at.0);
+                let reason = if view.closed && !in_time(inner, at.0) {
+                    "the election is over"
+                } else if inner.state.used(at.0).is_some_and(|u| !u.takes(at.1)) {
+                    "this nullifier has voted"
+                } else if *roll != view.pages.root() {
+                    "made for another roll"
+                } else {
+                    // The election, or a page of its roll, may still wait behind another request.
+                    let ready = election.is_some_and(|e| e.roll == *roll && e.start <= time && time < e.end);
+                    if ready && !alone && chosen.len() < self.0.options.batch_ballots {
+                        chosen.push(*at);
+                    }
+                    continue;
+                };
+                dropped.push((*at, reason));
+            }
+            chosen
+        });
+        for (at, _) in &dropped {
+            inner.waiting.remove(at);
+            let _ = fs::remove_file(self.ballot_file(*at));
+        }
+        let dropped: Vec<Value> = dropped
+            .iter()
+            .map(|((e, n), why)| json!({ "election": e, "nullifier": nullifier_hex(*n), "reason": why }))
+            .collect();
+        let made = match made {
+            Ok(Some(made)) => made,
+            Ok(None) => return Ok(json!({ "batch": null, "dropped": dropped })),
+            Err(e) => {
+                // Half a batch is in the state: back to the last whole one.
+                let keep = inner.batches.len() as u64;
+                self.rewind(&mut inner, keep)?;
+                return Err(e);
+            }
+        };
+        let b = inner.batches.last().unwrap();
+        append_line(&self.file("batches"), &batch_line(b))?;
+        let answer = json!({ "batch": batch_json(b), "dropped": dropped });
+        self.prove(&inner, inner.batches.len() as u64, made);
+        Ok(answer)
+    }
+
+    /// Writes the files of new ballots once more, in the order of their nullifiers. The disk
+    /// keeps the time when a file was made, whatever we do; so it is this moment's for all of
+    /// them, and not the one when a voter was online.
+    fn blur(&self) -> Result<Value> {
+        let mut fresh = std::mem::take(&mut self.lock().fresh);
+        fresh.sort_unstable();
+        for at in fresh {
+            // Nobody deletes the file meanwhile.
+            let _held = self.lock();
+            let path = self.ballot_file(at);
+            if let Ok(content) = fs::read(&path) {
+                write_private(&path, &content)?;
+            }
+        }
+        Ok(json!({}))
+    }
+
+    /// Goes back to the state after batch `keep`.
+    fn rewind(&self, inner: &mut Inner, keep: u64) -> Result<()> {
+        let old = std::mem::take(&mut inner.batches);
+        let mut undone = vec![];
+        inner.state = L2State::new(self.0.domain);
+        inner.next_request = 0;
+        for (i, b) in old.into_iter().enumerate() {
+            if (i as u64) < keep {
+                let (serial, stage) = (b.serial, b.stage);
+                self.replay(inner, b.time, b.requests, b.records, stage)?;
+                inner.batches.last_mut().unwrap().serial = serial;
+            } else {
+                undone.extend(ballots_in(&b.records));
+            }
+        }
+        for at in undone {
+            if self.ballot_file(at).exists() {
+                let roll = VoterClaim::of(&self.read_proof(at)?.public_inputs).roll;
+                inner.waiting.insert(at, roll);
+            }
+        }
+        let text: String = inner.batches.iter().map(|b| format!("{}\n", batch_line(b))).collect();
+        write_private(&self.file("batches"), text.as_bytes())
+    }
+
+    fn prove(&self, inner: &Inner, number: u64, made: Made) {
+        let b = &inner.batches[number as usize - 1];
+        let (claim, serial, me) = (b.claim, b.serial, self.clone());
+        if self.0.pool.is_none() {
+            return;
+        }
+        std::thread::spawn(move || {
+            let load = |i: usize| made.ballots[i].iter().map(|at| me.read_proof(*at)).collect();
+            let result = me.0.pool.as_ref().unwrap().batch(number, &made.steps, load, claim);
+            let mut inner = me.lock();
+            let Some(b) = inner.batches.get_mut(number as usize - 1).filter(|b| b.serial == serial) else { return };
+            let result = result.and_then(|proof| write_private(&me.proof_file(number), &proof));
+            let event = match result {
+                Ok(()) => {
+                    b.stage = Stage::Proved;
+                    json!({ "event": "proved", "number": number })
+                }
+                Err(e) => {
+                    b.stage = Stage::Failed(format!("{e:#}"));
+                    json!({ "event": "failed", "number": number, "reason": format!("{e:#}") })
+                }
+            };
+            drop(inner);
+            (me.0.events)(event);
+        });
+    }
+
+    // -------------------------------------------------------------- requests
+
+    fn ballot(&self, v: &Value) -> Result<Value> {
+        let ballot = parse_ballot(&bytes::<640>(v, "ballot")?)?;
+        let raw = unhex(text(v, "proof")?)?;
+        let common = &self.0.voter.data.common;
+        let proof = VoterProof::from_bytes(raw.clone(), common).context("not a ballot proof")?;
+        ensure!(proof.to_bytes() == raw, "a proof has one form");
+        let claim = VoterClaim::of(&proof.public_inputs);
+        ensure!(claim.domain == self.0.domain, "made for another L2");
+        ensure!(is_nullifier(claim.nullifier), "not a nullifier");
+        ensure!(commitment(&ballot) == claim.commitment, "the proof is about another ballot");
+        let at = (claim.election_id, claim.nullifier);
+        let time = v.get("time").map(|_| small(v, "time")).transpose()?;
+        let check = |inner: &Inner| -> Result<()> {
+            let view = inner.views.get(&at.0).ok_or_else(|| anyhow!("unknown election"))?;
+            ensure!(!view.closed && time.map_or(true, |t| t < view.end), "the election is over");
+            ensure!(time.map_or(true, |t| t >= view.start), "the election has not started");
+            ensure!(claim.roll == view.pages.root(), "made for another roll");
+            ensure!(claim.key == view.key, "made for another key or layout");
+            ensure!(!inner.waiting.contains_key(&at), "this nullifier has voted");
+            ensure!(inner.state.used(at.0).map_or(true, |u| u.takes(at.1)), "this nullifier has voted");
+            Ok(())
+        };
+        check(&self.lock())?;
+        // The slow part, without holding anybody else up.
+        self.0.voter.data.verify(proof).context("the proof is wrong")?;
+        let mut inner = self.lock();
+        check(&inner)?;
+        write_private(&self.ballot_file(at), &[ballot_bytes(&ballot), raw].concat())?;
+        inner.waiting.insert(at, claim.roll);
+        inner.fresh.push(at);
+        Ok(json!({ "election": at.0, "nullifier": nullifier_hex(at.1) }))
+    }
+
+    fn find(&self, at: (u32, u64)) -> Value {
+        let inner = self.lock();
+        if inner.waiting.contains_key(&at) {
+            return json!({ "found": "waiting" });
+        }
+        if !inner.state.used(at.0).is_some_and(|u| u.contains(at.1)) {
+            return json!({ "found": null });
+        }
+        let batch = inner.batches.iter().position(|b| ballots_in(&b.records).contains(&at));
+        // Counted, but in no record: it came through L1.
+        json!({ "found": "counted", "batch": batch.map(|i| i + 1), "forced": batch.is_none() })
+    }
+
+    /// Whoever has voted in the batches up to `number`: 8 bytes each, sorted. Everybody gets the
+    /// same, so asking for it says nothing about the one who asks.
+    fn nullifiers(&self, id: u32, number: u64) -> Result<Vec<u8>> {
+        let inner = self.lock();
+        let batches = inner.batches.get(..number as usize).ok_or_else(|| anyhow!("no such batch"))?;
+        let listed = batches.iter().flat_map(|b| ballots_in(&b.records)).filter(|b| b.0 == id).map(|b| b.1);
+        let mut all: BTreeSet<u64> = listed.collect();
+        // Those that came through L1 are in no record. The ones that did not count had voted.
+        let taken: usize = batches.iter().map(|b| b.requests).sum();
+        let used = inner.state.used(id);
+        all.extend(inner.requests[..taken].iter().filter_map(|r| match r {
+            Request::Forced { election, nullifier, .. } if *election == id => {
+                Some(*nullifier).filter(|n| used.is_some_and(|u| u.contains(*n)))
+            }
+            _ => None,
+        }));
+        Ok(all.into_iter().flat_map(u64::to_be_bytes).collect())
+    }
+
+    fn election(&self, id: u32) -> Result<Value> {
+        let inner = self.lock();
+        let v = inner.views.get(&id).ok_or_else(|| anyhow!("unknown election"))?;
+        let e = inner.state.election(id);
+        Ok(json!({
+            "election": id,
+            "start": v.start,
+            "end": v.end,
+            "jointKey": point_hex(v.joint_key),
+            "options": v.layout.0,
+            "questionStarts": v.layout.1,
+            "key": digest_hex(v.key),
+            "roll": digest_hex(v.pages.root()),
+            "pages": v.entries.keys().next_back().map_or(0, |p| p + 1),
+            "voters": v.entries.values().map(Vec::len).sum::<usize>(),
+            "closing": v.closed,
+            "closed": e.is_some_and(|e| e.status == Status::Closed),
+            "ballots": e.map_or(0, |e| e.ballots),
+            "waiting": inner.waiting.keys().filter(|k| k.0 == id).count(),
+            "sums": e.map(|e| e.sums.iter().map(|s| json!([point_hex(s.0), point_hex(s.1)])).collect::<Vec<_>>()),
+        }))
+    }
+
+    /// A closed election after a batch, as the tally proof needs it.
+    fn closed(&self, v: &Value, least_ballots: u32) -> Result<Closed> {
+        let (id, number) = (small(v, "election")?, number(v, "number")?);
+        let inner = self.lock();
+        let view = inner.views.get(&id).ok_or_else(|| anyhow!("unknown election"))?;
+        let at = Self::evidence(&inner, id, number)?;
+        ensure!(at.election.status == Status::Closed, "the election is not closed in batch {number}");
+        let (options, question_starts) = view.layout;
+        Ok(Closed { at, joint_key: view.joint_key, options, question_starts, least_ballots })
+    }
+
+    fn keys_of(v: &Value, what: &Closed) -> Result<Keys> {
+        let keys = parse_keys(v.get("keys").ok_or_else(|| anyhow!("keys are missing"))?)?;
+        ensure!(keys.joint_key == what.joint_key, "these are another election's keys");
+        Ok(keys)
+    }
+
+    fn open_result(&self, v: &Value) -> Result<Value> {
+        let what = self.closed(v, small(v, "leastBallots")?)?;
+        let e = &what.at.election;
+        let (shares, totals) = if e.ballots < what.least_ballots {
+            (vec![], [0; 8])
+        } else {
+            let keys = Self::keys_of(v, &what)?;
+            let list = v.get("shares").and_then(Value::as_array).ok_or_else(|| anyhow!("shares are missing"))?;
+            let shares: Vec<_> = list.iter().map(parse_share).collect::<Result<_>>()?;
+            let totals = crate::guardian::open(&keys, &e.sums, e.ballots, &shares)?;
+            (shares, totals)
+        };
+        let claim = what.claim(totals);
+        let proof = match &self.0.pool {
+            Some(pool) => {
+                let Done::L1(c, proof) = pool.run(0, Job::Result { what, shares, totals })? else { bail!("not a proof for L1") };
+                ensure!(c == claim.claim(), "the proof is about another result");
+                proof
+            }
+            // For a verifier that believes everything.
+            None => vec![],
+        };
+        Ok(json!({ "ballots": claim.ballots, "totals": claim.totals, "claim": hex(&claim.claim()), "proof": hex(&proof) }))
+    }
+
+    fn status(&self) -> Value {
+        let inner = self.lock();
+        let last = inner.batches.last();
+        json!({
+            "batches": inner.batches.len(),
+            "state": digest_hex(inner.state.run.state),
+            "time": last.map_or(0, |b| b.time),
+            "requests": inner.requests.len(),
+            "nextRequest": inner.next_request,
+            "waiting": inner.waiting.len(),
+            "unproved": inner.batches.iter().filter(|b| !matches!(b.stage, Stage::Proved | Stage::Settled)).count(),
+            "settled": inner.batches.iter().take_while(|b| b.stage == Stage::Settled).count(),
+            "commitment": last.map(|b| hex(&b.claim.commitment())),
         })
     }
 
-    pub fn handle(&mut self, req: &Value, log: &dyn Fn(&str)) -> Result<Value> {
-        match req["op"].as_str().unwrap_or("") {
-            "status" => Ok(json!({
-                "state_root": hex_encode(&digest_bytes(self.state.root())),
-                "domain": hex_encode(&digest_bytes(self.domain())),
-                "batches": self.batches,
-                "pending_priority": self.pending_priority.len(),
-                "pending_ballots": self.pending_ballots.len(),
-                "shape": self.pipeline.shape,
-            })),
-            "forced" => {
-                let (b, _) = self.forced_from(req)?;
-                ensure!(self.state.leaves.contains_key(&b.election_id)
-                    || self.pending_priority.iter().any(|p| p["op"] == "create" && p["election_id"] == req["election_id"]),
-                    "unknown election");
-                self.pending_priority.push_back(req.clone());
-                Ok(json!({ "queued": self.pending_priority.len(), "commitment": hex_encode(&digest_bytes(b.commitment)) }))
-            }
-            "create" | "register" | "disqualify" | "close" => {
-                // Validate against a copy of the state with the queue applied.
-                let mut probe = self.state.clone();
-                for p in self.pending_priority.iter().filter(|p| p["op"] != "forced") {
-                    apply_priority(&mut probe, p)?;
+    /// Answers a request.
+    pub fn handle(&self, v: &Value) -> Result<Value> {
+        match text(v, "op")? {
+            "status" => Ok(self.status()),
+            "request" => {
+                let mut inner = self.lock();
+                let index = number(v, "index")? as usize;
+                let r = parse_request(v)?;
+                if let Some(known) = inner.requests.get(index) {
+                    ensure!(*known == r, "request {index} is known to be another one");
+                    return Ok(json!({ "requests": inner.requests.len() }));
                 }
-                apply_priority(&mut probe, req)?;
-                self.pending_priority.push_back(req.clone());
-                Ok(json!({ "queued": self.pending_priority.len() }))
+                ensure!(index == inner.requests.len(), "request {} is missing", inner.requests.len());
+                inner.learn(r)?;
+                append_line(&self.file("requests"), v)?;
+                Ok(json!({ "requests": inner.requests.len() }))
             }
-            "ballot" => {
-                let b = self.ballot_from(req)?;
-                self.check_ballot(&b)?;
-                let commitment = hex_encode(&digest_bytes(b.commitment));
-                self.pending_ballots.push_back(b);
-                Ok(json!({ "queued": self.pending_ballots.len(), "commitment": commitment }))
+            "ballot" => self.ballot(v),
+            "seal" => {
+                let at_least = v.get("atLeast").map_or(Ok(1), |_| number_of(v, "atLeast"))?;
+                self.seal(small(v, "time")?, at_least, v.get("requestsOnly").and_then(Value::as_bool).unwrap_or(false))
             }
-            "seal" => self.seal(
-                field_u64(req, "batch_number")?,
-                field_u64(req, "timestamp")?,
-                req["out_dir"].as_str().map(PathBuf::from),
-                log,
-            ),
-            "force_prove" => self.force_prove(req, log),
-            "voter_prove" => self.voter_prove(req),
-            // Test helper: the public key s G for a secret s (a stand-in for the guardians' DKG).
-            "test_key" => {
-                let secret: BigUint = req["secret"].as_str().ok_or_else(|| anyhow!("secret"))?.parse()?;
-                Ok(json!({ "joint_key": point_json(crate::ecgfp5::generator().mul(&secret)) }))
+            "import" => {
+                let mut inner = self.lock();
+                let (time, requests, records) = (small(v, "time")?, number_of(v, "requests")?, records_of(v)?);
+                let number = inner.batches.len() as u64;
+                if let Err(e) = self.replay(&mut inner, time, requests, records, Stage::Proved) {
+                    self.rewind(&mut inner, number)?;
+                    return Err(e);
+                }
+                append_line(&self.file("batches"), &batch_line(inner.batches.last().unwrap()))?;
+                // Nothing is left to prove here, and nothing to go back to.
+                write_private(&self.proof_file(number + 1), b"")?;
+                Ok(json!({ "batch": batch_json(inner.batches.last().unwrap()) }))
             }
-            "identity" => {
-                let t = u64s(&req["trapdoor"])?;
-                let s = u64s(&req["secret"])?;
-                ensure!(t.len() == 4 && s.len() == 4, "trapdoor and secret are 4 elements each");
-                let f = |v: &[u64]| -> Result<[F; 4]> { Ok([felt(v[0])?, felt(v[1])?, felt(v[2])?, felt(v[3])?]) };
-                Ok(json!({ "commitment": hex_encode(&digest_bytes(identity_commitment(f(&t)?, f(&s)?))) }))
+            "batch" => {
+                let inner = self.lock();
+                let b = (number(v, "number")? as usize).checked_sub(1).and_then(|i| inner.batches.get(i));
+                Ok(batch_json(b.ok_or_else(|| anyhow!("no such batch"))?))
             }
-            other => bail!("unknown op {other:?}"),
-        }
-    }
-
-    fn seal(&mut self, batch_number: u64, timestamp: u64, out_dir: Option<PathBuf>, log: &dyn Fn(&str)) -> Result<Value> {
-        ensure!(batch_number == self.batches + 1, "next batch is {}", self.batches + 1);
-        let prev = self.state.root();
-        let shape = self.pipeline.shape;
-
-        let mut priority = Vec::new();
-        let mut priority_records = Vec::new();
-        let mut applied = Vec::new();
-        // Forced ballots to apply in the ballot lane, and the elections they touch.
-        let mut forced = Vec::new();
-        let mut touched = std::collections::HashSet::new();
-        while let Some(op) = self.pending_priority.pop_front() {
-            let id = field_u64(&op, "election_id")? as u32;
-            if op["op"] == "forced" {
-                let (b, root) = self.forced_from(&op)?;
-                if self.state.forced_applies(id, root) {
-                    if forced.len() == shape.max_ballots() {
-                        self.pending_priority.push_front(op);
-                        break;
+            "nullifiers" => Ok(json!({ "nullifiers": hex(&self.nullifiers(small(v, "election")?, number(v, "number")?)?) })),
+            "proof" | "prove" => {
+                let number = number(v, "number")?;
+                let mut inner = self.lock();
+                let at = (number as usize).checked_sub(1).ok_or_else(|| anyhow!("no such batch"))?;
+                let b = inner.batches.get(at).ok_or_else(|| anyhow!("no such batch"))?;
+                match b.stage.clone() {
+                    Stage::Proved => Ok(json!({ "stage": "proved", "proof": hex(&fs::read(self.proof_file(number))?) })),
+                    Stage::Settled => Ok(json!({ "stage": "settled" })),
+                    Stage::Proving => Ok(json!({ "stage": "proving" })),
+                    Stage::Failed(why) if text(v, "op")? == "proof" => Ok(json!({ "stage": "failed", "reason": why })),
+                    Stage::Failed(_) => {
+                        // Its steps come from going through the batches once more.
+                        let keep: Vec<_> = inner.batches[at..].iter().map(|b| (b.time, b.requests, b.records.clone(), b.stage.clone())).collect();
+                        let lines = fs::read(self.file("batches"))?;
+                        self.rewind(&mut inner, at as u64)?;
+                        for (i, (time, requests, records, stage)) in keep.into_iter().enumerate() {
+                            if matches!(stage, Stage::Proved | Stage::Settled) {
+                                self.replay(&mut inner, time, requests, records, stage)?;
+                            } else {
+                                let made = self.apply_again(&mut inner, time, requests, &records)?;
+                                self.prove(&inner, number + i as u64, made);
+                            }
+                        }
+                        write_private(&self.file("batches"), &lines)?;
+                        Ok(json!({ "stage": "proving" }))
                     }
-                    touched.insert(id);
-                    forced.push((b, root, op));
-                    continue;
                 }
-            } else if touched.contains(&id) {
-                self.pending_priority.push_front(op);
-                break;
             }
-            if priority.len() == shape.priority_slots {
-                self.pending_priority.push_front(op);
-                break;
-            }
-            let w = self.apply_priority(&op)?;
-            priority_records.push(hex_encode(&priority_record(&w)));
-            priority.push(w);
-            applied.push(op);
-        }
-
-        let mut ballots = Vec::new();
-        let mut ballot_records = Vec::new();
-        let mut accepted = Vec::new();
-        let mut dropped = Vec::new();
-        for (b, root, op) in forced {
-            let w = self.state.apply_forced(&b, root)?;
-            ballot_records.push(hex_encode(&ballot_record(b.election_id, &b.nullifier, ballot_field(&w), true)));
-            let mut entry = op.clone();
-            entry["op"] = json!("forced_accepted");
-            accepted.push(entry);
-            ballots.push(w);
-        }
-        while ballots.len() < shape.max_ballots() {
-            let Some(b) = self.pending_ballots.pop_front() else { break };
-            let claim = VoterClaim::of(&b.proof.public_inputs);
-            let fits = self.state.leaves.get(&b.election_id).map(|l| {
-                l.eligible_root == claim.eligible_root && l.election_key == claim.election_key
-            });
-            if fits != Some(true) {
-                dropped.push(json!({ "election_id": b.election_id, "nullifier": b.nullifier, "reason": "roll or key changed" }));
-                continue;
-            }
-            match self.state.apply_ballot(&b, timestamp) {
-                Ok(w) => {
-                    ballot_records.push(hex_encode(&ballot_record(b.election_id, &b.nullifier, b.commitment, false)));
-                    accepted.push(json!({
-                        "op": "ballot", "election_id": b.election_id, "nullifier": b.nullifier,
-                        "ciphertexts": ciphertexts_json(&b.ciphertexts),
-                        "commitment": hex_encode(&digest_bytes(b.commitment)), "timestamp": timestamp,
-                    }));
-                    ballots.push(w);
+            "settled" => {
+                let number = number(v, "number")?;
+                let mut inner = self.lock();
+                ensure!(number as usize <= inner.batches.len(), "no such batch");
+                append_line(&self.file("settled"), &json!(number))?;
+                for i in 0..number as usize {
+                    if inner.batches[i].stage == Stage::Settled {
+                        continue;
+                    }
+                    for at in ballots_in(&inner.batches[i].records) {
+                        let _ = fs::remove_file(self.ballot_file(at));
+                    }
+                    let _ = fs::remove_file(self.proof_file(i as u64 + 1));
+                    inner.batches[i].stage = Stage::Settled;
+                    if i + 1 < number as usize {
+                        inner.batches[i].elections = None;
+                    }
                 }
-                Err(e) => dropped.push(json!({ "election_id": b.election_id, "nullifier": b.nullifier, "reason": e.to_string() })),
+                Ok(json!({}))
             }
+            "blur" => self.blur(),
+            "unseal" => {
+                let number = number(v, "number")?;
+                let mut inner = self.lock();
+                ensure!(number >= 1 && number as usize <= inner.batches.len(), "no such batch");
+                ensure!(inner.batches[number as usize - 1].stage != Stage::Settled, "batch {number} is settled");
+                for i in number..=inner.batches.len() as u64 {
+                    let _ = fs::remove_file(self.proof_file(i));
+                }
+                self.rewind(&mut inner, number - 1)?;
+                Ok(json!({ "batches": inner.batches.len() }))
+            }
+            "election" => self.election(small(v, "election")?),
+            "roll" => {
+                let inner = self.lock();
+                let e = inner.views.get(&small(v, "election")?).ok_or_else(|| anyhow!("unknown election"))?;
+                let entries = e.entries.get(&small(v, "page")?).ok_or_else(|| anyhow!("no such page"))?;
+                Ok(json!({ "entries": hex(&entries.iter().flat_map(|d| digest_bytes(*d)).collect::<Vec<_>>()) }))
+            }
+            "find" => Ok(self.find((small(v, "election")?, u64::from_be_bytes(bytes(v, "nullifier")?)))),
+            "evidence" => {
+                let e = Self::evidence(&self.lock(), small(v, "election")?, number(v, "number")?)?;
+                Ok(json!({ "state": digest_hex(e.state()), "evidence": evidence_json(&e) }))
+            }
+            "keys" => {
+                let ceremony = bytes::<32>(v, "ceremony")?;
+                let list = v.get("dealings").and_then(Value::as_array).ok_or_else(|| anyhow!("dealings are missing"))?;
+                let dealings: Vec<_> = list.iter().map(parse_dealing).collect::<Result<_>>()?;
+                let threshold = number_of(v, "threshold")?;
+                let keys = Keys::from_dealings(&ceremony, threshold, &dealings)?;
+                Ok(json!({ "keys": keys_json(&keys), "digest": hex(&ceremony_digest(&ceremony, threshold, &dealings)) }))
+            }
+            "share" => {
+                let what = self.closed(v, 0)?;
+                let keys = Self::keys_of(v, &what)?;
+                let share = parse_share(v.get("share").ok_or_else(|| anyhow!("share is missing"))?)?;
+                let theirs = keys.shares.get(share.guardian.wrapping_sub(1));
+                ensure!(theirs == Some(&share.key), "guardian {} has another key", share.guardian);
+                share.check(&what.at.election.sums)?;
+                Ok(json!({ "guardian": share.guardian }))
+            }
+            "open" => self.open_result(v),
+            "force" => {
+                let ballot = parse_ballot(&bytes::<640>(v, "ballot")?)?;
+                let proof = VoterProof::from_bytes(unhex(text(v, "proof")?)?, &self.0.voter.data.common)?;
+                self.0.voter.data.verify(proof.clone()).context("the proof is wrong")?;
+                let o = &self.0.options;
+                let c = VoterClaim::of(&proof.public_inputs);
+                let (claim, l1) = match &self.0.pool {
+                    Some(pool) => {
+                        let job = Job::Forced { chain_id: o.chain_id, rollup: o.rollup, l2_id: o.l2_id, ballot, proof };
+                        let Done::L1(claim, l1) = pool.run(0, job)? else { bail!("not a proof for L1") };
+                        (claim, l1)
+                    }
+                    None => (forced_claim(o.chain_id, o.rollup, o.l2_id, &c, &ballot), vec![]),
+                };
+                Ok(json!({
+                    "election": c.election_id,
+                    "nullifier": nullifier_hex(c.nullifier),
+                    "roll": digest_hex(c.roll),
+                    "key": digest_hex(c.key),
+                    "commitment": digest_hex(c.commitment),
+                    "claim": hex(&claim),
+                    "proof": hex(&l1),
+                }))
+            }
+            other => bail!("unknown op: {other}"),
         }
-
-        let sealed = self.pipeline.prove(
-            self.chain_id,
-            &self.rollup,
-            batch_number,
-            timestamp,
-            prev,
-            self.state.root(),
-            &priority,
-            &ballots,
-            log,
-        )?;
-        let proof = match &out_dir {
-            Some(dir) => self.pipeline.wrap.export(&sealed.proof, dir)?,
-            None => self.pipeline.wrap.encode(&sealed.proof)?,
-        };
-        self.last_l1_proof = Some(sealed.proof);
-        for op in &applied {
-            self.append_log(op)?;
-        }
-        for b in &accepted {
-            self.append_log(b)?;
-        }
-        self.append_log(&json!({ "op": "batch", "batch_number": batch_number }))?;
-        self.batches = batch_number;
-        Ok(json!({
-            "batch_number": batch_number,
-            "timestamp": timestamp,
-            "prev_root": hex_encode(&digest_bytes(sealed.prev_root)),
-            "new_root": hex_encode(&digest_bytes(sealed.new_root)),
-            "ops": hex_encode(&sealed.ops),
-            "commitment": hex_encode(&sealed.commitment),
-            "proof": hex_encode(&proof),
-            "priority_records": priority_records,
-            "ballot_records": ballot_records,
-            "dropped": dropped,
-            "seconds": sealed.seconds,
-            "out_dir": out_dir.map(|d| d.display().to_string()),
-        }))
-    }
-
-    /// What a voter's browser does: find its roll entry, encrypt the choice, prove.
-    /// A forced ballot's L1 proof: the voter proof re-proved through `forced.rs` and the Keccak
-    /// last layer, with the claim fields `ZkVotingRollup.forceBallot` takes.
-    fn force_prove(&mut self, req: &Value, log: &dyn Fn(&str)) -> Result<Value> {
-        let b = self.ballot_from(req)?;
-        let claim = self.check_ballot(&b)?;
-        let t = std::time::Instant::now();
-        let (proof, value) = self.pipeline.forced.prove(&b.proof, self.chain_id, &self.rollup)?;
-        log(&format!("forced ballot proved in {:.1?}", t.elapsed()));
-        let encoded = self.pipeline.forced.wrap.encode(&proof)?;
-        self.last_l1_proof = Some(proof);
-        Ok(json!({
-            "election_id": claim.election_id,
-            "eligible_root": hex_encode(&digest_bytes(claim.eligible_root)),
-            "nullifier": hex_encode(&claim.nullifier.iter().flat_map(|l| l.to_be_bytes()).collect::<Vec<_>>()),
-            "commitment": hex_encode(&digest_bytes(claim.commitment)),
-            "election_key": hex_encode(&digest_bytes(claim.election_key)),
-            "nullifier_limbs": claim.nullifier,
-            "ciphertexts": ciphertexts_json(&b.ciphertexts),
-            "claim": hex_encode(&value),
-            "proof": hex_encode(&encoded),
-        }))
-    }
-
-    fn voter_prove(&self, v: &Value) -> Result<Value> {
-        let id = field_u64(v, "election_id")? as u32;
-        let t = u64s(&v["trapdoor"])?;
-        let s = u64s(&v["secret"])?;
-        let f = |v: &[u64]| -> Result<[F; 4]> { Ok([felt(v[0])?, felt(v[1])?, felt(v[2])?, felt(v[3])?]) };
-        let (trapdoor, secret) = (f(&t)?, f(&s)?);
-        let leaf = self.state.leaves.get(&id).ok_or_else(|| anyhow!("unknown election"))?;
-        let commitment = identity_commitment(trapdoor, secret);
-        let member = self.state.members[&id].get(&member_bits(commitment));
-        ensure!(member.elements[0] == F::ONE, "not on the roll");
-        let index = member.elements[1].to_canonical_u64() as u32;
-        let (joint_key, option_count, question_starts) = self.state.keys[&id];
-        let seed = field_u64(v, "seed")?;
-        let randomness = (0..option_count)
-            .map(|i| BigUint::from(seed).pow(7) * 1_000_003u32 + BigUint::from(i as u64 + 17) % crate::ecgfp5::order())
-            .map(|r| r % crate::ecgfp5::order())
-            .collect();
-        let ballot = self.pipeline.voter.prove(
-            &VoterSecret { trapdoor, secret, roll_index: index, roll_siblings: self.state.rolls[&id].siblings(&roll_bits(index)) },
-            &VoterStatement {
-                domain: self.domain(),
-                election_id: id,
-                eligible_root: leaf.eligible_root,
-                joint_key,
-                question_sizes: crate::voter::question_sizes(option_count, question_starts),
-                choices: u64s(&v["choices"])?.into_iter().map(|c| c as usize).collect(),
-                randomness,
-            },
-        )?;
-        Ok(json!({
-            "election_id": id,
-            "nullifier": ballot.nullifier,
-            "ciphertexts": ciphertexts_json(&ballot.ciphertexts),
-            "commitment": hex_encode(&digest_bytes(ballot.commitment)),
-            "proof": hex_encode(&ballot.proof.to_bytes()),
-        }))
     }
 }
 
-/// Apply one priority op request to a state, returning its witness.
-pub fn apply_priority(state: &mut State, v: &Value) -> Result<PriorityWitness> {
-    let id = field_u64(v, "election_id")? as u32;
-    match v["op"].as_str() {
-        Some("create") => state.create(
-            id,
-            hex32(&v["config"])?,
-            point_from(&v["joint_key"])?,
-            &u64s(&v["question_sizes"])?.into_iter().map(|q| q as usize).collect::<Vec<_>>(),
-            field_u64(v, "start")?,
-            field_u64(v, "cutoff")?,
-        ),
-        Some("register") => state.register(id, digest_from(&v["commitment"])?),
-        Some("disqualify") => state.disqualify(id, digest_from(&v["commitment"])?, field_u64(v, "reason")? as u16),
-        Some("close") => state.close(id),
-        // A forced ballot that reaches the priority lane is a rejection.
-        Some("forced") => state.forced_reject(
-            id,
-            nullifier_from(&v["nullifier"])?,
-            crate::voter::ballot_commitment(&ciphertexts_from(&v["ciphertexts"])?),
-            digest_from(&v["eligible_root"])?,
-        ),
-        other => bail!("unknown priority op {other:?}"),
-    }
+fn number_of(v: &Value, name: &str) -> Result<usize> {
+    Ok(number(v, name)? as usize)
+}
+
+fn records_of(v: &Value) -> Result<Vec<Vec<u8>>> {
+    let list = v.get("records").and_then(Value::as_array).ok_or_else(|| anyhow!("records are missing"))?;
+    list.iter().map(|r| unhex(r.as_str().unwrap_or("?"))).collect()
+}
+
+/// The ordinary ballots in a batch's records, in order.
+fn ballots_in(records: &[Vec<u8>]) -> Vec<(u32, u64)> {
+    let counts = records.iter().filter_map(|r| read_count(r).ok());
+    counts.flat_map(|(id, nullifiers)| nullifiers.into_iter().map(move |n| (id, n))).collect()
+}
+
+fn batch_line(b: &Batch) -> Value {
+    json!({
+        "number": b.claim.number,
+        "time": b.time,
+        "requests": b.requests,
+        "records": b.records.iter().map(|r| hex(r)).collect::<Vec<_>>(),
+        "commitment": hex(&b.claim.commitment()),
+    })
+}
+
+/// What the operator sends to L1.
+fn batch_json(b: &Batch) -> Value {
+    let mut v = batch_line(b);
+    v["firstRequest"] = json!(b.first_request);
+    v["ballots"] = json!(ballots_in(&b.records).len());
+    v["state"] = json!([digest_hex(b.claim.state[0]), digest_hex(b.claim.state[1])]);
+    v["queue"] = json!([hex(&b.claim.queue[0]), hex(&b.claim.queue[1])]);
+    v["data"] = json!(hex(&b.claim.data));
+    v
 }

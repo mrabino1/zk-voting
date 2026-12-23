@@ -1,27 +1,25 @@
 # NOT FOR PROFIT — civic public good, not a commercial product.
 #
-# Host the ZK-Voting Node (API + SPA) and its L2 rollup operator the same way
-# a frontend repo is hosted: one compose file, images built from this tree,
-# data on volumes, secrets via .env (never baked into the image).
+# A whole voting site on one machine: one compose file, images built from this tree, data on
+# volumes. Two commands:
 #
-#   ./setup.sh              # or: cp .env.example .env and fill it in
-#   docker compose up -d --build
-#   curl -fsS http://127.0.0.1:3000/health
+#   ./setup.sh     asks for the site's address, makes the passwords, starts everything and says
+#                  which page to open. Everything else is chosen there, in the browser
+#   ./update.sh    a new version, with a backup before it
+#
+# By hand: put POSTGRES_PASSWORD=<a long random word> in .env, then `docker compose up -d --build`.
 #
 # Services:
-#   node       API + SPA. Polls run here; civic votes are published to L1.
-#   l2         rollup operator: follows ZkVotingRollup on L1, takes ballots from
-#              the node, commits and executes batches.
-#   db         Postgres for node state.
-#   l1         (profile local-l1) Anvil on chain 31337, state on a volume.
-#   l1-deploy  (profile local-l1) one-shot: deploys ZkVotingRollup with
-#              script/DeployLocal.s.sol unless it is already on the chain, and
-#              writes the record the node and l2 read (ROLLUP_DEPLOYMENT_FILE).
+#   node    the site and its API. Polls run here; civic votes go to the L2 and the L1.
+#   l2      the L2 operator: takes ballots, proves and settles batches on L1.
+#   db      Postgres, for the site.
+#   l1      a private Ethereum test chain (Anvil, chain 31337) for practice votes. The site puts
+#           the voting contract on it (apps/node/src/rollup/localChain.mjs). It idles when votes
+#           are on a public network.
+#   https   (profile https) Caddy: gets a certificate for VOTE_FQDN by itself, and renews it.
 #
-# Local stack: COMPOSE_PROFILES=local-l1 (the .env.example default). On a
-# public chain, unset COMPOSE_PROFILES and set L1_RPC and ROLLUP_ADDRESS to
-# the one shared deployment (tools/deploy). Anvil's dev keys are refused off
-# chain 31337. depends_on `required: false` needs Docker Compose 2.20+.
+# Every variable below that ends in ":-}" may stay empty. What is chosen on /setup and under Site
+# admin applies then; a value in .env always wins and cannot be changed in the browser.
 #
 # system_actions.sh restart/logs/status pick this file up automatically.
 
@@ -32,6 +30,11 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        # ./setup.sh and ./update.sh say which state of the source this is.
+        SITE_COMMIT: ${SITE_COMMIT:-}
+        SITE_COMMIT_DATE: ${SITE_COMMIT_DATE:-}
+        SITE_BRANCH: ${SITE_BRANCH:-}
     image: zk-voting-node:${ZK_VOTING_IMAGE_TAG:-local}
     container_name: zk-voting-node
     restart: unless-stopped
@@ -40,20 +43,23 @@ services:
     init: true
     stop_grace_period: 30s
     ports:
-      - "${ZK_VOTING_PORT:-3000}:3000"
+      # ZK_VOTING_BIND=127.0.0.1 when only a reverse proxy on this machine should reach it.
+      - "${ZK_VOTING_BIND:-0.0.0.0}:${ZK_VOTING_PORT:-3000}:3000"
     environment:
       NODE_ENV: production
       HOST: "0.0.0.0"
       PORT: "3000"
       DATA_DIR: /data
-      # App state is Postgres on the db service. Compose refuses to start
-      # until the operator sets this. There is no default password.
-      # Example: postgres://USER:PASSWORD@db:5432/DB
-      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL to postgres://USER:PASSWORD@db:5432/DB}
-      CHAIN_ID: ${CHAIN_ID:-27427}
-      # Setup entropy (/setup steps 3-4). ZK_ENTROPY is a secret.
-      ENTROPY_CEREMONY_URL: ${ENTROPY_CEREMONY_URL:-}
-      ZK_ENTROPY: ${ZK_ENTROPY:-}
+      # What /setup saves for this site and its l2 (packages/chain-client/install.js).
+      INSTALL_DIR: /install
+      # Saving there restarts the process; restart: unless-stopped brings it back.
+      RESTART_ON_SETUP: "1"
+      # The db service, from these three. DATABASE_URL: another Postgres.
+      POSTGRES_USER: ${POSTGRES_USER:-zkvote}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+      POSTGRES_DB: ${POSTGRES_DB:-zkvote}
+      DATABASE_URL: ${DATABASE_URL:-}
+      CHAIN_ID: ${CHAIN_ID:-}
       # Product name defaults; Site admin > Branding wins. Empty = "ZK-Voting".
       BRAND_NAME: ${BRAND_NAME:-}
       BRAND_SHORT_NAME: ${BRAND_SHORT_NAME:-}
@@ -78,14 +84,16 @@ services:
       SITE_SOURCE_URL: ${SITE_SOURCE_URL:-}
       SITE_PROJECT_URL: ${SITE_PROJECT_URL:-}
       SITE_FORUM_URL: ${SITE_FORUM_URL:-}
-      DISCLOSURE_INTERVAL_SECONDS: ${DISCLOSURE_INTERVAL_SECONDS:-3600}
+      DISCLOSURE_INTERVAL_SECONDS: ${DISCLOSURE_INTERVAL_SECONDS:-}
       ALLOW_DEV_LOGIN: ${ALLOW_DEV_LOGIN:-}
       ALLOW_SMART_CARD_MOCK: ${ALLOW_SMART_CARD_MOCK:-}
       ALLOW_CIVIC_ID_MOCK: ${ALLOW_CIVIC_ID_MOCK:-}
       SES_FROM_ADDRESS: ${SES_FROM_ADDRESS:-}
-      AWS_REGION: ${AWS_REGION:-}
-      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
-      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      # Only together with SES_FROM_ADDRESS: Compose would otherwise hand over the keys that
+      # somebody has in their own shell for something else.
+      AWS_REGION: ${SES_FROM_ADDRESS:+${AWS_REGION:-}}
+      AWS_ACCESS_KEY_ID: ${SES_FROM_ADDRESS:+${AWS_ACCESS_KEY_ID:-}}
+      AWS_SECRET_ACCESS_KEY: ${SES_FROM_ADDRESS:+${AWS_SECRET_ACCESS_KEY:-}}
       SES_CONFIGURATION_SET: ${SES_CONFIGURATION_SET:-}
       SES_ENDPOINT: ${SES_ENDPOINT:-}
       SES_DRY_RUN: ${SES_DRY_RUN:-}
@@ -97,7 +105,7 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-}
-      # Token polls (ERC-20, docs/POLLS.md). Off unless POLLS_ENABLED=1.
+      # Token polls (ERC-20, docs/POLLS.md). Empty = whatever Site admin says. Setting any of these fixes them here.
       POLLS_ENABLED: ${POLLS_ENABLED:-}
       VOTING_TOKEN_ADDRESS: ${VOTING_TOKEN_ADDRESS:-}
       VOTING_TOKEN_CHAIN_ID: ${VOTING_TOKEN_CHAIN_ID:-}
@@ -111,39 +119,98 @@ services:
       POLL_PROPOSAL_MIN_DURATION_SECONDS: ${POLL_PROPOSAL_MIN_DURATION_SECONDS:-}
       POLL_PROPOSAL_MAX_DURATION_SECONDS: ${POLL_PROPOSAL_MAX_DURATION_SECONDS:-}
       POLL_PROPOSAL_MAX_ACTIVE: ${POLL_PROPOSAL_MAX_ACTIVE:-}
-      FEEDBACK_RATE_WINDOW_SECONDS: ${FEEDBACK_RATE_WINDOW_SECONDS:-3600}
-      FEEDBACK_MIN_SUBMIT_MS: ${FEEDBACK_MIN_SUBMIT_MS:-3000}
-      FEEDBACK_MAX_BODY_BYTES: ${FEEDBACK_MAX_BODY_BYTES:-16384}
+      POLL_PROPOSAL_MAX_TOTAL: ${POLL_PROPOSAL_MAX_TOTAL:-}
+      FEEDBACK_RATE_WINDOW_SECONDS: ${FEEDBACK_RATE_WINDOW_SECONDS:-}
+      FEEDBACK_MIN_SUBMIT_MS: ${FEEDBACK_MIN_SUBMIT_MS:-}
+      FEEDBACK_MAX_BODY_BYTES: ${FEEDBACK_MAX_BODY_BYTES:-}
       TRUST_PROXY: ${TRUST_PROXY:-}
       CREDENTIAL_PROVIDER_SECRET: ${CREDENTIAL_PROVIDER_SECRET:-}
-      CREDENTIAL_PROVIDER_ID: ${CREDENTIAL_PROVIDER_ID:-manual}
+      CREDENTIAL_PROVIDER_ID: ${CREDENTIAL_PROVIDER_ID:-}
       RECEIPT_PDF_SECRET: ${RECEIPT_PDF_SECRET:-}
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
-      # ZkVotingRollup (smart-contracts/docs/ROLLUP.md). The node account is the
-      # jurisdiction's clerk on L1: it publishes, closes and finalizes civic votes.
-      L1_RPC: ${L1_RPC:-http://l1:8545}
+      # Everything below is optional; empty means the default (docs/self-hosting/configuration.md).
+      # How this site looks (docs/self-hosting/customizing.md). File paths are inside the container.
+      CLIENT_BRAND_NAME: ${CLIENT_BRAND_NAME:-}
+      CLIENT_LOGO_URL: ${CLIENT_LOGO_URL:-}
+      CLIENT_BRAND_URL: ${CLIENT_BRAND_URL:-}
+      CLIENT_BRAND_SUBTITLE: ${CLIENT_BRAND_SUBTITLE:-}
+      LANDING_FILE: ${LANDING_FILE:-}
+      CUSTOM_CSS_FILE: ${CUSTOM_CSS_FILE:-}
+      CUSTOM_HEADER_FILE: ${CUSTOM_HEADER_FILE:-}
+      CUSTOM_FOOTER_FILE: ${CUSTOM_FOOTER_FILE:-}
+      LAYOUT_FILE: ${LAYOUT_FILE:-}
+      LAYOUT_OVERRIDE_MODULE: ${LAYOUT_OVERRIDE_MODULE:-}
+      PLUGINS_ALLOW_UPLOAD: ${PLUGINS_ALLOW_UPLOAD:-}
+      PLUGINS_SAFE_MODE: ${PLUGINS_SAFE_MODE:-}
+      PLUGIN_UPDATE_INTERVAL_MS: ${PLUGIN_UPDATE_INTERVAL_MS:-}
+      # Languages, ways to sign in, and whether the site asks GitHub for newer versions.
+      DEFAULT_LANGUAGE: ${DEFAULT_LANGUAGE:-}
+      LANGUAGES: ${LANGUAGES:-}
+      SIGN_IN_METHODS: ${SIGN_IN_METHODS:-}
+      LOOK_FOR_UPDATES: ${LOOK_FOR_UPDATES:-}
+      # Which other sites may frame these pages or call the API with a session.
+      FRAME_ANCESTORS: ${FRAME_ANCESTORS:-}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-}
+      WEBAUTHN_HOST_SUFFIXES: ${WEBAUTHN_HOST_SUFFIXES:-}
+      # Voter privacy and voting rules.
+      RESULTS_MIN_VOTES: ${RESULTS_MIN_VOTES:-}
+      DISCLOSURE_DELAY_SECONDS: ${DISCLOSURE_DELAY_SECONDS:-}
+      DISCLOSURE_MIN_BLOCK_VOTES: ${DISCLOSURE_MIN_BLOCK_VOTES:-}
+      TALLY_CHALLENGE_SECONDS: ${TALLY_CHALLENGE_SECONDS:-}
+      ALLOW_REVOTE: ${ALLOW_REVOTE:-}
+      # Notification email, operator alerts, token-poll tallies, Postgres client.
+      NOTIFY_SCAN_SECONDS: ${NOTIFY_SCAN_SECONDS:-}
+      NOTIFY_DIGEST_MINUTES: ${NOTIFY_DIGEST_MINUTES:-}
+      NOTIFY_EMAIL_PER_MINUTE: ${NOTIFY_EMAIL_PER_MINUTE:-}
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+      ALERT_WEBHOOK_SECRET: ${ALERT_WEBHOOK_SECRET:-}
+      POLL_MAX_OPTIONS: ${POLL_MAX_OPTIONS:-}
+      POLL_AUTO_TALLY: ${POLL_AUTO_TALLY:-}
+      POLL_TALLY_TICK_SECONDS: ${POLL_TALLY_TICK_SECONDS:-}
+      PGSSLMODE: ${PGSSLMODE:-}
+      PG_POOL_MAX: ${PG_POOL_MAX:-}
+      # Civic votes. Empty = whatever /setup chose. Setting any of these fixes it here.
+      L1_RPC: ${L1_RPC:-}
       # Optional. Empty sends no Authorization header on L1 JSON-RPC.
       L1_RPC_AUTH_TOKEN: ${L1_RPC_AUTH_TOKEN:-}
       L1_CHAIN_ID: ${L1_CHAIN_ID:-}
       ROLLUP_ADDRESS: ${ROLLUP_ADDRESS:-}
       ROLLUP_DEPLOYMENT_FILE: ${ROLLUP_DEPLOYMENT_FILE:-}
-      ROLLUP_JURISDICTION_ID: ${ROLLUP_JURISDICTION_ID:-}
-      ROLLUP_PRIVATE_KEY: ${ROLLUP_PRIVATE_KEY:-}
-      ROLLUP_TICK_SECONDS: ${ROLLUP_TICK_SECONDS:-15}
+      ROLLUP_VERSION: ${ROLLUP_VERSION:-}
+      ROLLUP_L2_ID: ${ROLLUP_L2_ID:-}
       ROLLUP_DEPLOY_BLOCK: ${ROLLUP_DEPLOY_BLOCK:-}
+      ROLLUP_PRIVATE_KEY: ${ROLLUP_PRIVATE_KEY:-}
+      # Whether OPERATOR_PRIVATE_KEY is set for l2 ("1" or empty), so /setup leaves the
+      # rollup settings alone. The key itself stays in the l2 container.
+      OPERATOR_PRIVATE_KEY_SET: ${OPERATOR_PRIVATE_KEY:+1}
+      # Votes on the first rollup contract, next to new ones on the second.
+      ROLLUP_V1_DEPLOYMENT_FILE: ${ROLLUP_V1_DEPLOYMENT_FILE:-}
+      ROLLUP_JURISDICTION_ID: ${ROLLUP_JURISDICTION_ID:-}
+      ROLLUP_TICK_SECONDS: ${ROLLUP_TICK_SECONDS:-15}
+      # How long before a vote starts its roll closes (default 3600, 120 on the practice chain).
+      ROLL_CLOSES_BEFORE_SECONDS: ${ROLL_CLOSES_BEFORE_SECONDS:-}
+      # What voters' browsers ask about the contract, and a relay that somebody else runs.
+      L1_BROWSER_RPCS: ${L1_BROWSER_RPCS:-}
+      L2_RELAY_URL: ${L2_RELAY_URL:-}
+      # A JSON file merged over the shipped list of public networks (docs/L2.md, "Deploying v2").
+      ZK_VOTING_NETWORKS_FILE: ${ZK_VOTING_NETWORKS_FILE:-}
       L2_URL: http://l2:8546
-      L2_BALLOT_TOKEN: ${L2_BALLOT_TOKEN:?Set L2_BALLOT_TOKEN (./setup.sh mints one)}
+      L2_BALLOT_TOKEN: ${L2_BALLOT_TOKEN:-}
       # Empty or false: l2 exits if the rollup is not usable. 1: l2 stays up
       # degraded and retries. The node reports that state from l2 /health.
       L2_ALLOW_DEGRADED: ${L2_ALLOW_DEGRADED:-}
     volumes:
       - node-data:/data
+      - install:/install
+      # Where releases before December 2026 put the first rollup contract.
       - l1-deployment:/deployments:ro
     depends_on:
       db:
         condition: service_healthy
+      # The site and its polls work without the operator, so it does not wait for a healthy one.
+      # /health says how it is.
       l2:
-        condition: service_healthy
+        condition: service_started
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 10s
@@ -162,54 +229,59 @@ services:
     build:
       context: .
       dockerfile: l2/Dockerfile
+      args:
+        # The prover is built with the image, which takes some minutes. "none" leaves it out: for
+        # a site that holds polls only.
+        PROVER: ${L2_PROVER:-build}
+        # For another machine than this one: x86-64-v3 (processors since about 2015) or x86-64.
+        PROVER_CPU: ${L2_PROVER_CPU:-native}
     image: zk-voting-l2:${ZK_VOTING_IMAGE_TAG:-local}
     container_name: zk-voting-l2
     restart: unless-stopped
-    mem_limit: 2g
-    cpus: 1.0
+    # 0: no limit. Proofs, on a public network, take about 12 GB and all processors; the site
+    # comes first where both want them.
+    mem_limit: ${L2_MEM_LIMIT:-0}
+    cpus: ${L2_CPUS:-0}
+    cpu_shares: 256
     init: true
     stop_grace_period: 30s
     command: ["node", "rollup/main.mjs"]
-    # The ballot API needs L2_BALLOT_TOKEN, and the node reaches it on the compose
-    # network (http://l2:8546). Publish it on the host loopback only; set
-    # L2_RPC_BIND=0.0.0.0 to expose the public reads (/v1/status, /v1/batches) on purpose.
-    ports:
-      - "${L2_RPC_BIND:-127.0.0.1}:${L2_RPC_PORT:-8546}:8546"
     environment:
       L2_RPC_HOST: "0.0.0.0"
       L2_RPC_PORT: "8546"
       L2_DATA_DIR: /data
-      L1_RPC: ${L1_RPC:-http://l1:8545}
+      INSTALL_DIR: /install
+      # Until /setup has chosen where civic votes are, wait instead of exiting.
+      L2_STANDBY_WHEN_UNCONFIGURED: ${L2_STANDBY_WHEN_UNCONFIGURED:-true}
+      # 1: stay up, serve /health as degraded, and retry, whatever is wrong.
+      L2_ALLOW_DEGRADED: ${L2_ALLOW_DEGRADED:-}
+      # Empty = whatever /setup chose.
+      L1_RPC: ${L1_RPC:-}
       L1_RPC_AUTH_TOKEN: ${L1_RPC_AUTH_TOKEN:-}
       L1_CHAIN_ID: ${L1_CHAIN_ID:-}
       ROLLUP_ADDRESS: ${ROLLUP_ADDRESS:-}
       ROLLUP_DEPLOYMENT_FILE: ${ROLLUP_DEPLOYMENT_FILE:-}
-      # An operator registered on the rollup (setOperator). Pays L1 gas for batches.
-      OPERATOR_PRIVATE_KEY: ${OPERATOR_PRIVATE_KEY:?Set OPERATOR_PRIVATE_KEY}
-      L2_BALLOT_TOKEN: ${L2_BALLOT_TOKEN:?Set L2_BALLOT_TOKEN (./setup.sh mints one)}
+      ROLLUP_VERSION: ${ROLLUP_VERSION:-}
+      ROLLUP_L2_ID: ${ROLLUP_L2_ID:-}
+      ROLLUP_DEPLOY_BLOCK: ${ROLLUP_DEPLOY_BLOCK:-}
+      ROLLUP_V1_DEPLOYMENT_FILE: ${ROLLUP_V1_DEPLOYMENT_FILE:-}
+      # An operator of the L2. Pays L1 gas for batches.
+      OPERATOR_PRIVATE_KEY: ${OPERATOR_PRIVATE_KEY:-}
+      L2_BALLOT_TOKEN: ${L2_BALLOT_TOKEN:-}
+      # How batches are made and proved (docs/L2.md).
       L2_BATCH_SECONDS: ${L2_BATCH_SECONDS:-10}
-      # Empty = 0 on chain 31337, 600 elsewhere. Each batch costs L1 gas.
       L2_BATCH_MAX_WAIT_SECONDS: ${L2_BATCH_MAX_WAIT_SECONDS:-}
-      # Chain 31337 only: accept ballots without a zero-knowledge eligibility proof
-      # (the node's vote pass still gates them). The operator refuses it elsewhere.
+      L1_CONFIRMATIONS: ${L1_CONFIRMATIONS:-}
+      L2_BATCH_BALLOTS: ${L2_BATCH_BALLOTS:-}
+      L2_BATCH_LEAST_BALLOTS: ${L2_BATCH_LEAST_BALLOTS:-}
+      ZKV_PROVER_WORKERS: ${ZKV_PROVER_WORKERS:-}
+      # The first rollup on chain 31337 only: ballots without an eligibility proof (the node's
+      # vote pass still gates them).
       ZK_VOTING_ALLOW_MOCK_PROOFS: ${ZK_VOTING_ALLOW_MOCK_PROOFS:-}
-      # Empty or false (default): exit if genesis, the key, the chain id, or the
-      # batch prover is not usable. 1: stay up, serve /health as degraded, and
-      # retry. No batches are submitted until init succeeds. When this is set,
-      # it takes the process and L2_STANDBY_WHEN_UNCONFIGURED is not used.
-      L2_ALLOW_DEGRADED: ${L2_ALLOW_DEGRADED:-}
-      # Opt-in, and only when L2_ALLOW_DEGRADED is off. true: when the rollup is
-      # not usable yet (unset, no genesis, no batch prover for this chain), stay
-      # up in standby (/health status "standby") instead of exiting. Standby
-      # accepts no ballots and sends nothing to L1. Empty keeps the exit.
-      L2_STANDBY_WHEN_UNCONFIGURED: ${L2_STANDBY_WHEN_UNCONFIGURED:-}
     volumes:
       - l2-data:/data
+      - install:/install
       - l1-deployment:/deployments:ro
-    depends_on:
-      l1-deploy:
-        condition: service_completed_successfully
-        required: false
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:'+(process.env.L2_RPC_PORT||8546)+'/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 10s
@@ -224,10 +296,9 @@ services:
     networks:
       - zk-voting
 
-  # Local L1 (chain 31337). Its RPC has no auth and its dev keys are public:
-  # it binds the host loopback only. State survives restarts on l1-data.
+  # The practice chain. Its RPC has no password and its accounts are public test accounts, so no
+  # port leads to it from outside. Its state survives restarts on l1-data.
   l1:
-    profiles: ["local-l1"]
     image: ghcr.io/foundry-rs/foundry:v1.10.0@sha256:03ca6dc0accb53b6f67278b5a1c70bef984d5a2a2bcb197298c3b6f3b929c798
     container_name: zk-voting-l1
     restart: unless-stopped
@@ -236,8 +307,6 @@ services:
     user: "0:0"
     entrypoint: ["anvil"]
     command: ["--host", "0.0.0.0", "--port", "8545", "--chain-id", "31337", "--state", "/data/anvil-state.json", "--state-interval", "30"]
-    ports:
-      - "127.0.0.1:${L1_RPC_PORT:-8545}:8545"
     volumes:
       - l1-data:/data
     healthcheck:
@@ -254,51 +323,35 @@ services:
     networks:
       - zk-voting
 
-  # One-shot deploy of ZkVotingRollup to the local L1. Skips when the recorded
-  # address already has code. Compiles from ../smart-contracts (needs network
-  # once, to fetch solc). Deployer = Anvil account 0 (governor), operator =
-  # account 1, node clerk = account 2: their keys are public test keys.
-  l1-deploy:
-    profiles: ["local-l1"]
-    image: ghcr.io/foundry-rs/foundry:v1.10.0@sha256:03ca6dc0accb53b6f67278b5a1c70bef984d5a2a2bcb197298c3b6f3b929c798
-    container_name: zk-voting-l1-deploy
-    restart: "no"
-    user: "0:0"
-    entrypoint: ["/bin/sh", "-c"]
-    command:
-      - |
-        set -eu
-        rpc=http://l1:8545
-        if [ -f /deployments/local.json ]; then
-          addr=$$(tr -d ' \n' < /deployments/local.json | sed -n 's/.*"rollup":"\(0x[0-9a-fA-F]\{40\}\)".*/\1/p')
-          if [ -n "$$addr" ] && [ "$$(cast code "$$addr" --rpc-url "$$rpc")" != "0x" ]; then
-            echo "ZkVotingRollup already deployed at $$addr"
-            exit 0
-          fi
-        fi
-        rm -rf /work && cp -r /contracts /work && rm -rf /work/out /work/cache /work/broadcast /work/deployments
-        mkdir -p /work/deployments
-        cd /work
-        forge script script/DeployLocal.s.sol --rpc-url "$$rpc" --broadcast --slow
-        cp deployments/local.json /deployments/local.json.tmp
-        mv /deployments/local.json.tmp /deployments/local.json
-        cat /deployments/local.json
+  # HTTPS for VOTE_FQDN, for a machine with nothing else on ports 80 and 443: ./setup.sh turns it
+  # on (COMPOSE_PROFILES=https). deploy/Caddyfile keeps visitors' addresses out of its log.
+  https:
+    profiles: ["https"]
+    image: caddy:2.10-alpine
+    container_name: zk-voting-https
+    restart: unless-stopped
     environment:
-      OPERATOR: "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
-      CLERK: "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"
+      VOTE_FQDN: ${VOTE_FQDN:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
     volumes:
-      - ../smart-contracts:/contracts:ro
-      - l1-deployment:/deployments
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - https-data:/data
+      - https-config:/config
     depends_on:
-      l1:
-        condition: service_healthy
-    healthcheck:
-      disable: true
+      node:
+        condition: service_started
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     networks:
       - zk-voting
 
-  # Node app state. Not published on the host. The operator sets the
-  # role, the password, and DATABASE_URL. Compose ships no password.
+  # What the site knows. Not reachable from outside. There is no default password.
   db:
     image: postgres:16-alpine
     container_name: zk-voting-db
@@ -306,9 +359,9 @@ services:
     mem_limit: 1g
     cpus: 1.0
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
-      POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER:-zkvote}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run ./setup.sh first, or set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-zkvote}
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
@@ -328,9 +381,12 @@ services:
 volumes:
   node-data:
   l2-data:
+  install:
   l1-data:
   l1-deployment:
   postgres-data:
+  https-data:
+  https-config:
 
 networks:
   zk-voting:

@@ -30,16 +30,18 @@
 //   L2_BALLOT_TOKEN            bearer token the node uses to submit ballots
 //   L2_ALLOW_DEGRADED          empty/false: this path is off. 1: stay up and retry
 //   ZK_VOTING_ALLOW_MOCK_PROOFS=1  accept ballots without an eligibility proof (local only)
+//   ROLLUP_V1_DEPLOYMENT_FILE  the record of an older ZkVotingRollup on the built-in chain, next to
+//                              a v2 rollup: its votes go on here (ROLLUP_V1_L1_RPC: where it is,
+//                              when that is not L1_RPC)
 //   ROLLUP_VERSION             1 or 2; default: the deployment record's rollupVersion, else 1.
-//                              2 runs the v2 operator (v2/start.mjs) on the Rust prover service,
-//                              with L1_SUBMIT_MODE, L1_PRIVATE_SUBMIT_RPC, ZKV_PROVER_BIN and
-//                              ZKV_PROVER_SHAPE (docs/L2.md, "The v2 rollup")
+//                              2 runs the v2 operator on the Rust prover; v2/start.mjs lists its
+//                              settings (docs/L2.md, "The v2 rollup")
 //   L2_STANDBY_WHEN_UNCONFIGURED=true  opt-in, and only when L2_ALLOW_DEGRADED is off
 
 import { createRequire } from 'node:module';
 import { allowDegraded, startOperator, redactOperatorLog } from './boot.mjs';
 import { redactL1RpcAuth } from '../l1RpcAuth.js';
-import { createApi, createStandbyApi } from './server.mjs';
+import { createApi, createStandbyApi, openBallotsAllowed } from './server.mjs';
 
 // Settings /setup saved on the shared install volume fill whatever the environment left
 // empty (an explicit variable always wins). See packages/chain-client/install.js.
@@ -62,7 +64,7 @@ if (installed.filled.length) {
         return;
       }
       if (now !== bootStamp) {
-        console.log('l2: the voting mode changed on /setup; restarting to apply it');
+        console.log('l2: its settings were changed in the browser; restarting to apply them');
         process.exit(0);
       }
     }, 5_000);
@@ -153,7 +155,7 @@ if (allowDegraded(process.env)) {
       need('ROLLUP_ADDRESS');
       const { startV2 } = await import('./v2/start.mjs');
       try {
-        return await startV2({ env, chainId, privateKey: need('OPERATOR_PRIVATE_KEY'), deployment, log });
+        return await startV2({ env, chainId, privateKey: env.OPERATOR_PRIVATE_KEY || null, deployment, log });
       } catch (err) {
         throw new Unusable(`v2 rollup at ${env.ROLLUP_ADDRESS} is not usable: ${err.shortMessage || err.message}`);
       }
@@ -191,7 +193,29 @@ if (allowDegraded(process.env)) {
     return { l1, operator };
   }
 
-  let started;
+  /**
+   * The first rollup on the built-in chain, for the votes that a site has put there before it
+   * moved to the second. Nothing new goes there.
+   */
+  async function startOlder() {
+    const record = readDeployment(env.ROLLUP_V1_DEPLOYMENT_FILE);
+    if (record?.rollupVersion !== 1) return null;
+    const { createL1 } = await import('./l1.mjs');
+    const { Operator } = await import('./operator.mjs');
+    const { l1Rpc, privateKey } = install.olderRollup(env, record, 'operator');
+    const l1 = createL1({ rpcUrl: l1Rpc, chainId: 31337, rollup: record.rollup, privateKey });
+    return new Operator({ l1, chainId: 31337, dataDir: env.L2_DATA_DIR || './data', allowMockProofs: true, batchMaxWaitSeconds: 0, log }).init();
+  }
+
+  const older = await startOlder().catch((err) => {
+    console.error('the first rollup is not usable:', redactL1RpcAuth(err.shortMessage || err.message, env));
+    return null;
+  });
+  if (older) log(`votes on the first rollup go on at ${older.l1.address}`);
+
+  let started = null;
+  /** Why the rollup for new votes is not usable, when only the older one is. */
+  let waitsFor = null;
   try {
     started = await start();
   } catch (err) {
@@ -200,30 +224,46 @@ if (allowDegraded(process.env)) {
       throw err;
     }
     const reason = redactL1RpcAuth(err.message, env);
-    if (!standbyAllowed) refuse(reason);
+    if (!standbyAllowed && !older) refuse(reason);
+    waitsFor = reason;
     // Standby: liveness only. No Operator, no batch loop, no L1 writes.
     console.error(`L2 STANDBY (not ready): ${reason}`);
     console.error(
       install.installDir(env)
-        ? 'L2 STANDBY: no ballots are accepted and nothing is sent to L1. Choose how civic votes are counted on the /setup page; l2 restarts by itself when you save.'
+        ? 'L2 STANDBY: no ballots are accepted and nothing is sent to L1. Choose where civic votes are counted on the /setup page; l2 restarts by itself when you save.'
         : 'L2 STANDBY: no ballots are accepted and nothing is sent to L1. Fix the rollup settings and restart l2.',
     );
-    createStandbyApi({ reason, chainId: Number.isFinite(chainId) ? chainId : null, rollup: env.ROLLUP_ADDRESS || null }).listen(
-      port,
-      host,
-      () => log(`L2 operator in STANDBY on http://${host}:${port} (/health answers status "standby")`),
-    );
+    if (!older) {
+      createStandbyApi({ reason, chainId: Number.isFinite(chainId) ? chainId : null, rollup: env.ROLLUP_ADDRESS || null }).listen(
+        port,
+        host,
+        () => log(`L2 operator in STANDBY on http://${host}:${port} (/health answers status "standby")`),
+      );
+    }
+    if (install.installDir(env) && (env.ROLLUP_ADDRESS || env.ROLLUP_DEPLOYMENT_FILE)) {
+      // It is set up, so this may pass: a chain that is starting, a network that is down. The
+      // container's restart policy starts this process again.
+      const minutes = older ? 10 : 1;
+      console.error(`L2 STANDBY: trying again in ${minutes} min`);
+      setTimeout(() => process.exit(0), minutes * 60_000);
+    }
   }
 
-  if (started) {
-    const { l1, operator } = started;
-    createApi(operator, { ballotToken: env.L2_BALLOT_TOKEN }).listen(port, host, () => {
-      console.log(`L2 operator for ${l1.address} on http://${host}:${port}`);
+  const operators = [started?.operator, older].filter(Boolean);
+  if (operators.length) {
+    const openBallots = () => openBallotsAllowed({ host, chainId });
+    if (!env.L2_BALLOT_TOKEN && !openBallots()) {
+      console.error('L2_BALLOT_TOKEN is not set: no ballots will be accepted. Set the same value for the node and the operator.');
+    }
+    createApi(started?.operator ?? null, { ballotToken: env.L2_BALLOT_TOKEN, openBallots, older, waitsFor }).listen(port, host, () => {
+      console.log(`L2 operator for ${operators.map((op) => op.l1.address).join(' and ')} on http://${host}:${port}`);
     });
 
     const interval = Math.max(1, Number(env.L2_BATCH_SECONDS || 10)) * 1000;
     setInterval(() => {
-      operator.tick().catch((err) => console.error('batch failed:', redactL1RpcAuth(err.shortMessage || err.message, env)));
+      for (const op of operators) {
+        op.tick().catch((err) => console.error('batch failed:', redactL1RpcAuth(err.shortMessage || err.message, env)));
+      }
     }, interval);
   }
 }

@@ -52,6 +52,8 @@ services:
       POSTGRES_PASSWORD: ${SERVICE_PASSWORD_POSTGRES}
       POSTGRES_DB: ${POSTGRES_DB:-zkvoting}
       POSTGRES_HOST: db
+      # A database somewhere else, instead of the service db.
+      DATABASE_URL: ${DATABASE_URL:-}
       # Protects /setup until you claim the site. Find the value under Environment
       # Variables (SERVICE_PASSWORD_SETUP) and type it on the setup screen.
       SETUP_TOKEN: ${SERVICE_PASSWORD_SETUP}
@@ -65,8 +67,6 @@ services:
       BRAND_NAME: ${BRAND_NAME:-}
       BRAND_SHORT_NAME: ${BRAND_SHORT_NAME:-}
       BRAND_TAGLINE: ${BRAND_TAGLINE:-}
-      ENTROPY_CEREMONY_URL: ${ENTROPY_CEREMONY_URL:-}
-      ZK_ENTROPY: ${ZK_ENTROPY:-}
       IS_DEMO: ${IS_DEMO:-}
       # Who runs this site (footer). Usually set on /setup instead; see configuration.md.
       SITE_CONTACT_EMAIL: ${SITE_CONTACT_EMAIL:-}
@@ -74,20 +74,69 @@ services:
       SITE_SOURCE_URL: ${SITE_SOURCE_URL:-}
       SITE_PROJECT_URL: ${SITE_PROJECT_URL:-}
       SITE_FORUM_URL: ${SITE_FORUM_URL:-}
+      # Everything below is optional; empty means the default (docs/self-hosting/configuration.md).
+      # How this site looks (docs/self-hosting/customizing.md). File paths are inside the container.
+      CLIENT_BRAND_NAME: ${CLIENT_BRAND_NAME:-}
+      CLIENT_LOGO_URL: ${CLIENT_LOGO_URL:-}
+      CLIENT_BRAND_URL: ${CLIENT_BRAND_URL:-}
+      CLIENT_BRAND_SUBTITLE: ${CLIENT_BRAND_SUBTITLE:-}
+      LANDING_FILE: ${LANDING_FILE:-}
+      CUSTOM_CSS_FILE: ${CUSTOM_CSS_FILE:-}
+      CUSTOM_HEADER_FILE: ${CUSTOM_HEADER_FILE:-}
+      CUSTOM_FOOTER_FILE: ${CUSTOM_FOOTER_FILE:-}
+      LAYOUT_FILE: ${LAYOUT_FILE:-}
+      LAYOUT_OVERRIDE_MODULE: ${LAYOUT_OVERRIDE_MODULE:-}
+      PLUGINS_ALLOW_UPLOAD: ${PLUGINS_ALLOW_UPLOAD:-}
+      PLUGINS_SAFE_MODE: ${PLUGINS_SAFE_MODE:-}
+      PLUGIN_UPDATE_INTERVAL_MS: ${PLUGIN_UPDATE_INTERVAL_MS:-}
+      # Languages, ways to sign in, and whether the site asks GitHub for newer versions.
+      DEFAULT_LANGUAGE: ${DEFAULT_LANGUAGE:-}
+      LANGUAGES: ${LANGUAGES:-}
+      SIGN_IN_METHODS: ${SIGN_IN_METHODS:-}
+      LOOK_FOR_UPDATES: ${LOOK_FOR_UPDATES:-}
+      REQUIRE_EMAIL_MFA: ${REQUIRE_EMAIL_MFA:-}
+      FEEDBACK_RATE_WINDOW_SECONDS: ${FEEDBACK_RATE_WINDOW_SECONDS:-}
+      FEEDBACK_MIN_SUBMIT_MS: ${FEEDBACK_MIN_SUBMIT_MS:-}
+      FEEDBACK_MAX_BODY_BYTES: ${FEEDBACK_MAX_BODY_BYTES:-}
+      CREDENTIAL_PROVIDER_SECRET: ${CREDENTIAL_PROVIDER_SECRET:-}
+      CREDENTIAL_PROVIDER_ID: ${CREDENTIAL_PROVIDER_ID:-}
+      # Which other sites may frame these pages or call the API with a session.
+      FRAME_ANCESTORS: ${FRAME_ANCESTORS:-}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-}
+      WEBAUTHN_HOST_SUFFIXES: ${WEBAUTHN_HOST_SUFFIXES:-}
+      # Voter privacy and voting rules.
+      RESULTS_MIN_VOTES: ${RESULTS_MIN_VOTES:-}
+      DISCLOSURE_DELAY_SECONDS: ${DISCLOSURE_DELAY_SECONDS:-}
+      DISCLOSURE_MIN_BLOCK_VOTES: ${DISCLOSURE_MIN_BLOCK_VOTES:-}
+      TALLY_CHALLENGE_SECONDS: ${TALLY_CHALLENGE_SECONDS:-}
+      ALLOW_REVOTE: ${ALLOW_REVOTE:-}
+      # Notification email, operator alerts, token-poll tallies, Postgres client.
+      NOTIFY_SCAN_SECONDS: ${NOTIFY_SCAN_SECONDS:-}
+      NOTIFY_DIGEST_MINUTES: ${NOTIFY_DIGEST_MINUTES:-}
+      NOTIFY_EMAIL_PER_MINUTE: ${NOTIFY_EMAIL_PER_MINUTE:-}
+      POLL_MAX_OPTIONS: ${POLL_MAX_OPTIONS:-}
+      POLL_AUTO_TALLY: ${POLL_AUTO_TALLY:-}
+      POLL_TALLY_TICK_SECONDS: ${POLL_TALLY_TICK_SECONDS:-}
+      PGSSLMODE: ${PGSSLMODE:-}
+      PG_POOL_MAX: ${PG_POOL_MAX:-}
       # Email (sign-in codes, receipts). Optional; see docs/self-hosting/configuration.md.
       SES_FROM_ADDRESS: ${SES_FROM_ADDRESS:-}
-      AWS_REGION: ${AWS_REGION:-}
-      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
-      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
-      # Or any SMTP server. Usually chosen on /setup (step 8) instead.
+      # Only together with SES_FROM_ADDRESS: Compose would otherwise hand over the keys that
+      # somebody has in their own shell for something else.
+      AWS_REGION: ${SES_FROM_ADDRESS:+${AWS_REGION:-}}
+      AWS_ACCESS_KEY_ID: ${SES_FROM_ADDRESS:+${AWS_ACCESS_KEY_ID:-}}
+      AWS_SECRET_ACCESS_KEY: ${SES_FROM_ADDRESS:+${AWS_SECRET_ACCESS_KEY:-}}
+      SES_CONFIGURATION_SET: ${SES_CONFIGURATION_SET:-}
+      SES_ENDPOINT: ${SES_ENDPOINT:-}
+      SES_DRY_RUN: ${SES_DRY_RUN:-}
+      # Or any SMTP server. Usually chosen on /setup instead.
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-}
       SMTP_SECURE: ${SMTP_SECURE:-}
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-}
-      # Token polls (ERC-20, docs/POLLS.md). Empty = whatever /setup chose (step 7).
-      # Setting any of these fixes token polls here.
+      # Token polls (ERC-20, docs/POLLS.md). Empty = whatever Site admin says. Setting any of these fixes them here.
       POLLS_ENABLED: ${POLLS_ENABLED:-}
       VOTING_TOKEN_ADDRESS: ${VOTING_TOKEN_ADDRESS:-}
       VOTING_TOKEN_CHAIN_ID: ${VOTING_TOKEN_CHAIN_ID:-}
@@ -101,36 +150,50 @@ services:
       POLL_PROPOSAL_MIN_DURATION_SECONDS: ${POLL_PROPOSAL_MIN_DURATION_SECONDS:-}
       POLL_PROPOSAL_MAX_DURATION_SECONDS: ${POLL_PROPOSAL_MAX_DURATION_SECONDS:-}
       POLL_PROPOSAL_MAX_ACTIVE: ${POLL_PROPOSAL_MAX_ACTIVE:-}
+      POLL_PROPOSAL_MAX_TOTAL: ${POLL_PROPOSAL_MAX_TOTAL:-}
       # Operator alerts as a JSON POST (chat / paging). Optional; also settable on /admin.
       ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
       ALERT_WEBHOOK_SECRET: ${ALERT_WEBHOOK_SECRET:-}
       RECEIPT_PDF_SECRET: ${RECEIPT_PDF_SECRET:-}
-      DISCLOSURE_INTERVAL_SECONDS: ${DISCLOSURE_INTERVAL_SECONDS:-3600}
+      DISCLOSURE_INTERVAL_SECONDS: ${DISCLOSURE_INTERVAL_SECONDS:-}
       # Civic votes. Empty = whatever /setup chose. Setting any of these fixes it here.
       L1_RPC: ${L1_RPC:-}
+      # Optional. Empty sends no Authorization header on L1 JSON-RPC.
       L1_RPC_AUTH_TOKEN: ${L1_RPC_AUTH_TOKEN:-}
       L1_CHAIN_ID: ${L1_CHAIN_ID:-}
       ROLLUP_ADDRESS: ${ROLLUP_ADDRESS:-}
-      ROLLUP_JURISDICTION_ID: ${ROLLUP_JURISDICTION_ID:-}
-      ROLLUP_PRIVATE_KEY: ${ROLLUP_PRIVATE_KEY:-}
-      ROLLUP_DEPLOY_BLOCK: ${ROLLUP_DEPLOY_BLOCK:-}
+      ROLLUP_DEPLOYMENT_FILE: ${ROLLUP_DEPLOYMENT_FILE:-}
       ROLLUP_VERSION: ${ROLLUP_VERSION:-}
-      # A JSON file merged over the shipped public-network list (docs/L2.md, "Deploying v2").
-      ZK_VOTING_NETWORKS_FILE: ${ZK_VOTING_NETWORKS_FILE:-}
+      ROLLUP_L2_ID: ${ROLLUP_L2_ID:-}
+      ROLLUP_DEPLOY_BLOCK: ${ROLLUP_DEPLOY_BLOCK:-}
+      ROLLUP_PRIVATE_KEY: ${ROLLUP_PRIVATE_KEY:-}
       # Whether OPERATOR_PRIVATE_KEY is set for l2 ("1" or empty), so /setup leaves the
       # rollup settings alone. The key itself stays in the l2 container.
       OPERATOR_PRIVATE_KEY_SET: ${OPERATOR_PRIVATE_KEY:+1}
+      # Votes on the first rollup contract, next to new ones on the second.
+      ROLLUP_V1_DEPLOYMENT_FILE: ${ROLLUP_V1_DEPLOYMENT_FILE:-}
+      ROLLUP_JURISDICTION_ID: ${ROLLUP_JURISDICTION_ID:-}
+      ROLLUP_TICK_SECONDS: ${ROLLUP_TICK_SECONDS:-15}
+      # How long before a vote starts its roll closes (default 3600, 120 on the practice chain).
+      ROLL_CLOSES_BEFORE_SECONDS: ${ROLL_CLOSES_BEFORE_SECONDS:-}
+      # What voters' browsers ask about the contract, and a relay that somebody else runs.
+      L1_BROWSER_RPCS: ${L1_BROWSER_RPCS:-}
+      L2_RELAY_URL: ${L2_RELAY_URL:-}
+      # A JSON file merged over the shipped list of public networks (docs/L2.md, "Deploying v2").
+      ZK_VOTING_NETWORKS_FILE: ${ZK_VOTING_NETWORKS_FILE:-}
       L2_URL: http://l2:8546
     volumes:
       - node-data:/data
       - install:/install
+      # Where releases before December 2026 put the first rollup contract.
       - l1-deployment:/deployments:ro
     depends_on:
       db:
         condition: service_healthy
-      # l2 is healthy in standby too, so the site comes up before civic votes are set up.
+      # The site and its polls work without the operator, so it does not wait for a healthy one.
+      # /health says how it is.
       l2:
-        condition: service_healthy
+        condition: service_started
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 10s
@@ -142,9 +205,18 @@ services:
     build:
       context: .
       dockerfile: l2/Dockerfile
+      args:
+        # The prover is built with the image, which takes some minutes. "none" leaves it out: for
+        # a site that holds polls only.
+        PROVER: ${L2_PROVER:-build}
+        # With a Coolify build server: x86-64-v3 (processors since about 2015) or x86-64.
+        PROVER_CPU: ${L2_PROVER_CPU:-native}
     restart: unless-stopped
-    mem_limit: 2g
-    cpus: 1.0
+    # 0: no limit. Proofs, on a public network, take about 12 GB and all processors; the site
+    # comes first where both want them.
+    mem_limit: ${L2_MEM_LIMIT:-0}
+    cpus: ${L2_CPUS:-0}
+    cpu_shares: 256
     init: true
     stop_grace_period: 30s
     command: ["node", "rollup/main.mjs"]
@@ -159,14 +231,23 @@ services:
       L1_RPC_AUTH_TOKEN: ${L1_RPC_AUTH_TOKEN:-}
       L1_CHAIN_ID: ${L1_CHAIN_ID:-}
       ROLLUP_ADDRESS: ${ROLLUP_ADDRESS:-}
-      OPERATOR_PRIVATE_KEY: ${OPERATOR_PRIVATE_KEY:-}
-      # v2 rollup only (docs/L2.md, "The v2 rollup"): how verifyBatch's ~160 KB transaction
-      # reaches L1. Required off the built-in test chain.
+      ROLLUP_DEPLOYMENT_FILE: ${ROLLUP_DEPLOYMENT_FILE:-}
       ROLLUP_VERSION: ${ROLLUP_VERSION:-}
-      L1_SUBMIT_MODE: ${L1_SUBMIT_MODE:-}
-      L1_PRIVATE_SUBMIT_RPC: ${L1_PRIVATE_SUBMIT_RPC:-}
+      ROLLUP_L2_ID: ${ROLLUP_L2_ID:-}
+      ROLLUP_DEPLOY_BLOCK: ${ROLLUP_DEPLOY_BLOCK:-}
+      ROLLUP_V1_DEPLOYMENT_FILE: ${ROLLUP_V1_DEPLOYMENT_FILE:-}
+      # An operator of the L2. Pays L1 gas for batches.
+      OPERATOR_PRIVATE_KEY: ${OPERATOR_PRIVATE_KEY:-}
+      # How batches are made and proved (docs/L2.md).
       L2_BATCH_SECONDS: ${L2_BATCH_SECONDS:-10}
       L2_BATCH_MAX_WAIT_SECONDS: ${L2_BATCH_MAX_WAIT_SECONDS:-}
+      L1_CONFIRMATIONS: ${L1_CONFIRMATIONS:-}
+      L2_BATCH_BALLOTS: ${L2_BATCH_BALLOTS:-}
+      L2_BATCH_LEAST_BALLOTS: ${L2_BATCH_LEAST_BALLOTS:-}
+      ZKV_PROVER_WORKERS: ${ZKV_PROVER_WORKERS:-}
+      # The first rollup on chain 31337 only: ballots without an eligibility proof (the node's
+      # vote pass still gates them).
+      ZK_VOTING_ALLOW_MOCK_PROOFS: ${ZK_VOTING_ALLOW_MOCK_PROOFS:-}
     volumes:
       - l2-data:/data
       - install:/install
@@ -196,9 +277,9 @@ services:
       retries: 12
       start_period: 20s
 
-  # The built-in test chain (Ethereum chain id 31337), used when /setup picks
-  # "Built-in test chain". Private to this deployment, no host port, public test keys,
-  # nothing of value. It idles (a few tens of MB) when you choose polls only.
+  # The practice chain (Ethereum chain id 31337), used when /setup picks "Practice chain". The
+  # site puts the voting contract on it. Private to this deployment, no host port, public test
+  # keys, nothing of value. It idles (a few tens of MB) when you choose polls only.
   l1:
     image: ghcr.io/foundry-rs/foundry:v1.10.0@sha256:03ca6dc0accb53b6f67278b5a1c70bef984d5a2a2bcb197298c3b6f3b929c798
     restart: unless-stopped
@@ -214,54 +295,6 @@ services:
       timeout: 5s
       retries: 12
       start_period: 5s
-
-  # Deploys ZkVotingRollup to the test chain once (script/DeployLocal.s.sol) and writes the
-  # record node and l2 read. The contracts are compiled into the image at build time, from
-  # this repository's own smart-contracts/ folder, so nothing is fetched at run time and no
-  # repository files need to stay on the server.
-  l1-deploy:
-    build:
-      context: ../smart-contracts
-      dockerfile_inline: |
-        FROM ghcr.io/foundry-rs/foundry:v1.10.0@sha256:03ca6dc0accb53b6f67278b5a1c70bef984d5a2a2bcb197298c3b6f3b929c798
-        USER root
-        COPY . /contracts
-        RUN rm -rf /contracts/out /contracts/cache /contracts/broadcast /contracts/deployments \
-            && mkdir -p /contracts/deployments \
-            && cd /contracts && forge build --skip test
-        WORKDIR /contracts
-    # A one-shot job: it exits after deploying. Coolify leaves restart "no" services out of
-    # the resource's health status, so the finished job does not read as unhealthy.
-    restart: "no"
-    user: "0:0"
-    entrypoint: ["/bin/sh", "-c"]
-    command:
-      - |
-        set -eu
-        rpc=http://l1:8545
-        if [ -f /deployments/local.json ]; then
-          addr=$$(tr -d ' \n' < /deployments/local.json | sed -n 's/.*"rollup":"\(0x[0-9a-fA-F]\{40\}\)".*/\1/p')
-          if [ -n "$$addr" ] && [ "$$(cast code "$$addr" --rpc-url "$$rpc")" != "0x" ]; then
-            echo "ZkVotingRollup already deployed at $$addr"
-            exit 0
-          fi
-        fi
-        cd /contracts
-        forge script script/DeployLocal.s.sol --rpc-url "$$rpc" --broadcast --slow --skip test
-        cp deployments/local.json /deployments/local.json.tmp
-        mv /deployments/local.json.tmp /deployments/local.json
-        cat /deployments/local.json
-    environment:
-      # Anvil accounts 1 and 2: the operator and the node's clerk account.
-      OPERATOR: "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
-      CLERK: "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"
-    volumes:
-      - l1-deployment:/deployments
-    depends_on:
-      l1:
-        condition: service_healthy
-    healthcheck:
-      disable: true
 
 volumes:
   node-data:

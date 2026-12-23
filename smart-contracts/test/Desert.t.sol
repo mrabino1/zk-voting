@@ -19,8 +19,8 @@ contract DesertTest is RollupTest {
         super.setUp();
         vm.recordLogs();
         id = scheduledElection();
-        uint256[] memory roll = new uint256[](4);
-        for (uint256 i; i < 4; ++i) {
+        uint256[] memory roll = new uint256[](5);
+        for (uint256 i; i < 5; ++i) {
             roll[i] = i + 1;
         }
         vm.prank(registrar);
@@ -29,8 +29,8 @@ contract DesertTest is RollupTest {
         processQueue("");
 
         vm.warp(info(id).startTime);
-        bytes memory ballots =
-            bytes.concat(castOnL2(id, 1, 0), castOnL2(id, 1, 1), castOnL2(id, 0, 2), castOnL2(id, 2, 3));
+        bytes memory ballots = bytes.concat(castOnL2(id, 1, 0), castOnL2(id, 1, 1), castOnL2(id, 0, 2));
+        ballots = bytes.concat(ballots, castOnL2(id, 2, 3), castOnL2(id, 2, 4));
 
         leaf = StateTree.ElectionLeaf({
             configHash: uint256(info(id).configHash) % StateTree.FIELD,
@@ -60,12 +60,12 @@ contract DesertTest is RollupTest {
         IZkVotingRollup.ElectionInfo memory e = info(id);
         assertEq(uint8(e.status), uint8(IZkVotingRollup.Status.Closed));
         assertTrue(e.viaDesert);
-        assertEq(e.ballotCount, 4);
+        assertEq(e.ballotCount, 5);
 
         postShares(id, 1);
         postShares(id, 2);
         uint256[] memory counts = new uint256[](3);
-        (counts[0], counts[1], counts[2]) = (1, 2, 1);
+        (counts[0], counts[1], counts[2]) = (1, 2, 2);
         uint8[] memory subset = new uint8[](2);
         (subset[0], subset[1]) = (1, 2);
         rollup.finalizeResult(id, counts, subset);
@@ -74,7 +74,7 @@ contract DesertTest is RollupTest {
 
     function test_DesertCloseNeedsAMatchingLeaf() public {
         StateTree.ElectionLeaf memory forged = leaf;
-        forged.ballotCount = 5;
+        forged.ballotCount = 6;
         vm.expectRevert(IZkVotingRollup.BadDesertProof.selector);
         rollup.desertClose(id, forged, l2Acc[id], siblings);
 

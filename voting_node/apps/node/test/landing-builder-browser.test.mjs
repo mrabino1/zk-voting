@@ -7,7 +7,7 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
@@ -75,8 +75,10 @@ async function newPage() {
   return page;
 }
 
-async function openPage(url, { cookie } = {}) {
+/** `clock` fixes the page's time (ms). The sample elections on the home page count from now. */
+async function openPage(url, { cookie, clock } = {}) {
   const page = await newPage();
+  if (clock) await page.evaluateOnNewDocument((ms) => (Date.now = () => ms), clock);
   const errors = [];
   page.on('pageerror', (err) => errors.push(String(err)));
   if (cookie) await page.setCookie({ name: cookie.name, value: cookie.value, url: base, httpOnly: true });
@@ -134,18 +136,41 @@ describe('landing page builder in the browser', () => {
   });
 
   test('the default sections render exactly the built-in home (and safe mode)', async () => {
-    const live = await openPage('/');
-    const builtin = await openPage('/?safe_mode=1');
+    // One clock for both pages: they are opened a moment apart, and the minute may change meanwhile.
+    const clock = Date.now();
+    const live = await openPage('/', { clock });
+    const builtin = await openPage('/?safe_mode=1', { clock });
     const a = await mainMarkup(live.page);
     const b = await mainMarkup(builtin.page);
     assert.equal(a, b);
     const headings = await live.page.$$eval('#main h1, #main h2', (els) => els.map((e) => `${e.tagName}:${e.textContent}`));
     assert.equal(headings.filter((x) => x.startsWith('H1')).length, 1);
     assert.ok(headings.includes('H2:How a vote works'));
-    assert.ok(headings.includes('H2:Open elections calendar'));
+    assert.ok(headings.includes('H2:Open votes'));
     assert.deepEqual(live.errors, []);
     await live.page.close();
     await builtin.page.close();
+  });
+
+  test('no plugin code runs on a page with a ballot, also when it is reached from one with plugins', async () => {
+    const auth = { cookie: `${adminCookie.name}=${adminCookie.value}`, 'content-type': 'application/json', 'x-csrf-token': csrf };
+    const enabled = await fetch(`${base}/api/site-admin/plugins/announcement-banner/enable`, { method: 'POST', headers: auth, body: JSON.stringify({ acceptPermissions: ['client', 'routes', 'storage', 'admin_pages', 'menu'] }) });
+    assert.equal(enabled.status, 200, await enabled.text());
+    const { page } = await openPage('/faq');
+    const requested = [];
+    page.on('request', (r) => requested.push(new URL(r.url()).pathname));
+    const plugins = () => page.evaluate(() => document.documentElement.dataset.plugins);
+    await page.waitForFunction(() => document.documentElement.dataset.plugins === 'loaded');
+    await page.evaluate(() => (window.__sameDocument = true));
+    await Promise.all([
+      page.waitForNavigation({ waitUntil: 'networkidle0' }),
+      page.evaluate(async () => (await import(document.querySelector('script[src*="app.js"]').src.replace('app.js', 'router.js'))).navigate('/vote/none')),
+    ]);
+    assert.equal(await page.evaluate(() => window.__sameDocument), undefined, 'the ballot page is a fresh document');
+    assert.equal(await plugins(), 'kept-out');
+    assert.deepEqual(requested.filter((p) => p.startsWith('/plugins-assets/')), []);
+    await fetch(`${base}/api/site-admin/plugins/announcement-banner/disable`, { method: 'POST', headers: auth, body: '{}' });
+    await page.close();
   });
 
   test('a published landing: one h1, safe HTML, custom CSS, languages, and safe mode', async () => {
@@ -181,7 +206,10 @@ describe('landing page builder in the browser', () => {
       hours: document.getElementById('hours')?.className,
       pwned: window.__pwned || 0,
       stats: [...document.querySelectorAll('.landing-stat dt')].map((e) => e.textContent),
+      // Top to bottom: site header, custom header, page, footer (they once swapped on wide screens).
+      tops: ['.site-header', '[data-custom-html="header"]', '#main', '.site-footer'].map((s) => Math.round(document.querySelector(s).getBoundingClientRect().top)),
     }));
+    assert.deepEqual([...info.tops].sort((a, b) => a - b), info.tops);
     assert.deepEqual(info.h1, ['Springfield votes']);
     assert.equal(info.introTag, 'H2');
     assert.equal(info.header, '<p class="city-notice">Hello city <a href="/faq">FAQ</a></p>');
@@ -195,7 +223,8 @@ describe('landing page builder in the browser', () => {
     assert.deepEqual(info.stats, ['Open elections', 'All elections']);
     assert.deepEqual(errors, []);
 
-    await page.addScriptTag({ path: axePath });
+    // The page's policy refuses injected scripts, so evaluate axe instead of adding a tag.
+    await page.evaluate(await readFile(axePath, 'utf8'));
     const violations = await page.evaluate(async () => {
       const out = await window.axe.run(document, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'] }, resultTypes: ['violations'] });
       return out.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).slice(0, 3).join(', ')}`);

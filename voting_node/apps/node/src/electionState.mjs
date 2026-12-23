@@ -2,11 +2,12 @@
 // 0=Created 1=RollFrozen 2=Open 3=Closed 4=Tallied
 // Public acceptedBallots is the last hourly snapshot, never a live tick.
 
+import { bodyOfVote } from './bodies.mjs';
 import { presentAspects, presentTally, withQuestionMethods } from './ballot.mjs';
 import { disclosureSettings, publicDisclosureView, sealDisclosureView, withDisclosedCount } from './disclosure.mjs';
 import { electionDisclosurePolicy } from './store.mjs';
 import { publicIdFields } from './electionIds.mjs';
-import { publicCancellation, rollCloseTime } from './civicRoll.mjs';
+import { publicCancellation, publicRoots, rollCloseTime } from './civicRoll.mjs';
 import { publicProxySettings } from './proxyVoting.mjs';
 import {
   electionTypeName,
@@ -21,16 +22,19 @@ export const STATE_NAMES = ['Created', 'RollFrozen', 'Open', 'Closed', 'Tallied'
 /**
  * The roll is fixed: frozen on the node, or, for a civic vote published to the rollup,
  * held on L1 (which takes new voters only until startTime). The node freeze is not used then.
+ * On ZkVotingRollupV2 people register for some time after the vote is on L1.
  */
-export function rollFixed(election) {
-  return Boolean(election?.rollFrozen) || Boolean(election?.rollup?.electionId);
+export function rollFixed(election, now = Infinity) {
+  if (election?.rollFrozen) return true;
+  if (!election?.rollup?.electionId) return false;
+  return election.rollup.version !== 2 || now >= rollCloseTime(election);
 }
 
 export function electionState(election, now = Math.floor(Date.now() / 1000)) {
   if (election.tally) return 4;
   if (now >= election.cutoffTime) return 3;
-  if (now >= election.startTime && rollFixed(election)) return 2;
-  if (rollFixed(election)) return 1;
+  if (now >= election.startTime && rollFixed(election, now)) return 2;
+  if (rollFixed(election, now)) return 1;
   return 0;
 }
 
@@ -38,6 +42,15 @@ export function electionState(election, now = Math.floor(Date.now() / 1000)) {
 /** `rollup` once a civic vote is on L1 (ZkVotingRollup); `node` for everything else. */
 export function electionChainMode(election) {
   return election?.rollup?.electionId ? 'rollup' : 'node';
+}
+
+/**
+ * Who opens the result of a civic vote, by the names that the office has given them, and how many of
+ * them together. Voters should know whom they trust with it. Null before the office has fixed the vote.
+ */
+function publicGuardians(rollup) {
+  if (!rollup?.guardians?.length || !(rollup.plan || rollup.electionId)) return null;
+  return { total: rollup.guardians.length, needed: Number(rollup.threshold) || null, names: rollup.guardians.map((g) => String(g.label || '').trim()).filter(Boolean) };
 }
 
 /**
@@ -105,6 +118,8 @@ export function publicElection(election, now = Math.floor(Date.now() / 1000), di
           guardians: election.tallyCeremony.guardians,
           production: false,
           status: election.tallyCeremony.status || null,
+          // This site holds the only key (src/siteTally.mjs); otherwise guardians do.
+          siteHeld: election.tallyCeremony.siteHeld === true,
           aggregation: election.tallyCeremony.aggregation || null,
           warning: election.tallyCeremony.warning,
           publicKey: election.tallyCeremony.publicKey || election.tallyPubKey || null,
@@ -127,24 +142,27 @@ export function publicElection(election, now = Math.floor(Date.now() / 1000), di
     localElectionId: election.localElectionId != null ? String(election.localElectionId) : null,
     chainMode: electionChainMode(election),
     rollupElectionId: election.rollup?.electionId != null ? String(election.rollup.electionId) : null,
-    // Published to L1: title, options and times are fixed (PATCH answers BALLOT_LOCKED).
-    ballotLocked: Boolean(election.rollup?.electionId) || Boolean(election.rollFrozen),
+    guardians: publicGuardians(election.rollup),
+    // 2: voters' own devices make their entry for the roll, their ballot and its proof.
+    rollupVersion: election.rollup ? election.rollup.version || 1 : null,
+    // Published to L1, or being signed by its guardians: title, options and times are fixed
+    // (PATCH answers BALLOT_LOCKED).
+    ballotLocked: Boolean(election.rollup?.electionId || election.rollup?.plan) || Boolean(election.rollFrozen),
     rollClosesAt: rollCloseTime(election),
     cancelled: publicCancellation(election),
     archived: Boolean(election.archivedAt),
     archivedAt: election.archivedAt || null,
+    // Fingerprint of this election's vote-pass key (src/votePass.mjs). Everyone must see the same.
+    votePassKeyHash: election.votePassKeyHash || null,
     rollFrozen: election.rollFrozen,
     frozenAt: election.frozenAt,
-    frozenEligibleRoot: election.frozenEligibleRoot || null,
-    frozenDisqualificationRoot: election.frozenDisqualificationRoot || null,
+    ...publicRoots(election),
     participantCount: election.participantCount,
     eligibleCount:
       typeof election.eligibleCount === 'number'
         ? election.eligibleCount
         : election.participantCount,
     acceptedBallots,
-    eligibleRoot: election.eligibleRoot,
-    disqualificationRoot: election.disqualificationRoot,
     state,
     stateName: STATE_NAMES[state],
     tally: sealed
@@ -156,6 +174,7 @@ export function publicElection(election, now = Math.floor(Date.now() / 1000), di
             production: false,
             aggregation: election.tally.aggregation || null,
             openedBallots: election.tally.openedBallots ?? null,
+            proof: election.tally.proof || null,
           }
         : null,
     createdAt: election.createdAt,
@@ -228,6 +247,8 @@ export function presentElection(election, deps, opts = {}) {
     resultsSealed: policy.resultsSealed,
   });
   dto.disclosure = withDisclosedCount(dto.disclosure, publishedAcceptedBallots);
+  dto.practice = Boolean(deps.rollup?.practiceOf?.(election));
+  dto.jurisdictionName = bodyOfVote(deps.store, election);
   if (
     !dto.resultsSealed &&
     opts.user &&
@@ -247,6 +268,7 @@ export function presentResults(election, deps, opts = {}) {
       electionId: String(election.id),
       title: election.title,
       jurisdictionId: election.jurisdictionId,
+      jurisdictionName: dto.jurisdictionName,
       state: dto.state,
       stateName: dto.stateName,
       acceptedBallots: dto.acceptedBallots,
@@ -259,6 +281,7 @@ export function presentResults(election, deps, opts = {}) {
       ballotMethod: election.ballotMethod || 'plurality',
       electionType: dto.electionType,
       electionTypeName: dto.electionTypeName,
+      practice: dto.practice,
       resultsSealed: true,
       sealed: true,
       sealedUntil: dto.sealedUntil,
@@ -283,6 +306,7 @@ export function presentResults(election, deps, opts = {}) {
     ballotMethod: election.ballotMethod || 'plurality',
     electionType: dto.electionType,
     electionTypeName: dto.electionTypeName,
+    practice: dto.practice,
     resultsSealed: false,
   };
 }

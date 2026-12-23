@@ -15,7 +15,8 @@ import { after, before, describe, test } from 'node:test';
 import * as bc from '../public/ballot-crypto.js';
 import * as core from '../public/guardian-core.js';
 import { isElectionGuardian } from '../src/roles.mjs';
-import { parseSchedule, remindGuardians } from '../src/rollup/guardianInvites.mjs';
+import { committeeProblems } from '../src/rollup/committee.mjs';
+import { parseSchedule, phasesOnL1, remindGuardians } from '../src/rollup/guardianInvites.mjs';
 import { RollupService } from '../src/rollup/service.mjs';
 import { createApp } from '../src/server.mjs';
 
@@ -50,6 +51,9 @@ class MemStore {
   }
   listDisqualifications() {
     return [];
+  }
+  getUser(id) {
+    return { id, notifyPrefs: { locale: 'es' } };
   }
   async addNotification(n) {
     this.notifications.push(n);
@@ -171,7 +175,7 @@ describe('guardian roster before publish (service)', () => {
       store.jurisdictions.set('j1', { id: 'j1', ...(mapping ? { l1JurisdictionId: mapping } : {}) });
       const svc = new RollupService({ store, client, config: {} });
       store.add(vote());
-      await svc.enrollGuardian('e1', { identityKey: key() });
+      for (let i = 0; i < 2; i += 1) await svc.enrollGuardian('e1', { identityKey: key() });
       assert.equal((await svc.view('e1')).l1JurisdictionId, want);
       await svc.publish('e1');
       assert.equal(client.calls.find((c) => c[0] === 'createElection')[1].jurisdictionId, want);
@@ -195,12 +199,14 @@ describe('guardian roster before publish (service)', () => {
     r.guardians[1].userId = 'u2';
     await svc.setGuardianSchedule('e1', { deadlines: { commit: now + 3600 } });
     r.electionId = 7;
-    const sent = await remindGuardians({ store, client, now });
+    const sent = await remindGuardians({ store, phases: phasesOnL1(client), now });
     assert.deepEqual(sent.map((n) => [n.userId, n.phase]), [['u1', 'commit']], 'guardian 2 already committed');
     assert.equal(store.notifications[0].type, 'guardian_reminder');
-    assert.equal((await remindGuardians({ store, client, now })).length, 0, 'once per phase');
+    assert.equal(store.notifications[0].title, 'Tiene algo pendiente como guardián: Parks', 'in the language of the guardian');
+    assert.match(store.notifications[0].body, /^Cree su parte de la clave\. .*2030-03-17/);
+    assert.equal((await remindGuardians({ store, phases: phasesOnL1(client), now })).length, 0, 'once per phase');
     await svc.setGuardianSchedule('e1', { deadlines: { commit: now + 5 * 86400 } });
-    assert.equal((await remindGuardians({ store, client, now })).length, 0, 'not yet due');
+    assert.equal((await remindGuardians({ store, phases: phasesOnL1(client), now })).length, 0, 'not yet due');
   });
 });
 
@@ -249,7 +255,7 @@ describe('per-election guardian role over HTTP', () => {
     created = await createApp({ dataDir: tmp, allowDevLogin: true, adminHandle: 'admin', quiet: true, port: 0, disclosureIntervalSeconds: 0 });
     const client = fakeClient();
     client.commitGuardian = async (...args) => relayed.push(['commit', ...args]);
-    created.rollup.client = client;
+    created.rollup.first.client = client;
     server = await new Promise((resolve) => {
       const s = created.app.listen(0, '127.0.0.1', () => resolve(s));
     });
@@ -397,6 +403,63 @@ function fakeNode(state) {
   });
   return { srv, posts };
 }
+
+describe('the key on Ethereum is the one that counts', () => {
+  test('the public view carries the key L1 holds next to the roster', async () => {
+    const store = new MemStore();
+    const mine = key();
+    const theirs = key();
+    const svc = new RollupService({ store, client: fakeClient({ 1: { key: theirs } }), config: {} });
+    store.add(vote());
+    await svc.enrollGuardian('e1', { identityKey: mine });
+    assert.equal((await svc.view('e1')).guardians[0].l1Key, undefined, 'nothing on L1 yet');
+    store.requireElection('e1').rollup.electionId = 7;
+    const view = await svc.view('e1');
+    assert.deepEqual(view.guardians[0].identityKey, mine);
+    assert.deepEqual(view.guardians[0].l1Key, theirs);
+  });
+
+  test('a swapped key stops every guardian, and shares are sealed to the L1 key', async () => {
+    const { people, view } = fixture();
+    const me = people[0].me;
+    const honest = { ...view, guardians: view.guardians.map((g) => ({ ...g, committed: false, l1Key: g.identityKey.map(String) })) };
+    assert.equal(core.nextStep(honest, me, 1).step, 'commit');
+    assert.equal((await core.buildCommit({ view: honest, me, index: 1 })).messages.length, 3);
+
+    // The operator put their own key on L1 for seat 1 and still shows guardian 1 the old roster.
+    const intruder = core.newIdentity();
+    const swapped = (index) => ({
+      ...honest,
+      guardians: honest.guardians.map((g) => (g.index === index ? { ...g, l1Key: core.publicKeyOf(intruder) } : g)),
+    });
+    assert.deepEqual(core.nextStep(swapped(1), me, 1), { step: 'key_replaced', replaced: [1] });
+    await assert.rejects(core.buildCommit({ view: swapped(1), me, index: 1 }), /another key for guardian 1/);
+    // For another seat: my share would be sealed to a stranger.
+    assert.equal(core.nextStep(swapped(2), me, 1).step, 'key_replaced');
+    await assert.rejects(core.buildCommit({ view: swapped(2), me, index: 1 }), /another key for guardian 2/);
+    // The site hides the difference by showing the intruder's key on both sides: then it is not my key.
+    const both = { ...honest, guardians: honest.guardians.map((g) => (g.index === 1 ? { ...g, identityKey: core.publicKeyOf(intruder), l1Key: core.publicKeyOf(intruder) } : g)) };
+    assert.equal(core.nextStep(both, me, 1).step, 'not_on_roster');
+  });
+
+  test('what the command line finds on Ethereum itself, whatever the site says', () => {
+    const { people, view } = fixture();
+    const committee = {
+      chainId: 31337,
+      rollup: '0x00000000000000000000000000000000000000AA',
+      threshold: 2,
+      guardians: people.map((p) => ({ index: p.index, key: core.publicKeyOf(p.me) })),
+    };
+    const ask = (change = {}, site = view) => committeeProblems({ committee: { ...committee, ...change }, me: people[0].me, index: 1, view: site }).join(' | ');
+    assert.equal(ask(), '');
+    const other = core.publicKeyOf(core.newIdentity());
+    assert.match(ask({ guardians: committee.guardians.map((g) => (g.index === 1 ? { ...g, key: other } : g)) }), /STOP: the key on Ethereum for guardian 1 is not yours/);
+    assert.match(ask({ guardians: committee.guardians.map((g) => (g.index === 3 ? { ...g, key: other } : g)) }), /another key for guardian 3/);
+    assert.match(ask({ threshold: 1 }), /says 2 guardians are needed, Ethereum says 1/);
+    assert.match(ask({ chainId: 1 }), /your RPC is on chain 1/);
+    assert.match(ask({}, { ...view, l1: { ...view.l1, rollup: '0x00000000000000000000000000000000000000bb' } }), /another rollup contract/);
+  });
+});
 
 describe('guardian-core: the browser module gives the CLI outputs', () => {
   test('commit, receive, decrypt and backup match between the CLI and in-process calls', async () => {

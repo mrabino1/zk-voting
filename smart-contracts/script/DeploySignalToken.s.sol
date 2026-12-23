@@ -15,8 +15,9 @@ pragma solidity 0.8.24;
 //   INITIAL_SUPPLY         raw base units, required when DEPLOY_WRAPPER is false
 //   UNDERLYING_TOKEN       required when DEPLOY_WRAPPER is true
 //
-// Writes deployments/<chainId>.json. The node then points VOTING_TOKEN_ADDRESS
-// at that address and VOTING_TOKEN_START_BLOCK at the deployment block.
+// Writes deployments/<chainId>-signal-token.json (deployments/<chainId>.json is the rollup's
+// record). The node then points VOTING_TOKEN_ADDRESS at that address and
+// VOTING_TOKEN_START_BLOCK at the deployment block.
 
 import {Script, console2} from "forge-std/Script.sol";
 import {ISignalUnderlying} from "../src/token/SignalVotes.sol";
@@ -55,7 +56,7 @@ contract DeploySignalToken is Script {
             wrapper ? "true" : "false",
             ',"clock":"blocknumber","network":"ethereum-mainnet"}'
         );
-        string memory path = string.concat("deployments/", vm.toString(block.chainid), ".json");
+        string memory path = string.concat("deployments/", vm.toString(block.chainid), "-signal-token.json");
         vm.writeFile(path, json);
     }
 }

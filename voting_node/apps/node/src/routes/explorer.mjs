@@ -5,7 +5,41 @@ import { Router } from 'express';
 import { asyncHandler, HttpError } from '../http.mjs';
 import { presentElection, publishDue } from '../electionState.mjs';
 import { refsOf } from '../electionIds.mjs';
+import { isV2 } from '../rollup/civicVote.mjs';
 import { uuidParam } from '../recordIds.mjs';
+
+/** What anybody may read of an operator's status. What troubles it, or what it has to pay with, is for the back office. */
+const TOLD = [
+  'rollupVersion', 'chainId', 'rollup', 'l2Id', 'operator', 'sealKey', 'committed', 'finalized', 'overdue', 'l1Time', 'prover', 'trustedSettlement',
+];
+
+/** The batches of one contract, as its operator tells them: { status, batches }. */
+async function batchesOf(client, limit) {
+  const [st, list] = await Promise.all([client.l2Status(), client.l2Batches(limit)]);
+  const batches = Array.isArray(list?.batches) ? list.batches : [];
+  if (st?.rollupVersion !== 2) {
+    const { pendingBallots: _hidden, ...status } = st || {};
+    return { status: st ? status : null, batches };
+  }
+  return {
+    status: { ...Object.fromEntries(TOLD.map((name) => [name, st[name] ?? null])), lastBatch: st.committed },
+    batches: batches.map((b) => ({
+      batchNumber: b.number,
+      time: b.time ?? null,
+      // Without a number: another operator's batch, or one from before this operator's files were lost.
+      ops: { requests: b.requests, ballots: b.ballots ?? null },
+      txs: { commit: b.commit, proof: b.proof ?? [], execute: b.final },
+      executed: Boolean(b.final) || b.number <= st.finalized,
+    })),
+  };
+}
+
+/** The same for the first contract, on a site that has gone on to the second and still has votes on the first. */
+async function batchesOfFirst({ rollup, store }, limit) {
+  if (rollup.version !== 2 || !rollup.first?.enabled) return null;
+  if (!(store.listElections?.() || []).some((e) => e.rollup?.electionId && !isV2(e))) return null;
+  return batchesOf(rollup.first.client, limit).catch(() => null);
+}
 
 export function explorerRouter(deps) {
   const { explorer, config, store, rollup } = deps;
@@ -18,7 +52,7 @@ export function explorerRouter(deps) {
     '/rollup',
     asyncHandler(async (req, res) => {
       if (!rollup?.enabled) {
-        res.json({ nfp: true, configured: false, status: null, batches: [] });
+        res.json({ nfp: true, configured: false, rollupVersion: null, status: null, batches: [] });
         return;
       }
       const limit = Math.min(100, Math.max(1, Number(req.query.limit || 25)));
@@ -27,13 +61,9 @@ export function explorerRouter(deps) {
       let error = null;
       let code = null;
       let reason = null;
+      const first = batchesOfFirst(deps, limit);
       try {
-        const [st, list] = await Promise.all([rollup.client.l2Status(), rollup.client.l2Batches(limit)]);
-        if (st) {
-          const { pendingBallots: _hidden, ...rest } = st;
-          status = rest;
-        }
-        batches = Array.isArray(list?.batches) ? list.batches : [];
+        ({ status, batches } = await batchesOf(rollup.client, limit));
       } catch (err) {
         error = err.code === 'L2_DEGRADED' ? err.message : err.message || 'the L2 operator is unreachable';
         code = err.code || null;
@@ -42,8 +72,11 @@ export function explorerRouter(deps) {
       res.json({
         nfp: true,
         configured: true,
+        // Also when the operator does not answer: which contract this site's votes are on.
+        rollupVersion: status?.rollupVersion ?? rollup.version ?? null,
         status,
         batches,
+        first: await first,
         error,
         ...(code ? { code } : {}),
         ...(reason ? { reason } : {}),

@@ -178,9 +178,18 @@ export async function restoreDatabase(dir, config, { force = false } = {}) {
       const columns = Object.keys(rows[0]);
       if (!columns.every((c) => COLUMN_RE.test(c))) throw new Error(`unexpected column in ${table}`);
       const list = columns.map((c) => `"${c}"`).join(', ');
+      // A document can be JSON's null. json_populate_recordset makes SQL's NULL of that, which
+      // is no document, and which the table refuses.
+      const { rows: documents } = await client.query(
+        `SELECT column_name AS name FROM information_schema.columns
+         WHERE table_schema = current_schema() AND table_name = $1 AND data_type = 'jsonb' AND is_nullable = 'NO'`,
+        [table],
+      );
+      const never = new Set(documents.map((d) => d.name));
+      const values = columns.map((c) => (never.has(c) ? `COALESCE("${c}", 'null'::jsonb)` : `"${c}"`)).join(', ');
       if (force) await client.query(`DELETE FROM "${table}"`);
       for (let i = 0; i < rows.length; i += 500) {
-        await client.query(`INSERT INTO "${table}" (${list}) SELECT ${list} FROM json_populate_recordset(NULL::"${table}", $1::json)`, [
+        await client.query(`INSERT INTO "${table}" (${list}) SELECT ${values} FROM json_populate_recordset(NULL::"${table}", $1::json)`, [
           JSON.stringify(rows.slice(i, i + 500)),
         ]);
       }
@@ -198,15 +207,18 @@ export async function restoreDatabase(dir, config, { force = false } = {}) {
 
 /**
  * Restore a backup file. `targets`: `{ databaseUrl, dataDir, installDir }`; a section is
- * skipped when its target is not given. Refuses before changing anything when a target
- * already holds data, unless `force`.
+ * skipped when its target is not given; a database only with `filesOnly`. Refuses before
+ * changing anything when a target already holds data, unless `force`.
  */
-export async function restoreBackup(file, passphrase, { databaseUrl, dataDir, installDir, force = false, log = () => {} } = {}) {
+export async function restoreBackup(file, passphrase, { databaseUrl, dataDir, installDir, force = false, filesOnly = true, log = () => {} } = {}) {
   const { dir, manifest } = await extractBackup(file, passphrase);
   const result = { manifest, database: null, nodeData: [], install: [], skipped: [] };
   try {
     const hasDb = await exists(path.join(dir, 'database'));
     const hasInstall = await exists(path.join(dir, 'install'));
+    if (hasDb && !databaseUrl && !filesOnly) {
+      throw Object.assign(new Error('this backup has a database, and there is no DATABASE_URL to put it into. Name one, or restore the rest with --files-only'), { code: 'NO_DATABASE' });
+    }
     if (hasDb && !databaseUrl) result.skipped.push('database (set DATABASE_URL to restore it)');
     if (hasInstall && !installDir) result.skipped.push('install volume files (set INSTALL_DIR to restore them)');
     if (!dataDir) result.skipped.push('node-data files (set DATA_DIR to restore them)');

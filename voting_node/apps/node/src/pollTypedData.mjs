@@ -4,7 +4,8 @@
 
 import { concat, encodeAbiParameters, keccak256, stringToHex } from 'viem';
 
-import { stableStringify } from './ballotSpec.mjs';
+import { hashBallotSpec, stableStringify } from './ballotSpec.mjs';
+import { compareText } from './compareText.mjs';
 
 export const SIGNAL_LABEL = 'Signal only · non-binding · NOT FOR PROFIT';
 export const ABSTAIN_ID = 'abstain';
@@ -60,6 +61,40 @@ export const TOKEN_POLL_V2_VOTES_TYPES = {
   TokenPollBallot: [...TOKEN_POLL_V2_TYPES.TokenPollBallot, { name: 'snapshotRoot', type: 'bytes32' }],
   Answer: ANSWER_TYPE,
 };
+
+/**
+ * Signature format 3, for every poll made since. The wallet shows what is being signed: the
+ * poll's title, the question, and the chosen labels in order, not only option numbers. The
+ * message also carries pollParamsHash, so each ballot is signed for one exact set of rules
+ * (times, quorum, threshold, weighting): whoever changes them later breaks every signature.
+ * Older polls keep the message their ballots were signed with.
+ */
+export const SIGNATURE_FORMAT = 3;
+
+export const ANSWER_TEXT_TYPE = [
+  { name: 'questionText', type: 'string' },
+  { name: 'labels', type: 'string[]' },
+  ...ANSWER_TYPE,
+];
+
+const withText = (types) => ({
+  TokenPollBallot: [
+    { name: 'title', type: 'string' },
+    ...(types.Answer ? [] : [{ name: 'labels', type: 'string[]' }]),
+    ...types.TokenPollBallot,
+    { name: 'pollParamsHash', type: 'bytes32' },
+  ],
+  ...(types.Answer ? { Answer: ANSWER_TEXT_TYPE } : {}),
+});
+
+const TEXT_TYPES = {
+  1: { hold: withText(TOKEN_POLL_TYPES), votes: withText(TOKEN_POLL_VOTES_TYPES) },
+  2: { hold: withText(TOKEN_POLL_V2_TYPES), votes: withText(TOKEN_POLL_V2_VOTES_TYPES) },
+};
+
+export function pollSignatureFormat(poll) {
+  return Number(poll?.signatureFormat) === SIGNATURE_FORMAT ? SIGNATURE_FORMAT : null;
+}
 
 /** Question types a format-2 poll may use. */
 export const QUESTION_TYPES = Object.freeze(['plurality', 'ranked_irv', 'approval', 'weighted']);
@@ -160,13 +195,70 @@ export function tokenPollTypedData({
   };
 }
 
+const labelsOf = (options, indexes) => (indexes || []).map((i) => String(options?.[Number(i)]?.label ?? ''));
+
+/** Format 3: the older message with the poll's own words and rules added. */
+function withPollText(poll, typed, { choiceIndexes }) {
+  const format = pollBallotFormat(poll);
+  const message = { title: String(poll.title), ...typed.message, pollParamsHash: poll.pollParamsHash };
+  if (format === 2) {
+    const questions = pollQuestions(poll);
+    message.answers = typed.message.answers.map((answer) => {
+      const q = questions[answer.question];
+      return { questionText: String(q?.prompt ?? ''), labels: labelsOf(q?.options, answer.choices), ...answer };
+    });
+  } else {
+    message.labels = labelsOf(poll.options, choiceIndexes);
+  }
+  return {
+    ...typed,
+    domain: { ...typed.domain, version: String(SIGNATURE_FORMAT) },
+    types: TEXT_TYPES[format][poll.weightSource === 'erc20_votes' ? 'votes' : 'hold'],
+    message,
+  };
+}
+
+const SPEC_TYPE = { plurality: 'SINGLE_CHOICE', ranked_irv: 'RANKED', approval: 'MULTI_CHOICE', weighted: 'WEIGHTED' };
+
+/** The hash of the poll's title, questions and options, as signed in every ballot. */
+export function ballotSpecHashOf(poll) {
+  if (pollBallotFormat(poll) === 1) {
+    return hashBallotSpec({
+      title: poll.title,
+      questions: [
+        {
+          id: 'q1',
+          type: poll.pollType === 'ranked_irv' ? 'RANKED' : 'SINGLE_CHOICE',
+          prompt: poll.title,
+          options: poll.options.map((o) => ({ id: o.id, label: o.label })),
+        },
+      ],
+    });
+  }
+  return hashBallotSpec({
+    title: poll.title,
+    questions: pollQuestions(poll).map((q) => ({
+      id: q.id,
+      type: SPEC_TYPE[q.pollType],
+      prompt: q.prompt,
+      options: q.options.map((o) => ({ id: o.id, label: o.label })),
+      ...(q.pollType === 'approval' ? { maxSelections: q.maxSelections } : {}),
+    })),
+  });
+}
+
+/** balance_hold: from which block the lowest balance counts, 'vote' or 'start' (docs/POLLS.md). */
+export function pollHoldFrom(poll) {
+  return poll?.holdFrom === 'start' ? 'start' : 'vote';
+}
+
 export function pollWeighting(poll) {
   return poll?.weighting === 'quadratic' ? 'quadratic' : 'gross';
 }
 
 /** The typed data a stored ballot was signed over (Node, auditor and receipts). */
 export function ballotTypedData(poll, ballot) {
-  return tokenPollTypedData({
+  const typed = tokenPollTypedData({
     tokenChainId: poll.tokenChainId,
     pollDomain: poll.pollDomain,
     token: poll.token,
@@ -179,6 +271,7 @@ export function ballotTypedData(poll, ballot) {
     weightSource: poll.weightSource,
     snapshotRoot: poll.snapshotRoot,
   });
+  return pollSignatureFormat(poll) ? withPollText(poll, typed, ballot) : typed;
 }
 
 /** Legacy polls with no stored rule keep most-votes plurality. */
@@ -239,6 +332,10 @@ export function canonicalPollParams(poll) {
     ...(poll.allowRevote === true ? { allowRevote: true } : {}),
     // Present only for a poll an ERC-20 holder proposed.
     ...(poll.proposer ? { proposer: poll.proposer } : {}),
+    // Present only when tokens must be held since voting opened.
+    ...(pollHoldFrom(poll) === 'start' ? { holdFrom: 'start' } : {}),
+    // Absent on polls whose ballots were signed with the older message.
+    ...(pollSignatureFormat(poll) ? { signatureFormat: SIGNATURE_FORMAT } : {}),
   };
 }
 
@@ -316,7 +413,7 @@ export function merkleRoot(rows) {
 export function ballotsRootOf(ballots) {
   const rows = [...ballots]
     .map(canonicalBallotRow)
-    .sort((a, b) => String(a.voter).toLowerCase().localeCompare(String(b.voter).toLowerCase()));
+    .sort((a, b) => compareText(String(a.voter).toLowerCase(), String(b.voter).toLowerCase()));
   return merkleRoot(rows);
 }
 

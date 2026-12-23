@@ -3,17 +3,19 @@
  * Client helpers: email, Web3, smart-card reader, civic ID, and MFA.
  */
 
+import { t } from "./i18n.js";
+
 export function isMfaChallenge(result) {
   return Boolean(result && result.mfaRequired && !result.verified);
 }
 
 export async function loginWeb3Wallet(api, { email } = {}) {
   if (!window.ethereum) {
-    throw new Error("No Ethereum wallet in this browser. Use email, a smart card, or install a wallet that supports personal_sign.");
+    throw new Error(t("identity.noWalletSignIn", "There is no Ethereum wallet in this browser. Install one, or sign in another way."));
   }
   const accounts = await window.ethereum.request({ method: "eth_requestAccounts" });
   const address = accounts && accounts[0];
-  if (!address) throw new Error("Wallet did not return an address.");
+  if (!address) throw new Error(t("wallet.noAddress"));
   const challenge = await api("/api/auth/web3/challenge", {
     method: "POST",
     body: { address },
@@ -30,11 +32,11 @@ export async function loginWeb3Wallet(api, { email } = {}) {
 
 export async function bindWeb3Wallet(api, { handle, email, acceptedTerms } = {}) {
   if (!window.ethereum) {
-    throw new Error("No Web3 wallet in this browser. Install a wallet or use email / smart card / license.");
+    throw new Error(t("identity.noWalletBind", "There is no Ethereum wallet in this browser. Install one, or use another way."));
   }
   const accounts = await window.ethereum.request({ method: "eth_requestAccounts" });
   const address = accounts && accounts[0];
-  if (!address) throw new Error("Wallet did not return an address.");
+  if (!address) throw new Error(t("wallet.noAddress"));
   const challenge = await api("/api/identity/web3/challenge", {
     method: "POST",
     body: { address },
@@ -92,12 +94,12 @@ export async function presentSmartCard() {
   if (!api) {
     return {
       available: false,
-      note: "No Web Smart Card API in this browser. Use a kiosk reader that pastes a certificate fingerprint, or the mock path on a demo host.",
+      note: t("identity.noReader", "This browser cannot read smart cards."),
     };
   }
   return {
     available: true,
-    note: "A smart-card API is present. This Node still hashes a certificate fingerprint; live X.509 path verification is clerk-attested.",
+    note: t("identity.readerThere", "A card reader is there. This is a test site: the card is not really checked."),
   };
 }
 
@@ -149,13 +151,13 @@ export async function registerEthAccount(api, { address, source, signature, nonc
   let nce = nonce;
   if (!sig) {
     if (!window.ethereum) {
-      throw new Error("No Ethereum wallet in this browser. Connect a wallet that supports personal_sign to verify an address.");
+      throw new Error(t("identity.noWalletVerify", "There is no Ethereum wallet in this browser that can sign. Install one, or connect it."));
     }
     if (!addr) {
       const accounts = await window.ethereum.request({ method: "eth_requestAccounts" });
       addr = accounts && accounts[0];
     }
-    if (!addr) throw new Error("Wallet did not return an address.");
+    if (!addr) throw new Error(t("wallet.noAddress"));
     const challenge = await api("/api/identity/web3/challenge", {
       method: "POST",
       body: { address: addr },

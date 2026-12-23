@@ -9,14 +9,15 @@ import { getAddress, getTypesForEIP712Domain, hashDomain, hashStruct, hashTypedD
 import { assemblePollAuditorPack } from './auditorPack.mjs';
 import { isSuperAdmin } from './roles.mjs';
 import { appendSiteAudit } from './siteAudit.mjs';
-import { hashBallotSpec } from './ballotSpec.mjs';
 import { hourBucket, isDisclosed } from './disclosure.mjs';
 import { relayTokenPollBallot } from './relay.mjs';
 import { finalWeight } from './holdWeight.mjs';
 import { HttpError } from './http.mjs';
+import { mapLimit } from './mapLimit.mjs';
 import {
   WEIGHT_VOTES,
   normalizeWeightSource,
+  prepareSnapshotTree,
   proofForAddress,
   snapshotRootOf,
   verifySnapshotProof,
@@ -28,6 +29,8 @@ import {
   ABSTAIN_ID,
   QUESTION_TYPES,
   SIGNAL_LABEL,
+  SIGNATURE_FORMAT,
+  ballotSpecHashOf,
   ballotTypedData,
   ballotsRootOf,
   canonicalPollParams,
@@ -37,7 +40,9 @@ import {
   pollDecisionRule,
   pollBallotFormat,
   pollDomainOf,
+  pollHoldFrom,
   pollQuestions,
+  pollSignatureFormat,
   pollWeighting,
   resultHashOf,
 } from './pollTypedData.mjs';
@@ -61,6 +66,12 @@ export const ZK_VOTING_L2_CHAIN_ID = 27427;
 const MAX_OPTIONS_DEFAULT = 32;
 const MAX_QUESTIONS = 16;
 const PROMPT_MAX = 300;
+const TITLE_MAX = 300;
+const LABEL_MAX = 200;
+/** A contract wallet's signature can be long (one part per owner), not unbounded. */
+const SIGNATURE_MAX_BYTES = 8192;
+/** A ballot may be signed on a phone whose clock runs a little ahead. */
+const CLOCK_SKEW_SECONDS = 300;
 
 function fail(status, message, code) {
   throw new HttpError(status, message, { code });
@@ -154,6 +165,8 @@ export function presentPoll(poll, now, { admin = false } = {}) {
     minBallotWeight: poll.minBallotWeight,
     weightSource: poll.weightSource || 'balance_hold',
     weightProof: poll.weightSource === WEIGHT_VOTES ? 'poseidon_snapshot_v1' : null,
+    ...(poll.weightSource === WEIGHT_VOTES ? {} : { holdFrom: pollHoldFrom(poll) }),
+    ...(poll.holdStartBlock == null ? {} : { holdStartBlock: poll.holdStartBlock }),
     snapshotBlock: poll.snapshotBlock ?? null,
     snapshotBlockHash: poll.snapshotBlockHash ?? null,
     snapshotRoot: poll.snapshotRoot ?? null,
@@ -171,6 +184,8 @@ export function presentPoll(poll, now, { admin = false } = {}) {
     ballotSpecHash: poll.ballotSpecHash,
     pollDomain: poll.pollDomain,
     pollParamsHash: poll.pollParamsHash || null,
+    // 3: the signed message carries the poll's words and pollParamsHash. Absent on older polls.
+    ...(pollSignatureFormat(poll) ? { signatureFormat: pollSignatureFormat(poll) } : {}),
     state: phase,
     createdBy: poll.createdBy,
     createdAt: poll.createdAt,
@@ -260,6 +275,18 @@ function normalizeWeighting(raw) {
   return value;
 }
 
+/**
+ * balance_hold only. 'vote' (default): the lowest balance from the block of the ballot until
+ * the close. 'start': from the last block before voting opened, so tokens bought or borrowed
+ * while the poll is open do not count, not even for its last minute.
+ */
+function normalizeHoldFrom(raw, weightSource) {
+  if (raw == null || raw === '' || raw === 'vote') return 'vote';
+  if (raw !== 'start') fail(400, 'holdFrom must be vote or start', 'INVALID_CHOICES');
+  if (weightSource === WEIGHT_VOTES) fail(400, 'holdFrom is only used for balance_hold; erc20_votes has a snapshot', 'INVALID_CHOICES');
+  return 'start';
+}
+
 function normalizeThreshold(raw) {
   if (raw == null || raw === '') return null;
   const n = Number(raw);
@@ -269,54 +296,40 @@ function normalizeThreshold(raw) {
   return n;
 }
 
+/**
+ * Option ids are keys in every count and in the result people check again later, so they are
+ * plain words. A number would be read as a position in the list ("1" = the second option).
+ */
+const OPTION_ID = /^[A-Za-z][A-Za-z0-9_-]{0,39}$/;
+
 function normalizeOptions(raw, maxOptions) {
   if (!Array.isArray(raw)) fail(400, 'options must be an array', 'INVALID_CHOICES');
   const options = [];
-  const seen = new Set();
+  const ids = new Set();
+  const labels = new Set();
   raw.forEach((item, index) => {
     const obj = typeof item === 'string' ? { label: item } : item;
     if (!obj || typeof obj !== 'object') fail(400, `options[${index}] is invalid`, 'INVALID_CHOICES');
     const id = String(obj.id || `o${index + 1}`).trim();
-    const label = String(obj.label || obj.name || '').trim();
+    const label = String(obj.label || obj.name || '').replace(/\s+/g, ' ').trim();
     if (!id || !label) fail(400, `options[${index}] needs an id and a label`, 'INVALID_CHOICES');
     if (id.toLowerCase() === ABSTAIN_ID) return;
-    if (seen.has(id)) fail(400, `duplicate option id ${id}`, 'INVALID_CHOICES');
-    seen.add(id);
+    if (!OPTION_ID.test(id) || id in {}) {
+      fail(400, `options[${index}].id must start with a letter and use only letters, digits, "-" and "_"`, 'INVALID_CHOICES');
+    }
+    if (label.length > LABEL_MAX) fail(400, `options[${index}].label is longer than ${LABEL_MAX} characters`, 'INVALID_CHOICES');
+    if (ids.has(id.toLowerCase())) fail(400, `duplicate option id ${id}`, 'INVALID_CHOICES');
+    ids.add(id.toLowerCase());
+    const same = label.normalize('NFKC').toLowerCase();
+    if (same === ABSTAIN_ID) fail(400, 'Abstain is added to every question; leave it out of the options', 'INVALID_CHOICES');
+    if (labels.has(same)) fail(400, `two options are both called "${label}"`, 'INVALID_CHOICES');
+    labels.add(same);
     options.push({ id, label });
   });
   if (options.length < 2) fail(400, 'a poll needs at least 2 options', 'INVALID_CHOICES');
   if (options.length > maxOptions) fail(400, `at most ${maxOptions} options`, 'INVALID_CHOICES');
   options.push({ id: ABSTAIN_ID, label: 'Abstain' });
   return options;
-}
-
-const SPEC_TYPE = { plurality: 'SINGLE_CHOICE', ranked_irv: 'RANKED', approval: 'MULTI_CHOICE', weighted: 'WEIGHTED' };
-
-function ballotSpecFor(poll) {
-  if (pollBallotFormat(poll) === 1) {
-    const type = poll.pollType === 'ranked_irv' ? 'RANKED' : 'SINGLE_CHOICE';
-    return hashBallotSpec({
-      title: poll.title,
-      questions: [
-        {
-          id: 'q1',
-          type,
-          prompt: poll.title,
-          options: poll.options.map((o) => ({ id: o.id, label: o.label })),
-        },
-      ],
-    });
-  }
-  return hashBallotSpec({
-    title: poll.title,
-    questions: pollQuestions(poll).map((q) => ({
-      id: q.id,
-      type: SPEC_TYPE[q.pollType],
-      prompt: q.prompt,
-      options: q.options.map((o) => ({ id: o.id, label: o.label })),
-      ...(q.pollType === 'approval' ? { maxSelections: q.maxSelections } : {}),
-    })),
-  });
 }
 
 /**
@@ -357,6 +370,7 @@ function normalizeQuestions(raw, maxOptions) {
 function applyParams(poll, body, config) {
   const title = String(body.title ?? poll.title ?? '').trim();
   if (!title) fail(400, 'title required', 'INVALID_CHOICES');
+  if (title.length > TITLE_MAX) fail(400, `title is longer than ${TITLE_MAX} characters`, 'INVALID_CHOICES');
   const maxOptions = Number(config.pollMaxOptions || MAX_OPTIONS_DEFAULT);
   // Format 2: several questions, or one approval or weighted question.
   // A plain plurality or ranked poll keeps format 1 (and its pollParamsHash).
@@ -469,9 +483,18 @@ function applyParams(poll, body, config) {
       : normalizeThreshold(body.passThresholdBps);
   poll.minBallotWeight = minBallotWeight;
   poll.weightSource = weightSource;
+  // An edit that changes the weight source drops a rule that belongs to the other one.
+  const holdFrom = normalizeHoldFrom(
+    body.holdFrom === poll.holdFrom && weightSource === WEIGHT_VOTES ? null : body.holdFrom ?? poll.holdFrom,
+    weightSource,
+  );
+  if (holdFrom === 'start') poll.holdFrom = 'start';
+  else delete poll.holdFrom;
   poll.snapshotTime = snapshotTime;
   poll.privacyMode = 'public_weighted';
-  poll.ballotSpecHash = ballotSpecFor(poll);
+  // What a wallet shows and signs: the title and the chosen labels, and the poll's rules.
+  poll.signatureFormat = SIGNATURE_FORMAT;
+  poll.ballotSpecHash = ballotSpecHashOf(poll);
   return poll;
 }
 
@@ -505,10 +528,15 @@ async function probe(deps, poll) {
       'Weight is fixed at a finalized Ethereum block. Later transfers do not change this poll.',
     ];
   } else {
-    poll.preflightWarnings = info.warnings || [];
+    poll.preflightWarnings = [...(info.warnings || [])];
   }
+  if (pollWeighting(poll) === 'quadratic') poll.preflightWarnings.push(QUADRATIC_WARNING);
   return { ...info, warnings: poll.preflightWarnings };
 }
+
+/** A wallet costs nothing, so the square root rewards whoever splits their tokens. */
+export const QUADRATIC_WARNING =
+  'Quadratic counting can be gamed: 10,000 tokens in one wallet count 100, and spread over 100 wallets they count 1,000. Use it only when you know that every address is a different person.';
 
 function clearSnapshot(poll) {
   poll.snapshotBlock = null;
@@ -518,26 +546,21 @@ function clearSnapshot(poll) {
   poll.snapshotDepth = null;
   poll.snapshotLeafCount = 0;
   poll.snapshotLeaves = null;
+  delete poll.snapshotMinWeight;
 }
 
 async function syncSnapshot(deps, poll, { force }) {
-  if (poll.weightSource === WEIGHT_VOTES && poll.snapshotTime != null && !poll.snapshotResolvedAt) {
-    // Announced: the block is resolved from snapshotTime once it is finalized.
+  if (poll.weightSource !== WEIGHT_VOTES || (poll.snapshotTime != null && !poll.snapshotResolvedAt)) {
+    // Not used by balance_hold. Announced: the block follows from snapshotTime once it is final.
     clearSnapshot(poll);
     return;
   }
-  if (poll.weightSource !== WEIGHT_VOTES) {
-    poll.snapshotBlock = null;
-    poll.snapshotBlockHash = null;
-    poll.snapshotRoot = null;
-    poll.snapshotScheme = null;
-    poll.snapshotDepth = null;
-    poll.snapshotLeafCount = 0;
-    poll.snapshotLeaves = null;
-    return;
-  }
   const requested = poll.requestedSnapshotBlock == null ? null : Number(poll.requestedSnapshotBlock);
-  if (!force && poll.snapshotRoot && requested != null && requested === Number(poll.snapshotBlock)) return;
+  // An edit keeps the snapshot people were shown. Only another block, or another minimum
+  // weight (the snapshot leaves out who is below it), takes it again.
+  const taken = poll.snapshotRoot != null;
+  const sameBlock = requested == null || requested === Number(poll.snapshotBlock);
+  if (!force && taken && sameBlock && poll.snapshotMinWeight === poll.minBallotWeight) return;
   const source = sourceFor(deps, poll);
   const start = BigInt(deps.config.votingTokenStartBlock || '0');
   if (source.kind !== 'memory' && start <= 0n) {
@@ -549,12 +572,48 @@ async function syncSnapshot(deps, poll, { force }) {
   if (requested != null) {
     if (BigInt(requested) > blockNumber) fail(400, 'snapshot block is not finalized', 'CLOSE_NOT_FINAL');
     blockNumber = BigInt(requested);
+  } else if (!force && taken) {
+    blockNumber = BigInt(poll.snapshotBlock);
   }
   const built = await buildVoteSnapshot(source, poll.token, {
     snapshotBlock: blockNumber,
     startBlock: start,
+    minWeight: BigInt(poll.minBallotWeight || '1'),
   });
-  Object.assign(poll, built);
+  Object.assign(poll, built, { snapshotMinWeight: poll.minBallotWeight });
+}
+
+/* ---------- editing a poll ----------
+ * Every change is made on a copy and stored only when it succeeded and nobody else
+ * changed the poll meanwhile. A refused edit leaves no trace, and an edit that waited
+ * for the RPC cannot bring back a poll that was cancelled in between.
+ */
+
+function versionOf(poll) {
+  return JSON.stringify([
+    poll.state,
+    poll.pollParamsHash,
+    poll.updatedAt,
+    poll.snapshotRoot,
+    poll.archived === true,
+    Array.isArray(poll.audit) ? poll.audit.length : 0,
+  ]);
+}
+
+function workingCopy(live) {
+  return { live, seen: versionOf(live), poll: structuredClone(live) };
+}
+
+function isUnchanged(deps, { live, seen }) {
+  const current = deps.store.getPoll(live.id);
+  return Boolean(current) && versionOf(current) === seen;
+}
+
+/** Store the copy with its audit entry, in one step. */
+async function commitCopy(deps, copy, actor, action, detail) {
+  if (!isUnchanged(deps, copy)) fail(409, 'the poll was changed meanwhile; reload it and try again', 'POLL_CHANGED');
+  // noteAdminAction writes the entry on the row before it first waits.
+  await Promise.all([noteAdminAction(deps, copy.poll, actor, action, detail), deps.store.savePoll(copy.poll)]);
 }
 
 export async function createPoll(deps, actor, body) {
@@ -599,6 +658,12 @@ function requireOwner(actor, verb) {
   }
 }
 
+/** Our own errors say what happened. Anything else may quote an RPC address with its key. */
+function errorText(err) {
+  if (err instanceof HttpError) return err.detail ? `${err.message} (${err.detail})` : err.message;
+  return err?.name || 'error';
+}
+
 function pollLog(deps, fields) {
   if (deps.config?.quiet) return;
   // One JSON line per admin action. Handles and ids only, never an email or an IP.
@@ -633,7 +698,7 @@ async function noteAdminAction(deps, poll, actor, action, detail = {}) {
       });
     } catch (err) {
       if (err instanceof HttpError) throw err;
-      pollLog(deps, { action: 'audit_failed', pollId: poll.id, error: String(err?.message || err) });
+      pollLog(deps, { action: 'audit_failed', pollId: poll.id, error: errorText(err) });
     }
   }
   return entry;
@@ -652,14 +717,16 @@ function publicPreflight(info) {
 
 export async function updatePoll(deps, actor, id, body) {
   requireOwner(actor, 'edit');
-  const poll = deps.store.getPoll(id);
-  if (!poll) fail(404, 'poll not found', 'NOT_FOUND');
-  refuseHolderPoll(poll, 'edited');
+  const live = deps.store.getPoll(id);
+  if (!live) fail(404, 'poll not found', 'NOT_FOUND');
+  refuseHolderPoll(live, 'edited');
   const now = deps.config.nowFn();
-  const phase = pollPhase(poll, now);
+  const phase = pollPhase(live, now);
   if (phase !== 'DRAFT' && phase !== 'SCHEDULED' && phase !== 'ANNOUNCED') {
     fail(409, 'poll params are frozen', 'POLL_NOT_OPEN');
   }
+  const copy = workingCopy(live);
+  const { poll } = copy;
   const input = body || {};
   const { token: _ignoredToken, tokenChainId: _ignoredChain, ...editable } = input;
   applyParams(
@@ -672,16 +739,22 @@ export async function updatePoll(deps, actor, id, body) {
     },
     deps.config,
   );
+  if (phase === 'ANNOUNCED' && (poll.snapshotTime !== live.snapshotTime || poll.weightSource !== live.weightSource)) {
+    fail(
+      409,
+      'holders were told to delegate by the announced snapshot time, so it cannot move; cancel this poll with a public reason and announce a new one',
+      'SNAPSHOT_ANNOUNCED',
+    );
+  }
   checkJurisdiction(deps.store, poll);
   await probe(deps, poll);
   if (phase === 'SCHEDULED' || phase === 'ANNOUNCED') {
     await syncSnapshot(deps, poll, { force: false });
     poll.pollParamsHash = hashCanonical(canonicalPollParams(poll));
     if (pollPhase(poll, now) === 'ANNOUNCED') poll.announcedParamsHash = poll.pollParamsHash;
-    if (poll.weightSource !== WEIGHT_VOTES) await postL2(deps, 'poll_params', paramsTx(poll));
   }
-  await noteAdminAction(deps, poll, actor, 'edit', { state: phase });
-  await deps.store.savePoll(poll);
+  await commitCopy(deps, copy, actor, 'edit', { state: phase });
+  if (phase === 'SCHEDULED' && poll.weightSource !== WEIGHT_VOTES) await postL2(deps, 'poll_params', paramsTx(poll));
   return presentPoll(poll, now, { admin: true });
 }
 
@@ -717,12 +790,14 @@ function refuseHolderPoll(poll, verb) {
   }
 }
 
-async function scheduleLoaded(deps, actor, poll, body = {}) {
+async function scheduleLoaded(deps, actor, live, body = {}) {
   const now = deps.config.nowFn();
-  const phase = pollPhase(poll, now);
+  const phase = pollPhase(live, now);
   if (phase !== 'DRAFT' && phase !== 'SCHEDULED' && phase !== 'ANNOUNCED') {
     fail(409, 'poll cannot be scheduled', 'POLL_NOT_OPEN');
   }
+  const copy = workingCopy(live);
+  const { poll } = copy;
   applyParams(poll, poll, deps.config);
   if (Number(poll.cutoffTime) <= now) fail(409, 'the cutoff time is in the past', 'WINDOW_IN_PAST');
   const startNow = body?.startNow === true;
@@ -744,18 +819,20 @@ async function scheduleLoaded(deps, actor, poll, body = {}) {
     poll.announcedParamsHash = poll.pollParamsHash;
     poll.announcedAt = now;
   }
-  await noteAdminAction(deps, poll, actor, phase === 'DRAFT' ? 'schedule' : 'reschedule', {
+  await commitCopy(deps, copy, actor, phase === 'DRAFT' ? 'schedule' : 'reschedule', {
     startTime: poll.startTime,
     cutoffTime: poll.cutoffTime,
     ...(poll.snapshotTime != null ? { snapshotTime: poll.snapshotTime } : {}),
     ...(startNow ? { startNow: true } : {}),
   });
-  await deps.store.savePoll(poll);
   const l2 = poll.weightSource === WEIGHT_VOTES ? null : await postL2(deps, 'poll_params', paramsTx(poll));
-  poll.l2ParamsTx = l2?.tx?.hash || l2?.hash || null;
-  await deps.store.savePoll(poll);
+  const txHash = l2?.tx?.hash || l2?.hash || null;
+  if (txHash && deps.store.getPoll(poll.id) === poll) {
+    poll.l2ParamsTx = txHash;
+    await deps.store.savePoll(poll);
+  }
   if (announced && now >= Number(poll.snapshotTime)) await resolveAnnouncedSnapshot(deps, poll);
-  return presentPoll(poll, now, { admin: true });
+  return presentPoll(deps.store.getPoll(poll.id) || poll, now, { admin: true });
 }
 
 /* ---------- polls proposed by ERC-20 holders ---------- */
@@ -781,12 +858,20 @@ function proposalDraft(deps, params, proposer) {
   const poll = { kind: 'token_poll', state: 'DRAFT', pollParamsHash: null, pollDomain: null };
   applyParams(poll, input, deps.config);
   checkJurisdiction(deps.store, poll);
+  if (pollWeighting(poll) === 'quadratic') {
+    // Whoever proposes the poll can also split their tokens over many wallets.
+    fail(400, 'a holder proposal counts tokens as they are; quadratic counting is only for the site owner', 'INVALID_CHOICES');
+  }
   poll.proposer = proposer;
   const draft = { schema: 'zk-voting.token-poll-proposal.v1', params: canonicalPollParams(poll) };
   return { poll, draftHash: hashCanonical(draft) };
 }
 
 function proposalTiming(rules, poll, now) {
+  if (poll.weightSource === WEIGHT_VOTES && (poll.snapshotTime == null || Number(poll.snapshotTime) <= now)) {
+    // Without a time ahead of us only the proposer would know that a snapshot is coming.
+    fail(400, 'a delegated-vote proposal needs a snapshot time in the future, so that holders can delegate first', 'PROPOSAL_TIMING');
+  }
   if (Number(poll.startTime) < now + rules.minDelaySeconds) {
     fail(400, `voting must start at least ${rules.minDelaySeconds} seconds from now`, 'PROPOSAL_TIMING');
   }
@@ -845,6 +930,26 @@ async function proposerWeight(deps, rules, poll, proposer) {
   return { source, weight, supply, block: Number(block) };
 }
 
+/** Nothing about a proposal may repeat, and one address (and the site) has a limited number at a time. */
+function proposalLimits(deps, rules, { digest, proposer, now }) {
+  const existing = deps.store.listPolls();
+  if (existing.some((row) => row.proposal?.digest === digest)) {
+    fail(409, 'this proposal was already submitted', 'DUPLICATE_PROPOSAL');
+  }
+  const active = existing.filter((row) => {
+    if (!row.proposer) return false;
+    const phase = pollPhase(row, now);
+    return phase === 'DRAFT' || phase === 'ANNOUNCED' || phase === 'SCHEDULED' || phase === 'OPEN';
+  });
+  const mine = active.filter((row) => String(row.proposer).toLowerCase() === proposer.toLowerCase()).length;
+  if (mine >= rules.maxActivePerProposer) {
+    fail(409, `an address may have at most ${rules.maxActivePerProposer} upcoming or open polls`, 'PROPOSAL_LIMIT');
+  }
+  if (active.length >= rules.maxActive) {
+    fail(409, `this site already has ${rules.maxActive} upcoming or open holder polls; try again when one closes`, 'PROPOSAL_LIMIT');
+  }
+}
+
 /**
  * Create and schedule a poll from a holder's signed proposal. The holder must hold
  * (or, with POLL_PROPOSAL_WEIGHT=votes, have delegated to them) at least the
@@ -859,8 +964,7 @@ export async function proposePoll(deps, body = {}) {
   if (Math.abs(now - issuedAt) > PROPOSAL_FRESH_SECONDS) {
     fail(409, 'the proposal signature is too old or from the future; sign it again', 'STALE_PROPOSAL');
   }
-  const sig = String(body.sig || body.signature || '');
-  if (!sig.startsWith('0x')) fail(400, 'signature required', 'BAD_SIGNATURE');
+  const sig = signatureField(body);
   const { poll, draftHash } = proposalDraft(deps, body.params, proposer);
   proposalTiming(rules, poll, now);
   const typed = proposalTypedData({
@@ -873,26 +977,9 @@ export async function proposePoll(deps, body = {}) {
     issuedAt,
   });
   const digest = hashTypedData(typed);
-  const existing = deps.store.listPolls();
-  if (existing.some((row) => row.proposal?.digest === digest)) {
-    fail(409, 'this proposal was already submitted', 'DUPLICATE_PROPOSAL');
-  }
-  const active = existing.filter((row) => {
-    if (String(row.proposer || '').toLowerCase() !== proposer.toLowerCase()) return false;
-    const phase = pollPhase(row, now);
-    return phase === 'ANNOUNCED' || phase === 'SCHEDULED' || phase === 'OPEN';
-  }).length;
-  if (active >= rules.maxActivePerProposer) {
-    fail(409, `an address may have at most ${rules.maxActivePerProposer} upcoming or open polls`, 'PROPOSAL_LIMIT');
-  }
+  proposalLimits(deps, rules, { digest, proposer, now });
   const { source, weight, supply, block } = await proposerWeight(deps, rules, poll, proposer);
-  let sigKind = null;
-  try {
-    if (await verifyTypedData({ address: proposer, ...typed, signature: sig })) sigKind = 'eoa';
-  } catch {
-    sigKind = null;
-  }
-  if (!sigKind && (await source.isValidSignature(proposer, digest, sig))) sigKind = 'erc1271';
+  const { sigKind, sigBlock } = await checkSignature(source, proposer, typed, sig);
   if (!sigKind) fail(400, 'signature does not match the proposer address', 'BAD_SIGNATURE');
   const threshold = proposalThresholdUnits(rules, supply);
   if (weight < threshold) {
@@ -902,6 +989,7 @@ export async function proposePoll(deps, body = {}) {
       'BELOW_PROPOSAL_THRESHOLD',
     );
   }
+  await probe(deps, poll);
   poll.id = randomUUID();
   poll.createdBy = `holder:${proposer}`;
   poll.createdAt = new Date(Number(now) * 1000).toISOString();
@@ -910,6 +998,7 @@ export async function proposePoll(deps, body = {}) {
     issuedAt,
     sig,
     sigKind,
+    ...(sigBlock == null ? {} : { sigBlock }),
     digest,
     draftHash,
     weight: dec(weight),
@@ -919,10 +1008,20 @@ export async function proposePoll(deps, body = {}) {
   };
   poll.pollDomain = pollDomainOf(deps.store.nodeId(), poll.id);
   const actor = { id: `holder:${proposer}`, handle: proposer, role: 'token_holder' };
-  await probe(deps, poll);
-  await noteAdminAction(deps, poll, actor, 'propose', { proposer, draftHash, weight: dec(weight), threshold: dec(threshold) });
-  await deps.store.savePoll(poll);
-  await scheduleLoaded(deps, actor, poll, {});
+  // The reads above took a moment: count again and store in the same step, so ten
+  // proposals sent at once cannot all pass the limit.
+  proposalLimits(deps, rules, { digest, proposer, now });
+  await Promise.all([
+    noteAdminAction(deps, poll, actor, 'propose', { proposer, draftHash, weight: dec(weight), threshold: dec(threshold) }),
+    deps.store.savePoll(poll),
+  ]);
+  try {
+    await scheduleLoaded(deps, actor, poll, {});
+  } catch (err) {
+    // It never became public. Leave nothing behind, so the holder can sign it again.
+    if (pollPhase(deps.store.getPoll(poll.id) || poll, now) === 'DRAFT') await deps.store.deletePoll(poll.id);
+    throw err;
+  }
   return { nfp: true, binding: false, poll: presentPoll(deps.store.getPoll(poll.id), deps.config.nowFn()) };
 }
 
@@ -942,32 +1041,28 @@ export async function resolveAnnouncedSnapshot(deps, poll) {
   }
 }
 
-async function resolveOnce(deps, poll) {
+async function resolveOnce(deps, live) {
   const now = deps.config.nowFn();
-  if (pollPhase(poll, now) !== 'ANNOUNCED' || now < Number(poll.snapshotTime)) return false;
-  const source = sourceFor(deps, poll);
+  if (pollPhase(live, now) !== 'ANNOUNCED' || now < Number(live.snapshotTime)) return false;
+  const source = sourceFor(deps, live);
   const finalized = await source.finalizedBlock();
-  if (!finalized || BigInt(finalized.timestamp) <= BigInt(poll.snapshotTime)) return false;
-  const block = await source.blockBeforeTimestamp(BigInt(poll.snapshotTime) + 1n);
+  if (!finalized || BigInt(finalized.timestamp) <= BigInt(live.snapshotTime)) return false;
+  const block = await source.blockBeforeTimestamp(BigInt(live.snapshotTime) + 1n);
   if (!block || BigInt(block.number) > BigInt(finalized.number)) return false;
+  const copy = workingCopy(live);
+  const { poll } = copy;
   poll.requestedSnapshotBlock = Number(block.number);
   poll.snapshotResolvedAt = now;
-  try {
-    await syncSnapshot(deps, poll, { force: true });
-  } catch (err) {
-    poll.snapshotResolvedAt = null;
-    poll.requestedSnapshotBlock = null;
-    clearSnapshot(poll);
-    throw err;
-  }
+  await syncSnapshot(deps, poll, { force: true });
   poll.pollParamsHash = hashCanonical(canonicalPollParams(poll));
-  await noteAdminAction(deps, poll, null, 'snapshot_resolved', {
+  // Cancelled or edited while the snapshot was being read: the next pass looks again.
+  if (!isUnchanged(deps, copy)) return false;
+  await commitCopy(deps, copy, null, 'snapshot_resolved', {
     snapshotTime: poll.snapshotTime,
     snapshotBlock: poll.snapshotBlock,
     announcedParamsHash: poll.announcedParamsHash || null,
     pollParamsHash: poll.pollParamsHash,
   });
-  await deps.store.savePoll(poll);
   return true;
 }
 
@@ -998,7 +1093,7 @@ export function resolveDueSnapshots(deps) {
       try {
         if (await resolveAnnouncedSnapshot(deps, poll)) fixed += 1;
       } catch (err) {
-        pollLog(deps, { action: 'snapshot_resolve_failed', pollId: poll.id, error: String(err?.message || err) });
+        pollLog(deps, { action: 'snapshot_resolve_failed', pollId: poll.id, error: errorText(err) });
       }
     }
     return fixed;
@@ -1239,6 +1334,30 @@ function sourceFor(deps, poll) {
   }
 }
 
+/** The last block before voting opened, by poll. Kept once it is final; before that, for a minute. */
+const holdStarts = new Map();
+
+async function holdStartOf(source, poll) {
+  const key = `${poll.id}:${poll.startTime}`;
+  const hit = holdStarts.get(key);
+  if (hit && (hit.final || Date.now() - hit.at < 60_000)) return hit.block;
+  const block = await source.blockBeforeTimestamp(poll.startTime);
+  if (!block) fail(503, 'the block before voting opened is not available', 'RPC_UNAVAILABLE');
+  const finalized = await source.finalizedBlock().catch(() => null);
+  if (holdStarts.size > 500) holdStarts.clear();
+  holdStarts.set(key, { block, at: Date.now(), final: Boolean(finalized) && BigInt(finalized.timestamp) >= BigInt(poll.startTime) });
+  return block;
+}
+
+/** Balance now, or with holdFrom 'start' the lower of now and just before voting opened. */
+async function heldBalance(source, poll, voter, latest) {
+  const now = await source.balanceAt(poll.token, voter, latest.number);
+  if (pollHoldFrom(poll) !== 'start' || now === 0n) return { now, held: now };
+  const start = await holdStartOf(source, poll);
+  const before = await source.balanceAt(poll.token, voter, start.number);
+  return { now, held: before < now ? before : now };
+}
+
 export async function weightView(deps, id, address) {
   const poll = deps.store.getPoll(id);
   if (!poll) fail(404, 'poll not found', 'NOT_FOUND');
@@ -1251,6 +1370,7 @@ export async function weightView(deps, id, address) {
     ? isDisclosed(ballot.acceptedAt, now, deps.config.disclosureIntervalSeconds)
     : false;
   let current = null;
+  let held = null;
   let votingPower = null;
   let delegate = null;
   if (poll.weightSource === WEIGHT_VOTES && poll.snapshotBlock != null) {
@@ -1280,14 +1400,18 @@ export async function weightView(deps, id, address) {
     try {
       const source = sourceFor(deps, poll);
       const latest = await source.latestBlock();
-      current = dec(await source.balanceAt(poll.token, voter, latest.number));
+      if (phase === 'OPEN') {
+        const balance = await heldBalance(source, poll, voter, latest);
+        current = dec(balance.now);
+        held = dec(balance.held);
+      } else current = dec(await source.balanceAt(poll.token, voter, latest.number));
     } catch (err) {
       if (err instanceof HttpError) throw err;
       fail(503, 'token RPC unavailable', 'RPC_UNAVAILABLE');
     }
   }
   const votesMode = poll.weightSource === WEIGHT_VOTES;
-  const gross = votesMode ? votingPower : current;
+  const gross = votesMode ? votingPower : held ?? current;
   const counted =
     gross == null ? null : dec(pollWeighting(poll) === 'quadratic' ? quadraticVotes(gross, poll.decimals || 0) : gross);
   return {
@@ -1301,6 +1425,7 @@ export async function weightView(deps, id, address) {
     weighting: pollWeighting(poll),
     decisionRule: pollDecisionRule(poll),
     currentBalance: current,
+    ...(pollHoldFrom(poll) === 'start' ? { heldSinceStart: held } : {}),
     votingPower,
     countedWeight: counted,
     delegate,
@@ -1321,45 +1446,59 @@ export async function weightView(deps, id, address) {
       BigInt(ballot.finalWeight) < BigInt(ballot.provisionalWeight),
     note: votesMode
       ? 'Voting power is getPastVotes at the snapshot block, including tokens delegated to this address. A balance that was never delegated is zero. Later delegation does not change this poll.'
-      : 'Final weight is the lowest end-of-block balance from the vote block through close. Tokens added later do not increase it.',
+      : pollHoldFrom(poll) === 'start'
+        ? 'Final weight is the lowest end-of-block balance from the last block before voting opened through close. Tokens received after voting opened do not count.'
+        : 'Final weight is the lowest end-of-block balance from the vote block through close. Tokens added later do not increase it.',
   };
+}
+
+/** One choice: an option id, or its position (a number, or digits in a query string). */
+function optionIndex(options, choice) {
+  if (typeof choice !== 'number') {
+    const at = options.findIndex((o) => o.id === String(choice));
+    if (at >= 0) return at;
+    if (!/^\d{1,4}$/.test(String(choice))) {
+      fail(400, `unknown option ${String(choice).slice(0, 60)}`, 'INVALID_CHOICES');
+    }
+  }
+  const n = Number(choice);
+  if (!Number.isInteger(n) || n < 0 || n >= options.length) fail(400, 'choice index out of range', 'INVALID_CHOICES');
+  return n;
+}
+
+/** Abstain means "do not count me for any option", so it cannot stand next to one. */
+function checkAbstainAlone(options, indexes, where = '') {
+  const abstainAt = options.findIndex((o) => o.id === ABSTAIN_ID);
+  if (indexes.length > 1 && indexes.includes(abstainAt)) {
+    fail(400, `Abstain${where} must be the only choice`, 'INVALID_CHOICES');
+  }
 }
 
 function choiceIndexesFrom(poll, choices) {
   if (!Array.isArray(choices) || !choices.length) fail(400, 'choices required', 'INVALID_CHOICES');
-  const indexes = choices.map((choice) => {
-    if (typeof choice === 'number' || (typeof choice === 'string' && /^\d+$/.test(choice))) {
-      const n = Number(choice);
-      if (!Number.isInteger(n) || n < 0 || n >= poll.options.length) {
-        fail(400, 'choice index out of range', 'INVALID_CHOICES');
-      }
-      return n;
-    }
-    const id = String(choice);
-    const index = poll.options.findIndex((o) => o.id === id);
-    if (index < 0) fail(400, `unknown option ${id}`, 'INVALID_CHOICES');
-    return index;
-  });
-  const unique = new Set(indexes);
-  if (unique.size !== indexes.length) fail(400, 'choices must not repeat', 'INVALID_CHOICES');
+  if (choices.length > poll.options.length) fail(400, 'too many choices', 'INVALID_CHOICES');
+  const indexes = choices.map((choice) => optionIndex(poll.options, choice));
+  if (new Set(indexes).size !== indexes.length) fail(400, 'choices must not repeat', 'INVALID_CHOICES');
   if (poll.pollType === 'plurality' && indexes.length !== 1) {
     fail(400, 'plurality accepts one choice', 'INVALID_CHOICES');
   }
-  if (poll.pollType === 'ranked_irv' && indexes.length > poll.options.length) {
-    fail(400, 'too many ranks', 'INVALID_CHOICES');
-  }
+  checkAbstainAlone(poll.options, indexes);
   return indexes;
 }
 
-function optionIndex(options, choice) {
-  if (typeof choice === 'number' || (typeof choice === 'string' && /^\d+$/.test(choice))) {
-    const n = Number(choice);
-    if (!Number.isInteger(n) || n < 0 || n >= options.length) fail(400, 'choice index out of range', 'INVALID_CHOICES');
-    return n;
-  }
-  const index = options.findIndex((o) => o.id === String(choice));
-  if (index < 0) fail(400, `unknown option ${choice}`, 'INVALID_CHOICES');
-  return index;
+/** Which question an answer belongs to: by id, else by number, else by its place in the list. */
+function answersByQuestion(questions, list) {
+  const found = new Map();
+  list.forEach((answer, i) => {
+    if (!answer || typeof answer !== 'object') fail(400, `answers[${i}] is invalid`, 'INVALID_CHOICES');
+    let at = i;
+    if (answer.questionId != null) at = questions.findIndex((q) => q.id === String(answer.questionId));
+    else if (answer.question != null) at = Number(answer.question);
+    if (!questions[at]) fail(400, `answers[${i}] names a question this poll does not have`, 'INVALID_CHOICES');
+    if (found.has(at)) fail(400, `${questions[at].id} is answered twice`, 'INVALID_CHOICES');
+    found.set(at, answer);
+  });
+  return found;
 }
 
 /**
@@ -1379,17 +1518,16 @@ export function answersFrom(poll, rawAnswers) {
   }
   if (!Array.isArray(list)) fail(400, 'answers required: one per question', 'INVALID_CHOICES');
   if (list.length !== questions.length) fail(400, 'answer every question (choose Abstain to skip one)', 'INVALID_CHOICES');
+  const given = answersByQuestion(questions, list);
   return questions.map((q, qi) => {
-    const raw = list.find((a) => a && (a.questionId === q.id || Number(a.question) === qi)) || list[qi];
-    if (!raw || typeof raw !== 'object') fail(400, `answer for ${q.id} is missing`, 'INVALID_CHOICES');
+    const raw = given.get(qi);
+    if (!raw) fail(400, `answer for ${q.id} is missing`, 'INVALID_CHOICES');
     const picks = Array.isArray(raw.choices) ? raw.choices : raw.choiceIndexes;
     if (!Array.isArray(picks) || !picks.length) fail(400, `answer for ${q.id} needs a choice`, 'INVALID_CHOICES');
+    if (picks.length > q.options.length) fail(400, `too many choices for ${q.id}`, 'INVALID_CHOICES');
     const indexes = picks.map((c) => optionIndex(q.options, c));
     if (new Set(indexes).size !== indexes.length) fail(400, 'choices must not repeat', 'INVALID_CHOICES');
-    const abstainAt = q.options.findIndex((o) => o.id === ABSTAIN_ID);
-    if (indexes.includes(abstainAt) && indexes.length > 1) {
-      fail(400, `Abstain on ${q.id} must be the only choice`, 'INVALID_CHOICES');
-    }
+    checkAbstainAlone(q.options, indexes, ` on ${q.id}`);
     let shares = [];
     if (q.pollType === 'plurality' && indexes.length !== 1) fail(400, `${q.id} accepts one choice`, 'INVALID_CHOICES');
     if (q.pollType === 'approval' && indexes.length > Number(q.maxSelections)) {
@@ -1461,6 +1599,28 @@ export function typedDataFor(deps, id, address, choices, issuedAt, answers) {
   };
 }
 
+function signatureField(body) {
+  const sig = String(body.sig || body.signature || '');
+  if (!/^0x(?:[0-9a-fA-F]{2})*$/.test(sig)) fail(400, 'signature required', 'BAD_SIGNATURE');
+  if (sig.length > 2 + 2 * SIGNATURE_MAX_BYTES) fail(400, 'signature is too long', 'BAD_SIGNATURE');
+  return sig;
+}
+
+/**
+ * Who signed: 'eoa' for an ordinary wallet, 'erc1271' when the address is a contract that
+ * says yes. The contract is asked at one block, which is kept, so anyone can ask again.
+ */
+async function checkSignature(source, address, typed, sig) {
+  try {
+    if (await verifyTypedData({ address, ...typed, signature: sig })) return { sigKind: 'eoa', sigBlock: null };
+  } catch {
+    /* not an ordinary signature */
+  }
+  const at = await source.latestBlock();
+  const ok = await source.isValidSignature(address, hashTypedData(typed), sig, at.number);
+  return ok ? { sigKind: 'erc1271', sigBlock: Number(at.number) } : { sigKind: null, sigBlock: null };
+}
+
 export async function castBallot(deps, rawBody) {
   const body = relayTokenPollBallot(rawBody);
   const poll = deps.store.getPoll(body.pollId || rawBody.pollId);
@@ -1473,7 +1633,10 @@ export async function castBallot(deps, rawBody) {
   if (previous && poll.allowRevote !== true) fail(409, 'address already voted', 'ALREADY_VOTED');
   const issuedAt = intField(body.issuedAt, 'issuedAt');
   if (issuedAt < poll.startTime || issuedAt >= poll.cutoffTime) fail(409, 'ballot is outside the window', 'POLL_NOT_OPEN');
-  if (now < poll.startTime || now >= poll.cutoffTime) fail(409, 'poll is not open', 'POLL_NOT_OPEN');
+  if (issuedAt > now + CLOCK_SKEW_SECONDS) {
+    // A date far ahead would also stop this address from ever replacing the ballot.
+    fail(409, 'the ballot is dated in the future; check the clock of this device and sign again', 'STALE_BALLOT');
+  }
   // A replacement must be signed later than the ballot it replaces, so an old
   // signature can never be replayed to undo a newer choice.
   if (previous && issuedAt <= Number(previous.issuedAt)) {
@@ -1481,23 +1644,11 @@ export async function castBallot(deps, rawBody) {
   }
   const selection = selectionFrom(poll, body);
   const indexes = selection.choiceIndexes;
-  const sig = String(body.sig || body.signature || '');
-  if (!sig.startsWith('0x')) fail(400, 'signature required', 'BAD_SIGNATURE');
+  const sig = signatureField(body);
   const votesMode = poll.weightSource === WEIGHT_VOTES;
   const typed = ballotTypedData(poll, { voter, choiceIndexes: indexes, answers: selection.answers, issuedAt });
   const source = sourceFor(deps, poll);
-  let sigKind = null;
-  try {
-    const ok = await verifyTypedData({ address: voter, ...typed, signature: sig });
-    if (ok) sigKind = 'eoa';
-  } catch {
-    sigKind = null;
-  }
-  if (!sigKind) {
-    const digest = hashTypedData(typed);
-    const magic = await source.isValidSignature(voter, digest, sig);
-    if (magic) sigKind = 'erc1271';
-  }
+  const { sigKind, sigBlock } = await checkSignature(source, voter, typed, sig);
   if (!sigKind) fail(400, 'signature does not match the holding address', 'BAD_SIGNATURE');
   const floor = BigInt(poll.minBallotWeight || '1');
   let provisional;
@@ -1512,6 +1663,7 @@ export async function castBallot(deps, rawBody) {
     if (provisional === 0n || provisional < floor) {
       fail(400, 'no delegated voting power at the snapshot', 'NO_POWER');
     }
+    await prepareSnapshotTree(poll.snapshotLeaves || []);
     snapshotProof = proofForAddress(poll.snapshotLeaves || [], voter);
     if (!snapshotProof || BigInt(snapshotProof.weight) !== provisional || !verifySnapshotProof(snapshotProof)) {
       fail(409, 'snapshot proof does not match the token checkpoint', 'SNAPSHOT_MISMATCH');
@@ -1520,13 +1672,33 @@ export async function castBallot(deps, rawBody) {
     voteBlockHash = poll.snapshotBlockHash;
   } else {
     const latest = await source.latestBlock();
-    provisional = await source.balanceAt(poll.token, voter, latest.number);
-    if (provisional === 0n || provisional < floor) fail(400, 'zero balance cannot vote', 'NO_BALANCE');
+    // The poll closes at a block, not at this server's clock. A ballot behind that block
+    // would have no weight to count.
+    if (BigInt(latest.timestamp) >= BigInt(poll.cutoffTime)) fail(409, 'poll is not open', 'POLL_NOT_OPEN');
+    const balance = await heldBalance(source, poll, voter, latest);
+    provisional = balance.held;
+    if (provisional === 0n || provisional < floor) {
+      if (balance.now >= floor && balance.now > 0n) {
+        fail(400, 'this poll counts tokens held since voting opened, and this address did not hold enough then', 'NO_BALANCE');
+      }
+      fail(400, 'zero balance cannot vote', 'NO_BALANCE');
+    }
     voteBlock = Number(latest.number);
     voteBlockHash = latest.hash;
   }
+  // Reading the chain took a moment. Look again before storing: the poll may have closed or
+  // been cancelled, and another ballot from this address may have arrived.
+  const acceptedAt = deps.config.nowFn();
+  const still = deps.store.getPoll(poll.id);
+  if (!still || still.pollParamsHash !== poll.pollParamsHash || pollPhase(still, acceptedAt) !== 'OPEN') {
+    fail(409, 'poll is not open', 'POLL_NOT_OPEN');
+  }
+  const stored = deps.store.getPollBallot(poll.id, voter);
+  if ((stored?.ballotDigest || null) !== (previous?.ballotDigest || null)) {
+    if (poll.allowRevote !== true) fail(409, 'address already voted', 'ALREADY_VOTED');
+    fail(409, 'another ballot from this address arrived at the same moment; try again', 'STALE_BALLOT');
+  }
   const digest = hashTypedData(typed);
-  const acceptedAt = now;
   const revision = previous ? Number(previous.revision || 0) + 1 : 0;
   const ballot = {
     pollId: poll.id,
@@ -1537,6 +1709,7 @@ export async function castBallot(deps, rawBody) {
     ...(revision ? { revision, replaced: [...(previous.replaced || []), previousSummary(previous)] } : {}),
     sig,
     sigKind,
+    ...(sigBlock == null ? {} : { sigBlock }),
     ballotDigest: digest,
     voteBlock,
     voteBlockHash,
@@ -1556,7 +1729,7 @@ export async function castBallot(deps, rawBody) {
     l2TxHash: null,
   };
   if (Object.prototype.hasOwnProperty.call(ballot, 'userId')) delete ballot.userId;
-  if (previous) await deps.store.replacePollBallot(previous, ballot);
+  if (previous) await deps.store.replacePollBallot(stored, ballot);
   else await deps.store.insertPollBallot(ballot);
   const l2 = votesMode
     ? null
@@ -1569,8 +1742,12 @@ export async function castBallot(deps, rawBody) {
     ballotDigest: digest,
     ...(revision ? { revision, replaces: previous.ballotDigest } : {}),
   });
-  ballot.l2TxHash = l2?.tx?.hash || l2?.hash || null;
-  await deps.store.savePollBallot(ballot);
+  const txHash = l2?.tx?.hash || l2?.hash || null;
+  // Only if this is still the address's ballot: saving it later would undo a newer one.
+  if (txHash && deps.store.getPollBallot(poll.id, voter)?.ballotDigest === digest) {
+    ballot.l2TxHash = txHash;
+    await deps.store.savePollBallot(ballot);
+  }
   return {
     ok: true,
     nfp: true,
@@ -1580,7 +1757,10 @@ export async function castBallot(deps, rawBody) {
   };
 }
 
-/** What stays public about a replaced ballot: when, its digest and signature. Never its choices. */
+/**
+ * What stays public about a replaced ballot: when, its digest and signature. Its choices are
+ * not listed, but they are no secret: whoever tries every option finds the one that was signed.
+ */
 function previousSummary(ballot) {
   return {
     ballotDigest: ballot.ballotDigest,
@@ -1618,6 +1798,7 @@ function publicBallot(ballot) {
     ...(Number(ballot.revision) > 0 ? { revision: Number(ballot.revision), replaced: ballot.replaced || [] } : {}),
     sig: ballot.sig,
     sigKind: ballot.sigKind,
+    ...(ballot.sigBlock == null ? {} : { sigBlock: ballot.sigBlock }),
     ballotDigest: ballot.ballotDigest,
     voteBlock: ballot.voteBlock,
     voteBlockHash: ballot.voteBlockHash,
@@ -1625,6 +1806,8 @@ function publicBallot(ballot) {
     finalWeight: ballot.finalWeight,
     minBlock: ballot.minBlock,
     touchedBlocks: ballot.touchedBlocks,
+    ...(ballot.closeBalance == null ? {} : { closeBalance: ballot.closeBalance }),
+    ...(ballot.consistent == null ? {} : { consistent: ballot.consistent }),
     status: ballot.status,
     acceptedAt: ballot.acceptedAt,
     disclosureHour: ballot.disclosureHour,
@@ -1642,21 +1825,7 @@ export function canTally(user, poll, store) {
   return store.userHasJurisdictionRole(user, ['tally_operator'], poll.jurisdictionId);
 }
 
-/** Run `fn` over `items` with at most `limit` calls in flight. Keeps input order. */
-export async function mapLimit(items, limit, fn) {
-  const out = new Array(items.length);
-  let next = 0;
-  const width = Math.max(1, Math.min(Number(limit) || 1, items.length || 1));
-  async function worker() {
-    while (next < items.length) {
-      const i = next;
-      next += 1;
-      out[i] = await fn(items[i], i);
-    }
-  }
-  await Promise.all(Array.from({ length: width }, worker));
-  return out;
-}
+export { mapLimit };
 
 export const EXCLUDED_STATUS = 'excluded_checkpoint_mismatch';
 const EXCLUSION_REASON_MAX = 500;
@@ -1683,13 +1852,17 @@ function progress(opts, phase, processed, total) {
   if (typeof opts.onProgress === 'function') opts.onProgress({ phase, processed, total });
 }
 
+/**
+ * The last block before the cutoff. A later block must be final too: until then a block
+ * could still appear in between, and everyone who checks would find another close.
+ */
 async function closeBlockFor(source, poll) {
-  const close = await source.blockBeforeTimestamp(poll.cutoffTime);
-  if (!close) fail(409, 'close block is not available', 'CLOSE_NOT_FINAL');
   const finalized = await source.finalizedBlock();
-  if (!finalized || BigInt(finalized.number) < BigInt(close.number)) {
+  if (!finalized || BigInt(finalized.timestamp) < BigInt(poll.cutoffTime)) {
     fail(409, 'close block is not finalized', 'CLOSE_NOT_FINAL');
   }
+  const close = await source.blockBeforeTimestamp(poll.cutoffTime);
+  if (!close) fail(409, 'close block is not available', 'CLOSE_NOT_FINAL');
   return close;
 }
 
@@ -1699,6 +1872,7 @@ async function tallySnapshot(deps, actor, poll, ballots, source, now, opts) {
   const snap = await source.getBlock(poll.snapshotBlock);
   if (snap.hash !== poll.snapshotBlockHash) fail(409, 'snapshot block hash changed', 'SNAPSHOT_REORG');
   const close = await closeBlockFor(source, poll);
+  await prepareSnapshotTree(poll.snapshotLeaves || []);
   const rebuilt = snapshotRootOf(poll.snapshotLeaves || []);
   if (rebuilt !== poll.snapshotRoot) fail(409, 'stored snapshot leaves do not match the root', 'SNAPSHOT_MISMATCH');
   poll.state = 'TALLYING';
@@ -1875,6 +2049,12 @@ export async function tallyPoll(deps, actor, id, opts = {}) {
   progress(run, 'supply', 0, ballots.length);
   const supply = await source.totalSupplyAt(poll.token, close.number);
   poll.totalSupplyAtClose = dec(supply);
+  let holdStart = null;
+  if (pollHoldFrom(poll) === 'start') {
+    holdStart = await source.blockBeforeTimestamp(poll.startTime);
+    if (!holdStart) fail(503, 'the block before voting opened is not available', 'RPC_UNAVAILABLE');
+    poll.holdStartBlock = Number(holdStart.number);
+  }
   const floor = BigInt(poll.minBallotWeight || '1');
   let withdrawnWeight = 0n;
   let drift = false;
@@ -1886,7 +2066,7 @@ export async function tallyPoll(deps, actor, id, opts = {}) {
       source,
       token: poll.token,
       voter: ballot.voter,
-      voteBlock: ballot.voteBlock,
+      voteBlock: holdStart ? holdStart.number : ballot.voteBlock,
       closeBlock: close.number,
     });
     done += 1;
@@ -1965,11 +2145,12 @@ export function delegatesView(deps, id) {
   };
 }
 
-export function snapshotProofView(deps, id, address) {
+export async function snapshotProofView(deps, id, address) {
   const poll = deps.store.getPoll(id);
   if (!poll) fail(404, 'poll not found', 'NOT_FOUND');
   if (poll.weightSource !== WEIGHT_VOTES || !poll.snapshotRoot) fail(404, 'this poll has no snapshot', 'NOT_FOUND');
   if (!isAddress(String(address || ''))) fail(400, 'address required', 'INVALID_CHOICES');
+  await prepareSnapshotTree(poll.snapshotLeaves || []);
   const proof = proofForAddress(poll.snapshotLeaves || [], getAddress(address));
   if (!proof) fail(404, 'address has no voting power in the snapshot', 'NO_POWER');
   return { nfp: true, binding: false, signal: SIGNAL_LABEL, pollId: poll.id, proof };

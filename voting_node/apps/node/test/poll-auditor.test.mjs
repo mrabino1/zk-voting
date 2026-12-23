@@ -11,6 +11,15 @@ import { fileURLToPath } from 'node:url';
 import { after, describe, test } from 'node:test';
 
 import { CONTRACT_WALLET_UNVERIFIED, verifyPollBundle } from '../../../tools/auditor/verifyPoll.mjs';
+import {
+  ballotsRootOf,
+  canonicalPollParams,
+  hashCanonical,
+  pollDecisionRule,
+  pollWeighting,
+  resultHashOf,
+} from '../src/pollTypedData.mjs';
+import { evaluatePoll, publicPollTally } from '../src/weightedTally.mjs';
 import { freshAccount, login, startPollNode } from './poll-fixture.mjs';
 
 const REPO_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
@@ -40,7 +49,7 @@ async function scheduledPoll(fx) {
 async function closeTally(fx, poll, admin) {
   fx.chain.mine({ timestamp: BigInt(fx.clock.t + 400) });
   const close = await fx.chain.blockBeforeTimestamp(fx.clock.t + 400);
-  fx.chain.finalizeThrough(close.number);
+  fx.chain.finalizeThrough(close.number + 1n);
   fx.clock.t += 400;
   const tallied = await fx.api('POST', `/api/polls/${poll.id}/tally?wait=1`, { jar: admin.jar });
   assert.equal(tallied.status, 200, tallied.text);
@@ -126,7 +135,7 @@ async function talliedPack() {
   assert.equal(cast.status, 201, cast.text);
   fx.chain.mine({ timestamp: BigInt(fx.clock.t + 400) });
   const close = await fx.chain.blockBeforeTimestamp(fx.clock.t + 400);
-  fx.chain.finalizeThrough(close.number);
+  fx.chain.finalizeThrough(close.number + 1n);
   fx.clock.t += 400;
   const tallied = await fx.api('POST', `/api/polls/${poll.id}/tally?wait=1`, { jar: admin.jar });
   assert.equal(tallied.status, 200, tallied.text);
@@ -145,8 +154,12 @@ describe('token poll auditor', () => {
     stops.push(() => fx.stop());
     const offline = await verifyPollBundle(bundle, { offline: true });
     assert.equal(offline.ok, true, offline.errors.join('; '));
+    assert.equal(offline.status, 'consistent', 'without a chain the weights are only claims');
+    assert.match(offline.notChecked.join(' '), /weights/);
     const rpc = await verifyPollBundle(bundle, { offline: false, source: fx.chain });
     assert.equal(rpc.ok, true, rpc.errors.join('; '));
+    assert.equal(rpc.status, 'verified');
+    assert.deepEqual(rpc.notChecked, []);
 
     const weight = structuredClone(bundle);
     weight.ballots[0].finalWeight = '1';
@@ -190,6 +203,85 @@ describe('token poll auditor', () => {
     await rm(dir, { recursive: true, force: true });
   });
 
+  test('a pack with changed rules, invented voters or recomputed results does not pass', async () => {
+    const { fx, bundle } = await talliedPack();
+    stops.push(() => fx.stop());
+    const failsWith = async (change, pattern, options = { offline: true }) => {
+      const forged = structuredClone(bundle);
+      await change(forged);
+      const got = await verifyPollBundle(forged, options);
+      assert.equal(got.ok, false, String(pattern));
+      assert.match(got.errors.join('; '), pattern);
+    };
+    const online = { offline: false, source: fx.chain };
+    /** What a dishonest Node would do: change something, then recompute every hash after it. */
+    const rehash = (forged) => {
+      forged.params = canonicalPollParams(forged.poll);
+      forged.poll.pollParamsHash = hashCanonical(forged.params);
+      forged.pollParamsHash = forged.poll.pollParamsHash;
+    };
+    const recount = (forged) => {
+      const counted = forged.ballots
+        .filter((b) => b.status === 'counted')
+        .map((b) => ({ choices: b.choices, answers: b.answers, weight: BigInt(b.finalWeight) }));
+      forged.result = {
+        ...publicPollTally({
+          pollId: forged.poll.id,
+          closeBlock: forged.poll.closeBlock,
+          math: evaluatePoll(forged.poll, counted, BigInt(forged.poll.totalSupplyAtClose)),
+          withdrawnWeight: 0n,
+          ballotsRoot: ballotsRootOf(forged.ballots),
+          weighting: pollWeighting(forged.poll),
+          decisionRule: pollDecisionRule(forged.poll),
+        }),
+      };
+      forged.result.resultHash = resultHashOf(forged.result);
+    };
+
+    // A quorum added after the vote: the hash gives it away, and with a new hash the signatures do.
+    await failsWith((f) => (f.poll.quorum = { mode: 'absolute', value: '1000000' }), /pollParamsHash/);
+    await failsWith((f) => {
+      f.poll.quorum = { mode: 'absolute', value: '1000000' };
+      rehash(f);
+      recount(f);
+    }, /signature does not match voter/);
+    // Swapped labels.
+    await failsWith((f) => {
+      [f.poll.options[0].label, f.poll.options[1].label] = [f.poll.options[1].label, f.poll.options[0].label];
+    }, /ballotSpecHash/);
+    // A ballot made up from an address that never signed.
+    await failsWith((f) => {
+      f.ballots.push({ ...f.ballots[0], voter: freshAccount().address, finalWeight: '5000', provisionalWeight: '5000' });
+      f.ballotCount = 2;
+      recount(f);
+    }, /ballotDigest|signature/);
+    // More weight than the address held: only the chain knows.
+    const heavy = (f) => {
+      f.ballots[0].finalWeight = '900';
+      f.ballots[0].provisionalWeight = '900';
+      f.ballots[0].closeBalance = '900';
+      recount(f);
+    };
+    const claim = structuredClone(bundle);
+    heavy(claim);
+    assert.equal((await verifyPollBundle(claim, { offline: true })).status, 'consistent', 'offline cannot see it, and says what it did not check');
+    await failsWith(heavy, /final weight does not match chain/, online);
+    // An honest-looking ballot dropped from the count.
+    await failsWith((f) => {
+      f.ballots[0].status = 'withdrawn_by_transfer';
+      recount(f);
+    }, /status withdrawn_by_transfer does not follow/);
+    // Another close block, or another supply (a quorum in percent depends on it).
+    await failsWith((f) => {
+      f.poll.closeBlock += 1;
+      recount(f);
+    }, /closeBlock is not the last block before the cutoff/, online);
+    await failsWith((f) => {
+      f.poll.totalSupplyAtClose = '7';
+      recount(f);
+    }, /total supply does not match chain/, online);
+  });
+
   test('a pack downloaded inside the disclosure hour reports pending disclosure, then verifies', async () => {
     const fx = await startPollNode({ disclosureIntervalSeconds: 3600 });
     stops.push(() => fx.stop());
@@ -229,7 +321,7 @@ describe('token poll auditor', () => {
     assert.equal(later.ballots.length, 1);
     const full = await verifyPollBundle(later, { offline: true });
     assert.equal(full.ok, true, full.errors.join('; '));
-    assert.equal(full.status, 'verified');
+    assert.equal(full.status, 'consistent');
     const cliFull = await cliVerify(later);
     assert.equal(cliFull.status, 0, cliFull.stdout + cliFull.stderr);
 
@@ -241,7 +333,7 @@ describe('token poll auditor', () => {
     assert.equal(bad.ok, false);
   });
 
-  test('ERC-1271 ballots: offline says unverified, --rpc asks the wallet at the vote block, then latest', async () => {
+  test('ERC-1271 ballots: offline says unverified, --rpc asks the wallet at the block where the Node asked', async () => {
     const fx = await startPollNode();
     stops.push(() => fx.stop());
     const wallet = freshAccount().address;
@@ -276,13 +368,19 @@ describe('token poll auditor', () => {
       ballot: 0,
       voter: bundle.ballots[0].voter,
       status: 'verified',
-      at: 'vote_block',
-      block: bundle.ballots[0].voteBlock,
+      at: 'checked_block',
+      block: bundle.ballots[0].sigBlock,
     });
-    assert.equal(seen[0], BigInt(bundle.ballots[0].voteBlock));
+    assert.deepEqual(seen, [BigInt(bundle.ballots[0].sigBlock)], 'asked at the block where the Node asked');
 
+    // A wallet that says yes only today did not say yes when the ballot was cast.
     rule = (block) => block == null;
-    const atLatest = await verifyPollBundle(bundle, { offline: false, source: fx.chain });
+    const later = await verifyPollBundle(bundle, { offline: false, source: fx.chain });
+    assert.equal(later.ok, false);
+    // Packs from before sigBlock was kept: the vote block, then the latest one.
+    const older = structuredClone(bundle);
+    delete older.ballots[0].sigBlock;
+    const atLatest = await verifyPollBundle(older, { offline: false, source: fx.chain });
     assert.equal(atLatest.ok, true, atLatest.errors.join('; '));
     assert.equal(atLatest.contractSignatures[0].at, 'latest');
 
@@ -304,7 +402,7 @@ describe('token poll auditor', () => {
       ['tools/auditor/cli.mjs', 'export-node', '--base', fx.base, '--poll', bundle.poll.id, '--out', out],
       { cwd: REPO_ROOT, encoding: 'utf8' },
     );
-    assert.match(exported.stderr, /ok=true status=verified/);
+    assert.match(exported.stderr, /ok=true status=consistent/);
     const saved = JSON.parse(await readFile(out, 'utf8'));
     assert.equal(saved.schema, 'zk-voting.auditor.poll.v1');
     assert.equal(saved.poll.id, bundle.poll.id);
@@ -315,7 +413,8 @@ describe('token poll auditor', () => {
     );
     const report = JSON.parse(verified.stdout);
     assert.equal(report.ok, true);
-    assert.equal(report.status, 'verified');
+    assert.equal(report.status, 'consistent');
+    assert.ok(report.notChecked.length > 0);
     assert.equal(report.pollId, bundle.poll.id);
     await rm(dir, { recursive: true, force: true });
   });

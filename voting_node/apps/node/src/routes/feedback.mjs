@@ -22,7 +22,6 @@ import {
 import { renderFeedbackEmail } from '../feedbackMail.mjs';
 import { noteDemoAbuse } from '../demoPurge.mjs';
 import { asyncHandler } from '../http.mjs';
-import { getTermsDocument } from '../terms.mjs';
 
 function requestMeta(req) {
   const agent = String(req.get('user-agent') || '')
@@ -43,7 +42,7 @@ export function feedbackRouter(deps) {
   router.get(
     '/',
     asyncHandler(async (_req, res) => {
-      const doc = getTermsDocument();
+      const doc = deps.terms.document();
       const inbox = resolvePlatformOperatorEmail(deps.store);
       res.json({
         nfp: true,
@@ -129,7 +128,7 @@ export function feedbackRouter(deps) {
         return;
       }
 
-      const acceptance = currentTermsAcceptance(now);
+      const acceptance = currentTermsAcceptance(now, deps.terms.document());
       const meta = requestMeta(req);
       const rendered = renderFeedbackEmail({
         ...parsed.value,
@@ -156,7 +155,7 @@ export function feedbackRouter(deps) {
         });
       } catch (err) {
         console.warn(
-          `[zk-voting] feedback refused: SES send failed (${err?.name || 'Error'}). The message was not sent.`,
+          `[zk-voting] feedback refused: the mail service did not take it (${err?.name || 'Error'}). The message was not sent.`,
         );
         res.status(503).json({
           error: FEEDBACK_USER_UNAVAILABLE,

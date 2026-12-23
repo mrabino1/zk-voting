@@ -8,6 +8,9 @@ import { isPlatformOperator } from '../roles.mjs';
 import { uuidParam } from '../recordIds.mjs';
 import { assertExternalClearance } from '../voteGate.mjs';
 
+/** The roll of a vote on ZkVotingRollupV2 is on L1 without a hint of who is behind an entry: none comes from here. */
+const entryInPublic = (election, record) => (election.rollup?.version === 2 ? {} : { identityCommitment: record.identityCommitment });
+
 function requirePartyManager(store) {
   return function partyManager(req, _res, next) {
     if (!req.user) {
@@ -165,7 +168,7 @@ export function partiesRouter(deps) {
       await explorer.append('party_reject', {
         electionId: String(election.id),
         partyId: party.id,
-        identityCommitment: record.identityCommitment,
+        ...entryInPublic(election, record),
         reasonCode: record.reasonCode,
         evidenceHash: record.evidenceHash,
       });
@@ -209,7 +212,7 @@ export function partiesRouter(deps) {
       await explorer.append('party_attest', {
         electionId: String(election.id),
         partyId: party.id,
-        identityCommitment: record.identityCommitment,
+        ...entryInPublic(election, record),
         expiresAt: record.expiresAt,
       });
       res.status(201).json({ ok: true, nfp: true, attestation: record });

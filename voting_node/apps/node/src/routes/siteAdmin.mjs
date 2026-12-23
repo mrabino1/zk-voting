@@ -29,9 +29,11 @@ import {
   themeWarnings,
   WIDGET_TYPES,
 } from '../layout.mjs';
+import { cssVersion } from '../landing.mjs';
 import { CLIENT_SLOTS, PLUGIN_EVENTS, PLUGIN_PERMISSIONS } from '../plugins/manifest.mjs';
 import { isOfficerRole, isPlatformOperator } from '../roles.mjs';
 import { appendSiteAudit, listSiteAudit } from '../siteAudit.mjs';
+import { siteOverview } from '../siteOverview.mjs';
 import { loginAgeMs, requireCsrf, requireRecentLogin, requireSession } from '../siteAdminGuard.mjs';
 
 function liveUsers(store) {
@@ -129,16 +131,22 @@ export function layoutPublicRouter(deps) {
     res.set('Cache-Control', 'no-store');
     res.json({ layout: layoutForAudience(layout, viewer), plugins: plugins.clientManifest(req.user), nfp: true });
   });
-  router.get('/layout/theme.css', (_req, res) => {
-    const { layout } = layoutService.effective();
-    res.set({ 'Content-Type': 'text/css; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' });
-    res.send(themeCss(layout));
+  // Pages link theme-<hash>.css, which a browser can keep; theme.css is always the current one.
+  router.get(/^\/layout\/theme(?:-([0-9a-f]{16}))?\.css$/, (req, res) => {
+    const css = layoutService.css();
+    const current = req.params[0] === cssVersion(css);
+    res.set({
+      'Content-Type': 'text/css; charset=utf-8',
+      'Cache-Control': current ? 'public, max-age=31536000, immutable' : 'no-cache',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    res.send(css);
   });
   return router;
 }
 
 export function siteAdminRouter(deps) {
-  const { store, config, layoutService, plugins } = deps;
+  const { store, config, layoutService, plugins, files } = deps;
   const router = express.Router();
   router.use(requireSession, requireCsrf);
   const cap = (c) => requireCapability(c);
@@ -159,6 +167,14 @@ export function siteAdminRouter(deps) {
       nfp: true,
     });
   });
+
+  // ---- overview -----------------------------------------------------------
+  router.get('/overview', cap('manage_settings'), asyncHandler(async (_req, res) => {
+    res.set('Cache-Control', 'no-store');
+    // GitHub may be slow. Then the answer is there the next time.
+    await Promise.race([deps.updates?.check(), new Promise((resolve) => setTimeout(resolve, 2_500))]);
+    res.json({ ...siteOverview(deps), nfp: true });
+  }));
 
   // ---- roles & users ------------------------------------------------------
   router.get('/roles', cap('access_site_admin'), (_req, res) => {
@@ -199,6 +215,7 @@ export function siteAdminRouter(deps) {
     const { layout, sources } = layoutService.effective();
     res.json({
       saved: layoutService.saved(),
+      files: files?.list() || [],
       effective: layout,
       sources,
       warnings: themeWarnings(layout),
@@ -206,6 +223,8 @@ export function siteAdminRouter(deps) {
       codeOverride: layoutService.hasCodeOverride(),
       // What an empty branding field falls back to (BRAND_* env or "ZK-Voting").
       brandingDefaults: { ...brandDefaults(), logoUrl: DEFAULT_LOGO_URL },
+      // CLIENT_BRAND_NAME on a named host: the environment has the last word on the name.
+      nameFromEnv: config.clientBrand?.active ? config.clientBrand.name || null : null,
       schema: {
         regions: REGIONS,
         audiences: AUDIENCES,
@@ -241,7 +260,7 @@ export function siteAdminRouter(deps) {
         if (v === inherit[field]) v = '';
         nextBranding[field] = v;
       }
-      const input = { ...raw, branding: nextBranding };
+      const input = { ...raw, branding: nextBranding, assets: raw.assets ?? before.assets };
       const brandingChanged = [...Object.keys(BRANDING_FIELDS), 'logoUrl'].some(
         (field) => brandingLayer(nextBranding)[field] !== (before.branding[field] || ''),
       );

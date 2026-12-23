@@ -118,7 +118,7 @@ interface IZkVotingRollup {
     );
     event GuardianCommitted(uint32 indexed electionId, uint8 indexed guardianIndex);
     event ShareDisputeOpened(uint32 indexed electionId, uint8 indexed dealerIndex, uint8 indexed recipientIndex);
-    event ShareDisputeClosed(uint32 indexed electionId, uint8 indexed dealerIndex);
+    event ShareDisputeClosed(uint32 indexed electionId, uint8 indexed dealerIndex, uint8 indexed recipientIndex);
     event DealerExcluded(uint32 indexed electionId, uint8 indexed dealerIndex);
     event KeyFinalized(uint32 indexed electionId, uint256 jointKeyX, uint256 jointKeyY);
     event ElectionHalted(uint32 indexed electionId);

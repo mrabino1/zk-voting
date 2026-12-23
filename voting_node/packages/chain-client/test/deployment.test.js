@@ -79,8 +79,9 @@ test("rollupVersionOf: ROLLUP_VERSION, then the record, then the network, then 1
 test("ZK_VOTING_NETWORKS_FILE turns a network on by configuration, field by field", () => {
   const shipped = install.listNetworks({});
   const sepolia = shipped.find((n) => n.id === "sepolia");
-  assert.equal(sepolia.civicVotes.available, false, "the shipped registry keeps public networks off");
-  assert.equal(sepolia.rollup.version, 2);
+  const mainnet = shipped.find((n) => n.id === "mainnet");
+  assert.equal(mainnet.civicVotes.available, false, "nothing is audited, so mainnet is off");
+  for (const n of shipped) assert.equal(n.rollup.version, 2, n.id);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "zkv-nets-"));
   try {
     const file = path.join(dir, "networks.json");
@@ -91,7 +92,7 @@ test("ZK_VOTING_NETWORKS_FILE turns a network on by configuration, field by fiel
         networks: [
           { id: "sepolia", civicVotes: { available: true }, rollup: { address: rollup, deployBlock: 100 } },
           { id: "local-test", builtIn: false },
-          { id: "hoodi", name: "Hoodi", chainId: 560048, kind: "test", rollup: { address: rollup, version: 2 } },
+          { id: "own", name: "Our own chain", chainId: 4242, kind: "test", rollup: { address: rollup, version: 2 } },
         ],
       }),
     );
@@ -102,7 +103,7 @@ test("ZK_VOTING_NETWORKS_FILE turns a network on by configuration, field by fiel
     assert.deepEqual(s.rollup, { address: rollup, deployBlock: 100, version: 2 });
     assert.equal(s.name, sepolia.name);
     assert.equal(nets.find((n) => n.id === "local-test").builtIn, true, "builtIn is not overridable");
-    assert.equal(nets.find((n) => n.id === "hoodi").chainId, 560048);
+    assert.equal(nets.find((n) => n.id === "own").chainId, 4242);
     fs.writeFileSync(file, "{");
     assert.throws(() => install.listNetworks({ ZK_VOTING_NETWORKS_FILE: file }), /not readable JSON/);
   } finally {

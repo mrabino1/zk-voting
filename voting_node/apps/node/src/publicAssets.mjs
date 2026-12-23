@@ -6,15 +6,18 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-const VERSION_FILES = ['app.js', 'setup.js', 'passkey-wallet.js', 'styles.css', 'voter-theme.css', 'index.html', 'host-chrome.js'];
-
-export function assetVersion(dir) {
+/**
+ * One version for every script, stylesheet and page. Browsers keep a versioned file for a year,
+ * so a change to any of them has to change the version: a fix in the ballot code that did not
+ * would never reach a returning voter.
+ */
+export function assetVersion(dir, more = []) {
   const hash = crypto.createHash('sha256');
-  for (const name of VERSION_FILES) {
-    const file = path.join(dir, name);
-    if (!fs.existsSync(file)) continue;
-    hash.update(name);
-    hash.update(fs.readFileSync(file));
+  for (const file of more) if (fs.existsSync(file)) hash.update(fs.readFileSync(file));
+  const names = fs.existsSync(dir) ? fs.readdirSync(dir, { recursive: true }) : [];
+  for (const name of names.filter((n) => /\.(m?js|css|html)$/.test(n)).sort()) {
+    hash.update(`${name}\0`);
+    hash.update(fs.readFileSync(path.join(dir, name)));
   }
   return hash.digest('hex').slice(0, 12);
 }
@@ -52,6 +55,17 @@ function clientContact({ contactEmail = '', contractingCta = false } = {}) {
   return html;
 }
 
+/** What people look for at the bottom of a page, on every site. */
+const SITE_LINKS =
+  '<p class="footer-meta footer-links"><a href="/faq" data-nav data-i18n="chrome.navFaq">FAQ</a> · <a href="/receipt" data-nav data-i18n="receipt.title">Check a receipt</a> · ' +
+  '<a href="/terms" data-nav data-i18n="terms.title">Terms of Use</a> · <a href="/feedback" data-nav data-i18n="chrome.navFeedback">Feedback</a></p>';
+
+/** AGPL-3.0: whoever uses the site over a network must be offered its source. Always shown. */
+function sourceLink(sourceUrl) {
+  if (!sourceUrl) return '';
+  return `<p class="footer-oss"><a href="${escapeAttr(sourceUrl)}" lang="en">Source code · AGPL-3.0-or-later</a></p>`;
+}
+
 /** The discreet credit on a client host. `projectUrl` "" (SITE_PROJECT_URL=none) drops it. */
 function poweredBy(projectUrl = 'https://zk-voting.org') {
   if (!projectUrl) return '';
@@ -70,7 +84,7 @@ function poweredBy(projectUrl = 'https://zk-voting.org') {
 
 /**
  * A deployed host (VOTE_FQDN) is the client's site. Drop the civic ribbon,
- * the "not for profit" badge, and the ZK-Voting footer. Leave a small
+ * the "not for profit" badge, and the ZK-Voting footer. Leave the source link and a small
  * powered-by link. Logo, name, and optional link come from clientBrand.
  */
 export function applyClientHostHtml(html, clientBrand) {
@@ -111,7 +125,7 @@ export function applyClientHostHtml(html, clientBrand) {
     const withClass = /\bsite-footer-client\b/.test(attrs)
       ? attrs
       : attrs.replace(/\bclass="([^"]*)"/, 'class="$1 site-footer-client"');
-    return `<footer${withClass}>${clientContact(clientBrand)}${poweredBy(clientBrand.projectUrl)}</footer>`;
+    return `<footer${withClass}>${SITE_LINKS}${clientContact(clientBrand)}${sourceLink(clientBrand.sourceUrl)}${poweredBy(clientBrand.projectUrl)}</footer>`;
   });
   out = out.replace(/\sdata-i18n="chrome\.titleHome"/g, '');
   out = out.replace(/\sdata-i18n-content="chrome\.metaDescription"/g, '');
@@ -142,7 +156,7 @@ export function rewriteModuleSpecifiers(source, version) {
 
 /**
  * @param {string} html
- * @param {{ voteFqdn?: string, assetVersion?: string }} [opts]
+ * @param {{ voteFqdn?: string, isDemo?: boolean, assetVersion?: string }} [opts]
  */
 /** Replace the header mark. An empty URL keeps the built-in /brand-mark.svg. */
 export function applyHeaderLogo(html, logoUrl) {
@@ -155,12 +169,12 @@ export function applyHeaderLogo(html, logoUrl) {
   );
 }
 
-export function renderPublicHtml(html, { voteFqdn = '', assetVersion: version = '', clientBrand = null, logoUrl = '', projectUrl, contactEmail = '', contractingCta = false } = {}) {
+export function renderPublicHtml(html, { voteFqdn = '', isDemo = false, assetVersion: version = '', clientBrand = null, logoUrl = '', sourceUrl = '', projectUrl, contactEmail = '', contractingCta = false } = {}) {
   let out = String(html || '');
+  if (!isDemo || String(voteFqdn || '').trim()) out = stripNamedHostDemo(out);
   if (String(voteFqdn || '').trim()) {
-    out = stripNamedHostDemo(out);
     const brand = clientBrand?.active ? clientBrand : { active: true };
-    out = applyClientHostHtml(out, { ...brand, ...(projectUrl === undefined ? {} : { projectUrl }), contactEmail, contractingCta });
+    out = applyClientHostHtml(out, { ...brand, ...(projectUrl === undefined ? {} : { projectUrl }), sourceUrl, contactEmail, contractingCta });
   }
   const mark = logoUrl || (clientBrand?.active ? clientBrand.logoUrl : '');
   if (mark) out = applyHeaderLogo(out, mark);

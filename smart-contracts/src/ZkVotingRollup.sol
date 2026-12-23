@@ -35,6 +35,8 @@ contract ZkVotingRollup is IZkVotingRollup {
     uint8 public constant MAX_OPTIONS = BallotLayout.MAX_OPTIONS;
     uint8 public constant MAX_QUESTIONS = BallotLayout.MAX_QUESTIONS;
     uint256 public constant MAX_FORCED_PAYLOAD_BYTES = 16 * 1024;
+    /// @notice No election may show totals of fewer ballots.
+    uint32 public constant MIN_BALLOTS = 5;
 
     uint256 internal constant FIELD = StateTree.FIELD;
     uint256 internal constant COMMITMENT_MASK = (uint256(1) << 253) - 1;
@@ -187,7 +189,7 @@ contract ZkVotingRollup is IZkVotingRollup {
         if (!isClerk[config.jurisdictionId][msg.sender]) revert NotClerk();
         (bool layoutOk, uint8 optionCount, uint8 questionStarts) = BallotLayout.encode(config.questionSizes);
         if (
-            !layoutOk || config.minBallots == 0 || config.startTime <= block.timestamp
+            !layoutOk || config.minBallots < MIN_BALLOTS || config.startTime <= block.timestamp
                 || config.cutoffTime <= config.startTime
         ) revert BadElectionConfig();
         if (config.registrar == address(0) || config.officer == address(0)) revert ZeroAddress();
@@ -264,15 +266,15 @@ contract ZkVotingRollup is IZkVotingRollup {
         emit ShareDisputeOpened(electionId, dealer, recipient);
     }
 
-    function revealShare(uint32 electionId, uint8 dealer, uint256 share) external {
+    function revealShare(uint32 electionId, uint8 dealer, uint8 recipient, uint256 share) external {
         _keyGen(electionId);
-        Guardians.revealShare(_committees[electionId], dealer, share);
-        emit ShareDisputeClosed(electionId, dealer);
+        Guardians.revealShare(_committees[electionId], dealer, recipient, share);
+        emit ShareDisputeClosed(electionId, dealer, recipient);
     }
 
-    function expireShareDispute(uint32 electionId, uint8 dealer) external {
+    function expireShareDispute(uint32 electionId, uint8 dealer, uint8 recipient) external {
         _keyGen(electionId);
-        Guardians.expireDispute(_committees[electionId], dealer);
+        Guardians.expireDispute(_committees[electionId], dealer, recipient);
         emit DealerExcluded(electionId, dealer);
     }
 
@@ -379,6 +381,9 @@ contract ZkVotingRollup is IZkVotingRollup {
             uint256(
                 sha256(
                     abi.encodePacked(
+                        // A proof is for one rollup on one chain.
+                        uint64(block.chainid),
+                        address(this),
                         last.stateRoot,
                         next.newStateRoot,
                         number,

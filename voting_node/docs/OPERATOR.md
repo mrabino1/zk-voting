@@ -1,275 +1,93 @@
 # Operator guide
 
-**NOT FOR PROFIT** — civic public good. Not a commercial product. See [`/NOT_FOR_PROFIT.md`](../NOT_FOR_PROFIT.md).
+**NOT FOR PROFIT** — civic public good. Not a commercial product. See [`/NOT_FOR_PROFIT.md`](./NOT_FOR_PROFIT.md).
 
-How to host ZK-Voting: the Node, the L2 rollup operator, ZkVotingRollup on L1, and the split between **`test/unstable`** and **`master`**. Install guides: [`self-hosting/`](./self-hosting/README.md).
+Running a site day by day: votes, guardians, the L2, money, alerts, logs and keys. How to install, update and back up one: [`self-hosting/`](./self-hosting/README.md).
 
 This software may be run **at cost** by a government, county clerk, union, cooperative, or volunteer. It must not be sold as SaaS, wrapped in a token, or used to skim voter or jurisdiction funds. Voters never pay. Cost ranges: [`voting_cost_estimate.md`](./voting_cost_estimate.md).
+
+**Nobody outside this project has audited it yet.** Civic votes run on the practice chain that comes with every installation, or on a test network. Hold nothing binding with it before that.
 
 ---
 
 ## What you are operating
 
-1. **`apps/node`** — the Node: voter, clerk and observer pages (vanilla JS in `public/`), the HTTP API, the poll engine, and the rollup client that publishes civic votes and relays their ballots. State in Postgres (or JSON without `DATABASE_URL`).
-2. **`l2/rollup`** — the L2 operator: takes ballots from the Node, follows the L1 priority queue, commits and executes batches.
-3. **`../smart-contracts/`** — `ZkVotingRollup`, the one L1 contract for every jurisdiction ([design](../../smart-contracts/docs/ROLLUP.md)).
-4. **`circuits/`** — Circom circuits for the poll path, with untrusted local keys.
+1. **`apps/node`** — the site: pages for voters, guardians and the office, the HTTP API, the count of polls, and everything that prepares a civic vote and puts it on Ethereum (L1). Its state is in Postgres (or JSON without `DATABASE_URL`).
+2. **`l2/rollup`** — the operator of the site's own L2: takes the ballots of civic votes, puts them into batches, and brings those to L1 with proofs. The prover (`prover`, Rust) is in the same container; [other machines](./self-hosting/prover.md) can help.
+3. **`../smart-contracts/`** — `ZkVotingRollupV2`, one contract on each network for everybody's L2s ([design](../../docs/proposals/ROLLUP-V2.md)). Votes from before December 2026 are on the first one, `ZkVotingRollup`, until they are counted.
+4. **`circuits/`** — The project's first circuits (Circom, Groth16). Retired: nothing that is counted uses them.
 
-A civic vote's record is on L1. If the Node is down, the result on L1 still stands and anyone can close and finalize it there.
+A civic vote's record is on L1. If the site is gone, what is there stays, and others can bring the vote to its end ([When something goes wrong](./L2.md#when-something-goes-wrong)).
 
----
-
-## Branch policy (non-negotiable)
-
-| Line | Branch | Meaning |
-| --- | --- | --- |
-| Development / staging | `test/unstable` | Default. Local chain (Anvil 31337) with `MockBatchVerifier`, the operator on `:8546`. |
-| Production | `master` | Only builds a jurisdiction may treat as binding. |
-
-`system_actions.sh deploy-dev` pulls **`test/unstable`**. `deploy-prod` pulls **`master`** and **asks for confirmation** (unless you pass `--yes`, which you should not wire to an unattended cron for a live election).
-
-Never point a production jurisdiction at a test deployment of the rollup.
+| Where | What for |
+| --- | --- |
+| **Office** (`/office`) | Votes and polls: make one, invite guardians, admit people, see what comes next. In the reader's language |
+| **Site admin** (`/site-admin`) | The site: what is still to do, settings, name and looks, texts, emails, mail service, network and proofs for civic votes, people and roles, Terms, plugins, backup, audit log |
+| **Back office** (`/back-office`) | Every other tool: all options of a ballot, lists of who may vote, identity documents, polls with guardians, votes on the first contract, notifications |
+| **Platform admin** (`/admin`) | Bodies (jurisdictions) and their officers, token polls, operator alerts, the layout of official outcome PDFs |
 
 ---
 
-## `system_actions.sh`
+## The site's address (`VOTE_FQDN`)
 
-From the repository root. Numbers **1–4** are the git flow: feature branches land on `test/unstable`, then promote to `master`.
+A jurisdiction that runs this repo publishes the site on a **subdomain it controls**, for example `vote.example.org`. Voters open it, passkeys are bound to it, and official links use it. Choose it before anybody registers: with another one, everybody has to register again.
 
-```bash
-./system_actions.sh              # interactive menu
-./system_actions.sh help
-
-# Git workflow
-./system_actions.sh 1            # fetch + pull, npm install, npm run dev
-./system_actions.sh 2 my-feature # create feature/my-feature from test/unstable
-./system_actions.sh 3            # merge feature/* into test/unstable and push
-./system_actions.sh 4            # merge test/unstable → master (type MERGE)
-
-# Data / connectivity
-./system_actions.sh 5            # store counts
-./system_actions.sh 6            # Node / L2 / L1 reachability
-./system_actions.sh 7            # local Node users (handle + role)
-
-# Host / operator
-./system_actions.sh status       # branch, SHA, dirty, pm2/systemd/compose
-./system_actions.sh checkout-dev
-./system_actions.sh checkout-prod
-./system_actions.sh deploy-dev   # fetch, ff-only pull, npm install, build, restart
-./system_actions.sh deploy-prod  # same on master; confirms
-./system_actions.sh restart
-./system_actions.sh logs
-./system_actions.sh health       # GET $ZK_VOTING_HEALTH_URL (default :3000/health)
-```
-
-`4` only **merges and pushes git**. It does not install, build, or restart. After a release merge, run `deploy-prod` on the host that serves the jurisdiction.
-
-Options 5–7 read the store, probe HTTP and RPC, and list local handles.
-
-Environment overrides: `ZK_VOTING_DEV_BRANCH`, `ZK_VOTING_PROD_BRANCH`, `ZK_VOTING_APP_NAME`, `ZK_VOTING_PM2_NAME`, `ZK_VOTING_SYSTEMD_UNIT`, `ZK_VOTING_HEALTH_URL`, `ZK_VOTING_PORT`, `ZK_VOTING_LOG_LINES`, `ZK_VOTING_HOST`, `ZK_VOTING_L2_HEALTH_URL`.
-
-## IS_DEMO
-
-`IS_DEMO` marks the disposable public demo. **If the variable is not set, this install is not a demo.** Blank, `false`, `0`, and any unrecognised value are also not a demo (an unrecognised value is logged and treated as false). Only `true` or `1`, in any case, is a demo.
-
-A real election clone must leave `IS_DEMO` unset or set it to `false`. `./setup.sh` does not write the variable. It rewrites an existing unrecognised value to `false`.
-
-When `IS_DEMO=true`, the node schedules one monthly soft-delete. Even UTC months (January, March, …) soft-delete sessions and attributable poll ballots of logins already flagged by the abuse rule in `apps/node/src/demoPurge.mjs`. Odd UTC months (February, April, …) soft-delete user-data rows and keep the election shells, the super-admin account, and setup state. Rows stay in the store with `is_deleted=true`. No job is registered when `IS_DEMO` is not exactly that true value, and the job body checks again and does nothing.
-
-Restart order: **pm2** → **systemd** unit → **docker compose**. If none are configured, `restart` warns and does not fail the machine. Install / build still run on deploy.
-
-Deploy refuses a **dirty worktree**. Commit or stash first.
-
-Root [`.dockerignore`](../.dockerignore) applies to every image built from this repo (Node, L2 operator). It keeps `.git`, `node_modules`, `.env` / keys, Foundry `out/` `cache/` `broadcast/`, `apps/node/data`, and Circom trusted-setup files (`.ptau`, `.zkey`) out of the build context. Mount voter data and proving keys as volumes; do not `COPY` them into the image.
-
----
-
-## Docker Compose
-
-[`docker-compose.yml`](../docker-compose.yml) runs the whole stack. Guide:
-[Docker Compose quickstart](./self-hosting/docker-compose.md).
-
-```bash
-./setup.sh                    # or: cp .env.example .env
-docker compose up -d --build  # or: npm run compose:up
-curl -fsS http://127.0.0.1:3000/health
-curl -fsS http://127.0.0.1:8546/health
-./system_actions.sh health
-```
-
-| Service | Host port | Role |
-| --- | --- | --- |
-| `node` | `${ZK_VOTING_PORT:-3000}` | The Node |
-| `l2` | `127.0.0.1:${L2_RPC_PORT:-8546}` | The rollup operator |
-| `db` | none | Postgres |
-| `l1` (profile `local-l1`) | `127.0.0.1:${L1_RPC_PORT:-8545}` | Anvil, chain 31337 |
-| `l1-deploy` (profile `local-l1`) | none | One-shot: deploys ZkVotingRollup and writes `/deployments/local.json` |
-
-Secrets stay in `.env` (gitignored). Host-specific mounts belong in `docker-compose.override.yml`
-(start from [`docker-compose.override.example.yml`](../docker-compose.override.example.yml)).
-Do not bake `ROLLUP_PRIVATE_KEY`, `OPERATOR_PRIVATE_KEY` or `L2_BALLOT_TOKEN` into an image.
-`l1-deploy` compiles the contracts on a fresh deploy, so it needs network once to fetch solc.
-
-### Coolify rolling update
-
-Old and new **Node** containers overlap on one host and share `node-data`. The Node takes a file
-lease before it writes. The new container starts **standby**: `/health` is HTTP 200 with
-`"mode":"standby"`; it serves reads and answers writes with 503 `maintenance handover`
-(`Retry-After: 2`). Do not require `mode=active` in a probe. On SIGTERM the old container
-releases the lease within `stop_grace_period: 30s`; a crash is taken over after the lease TTL
-(default 8s). Two hosts are not supported.
-
-The L2 operator has **no** writer lease and is not overlapped: recreate its container. While it is
-down the Node answers ballot requests with 503 and voters retry. Details:
-[`ROLLING_UPDATES.md`](./ROLLING_UPDATES.md).
-
-### Forked jurisdiction Nodes
-
-Forking this Node is **intentional**. Run `./setup.sh`, set `VOTE_FQDN` (below) and SES, and on
-a public chain point `ROLLUP_ADDRESS` and `ROLLUP_JURISDICTION_ID` at the **shared** deployment.
-Do not deploy your own rollup. Guide: [Forking and staying current](./self-hosting/forking.md).
-
-### Voting subdomain (`VOTE_FQDN`)
-
-A jurisdiction that runs this repo publishes the Node on a **subdomain it controls**. That FQDN is the voting authority: voters open it, passkeys are bound to it, and official links use it.
-
-```text
-vote.domain.tld
-```
-
-`domain.tld` is the body’s domain. `vote` is the usual host label. Create a DNS `A`, `AAAA`, or `CNAME` for that name pointing at this host, and terminate TLS for it. This repo does not register the name. The Node itself keeps listening on `ZK_VOTING_PORT` (HTTP). Put Caddy, nginx, or the host load balancer in front.
-
-```env
-VOTE_FQDN=vote.domain.tld
-```
-
-Leave it empty for a local demo (`RP_ID` stays `localhost`).
+`./setup.sh` asks for the name and writes `VOTE_FQDN`. Create a DNS `A`, `AAAA`, or `CNAME` for it that points at this host. HTTPS comes with the installation (Caddy, ports 80 and 443), or from your own proxy (`--own-proxy`). On Coolify the name is the domain of the service `node`. Empty: only on this computer (`RP_ID` stays `localhost`).
 
 | Derived setting | When `VOTE_FQDN` is set |
 | --- | --- |
 | `RP_ID` | Becomes the FQDN. The template value `localhost` does not override it. Set `RP_ID` to another public hostname only when the relying party must be a parent of the subdomain. |
 | `WEBAUTHN_ORIGINS` | `https://<VOTE_FQDN>` is always accepted, including when the env list is still the localhost default. |
-| `PUBLIC_BASE_URL` | Defaults to `https://<VOTE_FQDN>` when empty (official-outcome QR codes). |
-
-Check it after the process is up:
+| `PUBLIC_BASE_URL` | Defaults to `https://<VOTE_FQDN>` when empty (official-outcome QR codes, links in emails). |
 
 ```bash
-curl -fsS http://127.0.0.1:3000/health
-# "voteFqdn": "vote.domain.tld"
-curl -fsS http://127.0.0.1:3000/api/config
-# "vote": { "fqdn": "vote.domain.tld", "origin": "https://vote.domain.tld", ... }
+curl -fsS http://127.0.0.1:3000/health       # "voteFqdn": "vote.example.org"
+curl -fsS http://127.0.0.1:3000/api/config   # "vote": { "fqdn": "vote.example.org", "origin": "https://vote.example.org", ... }
 ```
 
-The value is a bare hostname. `https://vote.domain.tld`, a port, or a path is rejected at startup.
+The value is a bare hostname. `https://vote.example.org`, a port, or a path is rejected at startup.
 
 `RP_ID`, when it is a public parent of the request host (the host equals it or ends with `.<RP_ID>`), stays the relying party for that host. Otherwise the request hostname is the RP ID, so a rotating test host does not share passkeys with the production name. `WEBAUTHN_HOST_SUFFIXES` is an optional comma-separated list of parent domains. A request is allowed when its host is `VOTE_FQDN`, its origin is already in `WEBAUTHN_ORIGINS`, `RP_ID` is a suffix of the host, or the host matches one of those suffixes. Any other `Host` keeps the configured RP ID and origins. The ceremony stores that RP ID and origin list and verifies the attestation against the stored values.
 
-### First-run setup token
+## The first administrator
 
-`/setup` always requires a setup token before it creates the super admin. The token is never included in an HTTP response.
+`/setup` always requires a setup code before it creates the super admin. The code is never included in an HTTP response.
 
-- When `SETUP_TOKEN` is set, type that value on `/setup`. It stays valid until a super admin exists, so a failed attempt can be retried. `./setup.sh` can write it to `voting_node/.env`. The script does not print it.
-- When `SETUP_TOKEN` is unset, the process mints a one-time token at boot and prints it only on the process log. Type that value on `/setup`. It is not written to `.env`. Restarting before the super admin is created replaces it. A successful claim invalidates it.
+- `./setup.sh` makes one, writes it into `voting_node/.env` (`SETUP_TOKEN`), and prints it as part of the link to `/setup`. Whoever opens that link first gets the site. On Coolify it is `SERVICE_PASSWORD_SETUP`. It stays valid until a super admin exists, so a failed attempt can be retried.
+- When `SETUP_TOKEN` is unset, the process mints a one-time code at boot and prints it only on the process log. Restarting before the super admin is created replaces it. A successful claim invalidates it.
 
-The seeded super admin handle cannot be claimed through `/register` while a setup token is in force, which is every boot. Dev sign-in is unchanged and stays off in production.
-
----
-
-## First-time machine
-
-```bash
-# Node 24.7+
-node -v
-
-# Foundry 1.8+ (solc 0.8.24, via_ir on — foundry.toml)
-foundryup
-cd smart-contracts && forge test
-
-# Optional: circom 2 + snarkjs for the proving path (not a ceremony)
-npm run circuits:status
-# npm run circuits:compile && npm run circuits:setup   # UNTRUSTED local ptau
-# Optional: viem in the Node app for ABI encoding (packages/chain-client)
-
-git checkout test/unstable
-./system_actions.sh deploy-dev
-```
-
-Without Docker: `./scripts/start-anvil.sh --background` and `./scripts/deploy.sh --target local` give a local chain with ZkVotingRollup; `npm run l2:operator` runs the operator. See [`scripts/README.md`](../scripts/README.md).
-
----
-
-## Running the pieces
-
-### Foundry tests
-
-```bash
-cd smart-contracts
-forge test
-forge test --fuzz-runs 256
-forge test --match-path test/invariant/*
-```
-
-From repo root: `npm run test:contracts`, `npm run test:fuzz`, `npm run test:invariant`, `npm run test:proof-helpers`.
-
-Poll circuits (optional tools): `npm run circuits:status`. See [`circuits/HASH_SCHEME.md`](../circuits/HASH_SCHEME.md).
-
-### Independent auditor (no Node private DB)
-
-```bash
-node tools/auditor/cli.mjs verify-rollup --rpc "$L1_RPC" --rollup "$ROLLUP_ADDRESS" --election 4
-npm run test:auditor
-```
-
-`verify-rollup` checks a civic vote from L1 alone (ballots in pubdata, joint key, floor, the result
-against every k-subset of guardian shares). Polls use `export-node` / `verify`. Docs:
-[`AUDITOR.md`](./AUDITOR.md).
-
-### Node
-
-```bash
-# workspaces
-npm install
-npm run dev          # node --watch apps/node (Express + public/)
-npm run start        # production-style Node process
-npm test -w apps/node
-```
-
-Expect `GET /health`. Public pages: `/`, `/vote/:id` (UUID or short code), `/v/:shortCode`, `/e/:shortCode`, `/register`, `/elections/:id/info`, `/elections/:id/results`, `/outcomes`, `/outcomes/:id`, `/outcomes/verify`, `/receipt`, `/feedback`, `/admin`, `/back-office`, `/explorer`. Vanilla JS, not Vite/React. Every page footer: **NOT FOR PROFIT**.
+The seeded super admin handle cannot be claimed through `/register`. Dev sign-in stays off in production.
 
 ### Platform super admin
 
-On an empty store the Node seeds one `platform_super_admin`. A later boot does not create a second one. Register that handle at `/register` so the person can sign in.
-
-`SUPER_ADMIN_EMAIL` is read when the process starts. It is not a Docker build arg and it is not baked into the image. An empty value leaves `contactEmail` as it was set in the app. A non-empty value must be a valid email (the same check as sign-in). Anything else refuses to start. The active writer writes that address onto the existing super admin on every boot, so a new value rotates the inbox. A standby process does not write the store. When it takes the writer lease, it applies the env then. Info logs show a masked address, not the full one. `/feedback` delivers to that `contactEmail`.
+On an empty store the site seeds one `platform_super_admin`. A later boot does not create a second one. The person claims it on `/setup`, with a passkey. **Make a second super admin soon** (Site admin > Roles & users), or register a second passkey: if the only one is lost, nobody can run the site.
 
 | Env | Role |
 | --- | --- |
 | `ADMIN_HANDLE` | Handle seeded as `platform_super_admin` when the store has none. Default `admin`. Does not add another user if a super admin already exists. |
-| `SUPER_ADMIN_EMAIL` | Contact email for that person. Empty: leave `contactEmail` unchanged. Set: the active writer stores it on every boot. Invalid: the process refuses to start. Runtime env only. |
+| `SUPER_ADMIN_EMAIL` | Contact email for that person. Empty: leave `contactEmail` as it was set in the app. Set: the active writer stores it on every boot, so a new value rotates the inbox. Not a valid email: the process refuses to start. Runtime env only, never a Docker build arg. |
 
-### Creating elections
+`/feedback` and operator alerts go to that `contactEmail`. Info logs show a masked address, not the full one.
 
-Clerk **Create election** in `/back-office` is `POST /api/elections`. A **poll** is live on the
-Node from then on. A **civic vote** stays a draft on the Node until it is published to L1; until
-then it takes no vote pass and no ballot (`VOTE_NOT_ON_L1`). The Node's numeric
-`localElectionId` and the civic vote's `rollupElectionId` on L1 are different numbers.
+---
 
-A civic vote created without a start time starts at the next full hour one day later, so it can
-still be published (publish refuses a start that has passed, `START_PASSED`; the back office then
-offers to move the start a number of minutes from now and publish again). Postponing before
-publish is just editing the times. Once published to L1 the title, options and times are locked
-(`409 BALLOT_LOCKED`): L1 holds them.
+## Votes and polls
 
-**Cancel.** Clerk, back office > Election clerk > Cancel or archive, or
-`POST /api/elections/:id/cancel` `{ reason }` (a public reason of 10+ characters). Refused after
-the cutoff or a tally. The Node stops vote passes, ballots and registrations
-(`ELECTION_CANCELLED`), notifies everyone on the roll or waiting, and shows the reason on the vote
-and results pages. The rollup contract has no cancel: a civic vote already on L1 stays there and is
-closed by the tick after its cutoff with whatever ballots arrived before the cancel (normally none),
-and the Node shows it as cancelled rather than as a result. Cancel cannot be undone.
+**Office > New vote** (`/office/new`) asks for the questions, the times, and how it is counted. The page of the vote (`/office/votes/<id>`) then always says what comes next. The form with every option is in the back office (**Clerk**), and in the API it is `POST /api/elections`.
 
-**Proxy voting (member elections).** Off by default. For a poll counted on this Node (a co-op,
-HOA, union or club with a hand-kept roll), the clerk can tick **Proxy voting** on the create form,
+- A **poll** is counted by the site. If it was made in the office, its roll closes by itself at the start (if nobody is admitted by then, the page of the vote asks you what to do), and it is counted by itself one day after its end (`TALLY_CHALLENGE_SECONDS`); until then somebody can object. For a poll from the back office somebody presses **Freeze roll**, and counts it later.
+- A **civic vote** is counted on L1. The [next section](#civic-votes) has its steps.
+
+**People.** They register on the page of the vote, and you admit them. Whoever is on a list that you have entered (email addresses or member numbers) is admitted at once. Make sure that everybody is who they say they are, and is there only once: no computer can check that for you. More tools for large rolls are [below](#registration-and-identity).
+
+**Changing it.** Questions and times can change until voting opens or, in a civic vote, until the guardians sign. After that the API answers 409 (`ROLL_FROZEN`, `BALLOT_LOCKED`).
+
+**Calling it off.** On the page of the vote, in the back office (**Clerk > Cancel or archive**), or with `POST /api/elections/:id/cancel` `{ reason }`. It takes a public reason of 10 characters or more. The site then takes no registrations, shows the reason instead of the ballot, and tells everybody on the roll. It cannot be undone. A poll can be called off until its end. **A civic vote only until its start:** it is cancelled on L1 first, and once it has started nobody can stop it, not even you (`STARTED_ON_L1`). If something is badly wrong with a running vote, tell the guardians: without them its result stays closed.
+
+**Archive.** `POST /api/elections/:id/archive` / `unarchive`, or the button on its page, for an election past its cutoff, tallied or cancelled. `GET /api/elections` hides archived elections; `?archived=1` lists only those and `?archived=all` both. The public results list has a "Show archived elections" link.
+
+**Proxy voting (member elections).** Off by default. For a poll (a co-op, HOA, union or club with a hand-kept
+roll), the clerk can tick **Proxy voting** on the back-office form,
 or send `proxyVoting: { enabled: true, maxPerProxy, deadline, disclosure }` on
 `POST /api/elections` or `PATCH /api/elections/:id` before the roll is frozen. The settings are
 part of `ballotSpecHash` and lock once anyone is appointed (`PROXY_SETTINGS_LOCKED`). Members
@@ -279,118 +97,104 @@ appointments (with a reason) under Registrar > Proxy appointments
 (`POST /api/elections/:id/proxies/:appointmentId/office-revoke`). With proxy voting on, every
 ballot needs a vote pass and a pass needs a signed-in member on the roll. Tell members plainly:
 a proxy ballot is not secret from the proxy, and appointments are public unless `disclosure` is
-`officers`. A civic vote on the rollup refuses proxy voting (`PROXY_NOT_SUPPORTED`), and publish
-refuses an election that has it on.
+`officers`. A civic vote refuses proxy voting (`PROXY_NOT_SUPPORTED`).
 
-**Archive.** `POST /api/elections/:id/archive` / `unarchive` (clerk), for an election past its
-cutoff, tallied or cancelled. `GET /api/elections` hides archived elections; `?archived=1` lists
-only those and `?archived=all` both. The public results list has a "Show archived elections" link.
+The site's numeric `localElectionId` and a civic vote's `rollupElectionId` on L1 are different numbers.
 
-### Civic votes on the rollup
+## Civic votes
 
-In `/back-office` > **Guardians and tally**, pick the civic vote:
+### Before the first one
 
-1. **Settings.** k (guardians needed to decrypt; empty = a majority) and the anonymity floor
-   `minBallots` (fewer ballots and the result is **Withheld**).
-2. **Guardians.** Set the **guardian deadlines** (make key, commit, check shares, open the count),
-   then **Invite a guardian** by email for each one. The guardian signs in, opens the invite and
-   makes their key on their guardian page, `/guardian/<election id>`, in their own browser. The
-   page keeps the key encrypted under the guardian's passphrase and has them download an
-   encrypted backup file. Guardian secrets never reach the Node. A guardian who prefers the
-   command line runs `npm run guardian:rollup -- init` (in `apps/node`) and sends you the printed
-   identity key; enroll it under **Enroll by identity key**.
-   Until you publish you can **Remove** a mis-enrolled guardian (later guardians move up one
-   number) or **Replace** them with a new email or key. Each change is kept in the **Roster
-   history**.
-3. **Publish to L1.** Every guardian needs a key first. The Node account (`ROLLUP_PRIVATE_KEY`, a
-   clerk of the L1 jurisdiction) calls `createElection` under the L1 jurisdiction mapped to the
-   vote's local jurisdiction (see below), or `ROLLUP_JURISDICTION_ID` when none is mapped.
-4. **Key ceremony.** Guardians press **Take part in the key ceremony**, then **Check my shares**,
-   on their guardian page (or run `guardian:rollup -- commit`, then `receive`). Click **Finalize key**.
-5. **Roll.** The Node tick (`ROLLUP_TICK_SECONDS`) syncs registrations and disqualifications to L1
-   until `startTime` (**Sync roll** forces one). At `startTime` the tick freezes the Node roll and
-   new registrations are refused (`ROLL_CLOSED`). In the last 24 hours the panel warns when
-   approved voters are not on L1 yet or requests are still waiting: review and sync before then.
-6. **Voting.** Voters take one vote pass each and cast from the browser.
-7. **Close.** After the cutoff the tick closes the vote (or click **Close**).
-8. **Decrypt.** Guardians press **Open my part of the count** on their guardian page (or run
-   `guardian:rollup -- decrypt`).
-9. **Finalize.** The tick finalizes once k shares are in (or click **Finalize result**). L1 checks
-   the totals; the results page reads them from L1.
+Choose the network on `/setup`, or later under **Site admin > Civic votes: network**, whenever no civic vote is going on: the practice chain, or a public test network. On a public network the site makes two accounts, starts its own L2, and needs nobody's approval:
 
-Guardians get an in-app reminder a day before each deadline while their step is still open.
+| Account | Key on the volume `install` | Does |
+| --- | --- | --- |
+| The site's | `node.key` | Owns the L2, puts votes and rolls on L1, cancels them. **Send ETH to this one.** |
+| The operator's | `operator.key` | Brings batches, proofs and results to L1. The site fills it up from its own |
 
-**Several L1 jurisdictions.** One Node can serve several local jurisdictions that each have their
-own jurisdiction on ZkVotingRollup. In `/admin` > **Jurisdictions**, put the L1 jurisdiction id
-(`0x` + 64 hex digits) next to each local jurisdiction and click **Save**. Empty means the Node
-default (`ROLLUP_JURISDICTION_ID`). The Node account must be a clerk of every L1 jurisdiction it
-publishes under. The back office shows the L1 jurisdiction of each civic vote.
+The same page shows how much ETH is left, and for how many more votes that is enough. Voters and guardians never pay. **Whoever loses the volume `install` loses both accounts and the L2** ([Backups](./self-hosting/backups.md)).
 
-Keep the Node account funded with a little ETH: it pays for publish, roll sync, guardian relays,
-close and finalize. `/setup` step 6 shows its balance.
+To take ETH out again, import the key into a wallet such as MetaMask and send it from there: `docker compose exec node cat /install/node.key`,
+and the same for `operator.key`. Do it when no civic vote is going on. Whoever sees such a key owns the account and the L2.
+
+Choose real proofs or a contract that takes this server's word. With real ones somebody has to make them: this server, or [another machine](./self-hosting/prover.md) (**Site admin > Civic votes: proofs**). Without a prover, ballots are taken but no result appears.
+
+### A vote, step by step
+
+1. **Make it** in the office and choose *Civic vote*. It has at most 4 questions with one answer each, and at most 8 answers in all. Voters answer every question, so add an answer such as *Abstain* where they may skip one.
+2. **Invite guardians**: at least 2, at most 16, people who do not all depend on you. Each gets a link by email that works once, within 14 days; if the site cannot send email, the page shows the link and you send it. The guardian signs in, chooses a passphrase, and presses *Make my key*. Their browser makes the key and saves it as a file. File and passphrase together open the key on any device. **Without them their part is lost, and nobody can bring it back.**
+3. **Set the rules**: how many guardians open the result (2 to 8; a majority if you say nothing), and how many ballots a result needs (at least 5).
+4. **Fix it and let the guardians sign.** Each presses *Make my part*, and when all have, *Check everything and sign*, both in the same browser. Before signing they compare the check code by telephone: if it differs, somebody was shown something else. To change something now, press *Stop*; the guardians keep their keys and sign again.
+5. After the last signature the site puts the vote on L1 by itself. **From then on nobody can change it, not even you.**
+6. **Registration** closes an hour before the start (`ROLL_CLOSES_BEFORE_SECONDS`; 2 minutes on the practice chain). Then the whole roll goes to L1 at once, by itself.
+7. **Voting** opens and closes by itself. The voter's device makes the ballot and its proof; there is no PIN and no voting pass. If a passkey cannot carry the voter's key, only the browser in which they registered can vote; the page says so.
+8. **The result.** The operator brings the end to L1, and the guardians get a message. Each presses *Open my part of the result*. As soon as enough have, the operator posts the total with a proof that L1 checks. With fewer ballots than you required, the total stays closed for good. If too few guardians come within 90 days, there is no result.
+
+Guardians who prefer a terminal find the commands for each step on the office's page of the vote, under **A guardian who works in a terminal** (`npm run desk -- join <room>`, then `deal`, `sign` and `open`). They send you the files that these write, and you hand them in on the same page; nothing in them is secret. Guardians get reminders ([below](#notifications-and-operator-alerts)), and you can set deadlines for them.
+
+### The end of a vote
+
+**Ethereum takes the ballots of a vote for a quarter of an hour after its end, and never again.** That is in the contract, so that nobody can add ballots later. What this site has not brought there by then is lost. So:
+
+- Fifteen minutes before the end the operator brings everything to L1 that it has. If the server fails after that, only the ballots of the last minutes are at stake.
+- When something is in the way around the end of a vote, the super admin gets an urgent alert, by email as well: the L2 does not run, the Ethereum server does not answer, or there is no ETH.
+- `./update.sh` changes nothing from ten minutes before the end of a vote until twenty minutes after it. Do not restart the server by hand in that time either.
+- Should ballots be lost all the same, the office, the super admin and everybody who looks at the result read how many. Then decide whether the vote has to be held again.
+
+### Votes on the first contract
+
+Votes that were on `ZkVotingRollup` when the site was updated go on there until they are counted; new ones are never made there. Their steps stay in the back office under **Guardians and tally**: guardians use the same page (`/guardian/<election id>`) or `npm run guardian:rollup` (in `apps/node`), and the site syncs the roll until the start, closes the vote after its end, and posts the totals once enough guardians have opened their part. Voters of these take a vote pass, and the table of **L1 jurisdictions** in `/admin` concerns only them. The practice chain has to stay for as long as they run.
 
 ### The L2 operator
 
-`node rollup/main.mjs` in the `l2` service (`npm run l2:operator` outside Docker). It needs an
-account registered with `setOperator` (`OPERATOR_PRIVATE_KEY`, pays batch gas) and shares
-`L2_BALLOT_TOKEN` with the Node. Its state file is `rollup-operator.json` on `l2-data`; back it
-up. Details: [`L2.md`](./L2.md), [`l2/README.md`](../l2/README.md).
+`node rollup/main.mjs` in the service `l2` (`npm run l2:operator` outside Docker). It takes its settings from what `/setup` has saved, starts anew when they change, and waits in standby until there are any. Its files are on `l2-data`; **make a backup once a civic vote has started** ([why](./self-hosting/backups.md#when-only-the-files-of-the-l2-are-lost)). If it is away for some seconds, voters' devices send their ballots again by themselves. If it stays away, others can go on for it: [L2](./L2.md#when-something-goes-wrong).
 
-If the operator ignores the L1 priority queue for 3 days, anyone can call
-`activateDesertMode()`. That is permanent: closed elections finish; an open one can be closed
-once from the last proven state (`desertClose`, using `GET /v1/elections/:id/desert-proof`).
+```bash
+docker compose logs -f l2
+curl -fsS http://127.0.0.1:3000/l2/v2/status     # "troubles" is empty when all is well
+```
 
-### Deploying the rollup
+When the Ethereum server wants a password, set `L1_RPC_AUTH_TOKEN`: L1 JSON-RPC calls then send `Authorization: Bearer <token>`. The value is never logged.
 
-On the local stack, Compose's `l1-deploy` does it. A public deployment happens **once** per chain
-and is shared by everyone; it needs the batch circuit's verifying key, which does not exist yet.
-See [`L2_VPS_SETUP.md`](./L2_VPS_SETUP.md).
+### Several bodies on one site
 
-### Block explorer
+One site can serve several jurisdictions (`/admin` > **Jurisdictions**), each with its own officers and roll. All their civic votes are on the site's one L2.
 
-Node route `/explorer`. **Rollup batches** (`/explorer#/rollup`, `GET /api/explorer/rollup`) lists the operator's batches and status, without the live pending-ballot count. The poll explorer (`GET /api/explorer/blocks`) shows what happened in block N: commitments, nullifiers, reason codes, tallies, batches — **not** ballot choices. Vote proofs and public turnout publish hourly from the first ballot, on a block `DISCLOSURE_DELAY_SECONDS` (default 1800) after that hour closes. `RESULTS_MIN_VOTES` (default **100**; the gate opens once 100 voters have cast their first ballot) gates poll per-choice counts only. After that gate, hourly choice sums publish on the same delay, and a published block stays as first published. Blocks smaller than `DISCLOSURE_MIN_BLOCK_VOTES` (default 10) merge forward. A person leaving a voting office at 08:59 cannot be matched to a 09:00 tick; the block is 09:30 at the earliest. Local instant demo: `DISCLOSURE_INTERVAL_SECONDS=0`. On load, a `poll_params` or `poll_tally` row that has no stored source order is recovered from `closeBlock`, `sequence`, or `postedAt` on the payload, so a later close block can become the latest row. Lookups use that stored order, or the same fields on the payload when the stored order is missing. The poll-params sequence is per process: two Node instances can issue the same sequence, which raises `poll_params_conflict`, and `postedAt` still orders a later clock. When sequence and postedAt are both equal, the first row stays latest. [`docs/BLOCK_EXPLORER.md`](./BLOCK_EXPLORER.md).
+---
 
-### Outcomes monitor
-
-Public SPA `/outcomes` (alias `/monitor`) plus `GET /api/outcomes` and `GET /api/outcomes/:id`. For a civic vote the detail also runs the L1 audit (`verification.l1`, the same checks as `verify-rollup`); an unreachable L1 is reported, not treated as a failure. Every election is grouped **before / during / after** voting from chain and election state (`Created`/`RollFrozen`, `Open`, `Closed`/`Tallied`). The Node runs the public auditor pack (`tools/auditor` / `GET /api/elections/:id/artifacts`) plus freeze-root and L1 hash checks. During voting the page shows disclosed turnout only — never unofficial option counts. The final tally appears only after it is posted. This is not `/receipt` and not `/elections/:id/results`.
-
-### Passkeys
-
-WebAuthn with PRF wraps a secp256k1 smart-account key. The Merkle leaf is Poseidon(trapdoor, nullifierSecret), not the address. A person may register **up to 5** passkeys; any of them can sign in. [`docs/PASSKEYS.md`](./PASSKEYS.md).
-
-### Emails (primary)
-
-Up to **5** addresses per person. Exactly one is **primary** whenever any email exists. MFA (except email-as-username login) and the Terms PDF use the primary inbox. Caps are code constants — **no new env vars**. [`docs/IDENTITY.md`](./IDENTITY.md).
+## What the site does by itself
 
 ### Notifications and operator alerts
 
-**Notifications.** Every notice shows in the back office under *Notifications*. Each person chooses, per kind, whether it also comes by email (*Here and by email*) or not (*Here only*). Settings live on the same panel (`GET`/`PUT /api/me/notification-prefs`). The defaults are email for all three kinds; a person with no contact email (or sign-in email) gets in-app notices only. Notices and emails are written in the language the person last used the site in.
+**Notifications.** Every notice shows on the person's own page (*My desk*) and in the back office under *Notifications*. Each person chooses there, per kind, whether it also comes by email (`GET`/`PUT /api/me/notification-prefs`). The default is email for all three kinds; a person without an address gets notices on the site only. Notices and emails are written in the language the person last used the site in.
 
 | Kind | Who | What |
 | --- | --- | --- |
-| Voting | Voters on the roll of a civic election | Voting opened · closes in 24 hours · closed · results published. Also the older registration notices (pending, registered, denied, disqualified). |
+| Voting | Voters on the roll | Voting opened · closes in 24 hours · closed · results published. Also what becomes of their registration: asked, admitted, not admitted, taken off, a new device, the vote called off. |
 | Duties | Registrars and clerks | One digest a day per election while registration requests wait (only when new ones arrived). |
 | Duties | Clerks and election staff | Voting closed · results published · guardian reminders from the second stage on. |
-| Duties | Guardians (a rollup guardian record with `userId`, or `contactEmail` for someone with no account) | Key ceremony open (commit and deal shares) · decryption shares needed when the tick finds fewer than the threshold (`THRESHOLD_NOT_MET`). Reminders escalate: at once to the guardians, after 24 hours also to the clerks and staff, after 72 hours also to the super admin, marked urgent. |
+| Duties | Guardians | Make your part · check and sign · open the result: each only to those who have not done it yet. Reminders escalate: at once to the guardians, after 24 hours also to the clerks and staff, after 72 hours also to the super admin, marked urgent. A guardian without an account gets the email all the same. |
 | Duties | Super admin and tally operators (ERC-20 polls) | Poll scheduled · open · closes in 24 hours · closed · tally due (reminders after 24 and 72 hours) · tallied · tally failed (a real error, not "close block not final yet"; at most once an hour). |
-| Alerts | Super admin | Node alerts (below). |
+| Alerts | Super admin | What needs somebody (below). |
 
-How it works: a small event bus (`src/events.mjs`). The rollup tick and the poll tally route emit one event each; a scan every minute (`src/lifecycle.mjs`) turns clock times into events (opened, closing soon, closed) and records each in a ledger so nothing is sent twice, including after a restart. The first scan on a node only records what is already true, so upgrading does not mail everyone about past elections.
+How it works: a small event bus (`src/events.mjs`). A scan every minute (`src/lifecycle.mjs`) turns clock times into events (opened, closing soon, closed) and records each in a ledger so nothing is sent twice, including after a restart. The first scan on a site only records what is already true, so an update does not mail everyone about past elections.
 
-**Email pacing.** Email goes through the same mailer as sign-in codes (AWS SES). Per person, at most one message per `NOTIFY_DIGEST_MINUTES` (default 15); several notices in that window go out as one digest. The whole node sends at most `NOTIFY_EMAIL_PER_MINUTE` (default 60) a minute; the rest wait for the next minute. Urgent notices (escalated guardian reminders, failed tallies, critical alerts) skip the per-person wait but not the node cap. A message that fails is retried twice, then dropped. Without SES (`SES_FROM_ADDRESS` + `AWS_REGION`), nothing is queued: notices stay in-app.
+**Email pacing.** Notices go through the same mail service as sign-in codes. Per person, at most one message per `NOTIFY_DIGEST_MINUTES` (default 15); several notices in that window go out as one digest. The whole site sends at most `NOTIFY_EMAIL_PER_MINUTE` (default 60) a minute; the rest wait. Both are in Site admin > Settings. Urgent notices (escalated guardian reminders, failed tallies, critical alerts) skip the per-person wait but not the cap. A message that fails is retried twice, then dropped. Without a mail service nothing is queued: notices stay on the site.
 
-**Operator alerts.** Background work used to fail into the log only (for example a node account out of ETH, so the tick cannot close or finalize a vote). Now the node keeps alert records — severity (notice, warning, critical), source, first seen, last seen, how many times, resolved — and shows open ones as a banner at the top of the back office and `/admin` for platform admins and the clerks and staff who run elections. The banner also shows the node account's L1 balance (and about how many transactions it still covers) and the L2 status, so the balance is visible after setup too. The super admin can mark an alert resolved; most resolve themselves when the check passes again.
+**Operator alerts.** The site keeps alert records — severity (notice, warning, critical), source, first seen, last seen, how many times, resolved — and shows open ones as a banner at the top of the back office and `/admin`, for platform admins and the clerks and staff who run elections. The banner also shows the site's ETH and the state of the L2. The super admin can mark an alert resolved; most resolve themselves when the check passes again.
 
 Checks run every `NOTIFY_SCAN_SECONDS` (default 60) on the active writer:
 
 | Alert | When |
 | --- | --- |
-| Node account low on ETH (warning) / out of ETH (critical) | Fewer than about 20 transactions left, or below the minimum set on `/admin`. |
-| L1 RPC unreachable (critical) | The balance read fails. |
-| L2 operator not healthy | `/health` says degraded, starting or standby (warning) or cannot be reached (critical). |
+| The site is running out of ETH (warning) / has too little (critical) | Not enough for one more civic vote at today's prices, or less than the minimum that you have set on `/admin` · less than a quarter of a vote. Both accounts count together. |
+| The Ethereum server does not answer (critical) | The balance cannot be read. |
+| The L2 is not healthy | It says degraded, starting or standby (warning), it cannot be reached (critical), or something has kept it from its work for three minutes (warning): the alert says what. |
+| The last ballots of a vote are at risk (critical) | From fifteen minutes before the end of a civic vote until fifteen after it, when the L2 cannot be reached or says what keeps it from its work. See [The end of a vote](#the-end-of-a-vote). |
+| Ballots came too late (critical) | The operator had ballots that did not get to L1 in time. It says how many. It stays until you mark it as resolved. |
 | Writer lease lost (critical) | This copy was the writer and no longer holds the lease. It refuses changes; the alert still shows and still posts to the webhook. |
-| Email delivery failing (warning) | A send failed since the last check. Clears after a successful send. |
-| Background work failing for a vote | The rollup tick failed three times in a row for one election (critical when the error says insufficient funds). Clears on the next good tick. |
+| Emails fail (warning) | A send failed since the last check. Clears after a successful send. |
+| A vote does not go on | The background work failed three times in a row for one election (critical when it says there is too little money). Clears on the next good try. |
 
 A new alert, or one that becomes more severe, sends one notice to the super admin (email per their settings, urgent when critical). A critical alert still open after 24 hours is sent once more. Repeats only update *last seen* and the count.
 
@@ -404,145 +208,121 @@ A new alert, or one that becomes more severe, sends one notice to the super admi
 
 `event` is `alert.raised`, `alert.escalated`, `alert.reminder`, `alert.resolved`, or `test` (the *Send a test* button). Set `ALERT_WEBHOOK_SECRET` to add `x-zk-voting-signature: sha256=<HMAC-SHA256 of the body>`. Nothing in the payload names this project or its maintainers; a fork's alerts go only where its own operator points them. The same panel sets an optional minimum balance in ETH, and *Check now* runs the checks at once. API (super admin): `GET /api/ops/alerts`, `POST /api/ops/alerts/check`, `POST /api/ops/alerts/:id/resolve`, `GET`/`PUT /api/ops/alert-settings`, `POST /api/ops/alert-settings/test`.
 
-### Civil registration approval and credential review
+### Two containers during a deploy
 
-A voter’s `POST /api/elections/:id/register` is **pending** until a registrar or clerk of that election’s jurisdiction approves (`POST .../registration-requests/:requestId/approve`) or denies. Officers of that jurisdiction may still insert a commitment immediately from the back office.
+On a platform that overlaps the old and the new container, only the holder of the writer lease writes. The other one stands by: `/health` is HTTP 200 with `"mode":"standby"`, reads work, and writes get 503 `maintenance handover` until it takes over. Do not require `mode=active` in a probe. The L2 has no lease and must not be overlapped. [Rolling updates](./self-hosting/rolling-updates.md); failure modes: [`ROLLING_UPDATES.md`](./ROLLING_UPDATES.md).
 
-For large rolls the Registrar panel has an **eligibility list** import (emails or external voter
-ids, preview first; listed people are approved as soon as they ask, and can be invited by email),
-**copy the roll** from an earlier election (opted-in or listed people only, commitments only), and
-**bulk approve / deny** with filters. A voter who lost their passkey asks from the register page
-("I lost my device"); the request shows as "Lost device" and is approved one by one. See
-[`docs/IDENTITY.md`](./IDENTITY.md).
+### A demo (`IS_DEMO`)
+
+`IS_DEMO` marks the disposable public demo. **If the variable is not set, this install is not a demo.** Only `true` or `1`, in any case, is one. Blank, `false`, `0`, and any unrecognised value are not (an unrecognised value is logged). A real site leaves it unset; `./setup.sh` does not touch it.
+
+When `IS_DEMO=true`, the node schedules one monthly soft-delete. Even UTC months (January, March, …) soft-delete sessions and attributable poll ballots of logins already flagged by the abuse rule in `apps/node/src/demoPurge.mjs`. Odd UTC months (February, April, …) soft-delete user-data rows and keep the election shells, the super-admin account, and setup state. Rows stay in the store with `is_deleted=true`. No job is registered when `IS_DEMO` is not exactly that true value, and the job body checks again and does nothing.
+
+---
+
+## What everybody can see
+
+### Block explorer
+
+`/explorer`. **Rollup batches** (`/explorer#/rollup`, `GET /api/explorer/rollup`) lists what the L2 has brought to L1. The poll explorer (`GET /api/explorer/blocks`) shows what happened in block N: commitments, nullifiers, reason codes, tallies — **not** ballot choices. Votes and turnout of polls publish hourly from the first ballot, on a block `DISCLOSURE_DELAY_SECONDS` (default 1800) after that hour closes. `RESULTS_MIN_VOTES` (default **100** voters) gates per-choice counts only. Blocks smaller than `DISCLOSURE_MIN_BLOCK_VOTES` (default 10) merge forward, and a published block stays as first published. A person leaving a voting office at 08:59 cannot be matched to a 09:00 tick; the block is 09:30 at the earliest. All three are in Site admin > Settings, and stay as they are while people vote. More: [`BLOCK_EXPLORER.md`](./BLOCK_EXPLORER.md).
+
+### Outcomes monitor
+
+`/outcomes` (alias `/monitor`), `GET /api/outcomes` and `GET /api/outcomes/:id`: every election before, during and after voting. During voting it shows disclosed turnout only, never unofficial option counts. The final count appears only after it is posted.
+
+For a civic vote it asks L1 (`verification.l1`): does this site show the questions, options and times that the guardians have signed, has every guardian signed, do the counts add up, and does the contract check real proofs? A server that does not answer is reported, not treated as a failure. For a poll it runs the public auditor pack ([`AUDITOR.md`](./AUDITOR.md)). This is neither `/receipt` nor `/elections/:id/results`.
+
+After the end **and** a final count, the site issues a locked **official outcome PDF** (how many people voted for each option, when voting started, when it ended). Subscribing to that email is opt-in on `/me`; casting a ballot never creates a subscription. Platform admin customizes letterhead and intro on `/admin`; the QR verification mark and SHA-256 / HMAC seals cannot be removed. Anyone can drop the file (or scan the QR at `/o/<reportId>`) on `/outcomes/verify` to confirm the bytes still match.
+
+---
+
+## People and their accounts
+
+### Signing in
+
+A new site offers **passkeys** and **email codes**. Site admin > Settings > *Ways to sign in* (`SIGN_IN_METHODS`) adds Ethereum wallets, and numbers of licences or passports that the office has checked, with a code by email. A site from before December 2026 keeps the ways it had. Registering a licence oneself, and smart cards, are mock-ups: they exist only outside production or on a demo.
+
+As soon as the site can send email, signing in with anything takes a **6-digit code from an email** as well. *Signing in also takes a code from an email* (`REQUIRE_EMAIL_MFA`) changes that. **Yes without a working mail service locks everybody out, you too.**
+
+People may have up to **5** passkeys and **5** email addresses. Exactly one address is **primary** and gets codes and the Terms. Polls also ask for a **vote PIN** (4–8 digits, on a keypad whose digits are shuffled per person); civic votes do not.
+
+`ALLOW_DEV_LOGIN=1` (or `NODE_ENV=test`) opens `POST /api/auth/dev-login` for local tests. It asks for nothing. A site that people use must leave it off.
+
+Every request, answer and error code: [`IDENTITY.md`](./IDENTITY.md), [`PASSKEYS.md`](./PASSKEYS.md).
+
+### Registration and identity
+
+A voter’s request is **pending** until a registrar or clerk of that election’s jurisdiction approves or denies it. For large rolls the Registrar panel in the back office has an **eligibility list** import (emails or external voter ids, preview first; listed people are approved as soon as they ask, and can be invited by email), **copy the roll** from an earlier election (opted-in or listed people only), and **bulk approve / deny** with filters.
+
+What stands on the roll of a civic vote only the voter's own device can make, anew for each vote. So people whom you copy are approved in advance, and confirm once on the page of the vote. A voter who lost their passkey asks from the register page ("I lost my device"); the request shows as "Lost device" and is approved one by one, before registration closes.
 
 Smart cards and driver’s licenses / passports (up to **5** live of each) are listed at `GET /api/office/credentials`. Officers revoke an expired civil registration with `POST /api/persons/:id/methods/:methodId/revoke`. Login on a revoked or expired credential is `403 CREDENTIAL_REVOKED` / `CREDENTIAL_EXPIRED`.
 
-A later DMV / AAMVA / national-eID connector can `POST /api/integrations/credentials/status` with `CREDENTIAL_PROVIDER_SECRET` (header `x-zk-voting-provider-secret` or `Authorization: Bearer`). Unset secret → `501 CREDENTIAL_PROVIDER_MANUAL`. Review is **manual** until that secret is set. [`docs/IDENTITY.md`](./IDENTITY.md).
+A later DMV / AAMVA / national-eID connector can `POST /api/integrations/credentials/status` with `CREDENTIAL_PROVIDER_SECRET` (header `x-zk-voting-provider-secret` or `Authorization: Bearer`). Unset secret → `501 CREDENTIAL_PROVIDER_MANUAL`: review is by hand until it is set. `CREDENTIAL_PROVIDER_ID` is the provider's id on updates (`manual` by default).
 
-| Env | Role |
-| --- | --- |
-| `CREDENTIAL_PROVIDER_SECRET` | Shared secret for the status webhook. Empty = manual officer review only. |
-| `CREDENTIAL_PROVIDER_ID` | Provider id recorded on updates (`manual` by default). |
+### Taking somebody off the roll
 
-### Sign in (email, Ethereum, smart card, license/passport)
+Only the jurisdiction's disqualification officers may do that. Every mark has a **reason code** from the public catalog, an evidence **hash**, issuer and timestamp. No silent deletes: revocation is an event.
 
-Returning users sign in on `/`, `/admin`, and `/back-office` (same chrome). First-time **registration** is still `/register`. Requesting a place on an election roll waits for a **registrar or clerk** of that election’s jurisdiction to approve. Every path except gated `dev-login` completes with a **6-digit email code via AWS SES** when `SES_FROM_ADDRESS` and `AWS_REGION` are set.
+- **Civic vote:** possible until shortly before the start. If registration has closed already, the roll on L1 is written once more. In the last third of the time between the end of registration and the start (the last 20 of 60 minutes) that would come too late, so the site refuses it (`ROLL_FINAL`).
+- **Poll:** marks after the roll freeze are refused unless the poll was created with `lateUpdateAllowed` (default false, discouraged).
 
-**Email (username)**
-
-1. `POST /api/auth/email/start` `{ email }`
-2. SES delivers the OTP
-3. `POST /api/auth/mfa/verify` `{ code }` — set `zk-voting.sid`
-
-**Passkey**
-
-1. `POST /api/auth/passkey/login/begin` — discoverable / resident-key options (no username). An optional `handle` scopes `allowCredentials` when the authenticator cannot discover the passkey.
-2. Browser `navigator.credentials.get` (WebAuthn assertion).
-3. `POST /api/auth/passkey/login/finish` — verify assertion, then email MFA when required.
-4. The credential id already maps to a Person. Roles are unchanged (`voter`, `clerk`, `platform_admin`, …).
-
-ZK-Voting implements this with `@simplewebauthn/server`, Express, and the JSON store: challenge, assertion, then an HttpOnly session.
-
-**Ethereum wallet**
-
-1. Connect a wallet (EIP-1193 `eth_requestAccounts`).
-2. `POST /api/auth/web3/challenge` `{ address }` — SIWE-like **login** message (nonce stored on the Node; the client message is not trusted).
-3. Wallet `personal_sign`s that message.
-4. `POST /api/auth/web3/login` `{ address, signature }` — verify, resolve the Person, then email MFA.
-
-Unknown passkeys, emails, cards, licenses, and wallets return `404` `UNKNOWN_CREDENTIAL` and **do not** create a person. Revoked or expired cards and licenses return `403 CREDENTIAL_REVOKED` / `CREDENTIAL_EXPIRED`. Binding a new wallet is `POST /api/identity/web3/verify` on `/register`. Extra wallets while signed in must sign `POST /api/me/eth-accounts`.
-
-Each person sets a **vote PIN** (4–8 digits) on Identify yourself. Change it anytime. Forgot PIN emails an MFA code (`POST /api/pin/forgot` or `POST /api/me/pin/forgot`) and then the person sets a new PIN on the phone keypad. At ballot submit the keypad **layout stays 3×3+0** but the **numbers are shuffled per person**; the UI does not accept keyboard PIN entry. A signed-in vote needs a one-use `pinToken`.
-
-`ALLOW_DEV_LOGIN=1` (or `NODE_ENV=test`) keeps `POST /api/auth/dev-login` as a **local/test fallback** only. It skips MFA. It is not the primary officer path. Production (`master`) must leave it off.
-
-RP id, origins: [`docs/PASSKEYS.md`](./PASSKEYS.md). Person binding rules: [`docs/IDENTITY.md`](./IDENTITY.md).
+The operator's job is to keep the site and its L2 up and its account funded — not to decide who is eligible.
 
 ### Terms of Use (`/terms`)
 
-Public page `/terms` (nav on public, registered, and officer chrome). Canonical source is `apps/node/legal/terms.md`. The Node builds a **deterministic PDF 1.4** from that markdown (fixed CreationDate, Helvetica — no host timestamps).
+The software comes with a template, `apps/node/legal/terms.md`, with gaps to fill in. **Write your own under Site admin > Terms of Use before you let people in, and have a lawyer read it.** It cannot be published while gaps or the note of the template are in it.
 
-| Fingerprint | What is hashed | Where it lives |
-| --- | --- | --- |
-| **PDF SHA-256** (canonical, 64 hex) | Exact PDF bytes (the SES attachment) | `user.termsHash`, `termsAcceptances[].pdfSha256`, `X-Pdf-SHA256` on `GET /terms.pdf` |
-| Markdown SHA-256 | UTF-8 markdown body after YAML front matter | Published on `/terms` and stored as `markdownSha256` next to the PDF hash |
-
-Acceptance (checkbox on `/register`, or “I agree” while signed in on `/terms`) writes **who, when, version, both hashes, and whether the PDF was emailed**. New-person identity APIs require `{ acceptedTerms: true }` (`TERMS_REQUIRED` otherwise). Viewing `/terms` while signed in records one `view` per session + current PDF hash. Public `GET /api/terms` does not include PII.
-
-The PDF is emailed with **AWS SES** on first accept of a hash, using the same env as MFA. Vote-receipt PDFs use PDF Standard Security so they cannot be edited; `/receipt` checks SHA-256 of the exact bytes.
-
-A separate public monitor at `/outcomes` (alias `/monitor`) lists every election before / during / after voting from chain and election state. It runs the public auditor pack plus freeze-root and L1 checks. During voting it shows disclosed turnout only; option counts appear in the final tally. It is not the receipt portal.
-
-After `cutoffTime` has fully expired **and** a final tally is posted, the Node issues a locked **official outcome PDF** (how many people voted for each option, when voting started, when it ended). Subscribing to that email is opt-in on `/me`; casting a ballot never creates a subscription (see "Ballot unlinkability" below). Platform admin customizes letterhead and intro on `/admin`; the QR verification mark and SHA-256 / HMAC seals cannot be removed. Anyone can drop the file (or scan the QR at `/o/<reportId>`) on `/outcomes/verify` to confirm the bytes still match.
-
-| Variable | Role |
-| --- | --- |
-| `VOTE_FQDN` | Voting subdomain, e.g. `vote.domain.tld`. When set, official links default to `https://` that host |
-| `PUBLIC_BASE_URL` | Origin printed in the official-PDF QR (defaults to `https://$VOTE_FQDN`, else the first WebAuthn origin) |
-| `SES_FROM_ADDRESS` | From address (required to send) |
-| `AWS_REGION` (alias `SES_REGION`) | SES region |
-| `SES_CONFIGURATION_SET` | Optional SESv2 configuration set |
-
-SESv2 Simple content cannot attach files. The Node sends **raw MIME** (`multipart/mixed`) with `zk-voting-terms.pdf`. A second accept of the same PDF hash does not resend (`already_sent_this_hash`). If SES is unset, the Node still records the accept and **captures** the message in-process (tests use `mailer.lastTermsPdf()`, same pattern as MFA OTP capture).
-
-**Terms updated (sign-in).** `plainTextSha256` is SHA-256 of the UTF-8 `/terms` plain text (the markdown body after front matter; same digest as `markdownSha256`). Each member stores `termsNotifiedHash` and `termsNotifiedAt`. On the next sign-in (dev login, or after email MFA), if that hash differs from the current plain-text hash, the same AWS SES mailer sends one message: the terms PDF attached and a link to `/terms`. It is sent once per member per hash. The hash and timestamp are written only after the send succeeds. A send failure is logged as `userId` plus `reason=send_failed` (no address, no message body, no credentials) and sign-in still succeeds; the next sign-in tries again. A member with no email is skipped and not marked notified. Opening an older `zk-voting.json` backfills the two fields to null and raises `meta.version` to 8. No new environment variables: `SES_FROM_ADDRESS`, `AWS_REGION`, and optional `PUBLIC_BASE_URL` (the link origin).
-
-Store (private `apps/node/data/zk-voting.json`, gitignored):
-
-```
-termsAcceptances: [{ id, action: "accept"|"view", userId, handle, email, sessionId,
-  termsVersion, pdfSha256, markdownSha256, hashOf: "pdf-bytes", emailed, emailedAt, createdAt }]
-users[].termsHash / termsVersion / termsAcceptedAt / termsEmailSentAt / termsEmailHash
-users[].termsNotifiedHash / termsNotifiedAt
-```
-
-Changing `legal/terms.md` changes both hashes. Prior rows keep the hash that was current when the person accepted. Version 3 is a **placeholder template**: before real voters accept it, replace every bracketed field (operator name, governing law, contacts, liability cap, retention) and have counsel review it. Each edit changes the hash and asks every signed-in person to accept again, so finish the edits before launch. A person who accepted an earlier version keeps that PDF hash; the next acceptance stores the new one.
+- Every version is kept for good, with the file that people got: a PDF, or a text file where the PDF's font lacks the letters. An update of the software never touches your text.
+- A new version either asks everybody to agree again at their next sign-in, or is marked as a correction and does not. Nobody is kept from voting by that.
+- Agreeing (the checkbox on `/register`, or “I agree” on `/terms`) records **who, when, which version, the SHA-256 of the file and of the text, and whether it was emailed**. New people cannot register without it (`TERMS_REQUIRED`). `GET /api/terms` has no personal data.
+- The file goes to the person by email when they agree, and once more to everybody at their next sign-in after a new version. A message that fails does not stop the sign-in; the next one tries again.
 
 ### Feedback (`/feedback`)
 
-Public page `/feedback` (nav and footer on the voter SPA, and the footer on admin, back office, and the explorer). `POST /api/feedback` emails the platform super admin through the same AWS SES mailer as MFA and the Terms PDF. The message is not a vote receipt. It is not written to `zk-voting.json`, not written to civic L2, and not logged at info level.
+`POST /api/feedback` emails the super admin. The message is not stored, not part of any vote, and not logged.
 
-**Inbox.** The To address is the `platform_super_admin` person’s `contactEmail`, or that person’s sign-in email if no contact email is set. Set `SUPER_ADMIN_EMAIL` at deploy time (see [Platform super admin](#platform-super-admin)) to fill `contactEmail` on boot. If neither address is set, the Node **fails closed**: it logs a warning naming the missing super-admin email, returns `503 FEEDBACK_UNAVAILABLE`, and does not drop the message silently. The visitor sees “Feedback cannot be delivered right now. Please try again later.” The same `503` is returned when SES is not configured (`SES_FROM_ADDRESS` and `AWS_REGION` both required) unless `SES_DRY_RUN=1` with those two set (capture, no SES call) or the process is allowed to capture mail (`NODE_ENV=test` or `ALLOW_CAPTURE_MAILER=1`).
+**Inbox.** The super admin's `contactEmail`, or their sign-in email if there is none ([Platform super admin](#platform-super-admin)). Without an address, or without a mail service, the site **fails closed**: it logs a warning, returns `503 FEEDBACK_UNAVAILABLE`, and the visitor sees “Feedback cannot be delivered right now. Please try again later.”
 
-The visitor must tick the checkbox that feedback becomes the property of the project’s legal owner. The server rejects a missing tick with `400 ASSIGNMENT_REQUIRED`. The acceptance record (timestamp, terms version, PDF SHA-256, markdown SHA-256) is in the email and on one info log line. That log line does not include the message, the name, or the reply address.
+The visitor must tick the checkbox that feedback becomes the property of the project’s legal owner (`400 ASSIGNMENT_REQUIRED` otherwise). That acceptance (time, Terms version, both hashes) is in the email and on one log line, without the message, the name, or the reply address. The email may include User-Agent and Accept-Language. It does not include an IP address, a cookie, a voter id, or any election field.
 
-| Env | Role |
-| --- | --- |
-| `SES_FROM_ADDRESS` | From address. Required to deliver, including dry-run. |
-| `AWS_REGION` (alias `SES_REGION`) | SES region. Required with the From address. |
-| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Optional. Empty uses the host IAM role. |
-| `SES_CONFIGURATION_SET` | Optional SESv2 configuration set. |
-| `SES_ENDPOINT` | Optional SESv2 endpoint override. |
-| `SES_DRY_RUN` | `1` captures the message and does not call SES. Still requires From + region. |
-| `FEEDBACK_RATE_WINDOW_SECONDS` | Gap between accepted submissions from one IP. Default `3600`. Values below `3600` are raised to `3600` (at most one per hour). A larger value waits longer. |
-| `FEEDBACK_MIN_SUBMIT_MS` | Minimum time from form open to submit. Default `3000`. |
-| `FEEDBACK_MAX_BODY_BYTES` | Maximum POST body. Default `16384`. The message is also capped at 4,000 characters. |
-| `TRUST_PROXY` | Set to `1` when a reverse proxy is the TCP peer, so the limit uses the client address. Unset keys the limit on the socket peer. |
+**Rate limit.** One **accepted** submission per IP per hour, in memory on that process. The next one gets `429` with `Retry-After`. A missing checkbox, honeypot hit, too-fast submit or oversized body does not count. The limits are in Site admin > Settings > Contact form. `TRUST_PROXY=1` behind a reverse proxy makes the limit use the client's address; `./setup.sh` sets it.
 
-**Rate limit.** One **accepted** submission per IP per window, in memory on that Node process (not shared across replicas, cleared on restart). The second accepted-path submit returns `429` with `Retry-After` (seconds) and “You can send another message in about N minutes”. A missing checkbox, honeypot hit, too-fast submit, oversized body, or fail-closed delivery does **not** consume the slot. Another IP is not affected.
+### Mail service
 
-Reply-To is set only when the optional address validates. Names, the message, and request metadata are stripped of control characters. HTML in the mail is escaped. The email may include User-Agent and Accept-Language. It does not include an IP address, a cookie, a voter id, or any election field.
+Any SMTP server, or Amazon SES, under Site admin > Mail service, or with `SMTP_*` / `SES_FROM_ADDRESS` and `AWS_REGION` in the environment. SES wins when both are there. Send yourself a test before you save. The words of every email are under Site admin > Emails.
 
 ---
 
 ## Ballot unlinkability
 
-Goal: nothing the Node writes, relays, logs or emails ties a ballot (nullifier,
-`ballotHash`, receipt, ciphertext) to an account, session, email address or
-identity commitment. The Node-side mechanics:
+Goal: nothing the site writes, relays, logs or emails ties a ballot to an account, session, email address or place on the roll.
+
+### Civic votes
+
+- **The ballot says nothing about its voter.** Their device encrypts it to the guardians and proves that somebody on the roll makes it, once, without saying who. The number that stops a second ballot (the nullifier) comes from a secret that only that person's passkey gives. Nobody can tell whose it is, or that two votes come from the same person.
+- **It arrives without a name.** It goes to `/l2/v2/ballots` with no cookie, session, PIN or voting pass. The site hands it to the L2 before its accounts and its log come into play, and neither of them writes down who sent it. Devices fetch the whole roll and the whole list of ballots, never one entry.
+- **The receipt stays on the voter's device.** The site has no copy.
+- **What is left is the network.** Whoever runs the server can see from which address a ballot comes, and compare it with somebody who is signed in. A **relay** that somebody else runs takes that away: it passes the ballots on, sealed and mixed ([L2](./L2.md#run-an-election)). Name it on `/setup` (*More: voters' browsers and a relay*) or as `L2_RELAY_URL`.
+- Voters' devices also ask public Ethereum servers whether the vote is real. Those see that an address looks at this vote, and no ballot.
+
+### Polls
+
+These hold for polls, and for votes that are still on the first contract:
 
 - **Vote pass, then a cookie-less ballot.** Checks that need to know who is
-  voting (session, vote PIN, external-party clearance of an identity
-  commitment) run on `POST /api/elections/:id/vote-pass`. The browser sends only
+  voting (session, a place on the roll, vote PIN, external-party clearance of the
+  identity commitment) run on `POST /api/elections/:id/vote-pass`. The browser sends only
   an RSA-blinded value (RSA-FDH, domain `zk-voting.vote-pass.v1`, bound to the
   election id). It unblinds the signature locally and casts on
   `POST /api/elections/:id/vote` with `credentials: "omit"`, sending
   `{ token, signature }`. The Node checks the signature but cannot tell which
   issuance it came from. Spent passes are stored as a hash only, in a
-  collection with no user id or time. The key lives in `$DATA_DIR/vote-pass.key.json`
-  or the `vote-pass-rsa` row in `zkv_secrets`. Its public half is served by
-  `GET /api/elections/:id/vote-pass` and must stay the same for every voter.
-  When external parties are active, a ballot without a pass gets
+  collection with no user id or time, and written before the ballot is relayed. Every
+  election has its own key: a file under `$DATA_DIR/election-keys/vote-pass-rsa/`, or the
+  `vote-pass-rsa:<election id>` row in `zkv_secrets`. `GET /api/elections/:id/vote-pass`
+  serves the public half, and its fingerprint (`votePassKeyHash`) is on the public election
+  record. The browser refuses a key with another fingerprint. A ballot without a pass gets
   `403 VOTE_PASS_REQUIRED`.
   Older backups may still hold `votePassTags` keyed with `receiptPdfSecret`.
   Those tags tie a pass to a nullifier. Purge them. Current data keeps spent
@@ -551,8 +331,9 @@ identity commitment. The Node-side mechanics:
 - **Poll book.** `votePassIssued` holds, per election, sorted hashes of the
   voters who took a vote pass, so a restart cannot issue a second pass. It
   records who took part, never which pass or ballot is theirs (the pass is
-  blind). Deleting it reopens the double-pass gap until the batch circuit
-  proves eligibility.
+  blind). It also holds a hash of the blinded value, so that a voter whose
+  answer was lost gets the same signature again instead of losing the vote.
+  Whoever deletes it lets people take a second pass.
 - **Proxy voting.** A proxy takes a member's pass with `onBehalfOf`; the poll book entry is the
   member's, so the member and the proxy cannot both take it. The appointment row
   (`proxyAppointments`) records that it was used, never which ballot: the pass is still blind.
@@ -565,7 +346,7 @@ identity commitment. The Node-side mechanics:
   interval (hourly by default). Ballot rows are inserted at a random position.
   The Postgres `updated_at` column is floored to the hour for `votes`,
   `receipts`, `envelopes`, `votePassSpent`, `votePassIssued` and `elections`. The Node's own access log skips
-  `POST /api/elections/:id/vote` entirely: no line, no timestamp.
+  `POST /api/elections/:id/vote` and every receipt lookup entirely: no line, no timestamp.
 - **No subscription on vote.** Casting never creates an outcome-PDF
   subscription; it is opt-in on `/me`. Legacy `vote-default` rows are relabelled
   `legacy-default` and their timestamps floored to the day on load.
@@ -579,20 +360,19 @@ identity commitment. The Node-side mechanics:
   refused with `400 PLAINTEXT_BALLOT`. `ZKV_ALLOW_PLAINTEXT_BALLOTS=1`
   (`allowPlaintextBallots`) turns that off for ranked/IRV demos and tests only.
   It is **NON-PRODUCTION**. The Node does not copy a decoded ranking into `rankingPayload`.
-- **Relayed, not sent from the voter's wallet.** A civic ballot goes from the
-  browser to the Node (no cookies) and from the Node to the operator with
-  `L2_BALLOT_TOKEN`. It carries no identity commitment.
 
 ### `/vote` log policy (operators must enforce)
 
+The HTTPS that comes with the installation (Caddy) keeps no access log, and the site logs none of these requests. For everything of your own in front of it:
+
 - Do not log client IP, cookies, `Authorization`, user agent or request body
-  for `POST /api/elections/*/vote` at any layer: reverse proxy (nginx, Caddy,
-  Traefik), load balancer (ALB, Cloudflare), WAF, APM or packet capture.
-  Disable access logs for that path, or strip it to method, path and status
+  for `POST /api/elections/*/vote`, or for anything under `/l2/` and `/l1`, at any layer:
+  reverse proxy (nginx, Caddy, Traefik), load balancer (ALB, Cloudflare), WAF, APM or packet capture.
+  Disable access logs for these paths, or strip them to method, path and status
   with the timestamp truncated to the hour.
 - Do not keep request-level logs for `POST /api/elections/*/vote-pass` next to
   ballot data. If you keep them, keep them apart and short-lived.
-- Do not run a session-sticky load balancer on `/vote`. Do not add tracing
+- Do not run a session-sticky load balancer on these paths. Do not add tracing
   headers or request ids that are also set on signed-in requests.
 - Support dumps and backups of `zk-voting.json` / `zkv_rows` must not be joined
   with proxy logs.
@@ -602,43 +382,101 @@ identity commitment. The Node-side mechanics:
 - An operator watching live traffic can still guess by timing: a pass issued at
   12:00:01 and a ballot at 12:00:03 from the same network. The browser keeps
   the pass, so a voter who wants more distance can wait or use another network
-  before casting. Tor or a mixnet relay would close this; neither is built.
+  before casting. For civic votes a relay closes most of this; polls have none.
+- Enough guardians together with the L2's data could open single ballots of a civic vote.
+  They still do not say whose they are.
 - A malicious operator could serve a different vote-pass public key to each
-  voter and tag them. The key is served from one place and is the same for
-  everyone on an honest Node; auditors should compare its fingerprint from
-  several clients.
-- `POST /vote-pass` with an identity commitment and no session (polls with
-  external parties) is unauthenticated, like the old vote path. It is capped
-  once per commitment per election by the poll book. The nullifier still stops
-  a second counted ballot.
+  voter and tag them. The browser compares the key with the fingerprint on the
+  public election record, but the same operator serves that record. So the
+  receipt prints the fingerprint: voters and auditors who compare it from
+  several devices will notice.
+- A malicious operator could change the page itself. See
+  [`how_voters_privacy_is_protected.md`](./how_voters_privacy_is_protected.md#5-honest-limits).
 - A voter who opts into the receipt email gives their mail provider the holder
   token. With the token, `/api/receipts/verify` returns the nullifier. The
   tally does not open that ballot, so the token does not reveal the option.
   It can still show that the person voted.
-- The clearance entry point and per-ballot tally openings are not in the
-  client ABI. Plurality totals are an aggregate decryption. Ranked tally opens
-  each sealed ranking with `t` guardian partials and runs IRV (recomputable,
-  not ZK proof-verified; no verified shuffle).
+- Plurality totals of polls are an aggregate decryption. A ranked tally opens
+  each sealed ranking and runs IRV (recomputable, not ZK proof-verified; no verified shuffle).
 
 ## Secrets and production
 
-- Deploy keys, `ROLLUP_PRIVATE_KEY`, `OPERATOR_PRIVATE_KEY`, `L2_BALLOT_TOKEN` and proving keys are **not** in git.
-- `.env` is gitignored. `./setup.sh` writes it. Do not paste production RPC URLs with credentials into issues.
-- `RECEIPT_PDF_SECRET` (or `$DATA_DIR/receipt-pdf.secret`) is the HMAC / PDF owner-password material for locked vote-receipt PDFs **and** official outcome PDFs. It is not a voter password; readers open the PDF without one. Editing remains forbidden.
-- A civic result is certified on L1; nothing in the Node's store can change it. Do not edit a poll tally in the store after roll freeze.
+- **On the volume `install`**: `node.key` and `operator.key`, the keys of the site's accounts on L1, and with them the ETH and the L2; the L2 ballot token; the mail password; the hashes of the codes of machines for proofs. The site makes them itself. Back them up, and show them to nobody.
+- **In `voting_node/.env`** (readable for you alone, ignored by git): the password of the database, the setup code, and whatever you add. `ROLLUP_PRIVATE_KEY` and `OPERATOR_PRIVATE_KEY` there win over the keys on `install`. Do not paste RPC URLs with a key in them into issues.
+- **Never put a key into an image.** [`.dockerignore`](../.dockerignore) keeps `.git`, `node_modules`, `.env` and keys, `backups/`, Foundry `out/` `cache/` `broadcast/`, `apps/node/data`, and Circom trusted-setup files (`.ptau`, `.zkey`) out of the build. Host-specific mounts belong in `docker-compose.override.yml`.
+- `RECEIPT_PDF_SECRET` (or, when it is empty, a secret that the site makes itself and keeps in the database, without Postgres in `$DATA_DIR/receipt-pdf.secret`) is the HMAC / PDF owner-password material for locked vote-receipt PDFs **and** official outcome PDFs. It is not a voter password; readers open the PDF without one. Editing remains forbidden.
+- A poll without guardians (`site_key`, the default) has its tally key on this Node: the `poll-tally-key:<election id>` row in `zkv_secrets`, or a file under `$DATA_DIR/election-keys/poll-tally-key/`. Back it up with the rest: without it the poll cannot be counted. Whoever has the key and the ballots can open single ballots, so keep both as private as the database password.
+- Do not edit a poll tally in the store after roll freeze. A civic result is on L1; nothing in the site's store can change it.
 - `opens_ballots` elections run a **Feldman t-of-n** guardian ceremony (`p256-feldman-dkg-v1`). The Node stores public commitments and shares encrypted to each guardian’s transport key. It does not store a tally private key. After cutoff, `t` guardians decrypt the **summed** option ciphertexts (`aggregate:<option>`), not each ballot. The guardian CLI refuses a per-ballot partial on the AG ciphertext. See [`TALLY_GUARDIANS.md`](./TALLY_GUARDIANS.md). The ceremony is NON-PRODUCTION. Do not use it for a binding election. Ranked questions (polls, or sealed votes with the `sealedRankedChoice` opt-in) also need one `ranking:<rankingId>` partial per sealed `RK` ranking envelope, keyed by a random id; the guardian CLI emits them from the `rankings` list and skips excluded and deleted envelopes. Ranked choice on a sealed vote is an opt-in per-election setting (`sealedRankedChoice`, off by default, bound into `ballotSpecHash`; turning it on requires acknowledging a disclosure that voters also see). Polls always allow it. The voter seals the full ranking in a fixed-size `RK` envelope (one size per election) and its hash is folded into the proven AG tag, so it cannot be swapped after casting. Ranking hashes are published with the poll's hourly disclosure blocks. After cutoff, `t` guardians post `ranking:<rankingId>` partials, keyed by a random per-ballot id (never the nullifier); the opened set is published in sorted order. Trade-off: until a verified shuffle exists, guardians see each individual ranking in plaintext (not who cast it). The opened ranking carries the first-choice tag randomness `r` (needed for the cast-time first-choice check), so whoever opens the rankings (the Node, or `t` colluding guardians) can also match each ranking to its encrypted ballot, and so to that ballot's nullifier and hourly block (not to the voter's identity). `r` itself is never published in the opened set or the results. IRV is recomputable but not ZK-proven. Coercion: a voter who keeps `r` can show a coercer which on-chain ballot is theirs and then point to their ranking in the published set; a distinctive ranking pattern is a further coercion risk.
 
 ## Results on L1
 
-A civic vote's result is certified by `ZkVotingRollup.finalizeResult`, which checks the totals
-against the guardians' decryption shares and the ballot count. There is no separate
-certification step and no tally hash to post. Polls are not certified on L1.
+A civic vote's result comes to L1 with a proof that the guardians' parts open the final encrypted sum to exactly these totals, and the contract checks it (`postResult`). With fewer ballots than required it says *withheld*. There is no separate certification step and no tally hash to post. Polls are not on L1.
 
-When `L1_RPC_AUTH_TOKEN` is set, L1 JSON-RPC calls send `Authorization: Bearer <token>`. Leave it empty when the endpoint does not. The value is never logged.
+The practice chain, and a contract that takes this server's word, accept every result: there the proof is not checked, and the pages say so.
 
+Everybody can check a civic vote. The site does it on the page of the result (see [Outcomes monitor](#outcomes-monitor)). Whoever does not want to believe the site takes the program `verify-vote`, with the address of any page of the vote and an Ethereum server of their choice ([`AUDITOR.md`](./AUDITOR.md#civic-votes-verify-vote)). It is in the container as well. For votes on the practice chain that is the only place where it works, because nobody else can reach that chain:
 
-## Disqualification operations
+```bash
+docker compose exec node node ../../tools/auditor/cli.mjs verify-vote http://127.0.0.1:3000/elections/ID --rpc http://l1:8545
+```
 
-Only the jurisdiction's disqualification officers may disqualify. Every mark has a **reason code** from the public catalog, an evidence **hash**, issuer and timestamp. No silent deletes: revocation is an event. For a civic vote, marks reach L1 through the priority queue and are refused after `startTime`. For a poll, marks after the roll freeze are refused unless the poll was created with `lateUpdateAllowed` (default false, discouraged).
+Exit code 0: in order. 3: in order, but only practice, because the contract believes the site. 2: not in order. 1: it could not be checked. Votes on the first contract take `verify-rollup`, and polls `export-node` and `verify`; both are in the same guide.
 
-The operator's job is to keep the Node and the L2 operator up and the accounts funded — not to decide who is eligible.
+---
+
+## Working on the code
+
+### Branches
+
+| Line | Branch | Meaning |
+| --- | --- | --- |
+| Development / staging | `test/unstable` | Newest features. May break. |
+| Production | `master` | What sites run. Changes reach it only after they have run on `test/unstable`. |
+
+### `system_actions.sh`
+
+A menu for developers, and for a site that runs **without Docker** (pm2 or systemd). Run it from `voting_node/`. A site that `./setup.sh` has installed is updated with `./update.sh`: `deploy-*` here needs Node.js and makes no backup.
+
+```bash
+./system_actions.sh              # interactive menu
+./system_actions.sh help
+
+# Git workflow
+./system_actions.sh 1            # fetch + pull, npm install, npm run dev
+./system_actions.sh 2 my-feature # create feature/my-feature from test/unstable
+./system_actions.sh 3            # merge feature/* into test/unstable and push
+./system_actions.sh 4            # merge test/unstable → master (type MERGE)
+
+# Development without Postgres and Compose: they read the JSON store and local ports
+./system_actions.sh 5            # store counts
+./system_actions.sh 6            # Node / L2 / L1 reachability
+./system_actions.sh 7            # local Node users (handle + role)
+
+# Host
+./system_actions.sh status       # branch, SHA, dirty, pm2/systemd/compose
+./system_actions.sh checkout-dev
+./system_actions.sh checkout-prod
+./system_actions.sh deploy-dev   # test/unstable: fetch, ff-only pull, npm install, build, restart
+./system_actions.sh deploy-prod  # same on master; confirms
+./system_actions.sh restart
+./system_actions.sh logs
+./system_actions.sh health       # GET $ZK_VOTING_HEALTH_URL (default :3000/health)
+```
+
+`4` only **merges and pushes git**. It does not install, build, or restart. `deploy-prod` **asks for confirmation** unless you pass `--yes`, which you should not wire to an unattended cron for a live election. Deploy refuses a **dirty worktree**: commit or stash first. It restarts **pm2**, else the **systemd** unit, else **docker compose** (with a build); if none is configured, it warns.
+
+Environment overrides: `ZK_VOTING_DEV_BRANCH`, `ZK_VOTING_PROD_BRANCH`, `ZK_VOTING_APP_NAME`, `ZK_VOTING_PM2_NAME`, `ZK_VOTING_SYSTEMD_UNIT`, `ZK_VOTING_HEALTH_URL`, `ZK_VOTING_PORT`, `ZK_VOTING_LOG_LINES`, `ZK_VOTING_HOST`, `ZK_VOTING_L2_HEALTH_URL`.
+
+### Run and test
+
+Node.js 24.7+, from `voting_node/`:
+
+```bash
+npm ci
+npm run dev          # the site on :3000 (JSON store under apps/node/data/)
+npm run test:node    # its tests; whole votes in real browsers need Chrome
+npm test             # everything: also the L2 and the contracts (Foundry), and the auditor
+```
+
+Civic votes need a chain, the contract and an operator as well: [`l2/README.md`](../l2/README.md#run) has the commands. The pages are vanilla JS in `apps/node/public/`, without a bundler. Poll circuits (optional tools): `npm run circuits:status`, [`circuits/HASH_SCHEME.md`](../circuits/HASH_SCHEME.md).

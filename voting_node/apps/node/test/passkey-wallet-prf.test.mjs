@@ -12,7 +12,7 @@ import {
   IDENTITY_HKDF_INFO,
   IDENTITY_PRF_DOMAIN,
   IDENTITY_SCHEME,
-  STALE_WALLET_MESSAGE,
+  staleWalletMessage,
   WALLET_RECORD_VERSION,
   buildPrfEvalExtension,
   bytesToHex,
@@ -218,7 +218,6 @@ describe('passkey PRF/HKDF domain separation', () => {
       }),
       true,
     );
-    assert.match(STALE_WALLET_MESSAGE, /v1 passkey wrap/);
-    assert.match(STALE_WALLET_MESSAGE, /Reset the device wallet/);
+    assert.match(staleWalletMessage(), /from an old version\. Make a new one/);
   });
 });

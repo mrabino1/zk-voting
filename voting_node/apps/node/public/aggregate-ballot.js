@@ -1,8 +1,12 @@
 /**
  * NOT FOR PROFIT — civic public good, not a commercial product.
  *
- * Plurality envelope for aggregate tally. Exponential ElGamal on P-256,
- * one ciphertext per option, exactly one of them encrypts 1.
+ * Envelopes for the aggregate poll tally. Exponential ElGamal on P-256, one ciphertext per
+ * option. Guardians (or the node's own key) only ever open the sum.
+ *
+ * "AP" (poll-ballot.js) is what the voter page casts: every question, with proofs that the
+ * ballot is well formed. "AG", below, carries no proof, so one ballot could add any number of
+ * votes. It is accepted only with mock proofs on (tests and the local dev chain).
  *
  * Layout (bytes):
  *   "AG" (0x41 0x47) || tag (32) || nOptions (uint8) || n * (C1 || C2)
@@ -14,10 +18,14 @@
  * not in the dev circuit yet.
  */
 
+import { keccak256 } from "./keccak.js";
 import { poseidonHashLeftRight } from "./poseidon.js";
 import { P256_G, p256Add, p256Mul, pointFromRaw, pointToRaw, randomScalar } from "./p256-math.js";
 
 export const AGGREGATE_MAGIC = new Uint8Array([0x41, 0x47]);
+/** "AP": the same ciphertexts, for any number of questions, followed by validity proofs. */
+export const AGGREGATE_MAGIC_PROVEN = new Uint8Array([0x41, 0x50]);
+const MAX_PROVEN_SLOTS = 64;
 const FIELD =
   21888242871839275222246405745257275088548364400416034343698204186575808495617n;
 const POINT = 65;
@@ -74,6 +82,7 @@ export function isAggregateEnvelope(hexOrBytes) {
   try {
     const bytes = typeof hexOrBytes === "string" ? hexToBytes(hexOrBytes) : hexOrBytes;
     if (!(bytes instanceof Uint8Array) || bytes.length < 2 + 32 + 1) return false;
+    if (isProven(bytes)) return true;
     if (bytes[0] !== 0x41 || bytes[1] !== 0x47) return false;
     const n = bytes[34];
     if (n < 1 || n > 16) return false;
@@ -81,6 +90,30 @@ export function isAggregateEnvelope(hexOrBytes) {
   } catch {
     return false;
   }
+}
+
+function isProven(bytes) {
+  if (bytes[0] !== 0x41 || bytes[1] !== 0x50) return false;
+  const n = bytes[34];
+  // The exact proof length depends on the poll's questions; poll-ballot.js checks it.
+  return n >= 1 && n <= MAX_PROVEN_SLOTS && bytes.length > 2 + 32 + 1 + n * POINT * 2;
+}
+
+/** True for an envelope that carries validity proofs ("AP"). It does not check them. */
+export function isProvenEnvelope(hexOrBytes) {
+  try {
+    const bytes = typeof hexOrBytes === "string" ? hexToBytes(hexOrBytes) : hexOrBytes;
+    return bytes instanceof Uint8Array && bytes.length > 35 && isProven(bytes);
+  } catch {
+    return false;
+  }
+}
+
+/** Ballot hash of an "AP" envelope: keccak256 of every byte, reduced into the scalar field. */
+export function provenBallotHash(bytes) {
+  let h = 0n;
+  for (const b of keccak256(bytes)) h = (h << 8n) + BigInt(b);
+  return fieldHex(h);
 }
 
 /**
@@ -149,7 +182,8 @@ export function parseAggregateEnvelope(hexOrBytes) {
       c2Hex: bytesToHex(c2),
     });
   }
-  return { tag, ballotHash: fieldHex(tag), nOptions: n, options };
+  const proven = isProven(bytes);
+  return { tag, ballotHash: proven ? provenBallotHash(bytes) : fieldHex(tag), nOptions: n, options, proven };
 }
 
 /** Pointwise sum of AG envelopes. Every envelope must use the same nOptions. */

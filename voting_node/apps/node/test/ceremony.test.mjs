@@ -2,6 +2,8 @@
 // Phase-2 trusted-setup ceremony: uploads, ordering, chain verification,
 // beacon, finalize/export, and auth gating. Uses the one-constraint toy
 // circuit in test/fixtures/ceremony (published entropy, never trusted).
+// Retired in December 2026: without CEREMONY_ALLOW_NEW=1 a site starts no new one,
+// and no page or guide leads there.
 
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -15,6 +17,7 @@ import { after, before, describe, test } from 'node:test';
 
 import * as snarkjs from 'snarkjs';
 
+import { getConfig } from '../src/config.mjs';
 import { createApp } from '../src/server.mjs';
 import {
   CHAIN_GENESIS,
@@ -145,6 +148,7 @@ before(async () => {
   tmp = await mkdtemp(path.join(os.tmpdir(), 'zkv-ceremony-'));
   eth = await mockEth(ethState);
   const created = await createApp({
+    ceremonyAllowNew: true,
     ceremonyEthRpcUrls: [eth.url],
     dataDir: path.join(tmp, 'data'),
     superAdminEmail: '',
@@ -177,6 +181,7 @@ describe('ceremony auth gating', () => {
     assert.equal((await call('POST', '/api/ceremony-admin/ceremonies', { who: 'alice', json: {} })).status, 403);
     const ok = await call('GET', '/api/ceremony-admin/options', { who: 'admin' });
     assert.equal(ok.status, 200);
+    assert.equal(ok.data.allowNew, true);
     assert.ok(ok.data.ptauPresets.some((p) => p.power === 16));
     assert.deepEqual(ok.data.beacon, {
       source: 'ethereum-block',
@@ -216,8 +221,10 @@ describe('ceremony auth gating', () => {
     assert.equal(vendor.res.headers.get('content-security-policy'), CEREMONY_WORKER_CSP);
     assert.match(CEREMONY_WORKER_CSP, /'wasm-unsafe-eval'/);
     assert.doesNotMatch(CEREMONY_WORKER_CSP, /'unsafe-eval'|'unsafe-inline'/);
+    // The voter pages have their own policy; the ceremony's WebAssembly allowance stays here.
     const home = await call('GET', '/');
-    assert.equal(home.res.headers.get('content-security-policy'), null, 'no global CSP added');
+    assert.match(home.res.headers.get('content-security-policy'), /script-src 'self';/);
+    assert.doesNotMatch(home.res.headers.get('content-security-policy'), /wasm-unsafe-eval/);
   });
 });
 
@@ -616,7 +623,7 @@ describe('ceremony lifecycle on the toy circuit', () => {
     assert.equal(manifest.trusted, false);
     assert.equal(manifest.review, 'pending-human-review');
     const sol = (await call('GET', `/api/ceremonies/${id}/export/toy_Groth16Verifier.sol`)).buf.toString('utf8');
-    assert.match(sol, /REVIEW BEFORE USE/);
+    assert.match(sol, /DO NOT DEPLOY/);
     assert.match(sol, /contract Groth16Verifier/);
     const vkey = (await call('GET', `/api/ceremonies/${id}/export/toy_verification_key.json`)).data;
     assert.equal(vkey.protocol, 'groth16');
@@ -657,6 +664,98 @@ function fakeCeremony(id, extra = {}) {
     ...extra,
   };
 }
+
+describe('retired: nobody is led to a new ceremony', () => {
+  let old;
+  let site;
+  let oldServer;
+  let cookie;
+
+  before(async () => {
+    old = await createApp({ dataDir: path.join(tmp, 'retired'), superAdminEmail: '' });
+    oldServer = await listen(old.app);
+    site = `http://127.0.0.1:${oldServer.address().port}`;
+    const signIn = await ask('POST', '/api/auth/dev-login', { json: { handle: 'admin' } });
+    cookie = signIn.cookies.map((c) => c.split(';')[0]).join('; ');
+  });
+
+  after(() => new Promise((resolve) => oldServer.close(resolve)));
+
+  async function ask(method, url, { cookie: mine, json, bytes } = {}) {
+    const res = await fetch(`${site}${url}`, {
+      method,
+      headers: {
+        ...(mine ? { cookie: mine } : {}),
+        ...(json ? { 'content-type': 'application/json' } : {}),
+        ...(bytes ? { 'content-type': 'application/octet-stream' } : {}),
+      },
+      body: json ? JSON.stringify(json) : bytes,
+    });
+    const text = await res.text();
+    return { status: res.status, text, data: text.startsWith('{') ? JSON.parse(text) : null, cookies: res.headers.getSetCookie() };
+  }
+
+  test('the API refuses a new one in plain words, and still shows an old one', async () => {
+    assert.equal(getConfig({}, {}).ceremonyAllowNew, false);
+    assert.equal(getConfig({}, { CEREMONY_ALLOW_NEW: '1' }).ceremonyAllowNew, true);
+
+    assert.equal((await ask('POST', '/api/ceremony-admin/ceremonies', { json: {} })).status, 401, 'still only for the super admin');
+    assert.equal((await ask('GET', '/api/ceremony-admin/options', { cookie })).data.allowNew, false);
+
+    const r1cs = await readFile(path.join(FIX, 'toy.r1cs'));
+    await fs.promises.mkdir(old.ceremonies.inputDir, { recursive: true });
+    for (const name of ['toy.r1cs', 'toy_phase2.ptau']) await fs.promises.copyFile(path.join(FIX, name), path.join(old.ceremonies.inputDir, name));
+    old.store.data.ceremonies.push(fakeCeremony('cer_draft', { status: 'draft' }), fakeCeremony('cer_done', { status: 'finalized', contributions: [] }));
+    for (const [url, body] of [
+      ['/api/ceremony-admin/ceremonies', { json: { circuitName: 'toy', r1cs: 'toy.r1cs', ptau: 'toy_phase2.ptau', ptauHash: PTAU_SHA256, minContributions: 2 } }],
+      ['/api/ceremony-admin/inputs?name=more.r1cs', { bytes: r1cs }],
+      ['/api/ceremony-admin/ceremonies/cer_draft/open', { json: {} }],
+    ]) {
+      const r = await ask('POST', url, { cookie, ...body });
+      assert.equal(r.status, 410, `${url}: ${r.text}`);
+      assert.equal(r.data.code, 'CEREMONY_RETIRED');
+      assert.match(r.data.error, /retired in December 2026.*cannot be started/);
+    }
+    assert.equal(fs.existsSync(path.join(old.ceremonies.inputDir, 'more.r1cs')), false);
+    assert.equal(old.ceremonies.list().length, 2, 'nothing was made');
+
+    const list = await ask('GET', '/api/ceremonies');
+    assert.match(list.data.scope.note, /Retired in December 2026/);
+    const transcript = await ask('GET', '/api/ceremonies/cer_done/transcript.json');
+    assert.equal(transcript.status, 200);
+    assert.match(transcript.data.security, /Do not rely on these keys/);
+  });
+
+  test('every page of it says so before anything else', async () => {
+    for (const url of ['/ceremony', '/ceremony/cer_done', '/ceremony/cer_done/transcript', '/admin/ceremony']) {
+      const html = (await ask('GET', url, { cookie })).text;
+      const main = html.slice(html.indexOf('<main'), html.indexOf('</main>'));
+      const notice = main.slice(main.indexOf('id="ceremony-retired"'), main.indexOf('</p>'));
+      assert.ok(main.indexOf('id="ceremony-retired"') < main.indexOf('<h1'), `${url}: at the top`);
+      assert.match(notice, /Retired in December 2026\./, url);
+      assert.match(notice, /No vote that is counted uses such a proof\. Do not start a new ceremony\./, url);
+      assert.match(notice, /href="\/docs\/ceremony"/, url);
+    }
+    // No page is at /zk, only the key files; a developer may have built them.
+    const key = await ask('GET', '/zk/vote.zkey');
+    if (key.status !== 200) assert.match(key.text, /retired in December 2026.*\/docs\/ceremony/);
+  });
+
+  test('no other page leads there, and the guides name it once, among what is retired', async () => {
+    const pages = path.join(HERE, '../public');
+    for (const file of await fs.promises.readdir(pages)) {
+      if (!/\.(html|js)$/.test(file) || /ceremony/.test(file)) continue;
+      assert.doesNotMatch(await readFile(path.join(pages, file), 'utf8'), /["'`](\/admin|\/docs)?\/ceremony\b/, file);
+    }
+    const guides = path.join(HERE, '../../../docs/self-hosting');
+    const nav = JSON.parse(await readFile(path.join(guides, 'nav.json'), 'utf8'));
+    assert.deepEqual(nav.sections.filter((s) => s.pages.some((p) => p.slug === 'ceremony')).map((s) => s.title), ['Retired']);
+    for (const file of (await fs.promises.readdir(guides)).filter((f) => f.endsWith('.md') && f !== 'ceremony.md')) {
+      const named = (await readFile(path.join(guides, file), 'utf8')).split('\n').filter((line) => line.includes('ceremony.md'));
+      assert.equal(named.length, { 'README.md': 1, 'configuration.md': 1 }[file] ?? 0, `${file}: ${named.join('\n')}`);
+    }
+  });
+});
 
 describe('beacon rules (Ethereum mainnet block hash)', () => {
   test('precommit and value parsing', () => {

@@ -1,7 +1,8 @@
 // NOT FOR PROFIT — civic public good, not a commercial product.
 // Phase-2 trusted-setup ceremony API. See docs/ceremony-web.md.
-// LEGACY: this ceremony is for the v1 circom (Groth16) voter proofs only. The Plonky2 batch
-// proofs (voting_node/prover) have no trusted setup and do not need it. Kept while v1 runs.
+// RETIRED in December 2026: it made keys for the first circuits (circom, Groth16). No vote that is
+// counted uses such a proof. Kept so that an old transcript can be read and checked; a new one is
+// refused (410 CEREMONY_RETIRED) unless CEREMONY_ALLOW_NEW=1.
 //
 //   /api/ceremonies/...        public read; invited participants join and upload
 //   /api/ceremony-admin/...    coordinator (platform super admin only)
@@ -17,33 +18,18 @@ import { HttpError, asyncHandler } from '../http.mjs';
 import { HERMEZ_PTAU } from '../ceremony/ptau.mjs';
 import { BEACON_NETWORK, BEACON_SOURCE, DEFAULT_BEACON_ITERATIONS } from '../ceremony/beacon.mjs';
 import { MAX_ATTESTATION_CHARS } from '../ceremony/service.mjs';
+import { createSlidingLimiter } from '../rateLimit.mjs';
 import { normalizeIp } from '../superAdmin/net.mjs';
 
-/** What this ceremony is for, so clients can label it (it is not needed for Plonky2 batch proofs). */
+/** What this ceremony was for, so clients can label it. */
 export const CEREMONY_SCOPE = Object.freeze({
   legacy: true,
+  retired: '2026-12',
   purpose: 'v1-voter-proofs',
-  note: 'Legacy v1 voter-proof ceremony (circom Groth16). Not needed for Plonky2 batch proofs.',
+  note: 'Retired in December 2026. No vote that is counted uses such a proof (circom, Groth16). Do not start a new one.',
 });
 
-/** Sliding-window limiter keyed by user and IP. In memory, per process. */
-export function createSlidingLimiter({ limit, windowMs, now = () => Date.now() }) {
-  const hits = new Map();
-  return {
-    take(key) {
-      const t = now();
-      const list = (hits.get(key) || []).filter((at) => t - at < windowMs);
-      if (list.length >= limit) {
-        hits.set(key, list);
-        return Math.max(1, Math.ceil((windowMs - (t - list[0])) / 1000));
-      }
-      list.push(t);
-      hits.set(key, list);
-      if (hits.size > 5000) hits.delete(hits.keys().next().value);
-      return 0;
-    },
-  };
-}
+export { createSlidingLimiter };
 
 function limited(limiter, label, onLimited) {
   return function rateLimitMiddleware(req, res, next) {
@@ -228,6 +214,7 @@ export function ceremonyAdminRouter({ ceremonies }) {
     '/options',
     asyncHandler(async (_req, res) => {
       res.json({
+        allowNew: ceremonies.allowNew,
         inputs: await ceremonies.listInputs(),
         inputDir: ceremonies.inputDir,
         maxInputBytes: ceremonies.maxInputBytes,

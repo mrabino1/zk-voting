@@ -3,7 +3,7 @@
 // it changes, ships its own fonts, and leaves high-contrast mode to styles.css.
 
 import assert from 'node:assert/strict';
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -24,13 +24,23 @@ test('only the voter shell loads the theme, after styles.css', () => {
   }
 });
 
-test('a change to the theme changes the asset version', () => {
+test('a change to any page asset changes the asset version', () => {
   const dir = mkdtempSync(join(os.tmpdir(), 'zkv-theme-'));
   try {
     for (const name of ['styles.css', 'index.html', 'voter-theme.css']) copyFileSync(join(publicDir, name), join(dir, name));
     const before = assetVersion(dir);
     writeFileSync(join(dir, 'voter-theme.css'), `${css}\n/* changed */\n`);
     assert.notEqual(assetVersion(dir), before);
+    // Browsers keep versioned scripts for a year: a fix in the ballot code must change it too.
+    const versions = new Set([before, assetVersion(dir)]);
+    for (const name of ['ballot-crypto.js', 'locales/en.js', 'new-file.js']) {
+      mkdirSync(join(dir, 'locales'), { recursive: true });
+      writeFileSync(join(dir, name), '// v1');
+      versions.add(assetVersion(dir));
+      writeFileSync(join(dir, name), '// v2');
+      versions.add(assetVersion(dir));
+    }
+    assert.equal(versions.size, 8);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

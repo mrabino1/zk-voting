@@ -89,15 +89,31 @@ async function createElection(title, jar = clerkJar) {
   return created.json.election;
 }
 
-// Real client flow: blind a vote pass on the eligibility request (which is
+/** A signed-in person with a vote PIN, put on the roll by an officer under `identityCommitment`. */
+async function rollVoter(electionId, identityCommitment) {
+  const jar = {};
+  const login = await api('POST', '/api/auth/dev-login', { jar, body: { handle: `roll-${identityCommitment}`, role: 'voter' } });
+  assert.equal(login.status, 200, login.json?.error);
+  await api('POST', '/api/me/pin', { jar, body: { pin: '2580', confirmPin: '2580' } });
+  const reg = await api('POST', `/api/elections/${electionId}/register`, {
+    jar: superJar,
+    body: { identityCommitment, userId: login.json.user.id },
+  });
+  assert.equal(reg.status, 201, reg.json?.error);
+  return jar;
+}
+
+// Real client flow: blind a vote pass on the signed-in eligibility request (which is
 // where external-party clearance is checked now), then cast the ballot with
-// the unblinded pass and NO identityCommitment on the ballot request.
-async function vote(electionId, { identityCommitment, nullifier }) {
+// the unblinded pass, without cookies and with NO identityCommitment on it.
+async function vote(electionId, { jar, nullifier, claim }) {
   const key = await api('GET', `/api/elections/${electionId}/vote-pass`);
   assert.equal(key.status, 200, key.json?.error);
   const pending = await blindVotePass(key.json, electionId);
+  const { json: pin } = await api('POST', '/api/me/pin/verify', { jar, body: { pin: '2580', purpose: 'vote' } });
   const issued = await api('POST', `/api/elections/${electionId}/vote-pass`, {
-    body: { blinded: pending.blinded, identityCommitment },
+    jar,
+    body: { blinded: pending.blinded, pinToken: pin.pinToken, identityCommitment: claim },
   });
   if (issued.status !== 201) return issued;
   const pass = await unblindVotePass(key.json, electionId, pending, issued.json.blindSignature);
@@ -295,11 +311,8 @@ describe('approval chain and external vote parties', () => {
     assert.equal(party.status, 201, party.json?.error);
     const partyId = party.json.party.id;
 
-    const reg = await api('POST', `/api/elections/${election.id}/register`, {
-      jar: clerkJar,
-      body: { identityCommitment: '0xabc1' },
-    });
-    assert.equal(reg.status, 201, reg.json?.error);
+    const jar = await rollVoter(election.id, '0xabc1');
+    await rollVoter(election.id, '0xabc2');
     const freeze = await api('POST', `/api/elections/${election.id}/freeze`, { jar: clerkJar });
     assert.equal(freeze.status, 200, freeze.json?.error);
 
@@ -309,7 +322,8 @@ describe('approval chain and external vote parties', () => {
     });
     assert.equal(reject.status, 201, reject.json?.error);
 
-    const blocked = await vote(election.id, { identityCommitment: '0xabc1', nullifier: '1' });
+    // Naming someone else's cleared commitment does not help: the roll says who this is.
+    const blocked = await vote(election.id, { jar, nullifier: '1', claim: '0xabc2' });
     assert.equal(blocked.status, 403);
     assert.equal(blocked.json.code, 'EXTERNAL_PARTY_REJECTED');
     assert.equal(blocked.json.reasonCode, 10);
@@ -320,7 +334,7 @@ describe('approval chain and external vote parties', () => {
       body: { identityCommitment: '0xabc1' },
     });
     assert.equal(cleared.status, 200, cleared.json?.error);
-    const ok = await vote(election.id, { identityCommitment: '0xabc1', nullifier: '1' });
+    const ok = await vote(election.id, { jar, nullifier: '1' });
     assert.equal(ok.status, 201, ok.json?.error);
     assert.equal(ok.json.vote.identityCommitment, undefined);
   });
@@ -342,22 +356,16 @@ describe('approval chain and external vote parties', () => {
     });
     assert.equal(party.status, 201, party.json?.error);
 
-    await api('POST', `/api/elections/${election.id}/register`, {
-      jar: clerkJar,
-      body: { identityCommitment: '0xdead' },
-    });
-    await api('POST', `/api/elections/${election.id}/register`, {
-      jar: clerkJar,
-      body: { identityCommitment: '0xbeef' },
-    });
+    const deadJar = await rollVoter(election.id, '0xdead');
+    const livingJar = await rollVoter(election.id, '0xbeef');
     await api('POST', `/api/elections/${election.id}/freeze`, { jar: clerkJar });
 
-    const dead = await vote(election.id, { identityCommitment: '0xdead', nullifier: '21' });
+    const dead = await vote(election.id, { jar: deadJar, nullifier: '21' });
     assert.equal(dead.status, 403);
     assert.equal(dead.json.code, 'EXTERNAL_PARTY_REJECTED');
     assert.equal(dead.json.reasonCode, 5);
 
-    const living = await vote(election.id, { identityCommitment: '0xbeef', nullifier: '22' });
+    const living = await vote(election.id, { jar: livingJar, nullifier: '22' });
     assert.equal(living.status, 201, living.json?.error);
   });
 
@@ -372,13 +380,10 @@ describe('approval chain and external vote parties', () => {
       body: { name: 'Age verification', mode: 'must_attest', handle: 'felony-oracle' },
     });
     const partyId = party.json.party.id;
-    await api('POST', `/api/elections/${election.id}/register`, {
-      jar: clerkJar,
-      body: { identityCommitment: '0x333' },
-    });
+    const jar = await rollVoter(election.id, '0x333');
     await api('POST', `/api/elections/${election.id}/freeze`, { jar: clerkJar });
 
-    const missing = await vote(election.id, { identityCommitment: '0x333', nullifier: '31' });
+    const missing = await vote(election.id, { jar, nullifier: '31' });
     assert.equal(missing.status, 403);
     assert.equal(missing.json.code, 'EXTERNAL_ATTESTATION_REQUIRED');
 
@@ -387,7 +392,7 @@ describe('approval chain and external vote parties', () => {
       body: { identityCommitment: '0x333' },
     });
     assert.equal(attest.status, 201, attest.json?.error);
-    const ok = await vote(election.id, { identityCommitment: '0x333', nullifier: '31' });
+    const ok = await vote(election.id, { jar, nullifier: '31' });
     assert.equal(ok.status, 201, ok.json?.error);
   });
 
@@ -402,10 +407,7 @@ describe('approval chain and external vote parties', () => {
       body: { name: 'Felony', mode: 'veto', handle: 'felony-oracle' },
     });
     const partyId = party.json.party.id;
-    await api('POST', `/api/elections/${election.id}/register`, {
-      jar: clerkJar,
-      body: { identityCommitment: '0x444' },
-    });
+    const jar = await rollVoter(election.id, '0x444');
     await api('POST', `/api/elections/${election.id}/freeze`, { jar: clerkJar });
     await api('POST', `/api/elections/${election.id}/parties/${partyId}/reject`, {
       jar: felonyJar,
@@ -415,7 +417,7 @@ describe('approval chain and external vote parties', () => {
       jar: staffJar,
       body: { status: 'paused' },
     });
-    const ok = await vote(election.id, { identityCommitment: '0x444', nullifier: '41' });
+    const ok = await vote(election.id, { jar, nullifier: '41' });
     assert.equal(ok.status, 201, ok.json?.error);
   });
 });

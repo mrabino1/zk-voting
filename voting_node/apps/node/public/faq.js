@@ -1,362 +1,234 @@
 /**
  * NOT FOR PROFIT — ZK-Voting is a civic public good. Not a commercial product.
- * Public FAQ copy. Keep answers honest to the README (known limits).
+ *
+ * Questions and answers for voters. Short, in words that need no explanation, and true: what is not
+ * finished or not possible is said. A site can reword each (Site admin > Texts) or write a FAQ page
+ * of its own.
  */
 
-import { brandName } from "./brand.js";
+import { t } from "./i18n.js";
+
+/** Asked for anew each time: the language can change while the page is open. */
+const entry = (id, topic, question, ...answers) => ({
+  id,
+  topic,
+  get q() {
+    return question();
+  },
+  get a() {
+    return answers.map((answer) => answer());
+  },
+});
 
 export const FAQ_ENTRIES = [
-  {
-    id: "what-is-zk",
-    topic: "zk-voting",
-    q: "What is zero-knowledge voting here?",
-    a: [
-      `${brandName()} uses encryption and zero-knowledge proofs so ballots can be checked and counted without anyone reading one. In a civic vote your choice is encrypted on your device with proofs that it is exactly one valid choice; Ethereum adds up the encrypted ballots, and after the cutoff the guardians decrypt only the final sum, which Ethereum checks. A nullifier marks that you already voted, without naming you.`,
-      "ZK does not mean nobody is in charge. A jurisdiction still maintains the legal roll. ZK means that once that roll and the disqualification list are committed, counting and eligibility checks are not meant to be a second, invisible trust sink.",
-      "The implementation is incomplete. The circuit that proves each batch of ballots (including that every voter is on the roll) is not built yet, so civic votes run only on a local test chain with a mock batch verifier, and this Node checks eligibility with a blind vote pass. Poll proofs use untrusted local keys; no trusted-setup ceremony has been run.",
-    ],
-  },
-  {
-    id: "privacy-vs-transparency",
-    topic: "privacy-transparency",
-    q: "How can a ballot stay private if the election is publicly verifiable?",
-    a: [
-      "Privacy is for the choice. Transparency is for the process. Registration events, disqualification actions (reason codes, not personal evidence), poll parameters, and the published tally are meant to be checkable. The option you marked is not an on-chain plaintext field.",
-      "Receipts list hashes only (nullifier, ballot hash or commitment). They cannot prove “I voted for X.” A civic vote has no interim results at all; a poll delays its public rows by at least one closed hour so walking out of a polling place cannot be matched to a live tick.",
-    ],
-  },
-  {
-    id: "fork-shared-contracts",
-    topic: "who-runs",
-    q: "Do we deploy a new smart contract when we fork this Node?",
-    a: [
-      "No. Fork the Node UI for your jurisdiction’s clerk desk and public pages. Every jurisdiction settles civic votes on the one ZkVotingRollup contract on L1; the host sets its address with ROLLUP_ADDRESS. Do not deploy a new contract for each city.",
-      "The Node host (platform_admin) updates About, FAQ, home copy, and the site title. Clerks publish extra pages tagged to their own jurisdiction. A clerk of one body on a shared Node cannot rewrite the public record for every body. The rollup contract stays the shared deployment. This is still a demo: the batch validity circuit is not built, so only a mock batch verifier runs, on a local test chain.",
-    ],
-  },
-  {
-    id: "who-can-run",
-    topic: "who-runs",
-    q: `Who can run ${brandName()}?`,
-    a: [
-      "Any body that needs a roll, a ballot, and a binding result can host it at cost: a city, county, state, nation, union, cooperative, professional college, or (if a jurisdiction demanded it) a shareholder meeting. There is no vendor lock-in and no paid SaaS tier in this repository.",
-      "Running it does not, by itself, satisfy a given elections statute. Legal adoption is a question for that jurisdiction. This software is a civic public good, not a certification that a court must accept a particular deploy.",
-    ],
-  },
-  {
-    id: "passkey-vs-wallet",
-    topic: "passkey-wallet",
-    q: "Should I use a passkey or a Web3 wallet?",
-    a: [
-      "A person is unique. You may verify email, a Web3 wallet, a smart-card reader, a driver’s license or passport, and a passkey. Several Ethereum addresses can be verified internally; only one is active. The vote Merkle leaf is an identity commitment, never the active wallet address, never a document number, and never a seed phrase.",
-      "Passkeys (WebAuthn, discoverable) remain available on the device you will vote from. Ethereum login is a SIWE-like personal_sign. Smart cards are a kiosk reader fingerprint in this build. License/passport login hashes the document; it is not commercial identity verification and it is not court-ready. Every path still sends a one-time code to email via AWS SES.",
-    ],
-  },
-  {
-    id: "one-vote",
-    topic: "one-vote",
-    q: "Can I change my vote?",
-    a: [
-      "Not in a civic vote: one ballot per nullifier, and nothing yet proves that a replacement comes from the same voter. In a poll, a second ballot is rejected unless the operator has enabled re-vote; when it is on, a later ballot before the deadline updates the final tally only, and a published poll block keeps the first ballot.",
-      "The receipt still cannot prove how you voted. This is not MACI.",
-    ],
-  },
-  {
-    id: "disqualification",
-    topic: "disqualification",
-    q: "I am registered. Why might I still be barred?",
-    a: [
-      "Registered is not the same as eligible. A clerk or disqualification officer may bar a registered person for a coded reason: not of age, not resident, duplicate identity, deceased, moved out, district mismatch, already voted, court order, and others in the public catalog. The code is public so a mass purge cannot hide behind ZK. Personal evidence stays off-chain; only a hash of the evidence is posted.",
-      "In a civic vote the disqualification goes to Ethereum before voting opens and the voter gets no vote pass. In a poll, a disqualified person is dropped from the eligible set and placed on an indexed disqualification chain; the poll proof must show a gap in that chain, so a disqualified leaf has no accepting witness (with untrusted dev keys until a ceremony).",
-    ],
-  },
-  {
-    id: "hourly-disclosure",
-    topic: "hourly-disclosure",
-    q: "Why do public counts wait an hour?",
-    a: [
-      "Your ballot is accepted immediately so the nullifier cannot be reused. Public dashboards and the explorer show that vote only after the UTC hour has closed and the disclosure delay has elapsed, from the first ballot. A person leaving a voting office cannot be matched to a live jurisdiction increase.",
-      "The snapshot lists the last closed hour, how many ballots have been disclosed so far, and a countdown to the next hour close — never a pending-per-election live tick. Officials do not get a private live precinct feed either.",
-    ],
-  },
-  {
-    id: "ranked-choice",
-    topic: "ranked-choice",
-    q: `Does ${brandName()} support ranked choice?`,
-    a: [
-      "Yes, on this Node path. Clerks can set the election ballot method to ranked_choice (instant-runoff / IRV). RANKED questions always use IRV. YES_NO stays plurality. Voters rank options on the ballot; the Node stores an IRV round transcript (aggregate first-preference counts per round, eliminated candidate, winner). Individual rankings are not published.",
-      "On-chain v1 does not add a Solidity method enum; the method lives in the canonical ballot JSON hashed into ballotSpecHash. Mixed ballots still certify a plurality concatenation on L1. Ranked-choice is implemented in the Node UI and tally helpers, not as a separate production ZK ranking circuit.",
-    ],
-  },
-  {
-    id: "results",
-    topic: "results",
-    q: "Where do I see results?",
-    a: [
-      "Open /elections for the list, or /elections/:id/results for one contest (UUID or short code). Results pages are public. Plurality winners are labeled per question. Ranked-choice contests show the IRV winner and round transcript when posted.",
-      "Until a tally operator posts counts after cutoff, the page reports status (open, closed, not yet tallied). Choice plaintext never appears there.",
-      "A separate public monitor at /outcomes (alias /monitor) lists every election in before / during / after columns, and runs the public auditor checks (for a civic vote, an audit of the result straight from Ethereum). It is not the /receipt portal. During voting it still does not invent unofficial option counts.",
-    ],
-  },
-  {
-    id: "outcomes-monitor",
-    topic: "outcomes",
-    q: "What is the /outcomes portal?",
-    a: [
-      "It is a public monitor of every election on this Node, separate from the final tally at /elections and from personal receipts at /receipt. Contests sit in before, during, or after columns according to chain and election state: created or roll-frozen, open for voting, or closed / tallied.",
-      "Each contest runs the same public checks an independent observer can run. For a civic vote that includes an audit read from Ethereum: the ballots in the batches, the guardians' key, the anonymity floor, and the result against every set of k guardians' decryption shares. While voting is open the page shows disclosed turnout only — never unofficial option totals. The final tally appears only after a tally is posted. Excluded ballots are not counted. After cutoff and a tally, the locked official PDF is also published there for download and verification.",
-    ],
-  },
-  {
-    id: "official-outcome-pdf",
-    topic: "outcome-reports",
-    q: "What is the official outcome PDF?",
-    a: [
-      `Once voting time has completely expired and a final tally is posted, ${brandName()} issues a locked official PDF: how many people voted for each option, when the contest started, and when it ended. Excluded ballots are not counted. The file uses PDF Standard Security so it cannot be edited. A QR code and SHA-256 / HMAC seals are always included; clerks can customize letterhead and intro on the admin page but cannot remove those seals.`,
-      "If you vote, you are subscribed to that contest’s official report by default. Unsubscribe from My desk only if you do not want the email. Drop the file at /outcomes/verify (or scan the QR) to confirm the bytes still match the Node fingerprint. A changed copy will fail.",
-    ],
-  },
-  {
-    id: "not-for-profit",
-    topic: "not-for-profit",
-    q: "Is this a company or a token?",
-    a: [
-      `No. ${brandName()} is not for profit: civic public good, not a commercial product. There is no token, no paid tier, and no vendor lock-in. Nobody is to make money off this repository. Jurisdictions may run it at cost (hosts, Ethereum gas, paper notice). Voter data is not a product.`,
-      "The license is AGPL-3.0-or-later. Every document carries a visible NOT FOR PROFIT label. If a build adds a fee control, that is a bug.",
-    ],
-  },
-  {
-    id: "will-not",
-    topic: "will-not",
-    q: "What will this system not do?",
-    a: [
-      "It will not guarantee that a government must use it, or that using it satisfies a given elections statute. It will not put every voter’s home address and ID number on Ethereum by default. It will not let a disqualified person vote “privately anyway.” It will not hide mass disqualification behind ZK. It will not charge voters or wrap itself in a token.",
-      "It also will not replace a nation’s identity system, invent a legal person who does not exist, or force a tally operator to publish on time (liveness is different from tallying wrong). It is not a production ceremony, not MACI, and not a claim that a particular demo is court-ready.",
-    ],
-  },
-  {
-    id: "how-to-register",
-    topic: "how-to-register",
-    q: "How do I register to vote?",
-    a: [
-      "Open Register (or Identify yourself). Bind email, a Web3 wallet, a smart-card reader, one or more driver’s licenses or passports, or a passkey. You may verify several Ethereum addresses by signing a challenge; exactly one is active. Then request a place on an election whose roll is still open. A registrar or clerk of that election’s jurisdiction must approve before the identity commitment is on the roll. The public tree holds that commitment hex, not your name and not a document number.",
-      "Civil officers can inspect each smart card and license and revoke one whose registration has expired. Automated DMV checks are Future; review is manual today. After you have a method, Sign in on later visits — each path still uses email MFA. Register separately for each election you are eligible for; being on one roll does not silently enroll you in every contest on the Node.",
-    ],
-  },
-  {
-    id: "how-admins-work",
-    topic: "admins",
-    q: `How do election officials work in ${brandName()}?`,
-    a: [
-      "Voting admin is role-gated. Election clerk: create elections, author the ballot, freeze the roll, and (with the registrar) approve voter registration requests; publish pages tagged to that jurisdiction. Registrar: approve those requests, insert identity commitments (never names), and revoke expired smart cards or driver’s licenses. Disqualification officer: apply or revoke public reason codes. Tally operator: post counts after cutoff. Platform admin: host the Node, create jurisdictions, grant those offices per jurisdiction, publish About / FAQ / home, set the site title, pin shared contracts, and design the official outcome PDF letterhead (QR and hash seals stay required).",
-      "Clerk / registrar / disqualification officer / tally operator are granted per jurisdiction. platform_admin is a global override, not a token admin. If you are not signed in as an officer, the admin hub sends you to sign-in. The Node still enforces roles on each API action even if a form is visible.",
-    ],
-  },
-  {
-    id: "fees-gas",
-    topic: "fees-gas",
-    q: "Do voters pay fees or gas?",
-    a: [
-      "No. Voters never send a transaction. The Node relays your ballot and the rollup operator puts it in a batch; the jurisdiction pays the Ethereum gas for that at cost. Polls cost no gas at all.",
-      "Hosts and jurisdictions may pay real infrastructure cost. There is no paid tier in this software and no skimming of ETH beyond that sponsorship.",
-    ],
-  },
-  {
-    id: "open-source",
-    topic: "open-source",
-    q: `Is ${brandName()} open source?`,
-    a: [
-      "Yes. The license is GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later). If you run a modified Node as a network service, AGPL requires you to offer the corresponding source to users of that service.",
-      `The monorepo holds the Node app, the ZkVotingRollup contract, the L2 operator, circuits and operator docs together so a jurisdiction is not trapped in a vendor black box. Forking it is the intended way to run your own.`,
-    ],
-  },
-  {
-    id: "security-limits",
-    topic: "security-limits",
-    q: "What are the security limits on this branch? Is MockVerifier still used?",
-    a: [
-      "Yes — be precise. Civic votes settle only against a mock batch verifier (MockBatchVerifier, on a local test chain) because the batch circuit is not built. Eligibility is enforced by this Node's blind vote pass, not yet by a proof. Poll proofs use untrusted local keys (MockVerifier in development), not a ceremony.",
-      "What is real: ballots are encrypted on the device with proofs that each is one valid choice, Ethereum checks the final sum against the guardians' decryption shares, and only the sum is ever decrypted. The poll guardian tally (Feldman t-of-n) is NON-PRODUCTION. This is not court-ready.",
-    ],
-  },
-  {
-    id: "identity-commitment",
-    topic: "identity",
-    q: "What is stored on the roll if not my name?",
-    a: [
-      "An identity commitment. WebAuthn PRF derives identity secrets; the Merkle leaf is Poseidon(trapdoor, nullifierSecret), never the active Ethereum address. Trapdoors and seed phrases must never appear in the UI or in receipts.",
-      "Several ETH addresses may be verified internally on your person record; only one is active. Switching the active address does not change the leaf.",
-    ],
-  },
-  {
-    id: "explorer",
-    topic: "explorer",
-    q: "What is the block explorer for?",
-    a: [
-      "The public explorer at /explorer has two views. Rollup batches show what the operator committed to Ethereum for civic votes: batch roots and counts, never a choice. Poll blocks show registrations (commitments only), accepted poll ballots (nullifier + ballot hash), disqualifications and tallies; poll ballots appear only after the hour that contained them closes and the disclosure delay elapses.",
-    ],
-  },
-  {
-    id: "receipts",
-    topic: "receipts",
-    q: "Will my receipt show which option I marked?",
-    a: [
-      `No. A ${brandName()} receipt is hashes only. It records that a ballot was accepted, not which option you selected. If a screen, email, or PDF prints “I voted for X,” that is a bug.`,
-      "After you vote you may email the receipt to yourself. The email body and the attached PDF are the same evidence: election title, ballot hash, nullifier, and a copy-paste proof. The PDF is encrypted and locked against modification (print and copy are allowed; editing is not). They do not include marked options or a ciphertext opening. A changed file will not match the SHA-256 the Node recorded.",
-      "Keep the receipt if you need to show that you participated. Paste it at /receipt, or drop the PDF, to confirm it counted and that the file is unmodified. That portal also shows how many ballots have been disclosed and when each hour closed. It cannot satisfy a coercer who demands proof of choice — that is intentional.",
-    ],
-  },
-  {
-    id: "receipt-check",
-    topic: "receipt-check",
-    q: "How do I prove my vote counted without showing who I voted for?",
-    a: [
-      "Open /receipt and paste the proof from the ballot screen or the emailed PDF, or drop that PDF file. The Node answers whether that ballot was accepted, whether the hour that contained it has been disclosed, and whether the PDF bytes still match the locked file it issued. You will not be shown a candidate or an option.",
-      "Salient public metrics on that page are when hours closed and how many ballots were disclosed — not live pending turnout, and not a count by candidate. A holder token on the receipt can confirm a count before the hour closes; public hash lookup waits for disclosure so walking out of a polling place cannot be matched to a live tick.",
-    ],
-  },
-  {
-    id: "jurisdictions",
-    topic: "jurisdictions",
-    q: `What is a jurisdiction in ${brandName()}?`,
-    a: [
-      "The administrative owner of a roll and its elections: a nation, state, county, city, union, cooperative, or other body. It defines officers, the reason catalog, and which contests it runs. Nested precincts are a Node/registry concern.",
-      "Platform admin creates jurisdictions and grants clerks and other officers onto them. A clerk in one jurisdiction cannot freeze another jurisdiction’s roll.",
-    ],
-  },
-  {
-    id: "short-links",
-    topic: "short-links",
-    q: "Why do elections have UUIDs and short links?",
-    a: [
-      "New elections mint a UUID v5 public id bound to this Node, the jurisdiction, and a local number (plus a short code such as /v/nbrdge2k3m). A UUID copied by another Node or jurisdiction does not verify. A civic vote also gets an election number on L1 when it is published to the rollup; the results page shows it.",
-      "Bookmark the UUID or the short link. Both should keep working as deep links even when the marketing home and the registered desk are different pages. Outcome verification recomputes the scoped UUID; a copied id fails.",
-    ],
-  },
-  {
-    id: "tally-schemes",
-    topic: "tally",
-    q: "How are ballots opened and counted?",
-    a: [
-      "Civic votes: nobody opens a ballot. Encrypted ballots are added together; after the cutoff k of n guardians each post a proved share of the final sum's decryption, and Ethereum checks the totals. Below the anonymity floor the result is Withheld and never decrypted.",
-      "Polls: counted on this Node. opens_ballots polls encrypt choices to a Feldman t-of-n key; t guardians publish proved partial decryptions, and invented counts that only match the sum are rejected. That ceremony is NON-PRODUCTION.",
-    ],
-  },
-  {
-    id: "smart-card",
-    topic: "smart-card",
-    q: "Can I use a smart-card digital ID?",
-    a: [
-      "Yes. Kiosk or clerk desk. This Node hashes a certificate fingerprint (or PEM). Live X.509 path verification is not in this build — production registrars attest the card. It does not become the Merkle leaf. Sign-in still completes with an email one-time code.",
-    ],
-  },
-  {
-    id: "demo-maturity",
-    topic: "maturity",
-    q: "Is this ready for a binding public election?",
-    a: [
-      "No. The batch validity circuit, a public ZkVotingRollup deployment, a trusted-setup ceremony and MACI-style coercion resistance are not done. Until the batch circuit exists, civic votes run only on a local test chain.",
-      "Treat this Node as a working demo you can inspect, run locally, and improve. Do not tell a court, a clerk, or a voter that the current mock-verifier path is a finished, court-ready proving system.",
-    ],
-  },
-  {
-    id: "sign-in-vs-register",
-    topic: "sign-in",
-    q: "What is the difference between Sign in and Register?",
-    a: [
-      "Register (Identify yourself) creates or reviews email, wallet, smart-card, license/passport, and passkey methods and submits a commitment to a chosen election roll. Sign in is for returning people who already have a method on this Node.",
-      "If you are not signed in, the public home, About, and FAQ are the unregistered surface. After a session, you land on My desk (/me) instead of the marketing home.",
-    ],
-  },
-  {
-    id: "observers",
-    topic: "observers",
-    q: "I am a candidate or observer. What can I see without registering?",
-    a: [
-      "About, FAQ, the public elections calendar, candidate/measure info pages, results, and the explorer. You can watch how many people are registered, which reason codes were used for disqualification, hourly published ballot counts after each hour closes, and the posted tally.",
-      "You cannot see anyone’s choice. You should not expect a live tick while polls are open.",
-    ],
-  },
-  {
-    id: "agpl-hosting",
-    topic: "agpl",
-    q: "If my county hosts a modified Node, what does AGPL require?",
-    a: [
-      `AGPL-3.0-or-later requires that users of a modified network service receive the corresponding source. Hosting ${brandName()} as a public desk is exactly that kind of service. Keep the NOT FOR PROFIT label. Do not add a paid tier.`,
-    ],
-  },
-  {
-    id: "appeal-dq",
-    topic: "appeals",
-    q: "What if I think a disqualification is wrong?",
-    a: [
-      "Appeals are a Node + clerk workflow that ends in revoke or replace on the disqualification record. There are no silent deletes; revocation is an event. You should be able to see that you are disqualified and the reason code, once the jurisdiction’s notice rules allow it.",
-      "Evidence files stay off-chain. A court can still match a sealed file to the on-chain evidence hash.",
-    ],
-  },
-  {
-    id: "email-mfa",
-    topic: "email-mfa",
-    q: "Why does every sign-in ask for an email code?",
-    a: [
-      `Email is the username and the second factor. After email, Ethereum signature, smart-card reader, or license/passport, ${brandName()} sends a 6-digit code through AWS SES. Dev login on a local host can skip that; a production desk should not.`,
-      "The Node does not invent a password product. The code expires in ten minutes. If SES is not configured, product MFA stays off except for the email-first path, which always uses a captured or sent OTP.",
-    ],
-  },
-  {
-    id: "vote-pin",
-    topic: "vote-pin",
-    q: "Why do I enter a PIN on a scrambled keypad when I vote?",
-    a: [
-      "Every person sets a 4–8 digit vote PIN while they set up their profile — the same idea as a password, not a sign-in password product. You can change it anytime. If you forget it, email MFA sends a one-time code and you set a new PIN on the phone keypad (forgot PIN is the same flow as forgot password).",
-      "The pad is a standard 3×3 with zero at the bottom. When you finalize a ballot the numbers on those keys are shuffled for you, and the keyboard cannot type the PIN, so a watcher cannot copy a tap or keystroke pattern. The Node stores a hash, never the digits. A signed-in vote is rejected until that PIN is confirmed.",
-    ],
-  },
-  {
-    id: "civic-id",
-    topic: "civic-id",
-    q: "Can I sign in with a driver’s license or passport?",
-    a: [
-      "Yes, as the socially certified photo ID this desk expects. You (or a registrar) bind the document once. Later visits re-enter the type, issuing jurisdiction, and number. The Node stores only a keccak hash — never the image, never the full number. Then you still complete email MFA.",
-      "This is not commercial identity verification, not NFC ePassport chip reading, and not a claim that a court must accept the binding. Clerks attest in production; the mock path is for demos when ALLOW_CIVIC_ID_MOCK=1.",
-    ],
-  },
-  {
-    id: "terms-hash",
-    topic: "terms",
-    q: "What is SHA-256 tracking on /terms?",
-    a: [
-      "The public Terms of Use live at /terms. The canonical source is markdown in the Node package. The Node generates a deterministic PDF from that source and emails that PDF when you accept (AWS SES, same From address as MFA). The fingerprint stored on your person is SHA-256 of the exact PDF bytes — 64 hex characters. Markdown SHA-256 is published next to it so you can see both.",
-      "Accepting at register, or the accept control while signed in, writes who, when, which version, both hashes, and whether the PDF was emailed (termsAcceptances in zk-voting.json). Viewing /terms while signed in records a view of the current hash for that session. Changing the markdown changes both hashes.",
-    ],
-  },
+  entry(
+    "what-is-zk",
+    "zk-voting",
+    () => t("faq.care.whatIsZkQuestion", "What is special about voting here?"),
+    () => t("faq.care.whatIsZkAnswer1", "Nobody can find out how you voted, and still everybody can check that the result is right. Your device closes your ballot before it leaves it, and adds a mathematical proof that it is a valid one. Such a proof is called zero-knowledge: it shows that something is true, and nothing else."),
+    () => t("faq.care.whatIsZkAnswer2", "In a civic vote the ballots are added up while they are closed. When the vote has ended, several guardians together open only the total, and Ethereum checks it. Nobody ever opens a single ballot."),
+  ),
+  entry(
+    "privacy-vs-transparency",
+    "privacy-transparency",
+    () => t("faq.care.privacyVsTransparencyQuestion", "How can my vote be secret when everybody can check the result?"),
+    () => t("faq.care.privacyVsTransparencyAnswer1", "Public are: the roll as a list of numbers without names, how many have voted, the closed ballots, the rules, and the result with its proofs. Not public are: who is behind a number, and what a ballot says."),
+    () => t("faq.care.privacyVsTransparencyAnswer2", "Your ballot goes without your name and without your account."),
+  ),
+  entry(
+    "who-sees-my-vote",
+    "security-limits",
+    () => t("faq.care.whoSeesQuestion", "Can the people who run this site see how I vote?"),
+    () => t("faq.care.whoSeesAnswer1", "In a civic vote they cannot. The key is shared among guardians, whom you can see on the page of the vote. As many of them as that page says would have to break their word together, and even then the ballots carry no names."),
+    () => t("faq.care.whoSeesAnswer2", "In a poll the site itself holds the key. Whoever runs it could open a ballot, but it does not say whose it is. The page of each vote says which kind it is."),
+  ),
+  entry(
+    "guardians",
+    "guardians",
+    () => t("faq.guardiansQuestion", "What are guardians?"),
+    () => t("faq.guardiansAnswer1", "People or organisations that keep the key of a civic vote together. Before the vote they read the questions and the times and sign them; after that nobody can change them any more. When the vote has ended, they open the total."),
+    () => t("faq.guardiansAnswer2", "Good guardians do not depend on each other or on the election office: a court, a newspaper, the parties, a university."),
+  ),
+  entry(
+    "how-to-register",
+    "how-to-register",
+    () => t("faq.howToRegisterQuestion", "How do I register?"),
+    () => t("faq.howToRegisterAnswer1", "Make an account with a passkey under Register, choose the vote, and ask for your place on the roll. The election office checks who you are and admits you, and you get a message."),
+    () => t("faq.howToRegisterAnswer2", "You register for each vote on its own, before registration closes. For a civic vote your device makes a new number each time, so nobody can tell from two rolls that you are on both."),
+  ),
+  entry(
+    "passkey",
+    "passkey-wallet",
+    () => t("faq.passkeyQuestion", "What is a passkey?"),
+    () => t("faq.passkeyAnswer1", "Your phone or computer keeps a key for this site, and uses it when you show your fingerprint, your face or the lock of the device. There is no password that somebody could guess or steal."),
+    () => t("faq.passkeyAnswer2", "For civic votes your passkey also makes the secret of your ballot. So vote with the device that you registered with, or with one that has the same passkeys."),
+  ),
+  entry(
+    "lost-device",
+    "lost-device",
+    () => t("faq.lostDeviceQuestion", "I have lost my phone. Can I still vote?"),
+    () => t("faq.lostDeviceAnswer1", "If your passkey is also on another device of yours, use that one. If not, sign in another way, and ask under Register for a new place on the roll. The election office then takes the old one off."),
+    () => t("faq.lostDeviceAnswer2", "That works only until registration closes. So add a passkey on a second device in good time."),
+  ),
+  entry(
+    "one-vote",
+    "one-vote",
+    () => t("faq.care.oneVoteQuestion", "Can I vote twice, or change my vote?"),
+    () => t("faq.care.oneVoteAnswer1", "No. Everybody on the roll can hand in one ballot in a vote. A second one is refused, without anybody learning whose it was."),
+    () => t("faq.care.oneVoteAnswer2", "Some sites let people change their ballot in a poll until it ends. The page of the poll says so."),
+  ),
+  entry(
+    "disqualification",
+    "disqualification",
+    () => t("faq.disqualificationQuestion", "Why can somebody be refused?"),
+    () => t("faq.disqualificationAnswer1", "The election office checks who may vote. Somebody can be too young, live somewhere else, or be on the roll already. The office has to give one of the public reasons, and how many were refused for each reason is public, so that nobody can quietly shut out many people."),
+    () => t("faq.disqualificationAnswer2", "If you think that a refusal is wrong, write to the election office. It can be taken back before voting starts."),
+  ),
+  entry(
+    "documents",
+    "civic-id",
+    () => t("faq.documentsQuestion", "Why does the election office ask for a document?"),
+    () => t("faq.documentsAnswer1", "Because only people can check who you are, and that you are here only once. The site keeps a fingerprint of the document’s number, never the number itself and never a picture."),
+  ),
+  entry(
+    "vote-pin",
+    "vote-pin",
+    () => t("faq.votePinQuestion", "What is the vote PIN?"),
+    () => t("faq.votePinAnswer1", "Some polls ask for a PIN of 4 to 8 digits when you hand in your ballot, so that nobody can vote for you on your open computer. The digits change places each time, so that nobody who looks on can copy where you tap. If you forget the PIN, you get a code by email and set a new one."),
+    () => t("faq.votePinAnswer2", "In a civic vote your passkey does this, and you need no PIN."),
+  ),
+  entry(
+    "email-codes",
+    "email-mfa",
+    () => t("faq.emailCodesQuestion", "Why do I get a code by email when I sign in?"),
+    () => t("faq.emailCodesAnswer1", "So that somebody who has got hold of your device still cannot get in. A site that cannot send email asks for no codes."),
+  ),
+  entry(
+    "receipts",
+    "receipts",
+    () => t("faq.care.receiptsQuestion", "Does my receipt show how I voted?"),
+    () => t("faq.care.receiptsAnswer1", "No. It shows that your ballot counts, and nobody can read from it what you chose. So it is of no use to somebody who wants to buy or force your vote."),
+    () => t("faq.care.receiptsAnswer2", "It does not help against somebody who stands beside you while you vote. Vote where nobody looks on."),
+  ),
+  entry(
+    "receipt-check",
+    "receipt-check",
+    () => t("faq.receiptCheckQuestion", "How do I check that my ballot counts?"),
+    () => t("faq.receiptCheckAnswer1", "Keep the receipt that you get after voting, and paste it at /receipt. For a civic vote your own browser then looks for the ballot on Ethereum, without asking this site."),
+  ),
+  entry(
+    "hourly-disclosure",
+    "hourly-disclosure",
+    () => t("faq.care.hourlyQuestion", "Why does a poll show new numbers only once an hour?"),
+    () => t("faq.care.hourlyAnswer1", "So that nobody who sees you vote can tell from the numbers which ballot is yours. Ballots become public when the hour is over and enough have come in. The election office sees no more than you do."),
+    () => t("faq.care.hourlyAnswer2", "A civic vote does not show how it stands before it has ended."),
+  ),
+  entry(
+    "results",
+    "results",
+    () => t("faq.resultsQuestion", "Where do I see the result?"),
+    () => t("faq.resultsAnswer1", "On the page of the vote, as soon as it is counted. Under My desk you can ask for the official result by email."),
+    () => t("faq.resultsAnswer2", "When fewer people have voted in a civic vote than its rules ask for, there is no result: a total of so few ballots could show how somebody voted."),
+  ),
+  entry(
+    "check-a-result",
+    "outcomes",
+    () => t("faq.checkResultQuestion", "How can I check a result myself?"),
+    () => t("faq.checkResultAnswer1", "The page /outcomes shows for every vote what a check of its public files says. You can load the same files and check them on your own computer, without trusting this site."),
+  ),
+  entry(
+    "official-pdf",
+    "outcome-reports",
+    () => t("faq.officialPdfQuestion", "What is the official result as a PDF?"),
+    () => t("faq.officialPdfAnswer1", "When a vote is counted, the site makes a PDF with the numbers, the times and a seal. At /outcomes/verify you can see whether a copy is genuine."),
+  ),
+  entry(
+    "ranked-choice",
+    "ranked-choice",
+    () => t("faq.rankedChoiceQuestion", "Can I put the choices in order?"),
+    () => t("faq.rankedChoiceAnswer1", "In a poll, when the election office has set it up that way. Then, as long as nobody has more than half of the votes, the last one is taken out, and those votes go to each voter’s next choice."),
+    () => t("faq.rankedChoiceAnswer2", "In a civic vote you choose one answer to each question."),
+  ),
+  entry(
+    "who-runs-a-vote",
+    "admins",
+    () => t("faq.whoRunsVoteQuestion", "What can the election office do?"),
+    () => t("faq.whoRunsVoteAnswer1", "It makes the vote, decides who is on the roll, and can call the vote off. It cannot see a ballot or change one, and when registration has closed it cannot add anybody. How many people are on the roll is public."),
+  ),
+  entry(
+    "observers",
+    "observers",
+    () => t("faq.observersQuestion", "I am a candidate or an observer. What can I see?"),
+    () => t("faq.observersAnswer1", "Without an account you see the questions, how many are registered, how many were refused and why, how many have voted when that is published, and the result with its proofs. You never see what somebody has chosen."),
+  ),
+  entry(
+    "who-can-run",
+    "who-runs",
+    () => t("faq.whoCanRunQuestion", "Who can run a site like this?"),
+    () => t("faq.whoCanRunAnswer1", "Everybody who needs a roll, a ballot and a result: a town, a union, a cooperative, a club, a company. The software is free and runs on a small server."),
+    () => t("faq.whoCanRunAnswer2", "Whether a vote that is held here is binding is a question for the law where you are."),
+  ),
+  entry(
+    "fees",
+    "fees-gas",
+    () => t("faq.feesQuestion", "Does voting cost anything?"),
+    () => t("faq.feesAnswer1", "No. You need no wallet and no ETH. Whoever runs the site pays the fees of Ethereum for civic votes."),
+  ),
+  entry(
+    "not-for-profit",
+    "not-for-profit",
+    () => t("faq.notForProfitQuestion", "Does somebody earn money with this?"),
+    () => t("faq.notForProfitAnswer1", "No. The software is a public good and not for profit. There is no token and no paid version, and data of voters is not for sale."),
+  ),
+  entry(
+    "open-source",
+    "open-source",
+    () => t("faq.openSourceQuestion", "Can I see the program?"),
+    () => t("faq.openSourceAnswer1", "Yes. It is free software under the licence AGPL-3.0-or-later. The link to its source code is at the bottom of the page. Whoever changes it and runs a site with it has to show the changes."),
+  ),
+  entry(
+    "terms",
+    "terms",
+    () => t("faq.termsQuestion", "What do I agree to when I register?"),
+    () => t("faq.termsAnswer1", "To the Terms of Use at /terms. Every version there has been stays readable. When something important in them changes, you are asked again; nobody is kept from voting by that."),
+  ),
+  entry(
+    "will-not",
+    "will-not",
+    () => t("faq.willNotQuestion", "What can this not do?"),
+    () => t("faq.willNotAnswer1", "It cannot know by itself who may vote: people have to check that. It cannot help somebody who is watched or threatened while voting. And it cannot make a government accept a result."),
+    () => t("faq.willNotAnswer2", "The software has not been audited yet. On a practice chain or a test network, a vote is only for trying it out, and its page says so."),
+  ),
 ];
 
 export const FAQ_REQUIRED_TOPICS = [
   "zk-voting",
   "privacy-transparency",
-  "who-runs",
+  "security-limits",
+  "guardians",
+  "how-to-register",
   "passkey-wallet",
+  "lost-device",
   "one-vote",
   "disqualification",
+  "civic-id",
+  "vote-pin",
+  "email-mfa",
+  "receipts",
+  "receipt-check",
   "hourly-disclosure",
-  "ranked-choice",
   "results",
   "outcomes",
   "outcome-reports",
-  "receipts",
-  "receipt-check",
-  "not-for-profit",
-  "will-not",
-  "how-to-register",
+  "ranked-choice",
   "admins",
+  "observers",
+  "who-runs",
   "fees-gas",
+  "not-for-profit",
   "open-source",
-  "security-limits",
-  "email-mfa",
-  "vote-pin",
-  "civic-id",
   "terms",
+  "will-not",
 ];
 
 export function faqAnswerText(entry) {

@@ -58,5 +58,6 @@ export function publicProposalRules(rules) {
     minDurationSeconds: rules.minDurationSeconds,
     maxDurationSeconds: rules.maxDurationSeconds,
     maxActivePerProposer: rules.maxActivePerProposer,
+    maxActive: rules.maxActive,
   };
 }

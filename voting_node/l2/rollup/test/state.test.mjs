@@ -6,6 +6,7 @@ import { test } from 'node:test';
 
 import * as bc from '../../../apps/node/public/ballot-crypto.js';
 import { buildBatch } from '../batch.mjs';
+import { Operator } from '../operator.mjs';
 import { OP, concat, decodeRequest, splitOps } from '../pubdata.mjs';
 import { RollupState } from '../state.mjs';
 
@@ -32,7 +33,7 @@ function decryptSum(acc, max) {
   return acc.map(([c1, c2]) => bc.discreteLog(bc.sub(c2, bc.mul(c1, secret)), max));
 }
 
-const ballot = (id, choice) => bc.encryptBallot({ ctx, electionId: id, jointKey, optionCount: 3, choice });
+const ballot = (id, choice, nullifier = 9n) => bc.encryptBallot({ ctx, electionId: id, nullifier, jointKey, optionCount: 3, choice });
 
 test('requests decode as Ops.sol lays them out', () => {
   const r = decodeRequest(create(9, 1000, 2000));
@@ -130,6 +131,40 @@ test('a forced ballot is applied only with a matching, valid payload', () => {
   assert.equal(s.election(1).ballotCount, 1);
 });
 
+test('a forced ballot never replaces a ballot already cast under that nullifier', () => {
+  const s = new RollupState();
+  s.applyRequest(create(1));
+  s.applyBallot({ electionId: 1, nullifier: 5n, ...ballot(1, 0) }, 150);
+  const evil = ballot(1, 1);
+  const req = { type: OP.FORCED_BALLOT, electionId: 1, nullifier: 5n, commitment: bc.ballotCommitment(evil.ciphertexts) };
+  assert.equal(s.applyRequest(req, { forcedPayload: 'x', verifyForced: () => evil }).accepted, false);
+  assert.deepEqual(decryptSum(s.election(1).accumulator, 1), [1n, 0n, 0n]);
+});
+
+test('the operator rejects forced ballots it cannot tell are from someone on the roll', () => {
+  const l1 = { address: '0x0000000000000000000000000000000000000001' };
+  const payload = (b) => `0x${Buffer.from(JSON.stringify(bc.toJSONSafe(b))).toString('hex')}`;
+  const run = (options) => {
+    const op = new Operator({ l1, chainId: 31337, allowMockProofs: true, ...options });
+    op.state.applyRequest(create(1));
+    const b = ballot(1, 1, 5n);
+    const hex = payload(b);
+    const req = { type: OP.FORCED_BALLOT, electionId: 1, nullifier: 5n, commitment: bc.ballotCommitment(b.ciphertexts), payloadHash: bc.keccakWord(Buffer.from(hex.slice(2), 'hex')) };
+    return op.state.applyRequest(req, { forcedPayload: hex, verifyForced: op.verifyForced }).accepted;
+  };
+  assert.equal(run({}), false);
+  assert.equal(run({ checkForcedEligibility: () => false }), false);
+  assert.equal(run({ checkForcedEligibility: ({ nullifier }) => nullifier === 5n }), true);
+});
+
+test('ballots go into a batch in nullifier order, whatever order they came in', () => {
+  const s = new RollupState();
+  s.applyRequest(create(1));
+  const arrived = [90n, 12n, 55n, 7n, 31n];
+  const built = buildBatch({ state: s, requests: [], ballots: arrived.map((nullifier) => ({ electionId: 1, nullifier, ...ballot(1, 0, nullifier) })), timestamp: 150 });
+  assert.deepEqual(built.included.map((b) => b.nullifier), [7n, 12n, 31n, 55n, 90n]);
+});
+
 test('state survives a save and load with the same root', () => {
   const s = new RollupState();
   s.applyRequest(create(1));
@@ -152,8 +187,8 @@ test('ballot layouts: question sizes and starts as BallotLayout.sol', () => {
 
 test('a multi-question ballot proves one choice per question', () => {
   const questionSizes = [3, 2];
-  const enc = (choices, id = 1) => bc.encryptBallot({ ctx, electionId: id, jointKey, questionSizes, choices });
-  const verify = (b, extra = {}) => bc.verifyBallot({ ctx, electionId: 1, jointKey, questionSizes, ...b, ...extra });
+  const enc = (choices, id = 1) => bc.encryptBallot({ ctx, electionId: id, nullifier: 9n, jointKey, questionSizes, choices });
+  const verify = (b, extra = {}) => bc.verifyBallot({ ctx, electionId: 1, nullifier: 9n, jointKey, questionSizes, ...b, ...extra });
   const ok = enc([2, 1]);
   assert.equal(ok.proof.sums.length, 2);
   assert.equal(verify(ok), true);
@@ -183,10 +218,28 @@ test('a multi-question ballot proves one choice per question', () => {
 
 test('ballot proofs reject a vote for two options or for none', () => {
   const ok = ballot(1, 0);
-  assert.equal(bc.verifyBallot({ ctx, electionId: 1, jointKey, optionCount: 3, ...ok }), true);
+  const verify = (b, extra = {}) => bc.verifyBallot({ ctx, electionId: 1, nullifier: 9n, jointKey, optionCount: 3, ...b, ...extra });
+  assert.equal(verify(ok), true);
   const twice = ballot(1, 0);
   twice.ciphertexts[2] = ballot(1, 2).ciphertexts[2];
-  assert.equal(bc.verifyBallot({ ctx, electionId: 1, jointKey, optionCount: 3, ...twice }), false);
-  assert.equal(bc.verifyBallot({ ctx, electionId: 2, jointKey, optionCount: 3, ...ok }), false, 'bound to the election');
-  assert.equal(bc.verifyBallot({ ctx: bc.contextOf({ chainId: 1, rollup: 1n }), electionId: 1, jointKey, optionCount: 3, ...ok }), false, 'bound to the chain');
+  assert.equal(verify(twice), false);
+  assert.equal(verify(ok, { electionId: 2 }), false, 'bound to the election');
+  assert.equal(verify(ok, { ctx: bc.contextOf({ chainId: 1, rollup: 1n }) }), false, 'bound to the chain');
+  assert.equal(verify(ok, { nullifier: 10n }), false, 'a copied ballot does not verify under another nullifier');
+  assert.equal(verify(ok, { nullifier: undefined }), false);
+  assert.throws(() => bc.encryptBallot({ ctx, electionId: 1, jointKey, optionCount: 3, choice: 0 }), /nullifier/);
+});
+
+test('a small-order point in either half of a ciphertext is refused', () => {
+  // (0, -1) has order 2. In c2 it survives into the final sum, which then opens to no count: one
+  // such ballot would leave an election that no set of guardians could ever certify.
+  const torsion = [0n, bc.P - 1n];
+  const b = ballot(1, 0);
+  for (const half of [0, 1]) {
+    const cts = b.ciphertexts.map((ct) => [...ct]);
+    cts[0][half] = bc.add(cts[0][half], torsion);
+    assert.equal(bc.onCurve(cts[0][half]), true);
+    assert.equal(bc.inSubgroup(cts[0][half]), false);
+    assert.equal(bc.verifyBallot({ ctx, electionId: 1, nullifier: 9n, jointKey, optionCount: 3, ciphertexts: cts, proof: b.proof }), false);
+  }
 });

@@ -2,139 +2,131 @@
 
 **NOT FOR PROFIT** — civic public good. Not a commercial product. Jurisdictions run this **at cost** (hosts, L1 gas). There is no token, no paid tier, and no voter fee. See [`NOT_FOR_PROFIT.md`](./NOT_FOR_PROFIT.md).
 
-**As of:** 23 November 2026, branch `rollup-redesign`. Gas figures are **measured** with
-`forge test --gas-report` on ZkVotingRollup; dollars are **estimates** at stated prices.
-Recompute with current prices:
+**As of:** 23 December 2026, version 0.2.0. Gas is **measured** ([ROLLUP-V2, section 9](../../docs/proposals/ROLLUP-V2.md#9-speed-and-cost-measured), and the
+calls of a site on a local chain); dollars are **estimates** at the prices that stand next to them.
 
-```bash
-./scripts/get-gas-economics.sh --measure --voters 10000 --ballots 6000 --options 3 --guardians 3
-```
-
-Voters pay **nothing**. Polls run on the Node and cost **no gas**. Only civic votes touch
-Ethereum, and only after a public ZkVotingRollup deployment exists (see Known limits in the
-root README: the batch circuit is not built, so today civic votes run on the local chain only).
+**Today a site pays for its server and nothing else.** Polls cost no gas. Civic votes run on the practice chain or on Sepolia and Hoodi, where ETH is free.
+Ethereum itself cannot be chosen before the contract has been audited. The dollars in sections 2 and 3 say what a vote would cost there.
+Voters and guardians pay **nothing** anywhere.
 
 ---
 
 ## 1. Hosting
 
-One small Linux VM with Docker runs the whole stack (Node, L2 operator, Postgres).
+One Linux server with Docker runs everything ([Requirements](./self-hosting/requirements.md)).
 
-| Size | VM | **Estimate** / month |
+| For | Server | **Estimate** / month |
 | --- | --- | --- |
-| Demo, club, school | 1–2 vCPU, 1–2 GB | ~$5–20 |
-| Town or county | 2–4 vCPU, 4–8 GB | ~$20–80 |
+| Polls, and civic votes on the practice chain | 2 processors, 2 GB | ~$5–20 |
+| Civic votes with proofs, up to some 10,000 ballots | 4 processors with AVX2, 16 GB | ~$30–130 |
 
-Disk: Postgres plus the operator's state file; a few GB for most jurisdictions. The local chain
-(`local-l1` profile) is for testing and is not needed on a public chain.
+The estimates are rough: providers differ a lot, and these prices were not looked up anew for this version. Making the proofs is the only part that
+needs the larger one. So it can also be a small server and [a machine for proofs](./self-hosting/prover.md) that is rented by the hour for the
+days of a vote. Four virtual processors prove 3.4 ballots a second with AVX-512, and 2.3 without it: 10,000 ballots in 50 minutes, or in 75.
+
+Disk: 20 to 50 GB is plenty.
 
 ---
 
-## 2. Ethereum L1: who pays for what
+## 2. Ethereum: who pays for what
+
+Two accounts, whose keys the site has made itself. You send ETH to the first, and it fills up the second.
 
 | Account | Pays for |
 | --- | --- |
-| **Node account** (`ROLLUP_PRIVATE_KEY`, the jurisdiction's clerk) | publishing the election, guardian key-ceremony relays, roll sync, close, decryption-share relays, finalize |
-| **Operator** (`OPERATOR_PRIVATE_KEY`) | committing, verifying and executing batches |
-| **Shared, once per chain** | deploying ZkVotingRollup and its verifiers |
+| **The site's** (`node.key`, or `ROLLUP_PRIVATE_KEY`) | Its L2, votes, their rolls, calling one off |
+| **The operator's** (`operator.key`, or `OPERATOR_PRIVATE_KEY`) | Batches with their proofs, the end of a vote, its result |
 
-### Measured gas per call
+### Measured gas
 
-Median execution gas from the contract tests (3 options, 3 guardians, k = 2). Add 21,000 gas of
-intrinsic cost per transaction.
-
-| Call | Median gas | When |
+| What | Gas | When |
 | --- | ---: | --- |
-| `createElection` | 384,796 | once per election |
-| `commitGuardian` | 1,542,908 | once per guardian |
-| `finalizeKey` | 287,128 | once per election |
-| `registerVoters` | ~4,950 per voter + calldata | roll sync, before the start (346,611 for 70 voters) |
-| `commitBatch` | 105,077 | per batch, plus 16 gas per pubdata byte (69 bytes per ballot) |
-| `verifyBatch` | 39,722 | per batch, **mock verifier**; a real proof is budgeted at ~250,000 |
-| `executeBatches` | 67,956 | per batch (up to 375,628) |
-| `closeElection` | 85,421 | once, after the cutoff |
-| `postDecryptionShares` | 3,596,243 | once per guardian, k needed; scales with the option count |
-| `finalizeResult` | 260,755 | once (up to 2,009,302) |
-| `forceBallot` | 58,011 | only when the operator refuses a ballot |
-| `activateDesertMode` / `desertClose` | 48,957 / 813,437 | only if the operator stops serving the queue |
+| The contract and its three verifiers | 17.4 million | Once for a network, by whoever comes first. The contract that takes a server's word: 4.2 million |
+| An L2 of its own, with its operator | 0.2 million | Once for a site |
+| A vote with 3 to 16 guardians | 0.3 to 0.4 million | Once for a vote |
+| Its roll | 1,300 a voter | Once for a vote. If somebody is taken off after registration has closed, changed pages are written again |
+| Sending a batch of 1,012 / 5,060 / 14,168 ballots | 0.36 / 1.71 / 4.74 million | For each batch |
+| **The proof of a batch, whatever is in it** | **11.8 million** | For each batch |
+| Making batches final | 47,000 | For each batch |
+| The end of a vote | 0.09 million | Once for a vote |
+| Its result, with the proof | 11.9 million | Once for a vote |
+| Calling a vote off | 0.04 million | Before the start |
+| A ballot that goes to L1 past the operator (`forceBallot`) | about 12 million | Only when the operator refuses one. Whoever sends it pays. There is no page or command for it yet |
 
-One-time deploy of ZkVotingRollup, `Guardians`, `DesertVerifier` and the batch verifier: about
-9.3 million gas (size-based floor).
+On a contract that takes this server's word nobody brings proofs: a batch costs some 0.2 million and the result 0.1 million, and 330 for each ballot.
 
 ---
 
 ## 3. One civic vote
 
-Model from `get-gas-economics.sh`: 10,000 voters on the roll, 6,000 ballots, 12 hours open,
-3 options, 3 guardians, k = 2, a 250,000-gas allowance per batch proof.
+**What decides the bill is the number of batches,** because each needs a proof of its own, for one ballot as for thousands. So the operator does not make one
+for every ballot. It spreads about twelve over the time that a vote is open, with at least ten minutes and at most six hours between them. A vote has three more: for
+itself with its roll, for its last ballots, and for its end. **When there is less ETH it makes fewer**, and always keeps back what the end and the result take.
 
-| Part | Gas | At 2 gwei, $3,000/ETH | At 20 gwei |
-| --- | ---: | ---: | ---: |
-| Publish and key ceremony | 5.4 M | ~$32 | ~$324 |
-| Roll: 10,000 voters | 54.6 M | ~$328 | ~$3,278 |
-| Ballot pubdata: 6,000 × 69 bytes | 6.6 M | ~$40 | ~$397 |
-| Batches, fewest (24 full batches of 256) | 12.6 M | ~$76 | ~$757 |
-| Close | 0.6 M | ~$4 | ~$38 |
-| Decrypt the sum and finalize | 7.5 M | ~$45 | ~$451 |
-| **Total, full batches** | **87.4 M** | **~$525** | **~$5,246** |
+Voting open for 12 hours, 60 of 100 people vote, 3 guardians, real proofs:
 
-What drives the bill:
+| On the roll | Ballots | Batches, with enough ETH | … with as little ETH as possible |
+| ---: | ---: | ---: | ---: |
+| 1,000 | 600 | 15: 192 million gas, ~$1,150 | 4: 61 million, ~$370 |
+| 10,000 | 6,000 | 15: 205 million gas, ~$1,230 | 5: 87 million, ~$520 |
+| 100,000 | 60,000 | 15: 340 million gas, ~$2,040 | 15: 340 million, ~$2,040 |
 
-- **The roll.** Enqueueing each voter costs about 5,500 gas; it is the largest line for any
-  realistic roll. It is paid once per election.
-- **How the operator batches.** Ballots wait up to `L2_BATCH_MAX_WAIT_SECONDS` (default **600**
-  off the local chain) for a fuller batch; a full batch, a waiting roll change or close, or an
-  approaching cutoff seals at once. With the default, a 12-hour vote has at most 72 ballot batches
-  (~38 M gas), instead of the 4,320 (~2.3 billion gas, ~$13,600 at 2 gwei) that sealing every
-  10 seconds could reach. The cost is that a receipt reaches "committed" up to 10 minutes later.
-- **Guardians and options.** Each guardian's commitment costs ~1.5 M gas and each decryption share
-  ~1.2 M gas per option.
-- **Ballots** themselves are cheap: ~1,100 gas of pubdata each.
+At 2 gwei and $3,000 for an ETH: a million gas is $6. At 20 gwei it is ten times that.
+
+- **How much ETH to send.** `/setup` and Site admin > Civic votes: network say for how many more votes the money lasts. They count what a vote needs at least (four batches and the
+  result, 69 million gas) and half as much again for a rising price: at 1 gwei 0.1 ETH a vote. With 0.35 ETH the operator makes all fifteen batches, so that ballots get to
+  Ethereum sooner after people have voted. On a test network ETH is free, but faucets give little at a time.
+- **What voters see.** Their page says by when the ballot should be on Ethereum. After that time it offers to make the ballot once more, in case the server has lost it. Only one counts.
+- **Another rhythm.** `L2_BATCH_MAX_WAIT_SECONDS` in `voting_node/.env`, then `docker compose up -d l2`, before the vote starts. With 600 there is a batch every ten minutes: 70 in 12 hours, and
+  about $5,000 instead of $1,150. When the money is short, ballots wait longer all the same.
+- **The end of a vote is the moment that matters.** The last ballots go to L1 in one batch right after it, and **L1 takes them for a quarter of an hour. After that they are
+  lost.** What the site does so that this does not happen, and what you can do: [The end of a vote](./OPERATOR.md#the-end-of-a-vote).
+- **The roll** is paid for once for each vote: 1.3 million gas for a thousand people. From 10,000 people on it is more than a batch.
+- **Ballots themselves** are cheap: some 330 gas each for the number that goes to L1.
+- **A million voters** in 12 hours need seven machines of four processors for the proofs, or one large one. On L1: 1,300 million gas for the roll and 1,180 for each ballot in
+  full batches of 14,168.
 
 ---
 
-## 4. Email (AWS SES)
+## 4. Email
 
-### SES — what the Node sends (**repo fact**)
-
-When `SES_FROM_ADDRESS` and `AWS_REGION` are set ([configuration](./self-hosting/configuration.md)):
+Any SMTP server, or Amazon SES. Without one the site sends nothing, and costs nothing here ([Email](./self-hosting/requirements.md#email)).
 
 | Mail | Who | Attachment |
 | --- | --- | --- |
-| 6-digit MFA OTP | Every non-dev sign-in (primary email) | no |
-| Vote PIN reset OTP | Forgot-PIN | no |
-| Terms of Use PDF | First accept of a given PDF hash (`already_sent_this_hash` otherwise) | yes — raw MIME; SESv2 Simple **cannot** attach (`apps/node/src/mailer.mjs`) |
-| Optional hash-only vote receipt PDF | After accept, if the voter emails it | yes, locked PDF |
-| Official outcome PDF | After cutoff + final tally; opt-in subscription | yes, locked PDF |
+| 6-digit code | Every sign-in, a new vote PIN, a lost device | no |
+| Terms of Use | When somebody agrees, and once after a new version | yes, PDF or text |
+| Notices: admitted, voting opened, closes in 24 hours, closed, results | Everybody on a roll, unless they have switched it off | no |
+| Invitations | Guardians, and people on a list if the office sends them | no |
+| Receipt of a poll ballot | Only who asks for it | no |
+| Official result | Only who has subscribed | yes, PDF |
 
-Unset SES → Node still records accepts and **captures** mail in-process (tests). No AWS bill.
+Count **some 8 to 10 emails for each voter** in the month of a vote. Your own mail server, or the plan that you have, is often enough. With SES, at its list prices of
+20 September 2026 ([pricing page](https://aws.amazon.com/ses/pricing/): $0.10 for 1,000, or $0.16 in the Essentials plan; attachments $0.12 a GB):
 
-There is **no** SES price in this repo. Figures below are **AWS list** as of the [SES pricing page](https://aws.amazon.com/ses/pricing/) fetched 20 September 2026. **Market-variable.** New accounts may land on **Essentials** ($0.16 / 1,000 under 10M) rather than à la carte ($0.10 / 1,000). Attachments: **$0.12 / GB**.
+| People | Emails in that month | À la carte | Essentials |
+| --- | --- | --- | --- |
+| 2,000 | ~20,000 | ~$2 | ~$3 |
+| 50,000 | ~500,000 | ~$50 | ~$80 |
 
-### SES monthly $ (**estimate**)
+Attachments are tens of KB, so they add cents at 2,000 people and a few dollars at 50,000. Dedicated addresses and the like are not needed.
 
-Assume à la carte **$0.10 / 1,000** plus **$0.16 / 1,000** as an Essentials column. Count ~**3–6 emails per person** in an election month (register MFA, later login MFA, one Terms PDF, optional receipt, one outcome PDF). PDF attachments are tens of KB, not MB — attachment line is **pennies** at these volumes.
-
-| Volume | Emails / month (order of mag.) | À la carte | Essentials | Attachments |
-| --- | --- | --- | --- | --- |
-| **Small** — ~2,000 people, one poll | ~8k–12k | **~$1** | **~$1.50–2** | **≪ $1** |
-| **Medium** — ~50,000 people | ~150k–300k | **~$15–30** | **~$25–50** | **~$0.50–2** |
-| Quiet month, officers only | hundreds | **≪ $1** | **≪ $1** | ~0 |
-
-Dedicated IPs, Virtual Deliverability Manager, and Mail Manager are **optional AWS add-ons** this app does not require. Skip them unless deliverability staff asks. Dedicated IP list: **$24.95 / IP / month** (à la carte page).
+**Mind the pace:** the site sends 60 notices a minute at most (`NOTIFY_EMAIL_PER_MINUTE`, in Site admin > Settings). To 50,000 people one notice takes 14 hours. Raise it
+before a large vote, as far as your mail service allows.
 
 ---
 
-## Token polls (phase 1)
+## 5. Token polls
 
-**NOT FOR PROFIT.** Phase 1 posts **no EVM transactions**. Voters pay **$0**. Figures below are **estimates**. Archive-RPC spend is **market-variable**.
+**NOT FOR PROFIT.** They send **no transaction**. Voters pay **$0**, except for `delegate`, if they choose to send that themselves. The site only reads the token's chain
+through an archive RPC; what that costs depends on the provider, about $0 to a few dollars for a poll (**estimate**).
 
-| Item | Estimate | Note |
-| --- | --- | --- |
-| Ballot acceptance | 1 `eth_blockNumber` + 1 `balanceOf` (+1 ERC-1271 `eth_call`) | **Estimate.** Voter pays $0. The Node reads the token chain. |
-| Tally per ballot | 2 paged `eth_getLogs` + 1 `balanceOf` per touched block + 1 at close | **Estimate.** Holders who do not move tokens are about 3 calls. Archive RPC is **market-variable**, about $0 to a few dollars per poll. |
-
-The host token is `VOTING_TOKEN_ADDRESS` on Ethereum mainnet (chain id 1). Reads only: no transaction and no spend. `erc20_votes` also reads `getPastVotes` and delegation logs from `VOTING_TOKEN_START_BLOCK`. The holder pays gas only if they send `delegate` themselves. Tests use an in-memory ERC-20 on a local chain and do not spend RPC quota.
+| Item | Reads |
+| --- | --- |
+| Taking a ballot | 1 `eth_blockNumber`, 1 `balanceOf`, and 1 `eth_call` for contract wallets |
+| Counting it at the end (`balance_hold`) | 2 paged `eth_getLogs`, and 1 `balanceOf` for each block in which the holder moved tokens and for the close: about 3 for holders who do not |
+| Delegated votes (`erc20_votes`) | `getPastVotes`, and the delegation logs from `VOTING_TOKEN_START_BLOCK`, once |
 
 ---
 
+What a vote on the first contract cost is measured by [`get-gas-economics.sh`](../scripts/README.md#get-gas-economicssh). New votes are never made there.

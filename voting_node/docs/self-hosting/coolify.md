@@ -2,134 +2,73 @@
 
 **NOT FOR PROFIT** — civic public good. Not a commercial product.
 
-[Coolify](https://coolify.io) is an open-source, self-hosted PaaS. It builds this repository's
-Compose file, issues TLS certificates and runs updates. It is the recommended way to run your
-own fork: **you do not need to type any settings before the first deploy.** Coolify generates
-the database password and the setup token, gives the site an address, and the rest is chosen in
-your browser on the setup screen.
+[Coolify](https://coolify.io) is an open-source program that runs websites on your own server. It builds this
+repository, takes care of HTTPS and brings updates. **There is nothing to type before the first deploy.** It
+makes the passwords, and you choose the rest in the browser.
 
 ## 1. Fork the repository
 
-On GitHub, fork `zk-voting`. Your fork is your site: its name, pages and settings are yours,
-and you can [take upstream updates](./forking.md) whenever you like.
+On GitHub, fork `zk-voting`. The fork is your site's source. You need not change anything in it: name, looks
+and settings are kept with your site, so you can [take updates](./forking.md) at any time.
 
-## 2. Create the resource in Coolify
+## 2. Make the resource
 
-1. In your Coolify project choose **+ New → Public Repository** (or **Private Repository** with
-   the GitHub App for a private fork).
-2. Repository: your fork. Branch: `master` (production) or `test/unstable` (staging), see
-   [Upgrading](./upgrading.md#release-channels).
+1. In your Coolify project: **+ New > Public Repository** (or **Private Repository** for a private fork).
+2. Repository: your fork. Branch: `master` ([which one](./upgrading.md#release-channels)).
 3. Build pack: **Docker Compose**.
 4. **Base Directory:** `/voting_node`
 5. **Docker Compose Location:** `/docker-compose.coolify.yml`
-6. Click **Deploy**. The first build takes several minutes (it builds the app, the L2 operator
-   and compiles the smart contracts for the built-in test chain).
+6. **Deploy.** The first time takes 5 to 20 minutes, mostly for the program that proves the count.
 
-That is all. Coolify creates these for you and keeps them across redeploys; you can see them
-under the resource's **Environment Variables**:
+Coolify makes these by itself and keeps them. They are under **Environment Variables**:
 
 | Variable | What it is |
 | --- | --- |
-| `SERVICE_USER_POSTGRES`, `SERVICE_PASSWORD_POSTGRES` | The database account. The app builds its connection from them. |
-| `SERVICE_PASSWORD_SETUP` | The **setup token**. You type it once on the setup screen to prove you own this deployment. |
-| `SERVICE_FQDN_NODE` | The site's address (see the next step). |
-
-The app generates the rest itself on first boot (the key the app and the L2 operator share, the
-receipt-signing key) and keeps them on its own volumes.
+| `SERVICE_PASSWORD_SETUP` | The **setup code**. `/setup` asks for it once |
+| `SERVICE_USER_POSTGRES`, `SERVICE_PASSWORD_POSTGRES` | The account of the database |
+| `SERVICE_FQDN_NODE` | The site's address, see the next step |
 
 ## 3. Give it your address
 
-Coolify assigns a temporary address to the `node` service, often a plain `http://…sslip.io`
-one. **Passkeys, which voters and officials sign in with, only work over https**, and they are
-bound to the address they were created on. So before anyone registers:
+Coolify first gives the site a temporary address, often without https. **Passkeys work with https only, and they
+belong to the address on which they were made.** So before anybody registers:
 
-1. Point a DNS name at your Coolify server (for example `vote.example.org`).
-2. In the resource, open the **node** service and set **Domains** to `https://vote.example.org`.
-3. Redeploy. Coolify gets the certificate; the app picks the address up by itself
-   (`COOLIFY_FQDN` / `COOLIFY_URL`), so there is nothing else to change.
+1. Let a name lead to your Coolify server, for example `vote.example.org`.
+2. In the resource, open the service **node** and set **Domains** to `https://vote.example.org`.
+3. Redeploy. Coolify gets the certificate, and the site finds its address by itself.
 
-The setup screen warns you while the site is still on plain http.
+## 4. Follow the steps in the browser
 
-## 4. Open the site and follow the setup screen
+Open the address. Every page leads to **/setup** as long as the site has no administrator. Enter the code from
+`SERVICE_PASSWORD_SETUP`, make a passkey, and go on from there: [First launch](./first-launch.md).
 
-Open your address. While the site has no administrator, every page leads to **/setup**:
+## Updates
 
-1. **Claim the site.** Choose your handle, paste the setup token (`SERVICE_PASSWORD_SETUP`
-   from step 2), accept the Terms and create a passkey. You are now the super administrator;
-   this step closes for good.
-2. **Chain id, entropy.** Defaults are fine; each step explains its choice.
-3. **Website address.** Shows the address and database the site is running with and where
-   each came from.
-4. **How civic votes are counted.**
-   - **Polls only**: no blockchain, nothing to pay.
-   - **Built-in test chain**: free practice civic votes on a private Ethereum test chain that
-     runs inside this deployment. Choose this to learn the system.
-   - **A public Ethereum network**: choose the network from the list (the chain id and the
-     shared contract address are filled in for you), paste an RPC address, and fund the two
-     accounts the screen shows. Public networks become selectable once the shared contract is
-     deployed there; until then the screen says why.
+Press **Redeploy**, or switch on **Auto Deploy** for the branch. Coolify builds the new version while the site goes
+on. In a fork, get the updates into it first: on GitHub with **Sync fork**. Site admin says when there is
+something new.
 
-   Saving restarts the app and the L2 operator to apply it; the page reconnects by itself.
-   On a public network the page then waits for the shared contract's governor to approve the
-   two accounts, and carries on by itself once they have (nothing to copy by hand).
-5. **Token polls (ERC-20).** Only if your community votes by token. Paste the token address and
-   an Ethereum mainnet RPC address; **Find it for me** fills in the start block and **Check
-   token and RPC** tests everything, including that the RPC is an archive node.
-6. **Email.** Choose an SMTP server or Amazon SES, send yourself a test email, and save.
-7. **Finish.**
+Read [Upgrading](./upgrading.md) before the first one, and keep backups.
 
-Then add your jurisdiction and officers from `/admin` and create your first election from the
-admin hub (`/office`). See [First launch](./first-launch.md) for what each step stores.
+## Backups
 
-## Email (optional)
+These volumes stay when you redeploy: `postgres-data` (people, votes, settings, texts, pictures), `install` (**the keys of
+the site's Ethereum accounts**, the network, the mail password), `node-data`, `l2-data` and `l1-data` (the practice
+chain). Back up at least the first two: [Backups](./backups.md).
 
-Sign-in codes, receipts and official outcome PDFs are sent by email, through any SMTP server or
-Amazon SES. Without it the site works, but nothing is emailed. Set it up on `/setup` (the Email
-step: fill in the server, send a test email, save), or set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`,
-`SMTP_PASSWORD` and `SMTP_FROM` (or `SES_FROM_ADDRESS` and `AWS_REGION`, plus
-`AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` unless the server has an IAM role) under
-Environment Variables and redeploy. Do this **after** you have claimed the site: once email is
-configured, every sign-in, including the first administrator's, needs an email code.
+## Settings
 
-## Changing settings later
+Everything is in Site admin. If you would rather keep something with the server, add it under **Environment
+Variables** and redeploy. It then wins over the browser, and Site admin shows it as fixed. The
+[configuration reference](./configuration.md) has them all.
 
-Every setting the setup screen chose can be overridden in Coolify's Environment Variables; a
-value set there always wins and the setup screen shows it as fixed. The full list is in the
-[Configuration reference](./configuration.md). Commonly used:
-
-| Variable | Example | Why |
-| --- | --- | --- |
-| `SUPER_ADMIN_EMAIL` | `clerk@example.org` | Where `/feedback` and the first admin's mail go. |
-| `BRAND_NAME` | `Springfield Votes` | Default product name (Site admin > Appearance wins). |
-| `VOTE_FQDN` | `vote.example.org` | Pin the address instead of following Coolify's domain. |
-| `IS_DEMO` | `true` | Only on a disposable public demo (monthly soft-delete). |
+The build uses the processor of the machine that it runs on. If Coolify builds on another server than the one that
+runs the site, set `L2_PROVER_CPU` to `x86-64-v3`. For a site that holds polls only, `L2_PROVER=none` leaves the voting
+program out, and the build takes a few minutes.
 
 ## Health checks
 
-The Compose file defines health checks for `node` and `l2`. If you also enable Coolify's own
-HTTP health check, use path `/health`, port `3000`, success HTTP 200, on the **node** service.
-Do not require `"mode":"active"`: a new container starts in standby during a rolling update.
+The services have their own. If you switch on Coolify's as well: path `/health`, port `3000`, service **node**, HTTP 200.
+Do not look for `"mode":"active"`: during an update the new container waits in standby.
 
-Until you choose how civic votes are counted, the `l2` service waits in **standby**
-(`/health` answers 200 with `"status":"standby"`); that is expected and does not keep the site
-down. The one-shot `l1-deploy` service exits after deploying the test-chain contract; Coolify
-leaves it out of the resource's health status.
-
-## Updates and backups
-
-Enable **Auto Deploy** on the branch, or click **Redeploy**. The volumes `postgres-data` (all
-app data), `node-data`, `l2-data`, `install` (the setup screen's choices and the keys it
-generated) and `l1-data` persist across deploys. **Back up `postgres-data` and `install`**: the
-second holds this site's Ethereum keys. Read [Upgrading](./upgrading.md) and
-[Backups](./backups.md) first.
-
-## Running without the one-click file
-
-`docker-compose.yml` is the hand-configured variant (every secret in `.env`, written by
-`./setup.sh`). With Coolify, `./setup.sh --deploy coolify` prints the settings for it. Use it
-when you want every value under your own control; the setup screen then shows them as fixed by
-the environment.
-
-If you mount a file from the repository into a container yourself, enable **Preserve Repository
-During Deployment**. `docker-compose.coolify.yml` does not need it: the contracts are compiled
-into the `l1-deploy` image at build time.
+Until you have chosen where civic votes are counted, the service `l2` waits, too. That is as it should be.

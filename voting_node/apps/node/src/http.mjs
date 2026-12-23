@@ -40,6 +40,11 @@ export function parseCookies(header) {
   return out;
 }
 
+/** `Secure` on an https site, so the cookie never travels in the clear. Off for http://localhost. */
+function secureFlag(res, config) {
+  return /^https:/i.test(String(config?.publicBaseUrl || '')) || res.req?.secure === true ? ['Secure'] : [];
+}
+
 export function setSessionCookie(res, config, sessionId) {
   const maxAge = Math.floor(config.sessionTtlMs / 1000);
   const parts = [
@@ -47,16 +52,15 @@ export function setSessionCookie(res, config, sessionId) {
     'HttpOnly',
     'Path=/',
     'SameSite=Lax',
+    ...secureFlag(res, config),
     `Max-Age=${maxAge}`,
   ];
   res.append('Set-Cookie', parts.join('; '));
 }
 
 export function clearSessionCookie(res, config) {
-  res.append(
-    'Set-Cookie',
-    `${config.sessionCookie}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0`,
-  );
+  const parts = [`${config.sessionCookie}=`, 'HttpOnly', 'Path=/', 'SameSite=Lax', ...secureFlag(res, config), 'Max-Age=0'];
+  res.append('Set-Cookie', parts.join('; '));
 }
 
 export function setMfaCookie(res, config, nonce) {
@@ -67,6 +71,7 @@ export function setMfaCookie(res, config, nonce) {
     'HttpOnly',
     'Path=/',
     'SameSite=Lax',
+    ...secureFlag(res, config),
     `Max-Age=${maxAge}`,
   ];
   res.append('Set-Cookie', parts.join('; '));
@@ -74,14 +79,17 @@ export function setMfaCookie(res, config, nonce) {
 
 export function clearMfaCookie(res, config) {
   const name = config.mfaCookie || 'zk-voting.mfa';
-  res.append('Set-Cookie', `${name}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0`);
+  const parts = [`${name}=`, 'HttpOnly', 'Path=/', 'SameSite=Lax', ...secureFlag(res, config), 'Max-Age=0'];
+  res.append('Set-Cookie', parts.join('; '));
 }
 
 export function errorHandler(err, req, res, _next) {
   const status = Number(err.status || err.statusCode || 500);
   if (status === 503) {
     res.set('Retry-After', String(err.extra?.retryAfter || 2));
-    res.set('x-zk-voting-mode', err.extra?.mode || 'standby');
+    // Browsers repeat a request by themselves when the answer says "standby" (standby-retry.js).
+    // That helps during a handover, which says so; a missing mail service does not pass by itself.
+    if (err.extra?.mode) res.set('x-zk-voting-mode', err.extra.mode);
   }
   const hideInternals = status >= 500 && !(err instanceof HttpError);
   if (status >= 500 && !req.app?.locals?.quiet) {

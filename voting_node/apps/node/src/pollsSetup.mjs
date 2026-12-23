@@ -174,9 +174,13 @@ async function chainOf(deps, rpcs, hooks) {
   return ids[0];
 }
 
+/** The provider's own words when there are any. The reader already took the RPC address out of them. */
 function plainError(err) {
-  return String(err?.shortMessage || err?.message || err || 'error').replace(/\s+/g, ' ').slice(0, 200);
+  return String(err?.detail || err?.shortMessage || err?.message || err || 'error').replace(/\s+/g, ' ').slice(0, 200);
 }
+
+/** More log requests than this for one scan of the token's history deserves a warning. */
+const MANY_LOG_REQUESTS = 5_000n;
 
 /**
  * Run every check the installer needs before saving. Throws for what makes polls
@@ -222,7 +226,12 @@ export async function checkTokenSetup(deps, body, hooks = {}) {
   if (startBlock !== null && startBlock > 0n && typeof source.hasCode === 'function') {
     try {
       if (!(await source.hasCode(token, startBlock))) {
-        throw bad(`The token did not exist yet at block ${startBlock}. Use its deployment block or later ("Find it for me").`, 'SETUP_BAD_START_BLOCK');
+        throw bad(`The token did not exist yet at block ${startBlock}. Use its deployment block ("Find it for me").`, 'SETUP_BAD_START_BLOCK');
+      }
+      // Later is worse: a delegation made before the start block would be missed, and that
+      // delegate could not vote.
+      if (await source.hasCode(token, startBlock - 1n)) {
+        throw bad(`The token already existed before block ${startBlock}. Use its deployment block, or earlier delegations would not count ("Find it for me").`, 'SETUP_BAD_START_BLOCK');
       }
     } catch (err) {
       if (err instanceof HttpError && err.extra?.code === 'SETUP_BAD_START_BLOCK') throw err;
@@ -244,6 +253,19 @@ export async function checkTokenSetup(deps, body, hooks = {}) {
       ? `This RPC cannot read block ${oldBlock}: it is not an archive node. Polls need one, so that weights can be read at the snapshot block and anyone can audit the count later. Ask your provider for "archive" access.`
       : `Reading block ${oldBlock} failed (${text}). If this RPC is not an archive node, polls cannot be counted or audited later.`;
     warnings.push(archive.message);
+  }
+
+  // Delegated-vote polls read every delegation since the start block, page by page.
+  if (votes.supported && startBlock && typeof source.logRange === 'function') {
+    try {
+      const width = await source.logRange(token);
+      const requests = (latestN - startBlock) / width + 1n;
+      if (requests > MANY_LOG_REQUESTS) {
+        warnings.push(`This RPC returns event logs for only ${width} blocks at a time, so a delegated-vote poll needs about ${requests} requests to read who holds voting power. Use a provider (or plan) with a wider eth_getLogs range.`);
+      }
+    } catch (err) {
+      warnings.push(`This RPC did not return the token's event logs (${plainError(err)}). Polls cannot be counted without them.`);
+    }
   }
 
   if (startBlock === null || startBlock === 0n) {

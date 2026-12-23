@@ -8,21 +8,39 @@
         "internalType": "address"
       },
       {
-        "name": "batchVerifier_",
+        "name": "batches",
         "type": "address",
-        "internalType": "contract IBatchVerifier"
+        "internalType": "contract IProofLedger"
       },
       {
-        "name": "forcedBallotVerifier_",
+        "name": "forcedBallots",
         "type": "address",
-        "internalType": "contract IBatchVerifier"
+        "internalType": "contract IProofLedger"
+      },
+      {
+        "name": "results",
+        "type": "address",
+        "internalType": "contract IProofLedger"
       }
     ],
     "stateMutability": "nonpayable"
   },
   {
     "type": "function",
-    "name": "EMPTY_STATE_ROOT",
+    "name": "BALLOT_BYTES",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "ELECTION_TYPEHASH",
     "inputs": [],
     "outputs": [
       {
@@ -35,33 +53,20 @@
   },
   {
     "type": "function",
-    "name": "MAX_OPTIONS",
+    "name": "EMPTY_STATE",
     "inputs": [],
     "outputs": [
       {
         "name": "",
-        "type": "uint8",
-        "internalType": "uint8"
+        "type": "bytes32",
+        "internalType": "bytes32"
       }
     ],
     "stateMutability": "view"
   },
   {
     "type": "function",
-    "name": "MAX_QUESTIONS",
-    "inputs": [],
-    "outputs": [
-      {
-        "name": "",
-        "type": "uint8",
-        "internalType": "uint8"
-      }
-    ],
-    "stateMutability": "view"
-  },
-  {
-    "type": "function",
-    "name": "MAX_TIMESTAMP_LAG",
+    "name": "MAX_BATCH_AGE",
     "inputs": [],
     "outputs": [
       {
@@ -74,7 +79,33 @@
   },
   {
     "type": "function",
-    "name": "PRIORITY_EXPIRATION",
+    "name": "MAX_GUARDIANS",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint8",
+        "internalType": "uint8"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "MAX_PAGES",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint32",
+        "internalType": "uint32"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "MAX_REQUEST_DELAY",
     "inputs": [],
     "outputs": [
       {
@@ -84,6 +115,123 @@
       }
     ],
     "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "MAX_THRESHOLD",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint8",
+        "internalType": "uint8"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "MIN_BALLOTS",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint32",
+        "internalType": "uint32"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "MIN_THRESHOLD",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint8",
+        "internalType": "uint8"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "PAGE_BYTES",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "REQUEST_TIME",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "RESULT_TIME",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "TIME_PER_REQUEST",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "VERSION_NOTICE",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "acceptAdmin",
+    "inputs": [
+      {
+        "name": "l2Id",
+        "type": "uint32",
+        "internalType": "uint32"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
   },
   {
     "type": "function",
@@ -94,28 +242,49 @@
   },
   {
     "type": "function",
-    "name": "activateDesertMode",
-    "inputs": [],
+    "name": "adoptVersion",
+    "inputs": [
+      {
+        "name": "l2Id",
+        "type": "uint32",
+        "internalType": "uint32"
+      },
+      {
+        "name": "version",
+        "type": "uint32",
+        "internalType": "uint32"
+      }
+    ],
     "outputs": [],
     "stateMutability": "nonpayable"
   },
   {
     "type": "function",
-    "name": "batchVerifier",
-    "inputs": [],
-    "outputs": [
+    "name": "cancelElection",
+    "inputs": [
       {
-        "name": "",
-        "type": "address",
-        "internalType": "contract IBatchVerifier"
+        "name": "l2Id",
+        "type": "uint32",
+        "internalType": "uint32"
+      },
+      {
+        "name": "electionId",
+        "type": "uint32",
+        "internalType": "uint32"
       }
     ],
-    "stateMutability": "view"
+    "outputs": [],
+    "stateMutability": "nonpayable"
   },
   {
     "type": "function",
     "name": "closeElection",
     "inputs": [
+      {
+        "name": "l2Id",
+        "type": "uint32",
+        "internalType": "uint32"
+      },
       {
         "name": "electionId",
         "type": "uint32",
@@ -130,71 +299,38 @@
     "name": "commitBatch",
     "inputs": [
       {
-        "name": "last",
-        "type": "tuple",
-        "internalType": "struct IZkVotingRollupV2.StoredBatch",
-        "components": [
-          {
-            "name": "batchNumber",
-            "type": "uint64",
-            "internalType": "uint64"
-          },
-          {
-            "name": "timestamp",
-            "type": "uint64",
-            "internalType": "uint64"
-          },
-          {
-            "name": "priorityOperations",
-            "type": "uint64",
-            "internalType": "uint64"
-          },
-          {
-            "name": "stateRoot",
-            "type": "bytes32",
-            "internalType": "bytes32"
-          },
-          {
-            "name": "onchainOpsHash",
-            "type": "bytes32",
-            "internalType": "bytes32"
-          },
-          {
-            "name": "commitment",
-            "type": "bytes32",
-            "internalType": "bytes32"
-          }
-        ]
+        "name": "l2Id",
+        "type": "uint32",
+        "internalType": "uint32"
       },
       {
-        "name": "next",
-        "type": "tuple",
-        "internalType": "struct IZkVotingRollupV2.NewBatch",
-        "components": [
-          {
-            "name": "newStateRoot",
-            "type": "bytes32",
-            "internalType": "bytes32"
-          },
-          {
-            "name": "timestamp",
-            "type": "uint64",
-            "internalType": "uint64"
-          },
-          {
-            "name": "priorityRecords",
-            "type": "bytes",
-            "internalType": "bytes"
-          },
-          {
-            "name": "ballotRecords",
-            "type": "bytes",
-            "internalType": "bytes"
-          }
-        ]
+        "name": "state",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      },
+      {
+        "name": "time",
+        "type": "uint32",
+        "internalType": "uint32"
+      },
+      {
+        "name": "requests",
+        "type": "uint64",
+        "internalType": "uint64"
+      },
+      {
+        "name": "records",
+        "type": "bytes[]",
+        "internalType": "bytes[]"
       }
     ],
-    "outputs": [],
+    "outputs": [
+      {
+        "name": "claim",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
     "stateMutability": "nonpayable"
   },
   {
@@ -202,29 +338,66 @@
     "name": "createElection",
     "inputs": [
       {
-        "name": "configHash",
-        "type": "bytes32",
-        "internalType": "bytes32"
-      },
-      {
-        "name": "startTime",
+        "name": "l2Id",
         "type": "uint32",
         "internalType": "uint32"
       },
       {
-        "name": "cutoffTime",
-        "type": "uint32",
-        "internalType": "uint32"
+        "name": "e",
+        "type": "tuple",
+        "internalType": "struct IZkVotingRollupV2.NewElection",
+        "components": [
+          {
+            "name": "configHash",
+            "type": "bytes32",
+            "internalType": "bytes32"
+          },
+          {
+            "name": "start",
+            "type": "uint32",
+            "internalType": "uint32"
+          },
+          {
+            "name": "end",
+            "type": "uint32",
+            "internalType": "uint32"
+          },
+          {
+            "name": "leastBallots",
+            "type": "uint32",
+            "internalType": "uint32"
+          },
+          {
+            "name": "questionSizes",
+            "type": "uint8[]",
+            "internalType": "uint8[]"
+          },
+          {
+            "name": "jointKey",
+            "type": "uint64[10]",
+            "internalType": "uint64[10]"
+          },
+          {
+            "name": "threshold",
+            "type": "uint8",
+            "internalType": "uint8"
+          },
+          {
+            "name": "guardians",
+            "type": "address[]",
+            "internalType": "address[]"
+          },
+          {
+            "name": "ceremony",
+            "type": "bytes32",
+            "internalType": "bytes32"
+          }
+        ]
       },
       {
-        "name": "sizes_",
-        "type": "uint8[]",
-        "internalType": "uint8[]"
-      },
-      {
-        "name": "jointKey",
-        "type": "uint64[10]",
-        "internalType": "uint64[10]"
+        "name": "signatures",
+        "type": "bytes[]",
+        "internalType": "bytes[]"
       }
     ],
     "outputs": [
@@ -238,53 +411,127 @@
   },
   {
     "type": "function",
-    "name": "desertExit",
+    "name": "electionDigest",
     "inputs": [
       {
-        "name": "electionId",
+        "name": "l2Id",
         "type": "uint32",
         "internalType": "uint32"
       },
       {
-        "name": "present",
-        "type": "bool",
-        "internalType": "bool"
-      },
-      {
-        "name": "leaf",
-        "type": "uint64[29]",
-        "internalType": "uint64[29]"
-      },
-      {
-        "name": "siblings",
-        "type": "bytes32[32]",
-        "internalType": "bytes32[32]"
+        "name": "e",
+        "type": "tuple",
+        "internalType": "struct IZkVotingRollupV2.NewElection",
+        "components": [
+          {
+            "name": "configHash",
+            "type": "bytes32",
+            "internalType": "bytes32"
+          },
+          {
+            "name": "start",
+            "type": "uint32",
+            "internalType": "uint32"
+          },
+          {
+            "name": "end",
+            "type": "uint32",
+            "internalType": "uint32"
+          },
+          {
+            "name": "leastBallots",
+            "type": "uint32",
+            "internalType": "uint32"
+          },
+          {
+            "name": "questionSizes",
+            "type": "uint8[]",
+            "internalType": "uint8[]"
+          },
+          {
+            "name": "jointKey",
+            "type": "uint64[10]",
+            "internalType": "uint64[10]"
+          },
+          {
+            "name": "threshold",
+            "type": "uint8",
+            "internalType": "uint8"
+          },
+          {
+            "name": "guardians",
+            "type": "address[]",
+            "internalType": "address[]"
+          },
+          {
+            "name": "ceremony",
+            "type": "bytes32",
+            "internalType": "bytes32"
+          }
+        ]
       }
     ],
-    "outputs": [],
-    "stateMutability": "nonpayable"
-  },
-  {
-    "type": "function",
-    "name": "desertMode",
-    "inputs": [],
     "outputs": [
       {
         "name": "",
-        "type": "bool",
-        "internalType": "bool"
+        "type": "bytes32",
+        "internalType": "bytes32"
       }
     ],
     "stateMutability": "view"
   },
   {
     "type": "function",
-    "name": "disqualify",
+    "name": "finalizeBatches",
     "inputs": [
+      {
+        "name": "l2Id",
+        "type": "uint32",
+        "internalType": "uint32"
+      },
+      {
+        "name": "last",
+        "type": "uint64",
+        "internalType": "uint64"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "finalized",
+        "type": "uint64",
+        "internalType": "uint64"
+      }
+    ],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "forceBallot",
+    "inputs": [
+      {
+        "name": "l2Id",
+        "type": "uint32",
+        "internalType": "uint32"
+      },
       {
         "name": "electionId",
         "type": "uint32",
         "internalType": "uint32"
+      },
+      {
+        "name": "nullifier",
+        "type": "bytes8",
+        "internalType": "bytes8"
+      },
+      {
+        "name": "roll",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      },
+      {
+        "name": "key",
+        "type": "bytes32",
+        "internalType": "bytes32"
       },
       {
         "name": "commitment",
@@ -292,18 +539,75 @@
         "internalType": "bytes32"
       },
       {
-        "name": "reasonCode",
-        "type": "uint16",
-        "internalType": "uint16"
+        "name": "ballot",
+        "type": "bytes",
+        "internalType": "bytes"
       }
     ],
-    "outputs": [],
+    "outputs": [
+      {
+        "name": "index",
+        "type": "uint64",
+        "internalType": "uint64"
+      }
+    ],
     "stateMutability": "nonpayable"
   },
   {
     "type": "function",
-    "name": "election",
+    "name": "getBatch",
     "inputs": [
+      {
+        "name": "l2Id",
+        "type": "uint32",
+        "internalType": "uint32"
+      },
+      {
+        "name": "number",
+        "type": "uint64",
+        "internalType": "uint64"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "tuple",
+        "internalType": "struct IZkVotingRollupV2.Batch",
+        "components": [
+          {
+            "name": "claim",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "state",
+            "type": "bytes32",
+            "internalType": "bytes32"
+          },
+          {
+            "name": "requests",
+            "type": "uint64",
+            "internalType": "uint64"
+          },
+          {
+            "name": "time",
+            "type": "uint32",
+            "internalType": "uint32"
+          }
+        ]
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "getElection",
+    "inputs": [
+      {
+        "name": "l2Id",
+        "type": "uint32",
+        "internalType": "uint32"
+      },
       {
         "name": "electionId",
         "type": "uint32",
@@ -332,19 +636,39 @@
             "internalType": "uint8"
           },
           {
-            "name": "startTime",
+            "name": "threshold",
+            "type": "uint8",
+            "internalType": "uint8"
+          },
+          {
+            "name": "start",
             "type": "uint32",
             "internalType": "uint32"
           },
           {
-            "name": "cutoffTime",
+            "name": "end",
             "type": "uint32",
             "internalType": "uint32"
           },
           {
-            "name": "ballotCount",
+            "name": "leastBallots",
             "type": "uint32",
             "internalType": "uint32"
+          },
+          {
+            "name": "ballots",
+            "type": "uint32",
+            "internalType": "uint32"
+          },
+          {
+            "name": "pages",
+            "type": "uint32",
+            "internalType": "uint32"
+          },
+          {
+            "name": "rollRequests",
+            "type": "uint64",
+            "internalType": "uint64"
           },
           {
             "name": "clerk",
@@ -357,14 +681,9 @@
             "internalType": "bytes32"
           },
           {
-            "name": "accumulatorDigest",
-            "type": "bytes32",
-            "internalType": "bytes32"
-          },
-          {
-            "name": "electionKey",
-            "type": "bytes32",
-            "internalType": "bytes32"
+            "name": "totals",
+            "type": "uint256",
+            "internalType": "uint256"
           }
         ]
       }
@@ -373,144 +692,169 @@
   },
   {
     "type": "function",
-    "name": "electionCount",
-    "inputs": [],
-    "outputs": [
+    "name": "getL2",
+    "inputs": [
       {
-        "name": "",
+        "name": "l2Id",
         "type": "uint32",
         "internalType": "uint32"
       }
     ],
-    "stateMutability": "view"
-  },
-  {
-    "type": "function",
-    "name": "executeBatches",
-    "inputs": [
+    "outputs": [
       {
-        "name": "batches",
-        "type": "tuple[]",
-        "internalType": "struct IZkVotingRollupV2.StoredBatch[]",
+        "name": "",
+        "type": "tuple",
+        "internalType": "struct IZkVotingRollupV2.L2",
         "components": [
           {
-            "name": "batchNumber",
+            "name": "admin",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "nextAdmin",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "version",
+            "type": "uint32",
+            "internalType": "uint32"
+          },
+          {
+            "name": "elections",
+            "type": "uint32",
+            "internalType": "uint32"
+          },
+          {
+            "name": "running",
+            "type": "uint32",
+            "internalType": "uint32"
+          },
+          {
+            "name": "requests",
             "type": "uint64",
             "internalType": "uint64"
           },
           {
-            "name": "timestamp",
+            "name": "committed",
             "type": "uint64",
             "internalType": "uint64"
           },
           {
-            "name": "priorityOperations",
+            "name": "finalized",
             "type": "uint64",
             "internalType": "uint64"
-          },
-          {
-            "name": "stateRoot",
-            "type": "bytes32",
-            "internalType": "bytes32"
-          },
-          {
-            "name": "onchainOpsHash",
-            "type": "bytes32",
-            "internalType": "bytes32"
-          },
-          {
-            "name": "commitment",
-            "type": "bytes32",
-            "internalType": "bytes32"
           }
         ]
-      },
-      {
-        "name": "closeRecords",
-        "type": "bytes[]",
-        "internalType": "bytes[]"
-      }
-    ],
-    "outputs": [],
-    "stateMutability": "nonpayable"
-  },
-  {
-    "type": "function",
-    "name": "executedStateRoot",
-    "inputs": [],
-    "outputs": [
-      {
-        "name": "",
-        "type": "bytes32",
-        "internalType": "bytes32"
       }
     ],
     "stateMutability": "view"
   },
   {
     "type": "function",
-    "name": "firstPriorityRequestId",
-    "inputs": [],
-    "outputs": [
+    "name": "getRequest",
+    "inputs": [
       {
-        "name": "",
+        "name": "l2Id",
+        "type": "uint32",
+        "internalType": "uint32"
+      },
+      {
+        "name": "index",
         "type": "uint64",
         "internalType": "uint64"
       }
     ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "tuple",
+        "internalType": "struct IZkVotingRollupV2.Request",
+        "components": [
+          {
+            "name": "chain",
+            "type": "bytes32",
+            "internalType": "bytes32"
+          },
+          {
+            "name": "time",
+            "type": "uint64",
+            "internalType": "uint64"
+          },
+          {
+            "name": "deadline",
+            "type": "uint64",
+            "internalType": "uint64"
+          }
+        ]
+      }
+    ],
     "stateMutability": "view"
   },
   {
     "type": "function",
-    "name": "forceBallot",
+    "name": "getVersion",
     "inputs": [
+      {
+        "name": "version",
+        "type": "uint32",
+        "internalType": "uint32"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "tuple",
+        "internalType": "struct IZkVotingRollupV2.Version",
+        "components": [
+          {
+            "name": "batches",
+            "type": "address",
+            "internalType": "contract IProofLedger"
+          },
+          {
+            "name": "from",
+            "type": "uint64",
+            "internalType": "uint64"
+          },
+          {
+            "name": "broken",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "forcedBallots",
+            "type": "address",
+            "internalType": "contract IProofLedger"
+          },
+          {
+            "name": "results",
+            "type": "address",
+            "internalType": "contract IProofLedger"
+          }
+        ]
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "giveUp",
+    "inputs": [
+      {
+        "name": "l2Id",
+        "type": "uint32",
+        "internalType": "uint32"
+      },
       {
         "name": "electionId",
         "type": "uint32",
         "internalType": "uint32"
-      },
-      {
-        "name": "eligibleRoot",
-        "type": "bytes32",
-        "internalType": "bytes32"
-      },
-      {
-        "name": "nullifier",
-        "type": "bytes32",
-        "internalType": "bytes32"
-      },
-      {
-        "name": "ciphertexts",
-        "type": "uint64[]",
-        "internalType": "uint64[]"
-      },
-      {
-        "name": "proof",
-        "type": "bytes",
-        "internalType": "bytes"
       }
     ],
-    "outputs": [
-      {
-        "name": "requestId",
-        "type": "uint64",
-        "internalType": "uint64"
-      }
-    ],
+    "outputs": [],
     "stateMutability": "nonpayable"
-  },
-  {
-    "type": "function",
-    "name": "forcedBallotVerifier",
-    "inputs": [],
-    "outputs": [
-      {
-        "name": "",
-        "type": "address",
-        "internalType": "contract IBatchVerifier"
-      }
-    ],
-    "stateMutability": "view"
   },
   {
     "type": "function",
@@ -529,6 +873,11 @@
     "type": "function",
     "name": "isClerk",
     "inputs": [
+      {
+        "name": "l2Id",
+        "type": "uint32",
+        "internalType": "uint32"
+      },
       {
         "name": "",
         "type": "address",
@@ -549,6 +898,11 @@
     "name": "isOperator",
     "inputs": [
       {
+        "name": "l2Id",
+        "type": "uint32",
+        "internalType": "uint32"
+      },
+      {
         "name": "",
         "type": "address",
         "internalType": "address"
@@ -565,7 +919,68 @@
   },
   {
     "type": "function",
-    "name": "mockVerifierAllowed",
+    "name": "isOverdue",
+    "inputs": [
+      {
+        "name": "l2Id",
+        "type": "uint32",
+        "internalType": "uint32"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "bool",
+        "internalType": "bool"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "l2Count",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint32",
+        "internalType": "uint32"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "listVersion",
+    "inputs": [
+      {
+        "name": "batches",
+        "type": "address",
+        "internalType": "contract IProofLedger"
+      },
+      {
+        "name": "forcedBallots",
+        "type": "address",
+        "internalType": "contract IProofLedger"
+      },
+      {
+        "name": "results",
+        "type": "address",
+        "internalType": "contract IProofLedger"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint32",
+        "internalType": "uint32"
+      }
+    ],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "mockAllowed",
     "inputs": [
       {
         "name": "chainId",
@@ -584,19 +999,6 @@
   },
   {
     "type": "function",
-    "name": "openPriorityRequests",
-    "inputs": [],
-    "outputs": [
-      {
-        "name": "",
-        "type": "uint64",
-        "internalType": "uint64"
-      }
-    ],
-    "stateMutability": "view"
-  },
-  {
-    "type": "function",
     "name": "pendingGovernor",
     "inputs": [],
     "outputs": [
@@ -610,65 +1012,86 @@
   },
   {
     "type": "function",
-    "name": "priorityRequests",
+    "name": "postResult",
     "inputs": [
       {
-        "name": "",
-        "type": "uint64",
-        "internalType": "uint64"
-      }
-    ],
-    "outputs": [
-      {
-        "name": "recordHash",
-        "type": "bytes32",
-        "internalType": "bytes32"
+        "name": "l2Id",
+        "type": "uint32",
+        "internalType": "uint32"
       },
-      {
-        "name": "expiration",
-        "type": "uint64",
-        "internalType": "uint64"
-      },
-      {
-        "name": "opType",
-        "type": "uint8",
-        "internalType": "uint8"
-      }
-    ],
-    "stateMutability": "view"
-  },
-  {
-    "type": "function",
-    "name": "questionSizes",
-    "inputs": [
       {
         "name": "electionId",
         "type": "uint32",
         "internalType": "uint32"
+      },
+      {
+        "name": "number",
+        "type": "uint64",
+        "internalType": "uint64"
+      },
+      {
+        "name": "ballots",
+        "type": "uint32",
+        "internalType": "uint32"
+      },
+      {
+        "name": "totals",
+        "type": "uint32[8]",
+        "internalType": "uint32[8]"
       }
     ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "registerL2",
+    "inputs": [],
     "outputs": [
       {
-        "name": "",
-        "type": "uint8[]",
-        "internalType": "uint8[]"
+        "name": "l2Id",
+        "type": "uint32",
+        "internalType": "uint32"
       }
     ],
-    "stateMutability": "view"
+    "stateMutability": "nonpayable"
   },
   {
     "type": "function",
     "name": "registerVoters",
     "inputs": [
       {
+        "name": "l2Id",
+        "type": "uint32",
+        "internalType": "uint32"
+      },
+      {
         "name": "electionId",
         "type": "uint32",
         "internalType": "uint32"
       },
       {
-        "name": "commitments",
-        "type": "bytes32[]",
-        "internalType": "bytes32[]"
+        "name": "page",
+        "type": "uint32",
+        "internalType": "uint32"
+      },
+      {
+        "name": "entries",
+        "type": "bytes",
+        "internalType": "bytes"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "reportBroken",
+    "inputs": [
+      {
+        "name": "version",
+        "type": "uint32",
+        "internalType": "uint32"
       }
     ],
     "outputs": [],
@@ -679,41 +1102,14 @@
     "name": "revertBatches",
     "inputs": [
       {
-        "name": "newLast",
-        "type": "tuple",
-        "internalType": "struct IZkVotingRollupV2.StoredBatch",
-        "components": [
-          {
-            "name": "batchNumber",
-            "type": "uint64",
-            "internalType": "uint64"
-          },
-          {
-            "name": "timestamp",
-            "type": "uint64",
-            "internalType": "uint64"
-          },
-          {
-            "name": "priorityOperations",
-            "type": "uint64",
-            "internalType": "uint64"
-          },
-          {
-            "name": "stateRoot",
-            "type": "bytes32",
-            "internalType": "bytes32"
-          },
-          {
-            "name": "onchainOpsHash",
-            "type": "bytes32",
-            "internalType": "bytes32"
-          },
-          {
-            "name": "commitment",
-            "type": "bytes32",
-            "internalType": "bytes32"
-          }
-        ]
+        "name": "l2Id",
+        "type": "uint32",
+        "internalType": "uint32"
+      },
+      {
+        "name": "last",
+        "type": "uint64",
+        "internalType": "uint64"
       }
     ],
     "outputs": [],
@@ -723,6 +1119,11 @@
     "type": "function",
     "name": "setClerk",
     "inputs": [
+      {
+        "name": "l2Id",
+        "type": "uint32",
+        "internalType": "uint32"
+      },
       {
         "name": "clerk",
         "type": "address",
@@ -742,6 +1143,11 @@
     "name": "setOperator",
     "inputs": [
       {
+        "name": "l2Id",
+        "type": "uint32",
+        "internalType": "uint32"
+      },
+      {
         "name": "operator",
         "type": "address",
         "internalType": "address"
@@ -757,87 +1163,21 @@
   },
   {
     "type": "function",
-    "name": "storedBatchHashes",
+    "name": "transferAdmin",
     "inputs": [
       {
-        "name": "",
-        "type": "uint64",
-        "internalType": "uint64"
-      }
-    ],
-    "outputs": [
+        "name": "l2Id",
+        "type": "uint32",
+        "internalType": "uint32"
+      },
       {
-        "name": "",
-        "type": "bytes32",
-        "internalType": "bytes32"
+        "name": "next",
+        "type": "address",
+        "internalType": "address"
       }
     ],
-    "stateMutability": "view"
-  },
-  {
-    "type": "function",
-    "name": "totalBatchesCommitted",
-    "inputs": [],
-    "outputs": [
-      {
-        "name": "",
-        "type": "uint64",
-        "internalType": "uint64"
-      }
-    ],
-    "stateMutability": "view"
-  },
-  {
-    "type": "function",
-    "name": "totalBatchesExecuted",
-    "inputs": [],
-    "outputs": [
-      {
-        "name": "",
-        "type": "uint64",
-        "internalType": "uint64"
-      }
-    ],
-    "stateMutability": "view"
-  },
-  {
-    "type": "function",
-    "name": "totalBatchesVerified",
-    "inputs": [],
-    "outputs": [
-      {
-        "name": "",
-        "type": "uint64",
-        "internalType": "uint64"
-      }
-    ],
-    "stateMutability": "view"
-  },
-  {
-    "type": "function",
-    "name": "totalCommittedPriorityRequests",
-    "inputs": [],
-    "outputs": [
-      {
-        "name": "",
-        "type": "uint64",
-        "internalType": "uint64"
-      }
-    ],
-    "stateMutability": "view"
-  },
-  {
-    "type": "function",
-    "name": "totalPriorityRequests",
-    "inputs": [],
-    "outputs": [
-      {
-        "name": "",
-        "type": "uint64",
-        "internalType": "uint64"
-      }
-    ],
-    "stateMutability": "view"
+    "outputs": [],
+    "stateMutability": "nonpayable"
   },
   {
     "type": "function",
@@ -854,107 +1194,144 @@
   },
   {
     "type": "function",
-    "name": "verifyBatch",
+    "name": "used",
     "inputs": [
       {
-        "name": "batch",
-        "type": "tuple",
-        "internalType": "struct IZkVotingRollupV2.StoredBatch",
-        "components": [
-          {
-            "name": "batchNumber",
-            "type": "uint64",
-            "internalType": "uint64"
-          },
-          {
-            "name": "timestamp",
-            "type": "uint64",
-            "internalType": "uint64"
-          },
-          {
-            "name": "priorityOperations",
-            "type": "uint64",
-            "internalType": "uint64"
-          },
-          {
-            "name": "stateRoot",
-            "type": "bytes32",
-            "internalType": "bytes32"
-          },
-          {
-            "name": "onchainOpsHash",
-            "type": "bytes32",
-            "internalType": "bytes32"
-          },
-          {
-            "name": "commitment",
-            "type": "bytes32",
-            "internalType": "bytes32"
-          }
-        ]
-      },
-      {
-        "name": "proof",
-        "type": "bytes",
-        "internalType": "bytes"
+        "name": "",
+        "type": "bytes32",
+        "internalType": "bytes32"
       }
     ],
-    "outputs": [],
-    "stateMutability": "nonpayable"
+    "outputs": [
+      {
+        "name": "",
+        "type": "bool",
+        "internalType": "bool"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "versionCount",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint32",
+        "internalType": "uint32"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "event",
+    "name": "AdminTransferStarted",
+    "inputs": [
+      {
+        "name": "l2Id",
+        "type": "uint32",
+        "indexed": true,
+        "internalType": "uint32"
+      },
+      {
+        "name": "next",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "AdminTransferred",
+    "inputs": [
+      {
+        "name": "l2Id",
+        "type": "uint32",
+        "indexed": true,
+        "internalType": "uint32"
+      },
+      {
+        "name": "admin",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      }
+    ],
+    "anonymous": false
   },
   {
     "type": "event",
     "name": "BatchCommitted",
     "inputs": [
       {
-        "name": "batchNumber",
+        "name": "l2Id",
+        "type": "uint32",
+        "indexed": true,
+        "internalType": "uint32"
+      },
+      {
+        "name": "number",
         "type": "uint64",
         "indexed": true,
         "internalType": "uint64"
       },
       {
-        "name": "stateRoot",
+        "name": "time",
+        "type": "uint32",
+        "indexed": false,
+        "internalType": "uint32"
+      },
+      {
+        "name": "requests",
+        "type": "uint64",
+        "indexed": false,
+        "internalType": "uint64"
+      },
+      {
+        "name": "state",
         "type": "bytes32",
         "indexed": false,
         "internalType": "bytes32"
       },
       {
-        "name": "commitment",
-        "type": "bytes32",
+        "name": "claim",
+        "type": "uint256",
         "indexed": false,
-        "internalType": "bytes32"
+        "internalType": "uint256"
+      },
+      {
+        "name": "records",
+        "type": "bytes[]",
+        "indexed": false,
+        "internalType": "bytes[]"
       }
     ],
     "anonymous": false
   },
   {
     "type": "event",
-    "name": "BatchExecuted",
+    "name": "BatchFinalized",
     "inputs": [
       {
-        "name": "batchNumber",
+        "name": "l2Id",
+        "type": "uint32",
+        "indexed": true,
+        "internalType": "uint32"
+      },
+      {
+        "name": "number",
         "type": "uint64",
         "indexed": true,
         "internalType": "uint64"
       },
       {
-        "name": "stateRoot",
+        "name": "state",
         "type": "bytes32",
         "indexed": false,
         "internalType": "bytes32"
-      }
-    ],
-    "anonymous": false
-  },
-  {
-    "type": "event",
-    "name": "BatchVerified",
-    "inputs": [
-      {
-        "name": "batchNumber",
-        "type": "uint64",
-        "indexed": true,
-        "internalType": "uint64"
       }
     ],
     "anonymous": false
@@ -964,7 +1341,13 @@
     "name": "BatchesReverted",
     "inputs": [
       {
-        "name": "lastBatch",
+        "name": "l2Id",
+        "type": "uint32",
+        "indexed": true,
+        "internalType": "uint32"
+      },
+      {
+        "name": "last",
         "type": "uint64",
         "indexed": false,
         "internalType": "uint64"
@@ -976,6 +1359,12 @@
     "type": "event",
     "name": "ClerkSet",
     "inputs": [
+      {
+        "name": "l2Id",
+        "type": "uint32",
+        "indexed": true,
+        "internalType": "uint32"
+      },
       {
         "name": "clerk",
         "type": "address",
@@ -993,8 +1382,14 @@
   },
   {
     "type": "event",
-    "name": "CloseRequested",
+    "name": "ElectionCancelled",
     "inputs": [
+      {
+        "name": "l2Id",
+        "type": "uint32",
+        "indexed": true,
+        "internalType": "uint32"
+      },
       {
         "name": "electionId",
         "type": "uint32",
@@ -1006,8 +1401,117 @@
   },
   {
     "type": "event",
-    "name": "DesertExit",
+    "name": "ElectionClosing",
     "inputs": [
+      {
+        "name": "l2Id",
+        "type": "uint32",
+        "indexed": true,
+        "internalType": "uint32"
+      },
+      {
+        "name": "electionId",
+        "type": "uint32",
+        "indexed": true,
+        "internalType": "uint32"
+      },
+      {
+        "name": "index",
+        "type": "uint64",
+        "indexed": false,
+        "internalType": "uint64"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "ElectionCreated",
+    "inputs": [
+      {
+        "name": "l2Id",
+        "type": "uint32",
+        "indexed": true,
+        "internalType": "uint32"
+      },
+      {
+        "name": "electionId",
+        "type": "uint32",
+        "indexed": true,
+        "internalType": "uint32"
+      },
+      {
+        "name": "index",
+        "type": "uint64",
+        "indexed": false,
+        "internalType": "uint64"
+      },
+      {
+        "name": "election",
+        "type": "tuple",
+        "indexed": false,
+        "internalType": "struct IZkVotingRollupV2.NewElection",
+        "components": [
+          {
+            "name": "configHash",
+            "type": "bytes32",
+            "internalType": "bytes32"
+          },
+          {
+            "name": "start",
+            "type": "uint32",
+            "internalType": "uint32"
+          },
+          {
+            "name": "end",
+            "type": "uint32",
+            "internalType": "uint32"
+          },
+          {
+            "name": "leastBallots",
+            "type": "uint32",
+            "internalType": "uint32"
+          },
+          {
+            "name": "questionSizes",
+            "type": "uint8[]",
+            "internalType": "uint8[]"
+          },
+          {
+            "name": "jointKey",
+            "type": "uint64[10]",
+            "internalType": "uint64[10]"
+          },
+          {
+            "name": "threshold",
+            "type": "uint8",
+            "internalType": "uint8"
+          },
+          {
+            "name": "guardians",
+            "type": "address[]",
+            "internalType": "address[]"
+          },
+          {
+            "name": "ceremony",
+            "type": "bytes32",
+            "internalType": "bytes32"
+          }
+        ]
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "ElectionResult",
+    "inputs": [
+      {
+        "name": "l2Id",
+        "type": "uint32",
+        "indexed": true,
+        "internalType": "uint32"
+      },
       {
         "name": "electionId",
         "type": "uint32",
@@ -1019,109 +1523,58 @@
         "type": "uint8",
         "indexed": false,
         "internalType": "enum IZkVotingRollupV2.Status"
+      },
+      {
+        "name": "ballots",
+        "type": "uint32",
+        "indexed": false,
+        "internalType": "uint32"
+      },
+      {
+        "name": "totals",
+        "type": "uint32[8]",
+        "indexed": false,
+        "internalType": "uint32[8]"
       }
     ],
     "anonymous": false
   },
   {
     "type": "event",
-    "name": "DesertModeActivated",
+    "name": "ForcedBallot",
     "inputs": [
       {
-        "name": "expiredRequestId",
+        "name": "l2Id",
+        "type": "uint32",
+        "indexed": true,
+        "internalType": "uint32"
+      },
+      {
+        "name": "electionId",
+        "type": "uint32",
+        "indexed": true,
+        "internalType": "uint32"
+      },
+      {
+        "name": "index",
         "type": "uint64",
         "indexed": false,
         "internalType": "uint64"
-      }
-    ],
-    "anonymous": false
-  },
-  {
-    "type": "event",
-    "name": "ElectionClosed",
-    "inputs": [
-      {
-        "name": "electionId",
-        "type": "uint32",
-        "indexed": true,
-        "internalType": "uint32"
-      },
-      {
-        "name": "ballotCount",
-        "type": "uint32",
-        "indexed": false,
-        "internalType": "uint32"
-      },
-      {
-        "name": "accumulatorDigest",
-        "type": "bytes32",
-        "indexed": false,
-        "internalType": "bytes32"
-      }
-    ],
-    "anonymous": false
-  },
-  {
-    "type": "event",
-    "name": "ElectionCreated",
-    "inputs": [
-      {
-        "name": "electionId",
-        "type": "uint32",
-        "indexed": true,
-        "internalType": "uint32"
-      },
-      {
-        "name": "configHash",
-        "type": "bytes32",
-        "indexed": false,
-        "internalType": "bytes32"
-      },
-      {
-        "name": "startTime",
-        "type": "uint32",
-        "indexed": false,
-        "internalType": "uint32"
-      },
-      {
-        "name": "cutoffTime",
-        "type": "uint32",
-        "indexed": false,
-        "internalType": "uint32"
-      },
-      {
-        "name": "questionSizes",
-        "type": "uint8[]",
-        "indexed": false,
-        "internalType": "uint8[]"
-      }
-    ],
-    "anonymous": false
-  },
-  {
-    "type": "event",
-    "name": "ForcedBallotQueued",
-    "inputs": [
-      {
-        "name": "requestId",
-        "type": "uint64",
-        "indexed": true,
-        "internalType": "uint64"
-      },
-      {
-        "name": "electionId",
-        "type": "uint32",
-        "indexed": true,
-        "internalType": "uint32"
       },
       {
         "name": "nullifier",
+        "type": "bytes8",
+        "indexed": false,
+        "internalType": "bytes8"
+      },
+      {
+        "name": "roll",
         "type": "bytes32",
         "indexed": false,
         "internalType": "bytes32"
       },
       {
-        "name": "eligibleRoot",
+        "name": "key",
         "type": "bytes32",
         "indexed": false,
         "internalType": "bytes32"
@@ -1133,10 +1586,10 @@
         "internalType": "bytes32"
       },
       {
-        "name": "ciphertexts",
-        "type": "uint64[]",
+        "name": "ballot",
+        "type": "bytes",
         "indexed": false,
-        "internalType": "uint64[]"
+        "internalType": "bytes"
       }
     ],
     "anonymous": false
@@ -1181,8 +1634,39 @@
   },
   {
     "type": "event",
+    "name": "L2Registered",
+    "inputs": [
+      {
+        "name": "l2Id",
+        "type": "uint32",
+        "indexed": true,
+        "internalType": "uint32"
+      },
+      {
+        "name": "admin",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "version",
+        "type": "uint32",
+        "indexed": false,
+        "internalType": "uint32"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
     "name": "OperatorSet",
     "inputs": [
+      {
+        "name": "l2Id",
+        "type": "uint32",
+        "indexed": true,
+        "internalType": "uint32"
+      },
       {
         "name": "operator",
         "type": "address",
@@ -1200,28 +1684,109 @@
   },
   {
     "type": "event",
-    "name": "PriorityRequestQueued",
+    "name": "RollPage",
     "inputs": [
       {
-        "name": "requestId",
-        "type": "uint64",
+        "name": "l2Id",
+        "type": "uint32",
         "indexed": true,
+        "internalType": "uint32"
+      },
+      {
+        "name": "electionId",
+        "type": "uint32",
+        "indexed": true,
+        "internalType": "uint32"
+      },
+      {
+        "name": "index",
+        "type": "uint64",
+        "indexed": false,
         "internalType": "uint64"
       },
       {
-        "name": "opType",
-        "type": "uint8",
+        "name": "page",
+        "type": "uint32",
         "indexed": false,
-        "internalType": "uint8"
+        "internalType": "uint32"
       },
       {
-        "name": "record",
+        "name": "entries",
         "type": "bytes",
         "indexed": false,
         "internalType": "bytes"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "VersionAdopted",
+    "inputs": [
+      {
+        "name": "l2Id",
+        "type": "uint32",
+        "indexed": true,
+        "internalType": "uint32"
       },
       {
-        "name": "expiration",
+        "name": "version",
+        "type": "uint32",
+        "indexed": false,
+        "internalType": "uint32"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "VersionBroken",
+    "inputs": [
+      {
+        "name": "version",
+        "type": "uint32",
+        "indexed": true,
+        "internalType": "uint32"
+      },
+      {
+        "name": "verifier",
+        "type": "address",
+        "indexed": false,
+        "internalType": "address"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "VersionListed",
+    "inputs": [
+      {
+        "name": "version",
+        "type": "uint32",
+        "indexed": true,
+        "internalType": "uint32"
+      },
+      {
+        "name": "batches",
+        "type": "address",
+        "indexed": false,
+        "internalType": "address"
+      },
+      {
+        "name": "forcedBallots",
+        "type": "address",
+        "indexed": false,
+        "internalType": "address"
+      },
+      {
+        "name": "results",
+        "type": "address",
+        "indexed": false,
+        "internalType": "address"
+      },
+      {
+        "name": "from",
         "type": "uint64",
         "indexed": false,
         "internalType": "uint64"
@@ -1231,12 +1796,17 @@
   },
   {
     "type": "error",
-    "name": "BadCiphertexts",
+    "name": "AlreadyUsed",
     "inputs": []
   },
   {
     "type": "error",
-    "name": "BadElectionConfig",
+    "name": "BadElection",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "BadGuardians",
     "inputs": []
   },
   {
@@ -1246,72 +1816,42 @@
   },
   {
     "type": "error",
-    "name": "BadRecords",
+    "name": "BadKey",
     "inputs": []
   },
   {
     "type": "error",
-    "name": "BadStateProof",
+    "name": "BadTime",
     "inputs": []
   },
   {
     "type": "error",
-    "name": "BadStoredBatch",
+    "name": "BatchesOpen",
     "inputs": []
   },
   {
     "type": "error",
-    "name": "BadTimestamp",
+    "name": "ElectionsRunning",
     "inputs": []
   },
   {
     "type": "error",
-    "name": "BatchNotCommitted",
+    "name": "EmptyBatch",
     "inputs": []
   },
   {
     "type": "error",
-    "name": "BatchNotVerified",
+    "name": "MockOnTestChainsOnly",
     "inputs": []
   },
   {
     "type": "error",
-    "name": "CannotRevertExecuted",
-    "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "DesertMode",
-    "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "InvalidProof",
-    "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "MissingPriorityOps",
-    "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "MockVerifierOnTestChainsOnly",
-    "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "NoExpiredRequest",
+    "name": "NotAdmin",
     "inputs": []
   },
   {
     "type": "error",
     "name": "NotClerk",
-    "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "NotDesertMode",
     "inputs": []
   },
   {
@@ -1326,17 +1866,28 @@
   },
   {
     "type": "error",
-    "name": "NotPendingGovernor",
+    "name": "NotPending",
     "inputs": []
   },
   {
     "type": "error",
-    "name": "OnchainOpsMismatch",
+    "name": "NotProven",
     "inputs": []
   },
   {
     "type": "error",
-    "name": "PriorityOpMismatch",
+    "name": "NotSigned",
+    "inputs": [
+      {
+        "name": "guardian",
+        "type": "address",
+        "internalType": "address"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "RequestsLeftOut",
     "inputs": []
   },
   {
@@ -1351,7 +1902,32 @@
   },
   {
     "type": "error",
+    "name": "UnknownBatch",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "UnknownElection",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "UnknownL2",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "UnknownVersion",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "VerifierBroken",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "VersionNotReady",
     "inputs": []
   },
   {

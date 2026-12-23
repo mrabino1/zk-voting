@@ -15,11 +15,23 @@ import {
   finalizeShare,
   initGuardian,
   partialDecrypt,
+  jointPublicKey,
+  verifyDealProof,
   verifyFeldmanShare,
   verifyPartial,
 } from '../src/guardians/index.mjs';
 import { expectedVerificationKey } from '../src/guardians/dkg.mjs';
-import { hexToScalar, lagrangeAtZero, mod, pointFromHex, pointToHex, pointXBytes } from '../src/guardians/p256.mjs';
+import {
+  BASE,
+  hexToScalar,
+  lagrangeAtZero,
+  mod,
+  pointFromHex,
+  pointToHex,
+  pointXBytes,
+  randomScalar,
+  scalarToBytes,
+} from '../src/guardians/p256.mjs';
 import { encryptAggregateBallot } from '../src/aggregateBallot.mjs';
 import { ephemeralFromEnvelope, decryptEnvelopeWithPartials } from '../src/guardians/threshold.mjs';
 import {
@@ -224,6 +236,36 @@ describe('Feldman guardians', () => {
       }),
       false,
     );
+  });
+
+  test('a guardian cannot cancel the others out and keep the whole key', async () => {
+    // Everyone is needed (2 of 2), so the shares the last dealer owes can still be made to fit.
+    const alice = await initGuardian({ index: 1 });
+    const mallory = await initGuardian({ index: 2 });
+    const roster = [alice, mallory].map((g) => ({ index: g.index, transportPublicKey: g.transportPublicKey }));
+    const honest = await createSealedDeal({ index: 1, threshold: 2, roster });
+    const wanted = randomScalar();
+    const c0 = BASE.multiply(wanted).add(pointFromHex(honest.commitments[0]).negate());
+    const forAlice = randomScalar();
+    const c1 = BASE.multiply(forAlice).add(c0.negate());
+    const rogue = {
+      index: 2,
+      commitments: [pointToHex(c0), pointToHex(c1)],
+      encryptedShares: { 1: await encryptToTallyPub(alice.transportPublicKey, scalarToBytes(forAlice)) },
+    };
+    assert.equal(verifyFeldmanShare({ index: 1, share: forAlice, commitments: rogue.commitments }), true, 'the share itself is fine');
+    assert.equal(pointToHex(jointPublicKey([honest, rogue])), pointToHex(BASE.multiply(wanted)), 'and the key would be Mallory\'s');
+    const finalize = (deal) =>
+      finalizeShare({ index: 1, privateJwk: alice.transportPrivateJwk, deals: [honest, deal], threshold: 2, guardianCount: 2 });
+    // No proof, someone else's proof, and a proof made for another first commitment.
+    const other = await createSealedDeal({ index: 2, threshold: 2, roster });
+    for (const proof of [undefined, honest.proof, other.proof]) {
+      assert.equal(verifyDealProof({ ...rogue, proof }), false);
+      await assert.rejects(finalize({ ...rogue, proof }), (err) => err.code === 'BAD_DEAL_PROOF');
+    }
+    assert.equal(verifyDealProof(other), true);
+    assert.equal(verifyDealProof({ ...other, index: 1 }), false, 'a proof is for one seat');
+    await finalize(other);
   });
 
   test('homomorphic and mixnet aggregators are not selected', () => {

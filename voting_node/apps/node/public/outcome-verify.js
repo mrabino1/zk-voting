@@ -4,7 +4,7 @@
  * confirm the locked file is authentic.
  */
 
-import { brandName } from "./brand.js";
+import { t } from "./i18n.js";
 
 function fileToBase64(file) {
   return new Promise((resolve, reject) => {
@@ -14,7 +14,7 @@ function fileToBase64(file) {
       const comma = raw.indexOf(",");
       resolve(comma >= 0 ? raw.slice(comma + 1) : raw);
     };
-    reader.onerror = () => reject(new Error("Could not read that PDF."));
+    reader.onerror = () => reject(new Error(t("receipt.pdfUnreadable", "Could not read that PDF.")));
     reader.readAsDataURL(file);
   });
 }
@@ -25,7 +25,7 @@ function reportIdFromQuery(query) {
 
 export async function renderOutcomeVerify(main, ctx) {
   const { h, api, fill, announce, setTitle, formatTime, route } = ctx;
-  setTitle("Verify an official outcome PDF");
+  setTitle(t("outcomeVerify.title", "Check an official result"));
   const state = {
     busy: false,
     error: "",
@@ -60,7 +60,7 @@ export async function renderOutcomeVerify(main, ctx) {
     state.reportId = reportId;
     if (!reportId && !state.pdfFile) {
       state.busy = false;
-      state.error = "Drop the official PDF or paste the report id from the QR / email.";
+      state.error = t("outcomeVerify.dropFirst", "Choose the PDF first, or paste the number of the report.");
       paint();
       return;
     }
@@ -70,7 +70,7 @@ export async function renderOutcomeVerify(main, ctx) {
         body.pdf = await fileToBase64(state.pdfFile);
       } catch (err) {
         state.busy = false;
-        state.error = err.message || "Could not read that PDF.";
+        state.error = err.message || t("receipt.pdfUnreadable", "Could not read that PDF.");
         paint();
         return;
       }
@@ -80,13 +80,13 @@ export async function renderOutcomeVerify(main, ctx) {
       state.result = result;
       state.info =
         result.pdfUnmodified === false
-          ? "This file is not authentic. The bytes do not match the official PDF."
+          ? t("outcomeVerify.fixed.otherBytes", "This is not the official PDF: something in it is different.")
           : result.authentic
-            ? "This is the official outcome PDF. It is locked against modification."
-            : "The Node could not confirm this file.";
+            ? t("outcomeVerify.fixed.official", "This is the official PDF, unchanged.")
+            : t("outcomeVerify.fixed.notConfirmed", "The site could not confirm this file.");
       announce(state.info);
     } catch (err) {
-      state.error = err.message || "Official outcome report not found.";
+      state.error = err.message || t("outcomeVerify.unknown", "There is no such report.");
       announce(state.error);
     } finally {
       state.busy = false;
@@ -100,39 +100,43 @@ export async function renderOutcomeVerify(main, ctx) {
     return h(
       "section",
       { class: "receipt", "aria-labelledby": "outcome-verify-result" },
-      h("h2", { id: "outcome-verify-result", text: r.authentic ? "Authentic official report" : "Not authentic" }),
-      h("p", { text: r.note || "" }),
+      h("h2", { id: "outcome-verify-result", text: r.authentic ? t("outcomeVerify.fixed.authenticTitle", "It is genuine") : t("outcomeVerify.fixed.notAuthentic", "Not genuine") }),
+      h("p", {
+        text: r.authentic
+          ? t("outcomeVerify.fixed.genuine", "This site made this report after the vote had ended. A copy that somebody has changed does not pass this check.")
+          : t("outcomeVerify.fixed.otherFile", "This file is not the report that this site made: its fingerprint is another one."),
+      }),
       h(
         "ul",
         { class: "meta-list" },
-        h("li", {}, h("span", { class: "lbl", text: "Authentic" }), h("span", { text: r.authentic ? "Yes" : "No" })),
+        h("li", {}, h("span", { class: "lbl", text: t("outcomeVerify.fixed.authentic", "Genuine") }), h("span", { text: r.authentic ? t("common.fixed.yes", "Yes") : t("common.fixed.no", "No") })),
         r.electionTitle
-          ? h("li", {}, h("span", { class: "lbl", text: "Election" }), h("span", { text: r.electionTitle }))
+          ? h("li", {}, h("span", { class: "lbl", text: t("explorer.election") }), h("span", { text: r.electionTitle }))
           : null,
         r.startTimeIso
-          ? h("li", {}, h("span", { class: "lbl", text: "Started" }), h("span", { text: formatTime ? formatTime(r.startTime) : r.startTimeIso }))
+          ? h("li", {}, h("span", { class: "lbl", text: t("outcomeVerify.started", "Started") }), h("span", { text: formatTime ? formatTime(r.startTime) : r.startTimeIso }))
           : null,
         r.cutoffTimeIso
-          ? h("li", {}, h("span", { class: "lbl", text: "Ended" }), h("span", { text: formatTime ? formatTime(r.cutoffTime) : r.cutoffTimeIso }))
+          ? h("li", {}, h("span", { class: "lbl", text: t("outcomeVerify.ended", "Ended") }), h("span", { text: formatTime ? formatTime(r.cutoffTime) : r.cutoffTimeIso }))
           : null,
         r.acceptedBallots != null
-          ? h("li", {}, h("span", { class: "lbl", text: "Ballots accepted" }), h("span", { text: String(r.acceptedBallots) }))
+          ? h("li", {}, h("span", { class: "lbl", text: t("outcomeVerify.accepted", "Ballots accepted") }), h("span", { text: String(r.acceptedBallots) }))
           : null,
-        h("li", {}, h("span", { class: "lbl", text: "PDF" }), h("span", { text: "Locked against modification" })),
+        h("li", {}, h("span", { class: "lbl", text: "PDF" }), h("span", { text: t("receipt.fixed.locked", "Protected against changes") })),
         r.pdfUnmodified === true
-          ? h("li", {}, h("span", { class: "lbl", text: "PDF bytes" }), h("span", { text: "Unmodified — matches the Node fingerprint" }))
+          ? h("li", {}, h("span", { class: "lbl", text: t("receipt.fixed.pdfBytes", "The file") }), h("span", { text: t("receipt.fixed.unmodified", "Unchanged: it is the one that the site made") }))
           : r.pdfUnmodified === false
-            ? h("li", {}, h("span", { class: "lbl", text: "PDF bytes" }), h("span", { text: "Changed — not authentic" }))
+            ? h("li", {}, h("span", { class: "lbl", text: t("receipt.fixed.pdfBytes", "The file") }), h("span", { text: t("outcomeVerify.fixed.changed", "Changed: not genuine") }))
             : null,
         r.pdfSha256
           ? h("li", {}, h("span", { class: "lbl", text: "PDF SHA-256" }), h("span", { class: "hex", text: r.pdfSha256 }))
           : null,
         r.integrity
-          ? h("li", {}, h("span", { class: "lbl", text: "Integrity HMAC" }), h("span", { class: "hex", text: r.integrity }))
+          ? h("li", {}, h("span", { class: "lbl", text: t("outcomeVerify.integrity", "Seal of the site (HMAC)") }), h("span", { class: "hex", text: r.integrity }))
           : null
       ),
       r.electionId
-        ? h("p", {}, h("a", { href: `/outcomes/${encodeURIComponent(r.electionId)}`, "data-nav": "", text: "Open the outcomes monitor" }))
+        ? h("p", {}, h("a", { href: `/outcomes/${encodeURIComponent(r.electionId)}`, "data-nav": "", text: t("outcomeVerify.openMonitor", "See all results") }))
         : null
     );
   }
@@ -143,11 +147,11 @@ export async function renderOutcomeVerify(main, ctx) {
       h(
         "div",
         { class: "page-head" },
-        h("p", { class: "kicker", text: "Public record" }),
-        h("h1", { text: "Verify an official outcome PDF" }),
+        h("p", { class: "kicker", text: t("common.publicRecord", "Public record") }),
+        h("h1", { text: t("outcomeVerify.title", "Check an official result") }),
         h("p", {
           class: "lede",
-          text: `After voting time expires and a tally is posted, ${brandName()} emails a locked official PDF. Drop that file here, or paste the report id from the QR code, to confirm the bytes still match. The clerk template cannot remove this seal.`,
+          text: t("outcomeVerify.lede", "When a vote is counted, {brand} sends the official result as a PDF to everybody who has asked for it. Choose the file here, or paste the number under its QR code, to see whether it is genuine."),
         })
       ),
       state.error ? h("div", { class: "notice notice-error", role: "alert" }, h("p", { text: state.error })) : null,
@@ -158,7 +162,7 @@ export async function renderOutcomeVerify(main, ctx) {
         h(
           "label",
           { class: "field", for: "outcome-report-id" },
-          "Report id (from QR or email)",
+          t("outcomeVerify.reportId", "Number of the report (from the QR code or the email)"),
           h("input", {
             id: "outcome-report-id",
             name: "reportId",
@@ -174,10 +178,10 @@ export async function renderOutcomeVerify(main, ctx) {
         h(
           "label",
           { class: "field", for: "outcome-pdf-file" },
-          "Locked official PDF",
+          t("outcomeVerify.pdf", "Official PDF"),
           h("span", {
             class: "field-hint",
-            text: "Drop zk-voting-official-outcome.pdf. The Node hashes the exact bytes. A modified file will not match.",
+            text: t("outcomeVerify.pdfHelp", "The site compares the file with the one that it made. A changed file does not fit."),
           }),
           h("input", {
             id: "outcome-pdf-file",
@@ -190,26 +194,26 @@ export async function renderOutcomeVerify(main, ctx) {
             },
           })
         ),
-        h("button", { class: "btn", type: "submit", disabled: state.busy, text: state.busy ? "Checking…" : "Verify this report" })
+        h("button", { class: "btn", type: "submit", disabled: state.busy, text: state.busy ? t("common.checking") : t("outcomeVerify.check", "Check this report") })
       ),
       resultPanel(),
       state.meta
         ? h(
             "section",
             { class: "panel" },
-            h("h2", { text: "Published fingerprint" }),
-            h("p", { text: "Anyone can compare the SHA-256 of their copy to this published hash." }),
+            h("h2", { text: t("outcomeVerify.fingerprint", "Fingerprint") }),
+            h("p", { text: t("outcomeVerify.fingerprintText", "Everybody can compare the SHA-256 of their copy with this one.") }),
             h(
               "ul",
               { class: "meta-list" },
-              h("li", {}, h("span", { class: "lbl", text: "Election" }), h("span", { text: state.meta.electionTitle || state.meta.electionId })),
+              h("li", {}, h("span", { class: "lbl", text: t("explorer.election") }), h("span", { text: state.meta.electionTitle || state.meta.electionId })),
               h("li", {}, h("span", { class: "lbl", text: "SHA-256" }), h("span", { class: "hex", text: state.meta.pdfSha256 || "—" })),
               state.meta.issuedAt
-                ? h("li", {}, h("span", { class: "lbl", text: "Issued" }), h("span", { text: state.meta.issuedAt }))
+                ? h("li", {}, h("span", { class: "lbl", text: t("outcomes.issued", "Issued") }), h("span", { text: state.meta.issuedAt }))
                 : null
             ),
             state.meta.electionId
-              ? h("p", {}, h("a", { class: "btn btn-secondary", href: `/api/outcomes/reports/${encodeURIComponent(state.meta.electionId)}/pdf`, text: "Download the official PDF" }))
+              ? h("p", {}, h("a", { class: "btn btn-secondary", href: `/api/outcomes/reports/${encodeURIComponent(state.meta.electionId)}/pdf`, text: t("outcomeVerify.download", "Download the official PDF") }))
               : null
           )
         : null

@@ -29,6 +29,7 @@ import {
   walletDeepLinks,
   walletTypedData,
 } from "./poll-wallet.js";
+import { present } from "./nodes.js";
 
 function errorNote(h, err) {
   return h("p", { class: "notice notice-error", role: "alert", text: err?.message || String(err) });
@@ -232,6 +233,14 @@ export async function signWithWallet(h, session, poll, typed, status) {
 
 /* ---------- receipt ---------- */
 
+/** "25 TEST", with the base units when they differ. */
+function tokenAmount(raw, poll) {
+  if (raw == null || !/^\d+$/.test(String(raw))) return "—";
+  const units = formatUnitsPlain(String(raw), Number(poll?.decimals || 0));
+  const text = poll?.tokenSymbol ? `${units} ${poll.tokenSymbol}` : units;
+  return units === String(raw) ? text : `${text} (${raw} ${t("polls.baseUnits")})`;
+}
+
 function download(name, text, type = "application/json") {
   const blob = new Blob([text], { type });
   const url = URL.createObjectURL(blob);
@@ -286,7 +295,7 @@ export function richReceiptView(h, { poll, receipt, choices, sig, typed, digest,
       { label: t("polls.receiptPollHash"), value: poll?.pollParamsHash || "—" },
       { label: t("polls.address"), value: receipt.voter || "—" },
       choiceLabels ? { label: t("polls.receiptChoice"), value: choiceLabels.join(" → ") } : null,
-      { label: t("polls.provisional"), value: String(receipt.provisionalWeight ?? "—") },
+      { label: t("polls.provisional"), value: tokenAmount(receipt.provisionalWeight, poll) },
       { label: "voteBlock", value: String(receipt.voteBlock ?? "—") },
       { label: "digest", value: receipt.ballotDigest || "—" },
       sig ? { label: t("polls.receiptSignature"), value: sig } : null,
@@ -459,7 +468,6 @@ export function otherDevicePanel(h, ctx, poll, { getChoices, session, onCast }) 
     const voter = addressInput.value.trim();
     if (!isAddressLike(voter)) throw new Error(t("polls.otherBadAddress"));
     const picked = getChoices();
-    if (!picked.length) throw new Error(t("polls.sign"));
     // Format 2 polls answer per question; the selection travels in the body.
     const answersMode = Number(poll.ballotFormat) === 2;
     const typed = answersMode
@@ -479,7 +487,7 @@ export function otherDevicePanel(h, ctx, poll, { getChoices, session, onCast }) 
     });
     prepared = { voter, picked, typed, digest: typed.digest, sigInput };
     const json = typedDataJson(typed.typedData);
-    out.replaceChildren(
+    out.replaceChildren(...present(
       h("p", { text: t("polls.otherStep2") }),
       contestFacts(h, [
         { label: t("polls.address"), value: voter },
@@ -528,7 +536,7 @@ export function otherDevicePanel(h, ctx, poll, { getChoices, session, onCast }) 
         },
       }),
       status
-    );
+    ));
   }
 
   return h(

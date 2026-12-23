@@ -99,7 +99,9 @@ test('faq catalogs share keys and the English page text matches', () => {
       assert.ok(value.trim().length > 0, `${code} ${key}`);
       assert.doesNotMatch(value, /https?:\/\/|@[a-z0-9.-]+\.[a-z]{2,}/i, `${code} ${key}`);
       assert.doesNotMatch(value, /ZK-Voting/, `${code} ${key}`);
-      if (code !== 'en') assert.notEqual(value, lookup(faqEn, key), `${code} ${key} copied English`);
+      // Words that a language writes as English does: "Votes" in French, and in Filipino what the product says so too.
+      const taken = { fr: /^Votes?$/, fil: /^(?:Polls?|Home|Source code|Email)$/ }[code];
+      if (code !== 'en' && !taken?.test(value)) assert.notEqual(value, lookup(faqEn, key), `${code} ${key} copied English`);
     }
   }
   const text = [...faqHtml.matchAll(/data-i18n="(faq\.[^"]+)">([^<]*)</g)];

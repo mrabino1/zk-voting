@@ -1,5 +1,5 @@
 // NOT FOR PROFIT — civic public good, not a commercial product.
-// Email OTP: first factor, then a 6-digit code via SES.
+// Email OTP: first factor, then a 6-digit code by email.
 
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 
@@ -7,10 +7,19 @@ import { establishSession } from './auth.mjs';
 import { noteDemoAbuse } from './demoPurge.mjs';
 import { HttpError, setMfaCookie, clearMfaCookie } from './http.mjs';
 import { emailHint, mfaDestinationEmail, normalizeEmail, publicIdentity, userEmail, assertEmailRoom } from './identity.mjs';
+import { localeOf } from './mails/index.mjs';
 import { publicUser } from './roles.mjs';
 
 const OTP_TTL_MS = 10 * 60 * 1000;
 const RESEND_MS = 30 * 1000;
+/**
+ * Codes sent within an hour: to one address, and to one address at one requester's asking.
+ * Each code allows a few guesses, so this is also what bounds guessing. The per-requester
+ * limit is the lower one, so a stranger cannot use up the owner's.
+ */
+const SEND_WINDOW_MS = 60 * 60 * 1000;
+const MAX_SENDS_PER_EMAIL = 40;
+const MAX_SENDS_PER_REQUESTER = 8;
 const MAX_ATTEMPTS = 5;
 
 function hashOtp(nonce, code) {
@@ -31,7 +40,8 @@ function mintCode() {
 export function mfaRequiredFor(config, factor) {
   const kind = String(factor || '');
   if (kind === 'dev') return false;
-  if (kind === 'email') return true;
+  // The number of a licence or passport is no secret: it says who, and never proves it.
+  if (kind === 'email' || kind === 'civic_id') return true;
   return Boolean(config.requireEmailMfa);
 }
 
@@ -123,17 +133,18 @@ export function createMfaService({ config, store, mailer, terms }) {
     return get(req.mfaNonce);
   }
 
-  async function dispatchOtp(rec) {
+  async function dispatchOtp(rec, res) {
     if (!rec.email) {
       throw new HttpError(400, 'email required for MFA');
     }
     if (!mailer) {
-      throw new HttpError(503, 'email MFA is not configured — set SES_FROM_ADDRESS and AWS_REGION (AWS SES)');
+      throw new HttpError(503, 'this site cannot send email, so it cannot send a sign-in code; an administrator can set that up in Site admin > Mail service', { code: 'MAIL_NOT_CONFIGURED' });
     }
     const now = Date.now();
     if (rec.sentAt && now - rec.sentAt < RESEND_MS) {
       throw new HttpError(429, 'wait before requesting another code', { code: 'OTP_COOLDOWN' });
     }
+    spendSend(rec.email, res?.req?.ip || 'unknown');
     const code = mintCode();
     rec.codeHash = hashOtp(rec.nonce, code);
     rec.sentAt = now;
@@ -145,8 +156,25 @@ export function createMfaService({ config, store, mailer, terms }) {
       code,
       purpose: rec.purpose,
       factor: rec.factor,
+      minutes: OTP_TTL_MS / 60_000,
+      locale: res?.req?.locale || localeOf(rec.userId ? store.getUser(rec.userId) : null, config),
     });
     return rec;
+  }
+
+  const sends = new Map();
+  /** Count one code about to be sent, or refuse it. `requester` is the client's IP address. */
+  function spendSend(email, requester) {
+    const now = Date.now();
+    if (sends.size > 50_000) for (const [k, times] of sends) if (times.at(-1) <= now - SEND_WINDOW_MS) sends.delete(k);
+    const recent = (key) => (sends.get(key) || []).filter((t) => t > now - SEND_WINDOW_MS);
+    const all = recent(`to:${email}`);
+    const mine = recent(`to:${email} from:${requester}`);
+    if (mine.length >= MAX_SENDS_PER_REQUESTER || all.length >= MAX_SENDS_PER_EMAIL) {
+      throw new HttpError(429, 'too many codes requested; wait an hour and try again', { code: 'OTP_TOO_MANY' });
+    }
+    sends.set(`to:${email}`, [...all, now]);
+    sends.set(`to:${email} from:${requester}`, [...mine, now]);
   }
 
   function newRecord({ user, factor, email, bindEmail, handle, purpose, acceptedTerms }) {
@@ -195,7 +223,7 @@ export function createMfaService({ config, store, mailer, terms }) {
       return mfaPayload(rec);
     }
     put(rec);
-    await dispatchOtp(rec);
+    await dispatchOtp(rec, res);
     setMfaCookie(res, config, rec.nonce);
     return mfaPayload(rec);
   }
@@ -252,7 +280,7 @@ export function createMfaService({ config, store, mailer, terms }) {
     rec.bindEmail = true;
     rec.needsEmail = false;
     put(rec);
-    await dispatchOtp(rec);
+    await dispatchOtp(rec, res);
     setMfaCookie(res, config, rec.nonce);
     return mfaPayload(rec);
   }
@@ -263,7 +291,7 @@ export function createMfaService({ config, store, mailer, terms }) {
     if (!rec.email) {
       throw new HttpError(400, 'email required for MFA', { code: 'NEEDS_EMAIL' });
     }
-    await dispatchOtp(rec);
+    await dispatchOtp(rec, res);
     setMfaCookie(res, config, rec.nonce);
     return mfaPayload(rec);
   }
@@ -319,7 +347,6 @@ export function createMfaService({ config, store, mailer, terms }) {
     drop(rec);
     await establishSession(res, store, config, store.getUser(user.id));
     clearMfaCookie(res, config);
-    await notifyTermsOnSignIn(store.getUser(user.id));
     if (isPinReset) {
       await store.grantPinReset(user.id);
     }
@@ -330,6 +357,8 @@ export function createMfaService({ config, store, mailer, terms }) {
         source: rec.purpose || rec.factor || 'register',
       });
     }
+    // After that: whoever has just accepted this text gets it once, not twice.
+    await notifyTermsOnSignIn(store.getUser(user.id));
     const payload = sessionPayload(store.getUser(user.id));
     if (isPinReset) {
       payload.pinResetGranted = true;

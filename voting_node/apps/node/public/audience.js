@@ -16,6 +16,25 @@ export function normalizeRole(role) {
   return String(role || "").toLowerCase();
 }
 
+/** What somebody is on this site, in words. Empty for a voter: that everybody is. */
+export function roleWords(role) {
+  const words = {
+    platform_super_admin: () => t("roles.superAdmin", "Super admin"),
+    platform_admin: () => t("roles.admin", "Admin"),
+    clerk: () => t("roles.clerk", "Clerk"),
+    registrar: () => t("roles.registrar", "Registrar"),
+    disqualification_officer: () => t("roles.disqualification", "Disqualification officer"),
+    tally_operator: () => t("roles.tally", "Tally operator"),
+    election_staff: () => t("roles.staff", "Election staff"),
+    election_manager: () => t("roles.manager", "Election manager"),
+    designer: () => t("roles.designer", "Designer"),
+    auditor: () => t("roles.auditor", "Auditor"),
+    moderator: () => t("roles.moderator", "Moderator"),
+    observer: () => t("roles.observer", "Observer"),
+  }[normalizeRole(role)];
+  return words ? words() : "";
+}
+
 export function isOfficerRoleName(role) {
   return OFFICER_ROLES.includes(normalizeRole(role));
 }
@@ -147,9 +166,9 @@ export function mainNav(audience, extraNav = [], options = {}) {
   if (audience === "public") {
     return [
       ...polls,
-      { href: "/elections", label: t("chrome.navResults") },
+      { href: "/elections", label: t("chrome.navVotes", "Votes") },
+      { href: "/outcomes", label: t("chrome.navResults") },
       { href: "/receipt", label: t("chrome.navReceipt") },
-      { href: "/outcomes", label: t("chrome.navOutcomes") },
       ...extra,
       { href: "/signin", label: t("chrome.navSignIn") },
       { href: "/register", label: t("chrome.navRegister") },
@@ -158,13 +177,11 @@ export function mainNav(audience, extraNav = [], options = {}) {
   }
   const items = [
     { href: "/me", label: t("chrome.navDesk") },
-    { href: "/profile", label: t("chrome.navProfile") },
-    { href: "/verify", label: t("chrome.navVerify") },
-    { href: "/register", label: t("chrome.navRegister") },
-    { href: "/elections", label: t("chrome.navResults") },
+    { href: "/elections", label: t("chrome.navVotes", "Votes") },
     ...polls,
+    { href: "/outcomes", label: t("chrome.navResults") },
     { href: "/receipt", label: t("chrome.navReceipt") },
-    { href: "/outcomes", label: t("chrome.navOutcomes") },
+    { href: "/profile", label: t("chrome.navProfile") },
     mainSite,
   ].filter(Boolean);
   if (audience === "officer") {

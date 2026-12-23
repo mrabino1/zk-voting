@@ -168,7 +168,7 @@ describe('full stack: one civic vote through real processes', { skip }, () => {
     rpcUrl = `http://127.0.0.1:${anvilPort}`;
 
     // 1. L1: Anvil on chain 31337.
-    start('anvil', [path.join(FOUNDRY, 'anvil'), '--port', String(anvilPort)], {});
+    start('anvil', ['anvil', '--port', String(anvilPort)], {});
     await waitFor('anvil', () => rpc('eth_chainId'));
 
     // 2. Deploy with the script a self-hoster runs. Governor is Anvil 0, operator Anvil 1,
@@ -262,7 +262,7 @@ describe('full stack: one civic vote through real processes', { skip }, () => {
     const id = draft.id;
     const roll = (p = '') => `/api/elections/${id}/rollup${p}`;
 
-    ok(await api('POST', roll('/prepare'), { jar: admin, body: { threshold: 2, minBallots: 3 } }));
+    ok(await api('POST', roll('/prepare'), { jar: admin, body: { threshold: 2, minBallots: 5 } }));
 
     // --- Three guardians, each with their own key file.
     const guardians = [];
@@ -278,12 +278,16 @@ describe('full stack: one civic vote through real processes', { skip }, () => {
     const electionId = published.l1.electionId;
     const cli = (g) => ['--node', nodeUrl, '--election', id, '--index', String(g.index), '--api-key', key];
 
-    for (const g of guardians) await guardianCli('commit', g.me, cli(g));
+    // Each guardian asks Ethereum itself whether their key is there; a wrong seat is refused.
+    const onL1 = (index) => ['--rpc', rpcUrl, '--rollup', deployment.rollup, '--l1-election', String(electionId), '--index', String(index)];
+    for (const g of guardians) assert.match(await guardianCli('check', g.me, onL1(g.index)), new RegExp(`your key is on Ethereum for seat ${g.index}`));
+    await assert.rejects(guardianCli('check', guardians[0].me, onL1(2)), /is not yours/);
+    for (const g of guardians) await guardianCli('commit', g.me, [...cli(g), '--rpc', rpcUrl, '--rollup', deployment.rollup]);
     for (const g of guardians) await guardianCli('receive', g.me, cli(g));
 
-    // --- Four voters register on the node and set a vote PIN.
+    // --- Five voters register on the node and set a vote PIN.
     const voters = [];
-    for (const i of [1, 2, 3, 4]) {
+    for (const i of [1, 2, 3, 4, 5]) {
       const jar = {};
       ok(await api('POST', '/api/auth/dev-login', { jar, body: { handle: `voter-${i}`, role: 'voter' } }));
       const session = ok(await api('GET', '/api/auth/session', { jar }));
@@ -302,10 +306,10 @@ describe('full stack: one civic vote through real processes', { skip }, () => {
     const finalized = ok(await api('POST', roll('/finalize-key'), { jar: admin }));
     assert.equal(finalized.l1.status, 'scheduled');
     ok(await api('POST', roll('/roll/sync'), { jar: admin }));
-    assert.equal(ok(await api('GET', roll(''))).rollSynced, 4);
+    assert.equal(ok(await api('GET', roll(''))).rollSynced, 5);
     await waitFor('the operator to apply the roll', async () => {
       const r = await fetch(`${l2Url}/v1/elections/${electionId}`);
-      return r.ok && (await r.json()).rollSize === 4;
+      return r.ok && (await r.json()).rollSize === 5;
     });
 
     // --- Voting opens (L1 time).
@@ -314,7 +318,7 @@ describe('full stack: one civic vote through real processes', { skip }, () => {
     assert.deepEqual(context.questions.map((q) => q.options.map((o) => o.label)), [['North', 'South', 'East'], ['Yes', 'No', 'Abstain']]);
     assert.deepEqual(context.questionSizes, [3, 3], 'the layout L1 stored');
     // One choice per question: [park, pool].
-    const choices = [[2, 0], [0, 2], [2, 1], [2, 0]];
+    const choices = [[2, 0], [0, 2], [2, 1], [2, 0], [1, 1]];
     const passKey = ok(await api('GET', `/api/elections/${id}/vote-pass`));
     for (const [n, v] of voters.entries()) {
       const pin = ok(await api('POST', '/api/me/pin/verify', { jar: v.jar, body: { pin: '258046', purpose: 'vote' } }));
@@ -364,7 +368,7 @@ describe('full stack: one civic vote through real processes', { skip }, () => {
 
     const view = ok(await api('GET', roll('')));
     assert.equal(view.l1.status, 'finalized');
-    assert.deepEqual(view.result.counts.map(String), ['1', '0', '3', '2', '1', '1']);
+    assert.deepEqual(view.result.counts.map(String), ['1', '1', '3', '2', '2', '1']);
 
     // --- Independent audit from L1 alone, then the node's outcomes page running the same audit.
     let audit;
@@ -378,10 +382,11 @@ describe('full stack: one civic vote through real processes', { skip }, () => {
     }
     assert.equal(audit.ok, true, JSON.stringify(audit.errors));
     assert.equal(audit.summary.status, 'finalized');
-    assert.equal(Number(audit.summary.ballotCount), 4);
-    assert.equal(Number(audit.summary.ballotsInPubdata), 4, 'every ballot is in executed batch pubdata');
-    assert.deepEqual(audit.summary.counts, ['1', '0', '3', '2', '1', '1']);
+    assert.equal(Number(audit.summary.ballotCount), 5);
+    assert.equal(Number(audit.summary.ballotsInPubdata), 5, 'every ballot is in executed batch pubdata');
+    assert.deepEqual(audit.summary.counts, ['1', '1', '3', '2', '2', '1']);
     assert.deepEqual(audit.summary.questionSizes, [3, 3]);
+    assert.equal(audit.summary.guardians.length, 3, 'the audit lists the keys that open the count');
     assert.ok(audit.checks.length > 0);
 
     const outcome = ok(await api('GET', `/api/outcomes/${id}`));
