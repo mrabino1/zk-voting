@@ -1,857 +1,766 @@
 //! NOT FOR PROFIT - civic public good, not a commercial product.
 //!
-//! Native (out-of-circuit) model of the hybrid L2 state and the witness each ballot needs.
-//! Every rule here is a rule `circuit.rs` proves.
+//! The L2 state and the steps that change it, computed natively. Each step returns what its
+//! circuit needs (`Step`); `steps.rs` proves it.
 //!
-//! - State tree: sparse Merkle tree of depth 32 keyed by election id (bit i picks the side at
-//!   level i, from the leaves). Empty leaf is the zero digest.
-//! - Election leaf: Poseidon(config(4), electionKey(4), eligibleRoot(4), membersRoot(4),
-//!   nullifierRoot(4), accumulator(4), rollSize, ballotCount, status, startTime, cutoffTime),
-//!   29 Goldilocks elements.
-//! - Roll: depth-20 tree of identity commitments by registration index (eligibleRoot); a
-//!   disqualified entry is 0. Members: depth-256 tree keyed by commitment (canonical 32-bit
-//!   limbs), value [1, index, 0, 0] when registered, [2, 0, 0, 0] when disqualified, so
-//!   REGISTER can prove a commitment is new and DISQUALIFY can find its roll entry.
-//!   electionKey = Poseidon(joint key, option count, question starts), as the voter proof
-//!   exposes it (the ballot layout: bit i of question starts set when option i opens a
-//!   question).
-//! - Accumulator: per option i < 8, the ElGamal sum (A1_i, A2_i) on ecGFp5, starting at
-//!   (G, PK), an encryption of 0, so no sum is ever the identity. Its digest is Poseidon of the
-//!   16 points' limbs. Decryption: A2 - s A1 = (sum of votes) G.
-//! - Nullifier tree per election: depth 256, keyed by the 254-bit nullifier as eight 32-bit
-//!   limbs (little-endian). The value is the ballot commitment (zero means unused).
-//! - Node hash: Poseidon(left(4) || right(4)), plonky2 `hash_no_pad`.
+//! State: a tree of depth 32 with one leaf per election (`Election`), at the election's id.
+//!
+//! A batch carries a running value (`Run`) through its steps:
+//! - `state`: the root of the elections tree.
+//! - `data`: a hash chain over the records that L1 receives as calldata with the batch.
+//! - `queue`: a hash chain over the requests made on L1. L1 keeps the same chain, so two values
+//!   of it say which requests a batch has processed, in order, none left out.
+//! - `phase`: a batch first applies requests (0), then counts ballots, election by election: 1 +
+//!   the election whose count is still to be published, then `PUBLISHED`. It ends in phase 0 or
+//!   `PUBLISHED`.
+//! - `counted`: a hash chain over the nullifiers counted since the last publication.
+//!
+//! What L1 has is enough to rebuild this state (`L2State::replay`): rolls, requests and
+//! nullifiers, and after every batch the encrypted sums. If an operator disappears, somebody
+//! else can go on. The order inside a batch is fixed so that there is one way to read it.
+//!
+//! Every request on L1 has an effect that can always be proved, be it "nothing": no request can
+//! stop the queue.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use crate::ecgfp5::{generator, Point};
-use crate::voter::{election_key, layout, Ciphertext, MAX_OPTIONS};
+use anyhow::{ensure, Result};
+use plonky2::field::types::Field;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
 
-use anyhow::{bail, Result};
-use plonky2::field::goldilocks_field::GoldilocksField;
-use plonky2::field::types::{Field, PrimeField64};
-use plonky2::hash::hash_types::HashOut;
-use plonky2::hash::poseidon::PoseidonHash;
-use plonky2::plonk::config::Hasher;
-
-pub type F = GoldilocksField;
-pub type Digest = HashOut<F>;
+use crate::config::{Digest, F};
+use crate::ecgfp5::Point;
+use crate::gadgets::{digest_of_words, hash, node};
+use crate::sha::{element_bytes, words};
+use crate::voter::{election_key, Ballot, CIPHERTEXTS, ROLL_DEPTH};
 
 pub const ELECTION_DEPTH: usize = 32;
-pub const NULLIFIER_LIMBS: usize = 8;
-pub const NULLIFIER_DEPTH: usize = 32 * NULLIFIER_LIMBS;
-pub const STATUS_OPEN: u64 = 1;
-pub const STATUS_CLOSED: u64 = 2;
+/// A nullifier's place is its upper 40 bits. Up to four share a place, which holds them all:
+/// that a fifth finds no room happens once in 10^14 elections of 16 million ballots.
+pub const NULLIFIER_DEPTH: usize = 40;
+/// Roll entries registered at once: a subtree of the roll.
+pub const PAGE_DEPTH: usize = 8;
+pub const PAGE: usize = 1 << PAGE_DEPTH;
+pub const PAGES: usize = 1 << (ROLL_DEPTH - PAGE_DEPTH);
 
-pub fn zero_digest() -> Digest {
-    HashOut { elements: [F::ZERO; 4] }
-}
-
-pub fn hash(inputs: &[F]) -> Digest {
-    PoseidonHash::hash_no_pad(inputs)
-}
-
-pub fn node(left: Digest, right: Digest) -> Digest {
-    let mut v = left.elements.to_vec();
-    v.extend_from_slice(&right.elements);
-    hash(&v)
-}
-
-pub fn election_bits(id: u32) -> Vec<bool> {
-    (0..ELECTION_DEPTH).map(|i| (id >> i) & 1 == 1).collect()
-}
-
-pub fn nullifier_bits(limbs: &[u32; NULLIFIER_LIMBS]) -> Vec<bool> {
-    limbs.iter().flat_map(|l| (0..32).map(move |i| (l >> i) & 1 == 1)).collect()
-}
-
-/// Sparse Merkle tree storing only non-empty nodes, keyed by (level, key bits above it).
-#[derive(Clone)]
-pub struct SparseTree {
-    depth: usize,
-    zeros: Vec<Digest>,
-    nodes: HashMap<(usize, Vec<bool>), Digest>,
-}
-
-impl SparseTree {
-    pub fn new(depth: usize) -> Self {
-        let mut zeros = vec![zero_digest()];
-        for h in 0..depth {
-            zeros.push(node(zeros[h], zeros[h]));
-        }
-        Self { depth, zeros, nodes: HashMap::new() }
-    }
-
-    fn at(&self, level: usize, bits: &[bool]) -> Digest {
-        self.nodes.get(&(level, bits[level..].to_vec())).copied().unwrap_or(self.zeros[level])
-    }
-
-    pub fn root(&self) -> Digest {
-        self.nodes.get(&(self.depth, Vec::new())).copied().unwrap_or(self.zeros[self.depth])
-    }
-
-    pub fn get(&self, bits: &[bool]) -> Digest {
-        self.at(0, bits)
-    }
-
-    /// Siblings from the leaf level up.
-    pub fn siblings(&self, bits: &[bool]) -> Vec<Digest> {
-        (0..self.depth)
-            .map(|level| {
-                let mut key = bits[level..].to_vec();
-                key[0] = !key[0];
-                self.nodes.get(&(level, key)).copied().unwrap_or(self.zeros[level])
-            })
-            .collect()
-    }
-
-    pub fn set(&mut self, bits: &[bool], value: Digest) {
-        assert_eq!(bits.len(), self.depth);
-        let sibs = self.siblings(bits);
-        let mut h = value;
-        self.nodes.insert((0, bits.to_vec()), h);
-        for level in 0..self.depth {
-            h = if bits[level] { node(sibs[level], h) } else { node(h, sibs[level]) };
-            self.nodes.insert((level + 1, bits[level + 1..].to_vec()), h);
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ElectionLeaf {
-    pub config: Digest,
-    pub election_key: Digest,
-    pub eligible_root: Digest,
-    pub members_root: Digest,
-    pub nullifier_root: Digest,
-    pub accumulator: Digest,
-    pub roll_size: u64,
-    pub ballot_count: u64,
-    pub status: u64,
-    pub start_time: u64,
-    pub cutoff_time: u64,
-}
-
-impl ElectionLeaf {
-    pub fn fields(&self) -> Vec<F> {
-        let mut v = Vec::with_capacity(29);
-        for d in [self.config, self.election_key, self.eligible_root, self.members_root, self.nullifier_root, self.accumulator] {
-            v.extend_from_slice(&d.elements);
-        }
-        for x in [self.roll_size, self.ballot_count, self.status, self.start_time, self.cutoff_time] {
-            v.push(F::from_canonical_u64(x));
-        }
+pub const ZERO: Digest = Digest { elements: [F::ZERO; 4] };
+/// Roots of the empty tree, by height.
+pub fn empty(height: usize) -> Digest {
+    static E: std::sync::OnceLock<Vec<Digest>> = std::sync::OnceLock::new();
+    E.get_or_init(|| (0..NULLIFIER_DEPTH.max(ELECTION_DEPTH)).fold(vec![ZERO], |mut v, _| {
+        let last = *v.last().unwrap();
+        v.push(node(last, last));
         v
-    }
-
-    pub fn hash(&self) -> Digest {
-        hash(&self.fields())
-    }
+    }))[height]
 }
 
-pub type Accumulator = Vec<Ciphertext>;
-
-pub fn empty_accumulator(joint_key: Point) -> Accumulator {
-    vec![(generator(), joint_key); MAX_OPTIONS]
+pub fn root_over(leaf: Digest, index: u64, siblings: &[Digest]) -> Digest {
+    siblings.iter().enumerate().fold(leaf, |h, (i, s)| if (index >> i) & 1 == 1 { node(*s, h) } else { node(h, *s) })
 }
 
-pub fn accumulator_hash(acc: &[Ciphertext]) -> Digest {
-    let mut v = Vec::with_capacity(20 * MAX_OPTIONS);
-    for (a1, a2) in acc {
-        v.extend_from_slice(&a1.limbs());
-        v.extend_from_slice(&a2.limbs());
-    }
-    hash(&v)
-}
-
-/// Fixed stand-in points for witness slots that the circuit computes but discards (unused
-/// options, the old ballot of a first vote, inactive slots). Distinct, far from small
-/// multiples of G. Their discrete logs are public, so a voter can steer a running sum onto
-/// one of them; `witness_at` then takes the next.
-pub fn filler(tag: u64) -> Point {
-    generator().mul(&num::BigUint::from(0xF111_0000_0000u64 + tag))
-}
-
-/// The circuit adds affine points, which has no answer when both have the same x coordinate
-/// (a point plus itself or its negative). That holds for the sums it discards, too.
-fn addable(p: Point, q: Point) -> bool {
-    match (p, q) {
-        (Point::Affine { x: a, .. }, Point::Affine { x: b, .. }) => a != b,
-        _ => false,
-    }
-}
-
-/// `real`, or the first filler for this slot that can be added to `base`. (At infinity there is
-/// none; `sums_can_be_proved` then says no.)
-fn stand_in(real: Option<Point>, base: Point, tag: u64) -> Point {
-    real.unwrap_or_else(|| (0..4u64).map(|k| filler(tag + 1_000 * k)).find(|f| addable(base, *f)).unwrap_or(filler(tag)))
-}
-
-pub const ROLL_DEPTH: usize = crate::voter::ROLL_DEPTH;
-
-pub fn roll_index_bits(index: u64) -> Vec<bool> {
-    (0..ROLL_DEPTH).map(|i| (index >> i) & 1 == 1).collect()
-}
-
-/// Members-tree key of a commitment: its canonical 32-bit limbs, as a nullifier's.
-pub fn member_bits(commitment: Digest) -> Vec<bool> {
-    nullifier_bits(&crate::voter::nullifier_limbs(commitment))
-}
-
-pub fn member_registered(index: u64) -> Digest {
-    HashOut { elements: [F::ONE, F::from_canonical_u64(index), F::ZERO, F::ZERO] }
-}
-
-pub fn member_disqualified() -> Digest {
-    HashOut { elements: [F::TWO, F::ZERO, F::ZERO, F::ZERO] }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PriorityKind {
-    Create,
-    Register,
-    Disqualify,
-    Close,
-    ForcedReject,
-}
-
-/// Witness for one priority op. Fields a kind does not use hold fillers.
-#[derive(Clone, Debug)]
-pub struct PriorityWitness {
-    pub kind: PriorityKind,
-    pub election_id: u32,
-    /// The election leaf before the op (all zero for CREATE, whose slot is empty).
-    pub leaf: ElectionLeaf,
-    pub election_siblings: Vec<Digest>,
-    // CREATE
-    pub config: [u32; 8],
-    pub joint_key: Point,
-    pub option_count: usize,
-    /// Bit i set when option i opens a question.
-    pub question_starts: u8,
-    pub start: u64,
-    pub cutoff: u64,
-    // REGISTER, DISQUALIFY (commitment); FORCED_BALLOT (commitment, nullifier)
-    pub commitment: Digest,
-    pub reason: u64,
-    pub member_old: Digest,
-    pub member_siblings: Vec<Digest>,
-    pub roll_index: u64,
-    pub roll_old: Digest,
-    pub roll_siblings: Vec<Digest>,
-    pub nullifier: [u32; NULLIFIER_LIMBS],
-    /// FORCED_BALLOT: the eligible root the voter proved against (L1's claim).
-    pub claim_root: Digest,
-    // CLOSE
-    pub accumulator: Accumulator,
-}
-
-impl ElectionLeaf {
-    pub fn zero() -> Self {
-        let z = zero_digest();
-        Self {
-            config: z,
-            election_key: z,
-            eligible_root: z,
-            members_root: z,
-            nullifier_root: z,
-            accumulator: z,
-            roll_size: 0,
-            ballot_count: 0,
-            status: 0,
-            start_time: 0,
-            cutoff_time: 0,
-        }
-    }
-}
-
-impl PriorityWitness {
-    pub fn filler(kind: PriorityKind) -> Self {
-        let z = zero_digest();
-        Self {
-            kind,
-            election_id: 0,
-            leaf: ElectionLeaf::zero(),
-            election_siblings: vec![z; ELECTION_DEPTH],
-            config: [0; 8],
-            joint_key: filler(700),
-            option_count: 2,
-            question_starts: 1,
-            start: 0,
-            cutoff: 1,
-            commitment: z,
-            reason: 0,
-            member_old: z,
-            member_siblings: vec![z; NULLIFIER_DEPTH],
-            roll_index: 0,
-            roll_old: z,
-            roll_siblings: vec![z; ROLL_DEPTH],
-            nullifier: [0; NULLIFIER_LIMBS],
-            claim_root: z,
-            accumulator: (0..MAX_OPTIONS as u64).map(|i| (filler(600 + 2 * i), filler(601 + 2 * i))).collect(),
-        }
-    }
-}
-
-/// Everything the chunk circuit needs to apply one BALLOT op, taken from the pre-state.
-/// The nullifier and commitment come from the voter proof's public inputs.
-#[derive(Clone, Debug)]
-pub struct BallotWitness {
-    pub election_id: u32,
-    pub leaf: ElectionLeaf,
-    pub election_siblings: Vec<Digest>,
-    pub nullifier: [u32; NULLIFIER_LIMBS],
-    pub old_value: Digest,
-    pub nullifier_siblings: Vec<Digest>,
-    pub commitment: Digest,
-    /// An accepted FORCED_BALLOT from the L1 queue rather than an L2 ballot. Its voter proof
-    /// was checked on L1, so the slot takes a dummy proof and these claim values instead.
-    pub forced: bool,
-    /// The eligible root the ballot was proved against (the leaf's, for an L2 ballot).
-    pub claim_root: Digest,
-    pub voter_proof: crate::circuit::Proof,
-    pub joint_key: Point,
-    pub option_count: usize,
-    pub question_starts: u8,
-    /// The ballot's ciphertexts, padded to `MAX_OPTIONS` with fillers.
-    pub ciphertexts: Vec<Ciphertext>,
-    /// The ciphertexts this nullifier stored before (a revote), or fillers.
-    pub old_ciphertexts: Vec<Ciphertext>,
-    pub accumulator: Accumulator,
-}
-
-pub const OP_CREATE: u8 = 1;
-pub const OP_REGISTER: u8 = 2;
-pub const OP_DISQUALIFY: u8 = 3;
-pub const OP_BALLOT: u8 = 4;
-pub const OP_FORCED: u8 = 5;
-pub const OP_CLOSE: u8 = 6;
-
-/// Running SHA-256 chain over op records: ops' = sha256(ops || record), starting at zero.
-/// L1 recomputes it from pubdata with the sha256 precompile.
-pub type OpsHash = [u8; 32];
-pub const OPS_START: OpsHash = [0; 32];
-pub const BALLOT_RECORD_BYTES: usize = 70;
-pub const PRIORITY_RECORD_BYTES: usize = 134;
-
-pub fn sha256(bytes: &[u8]) -> [u8; 32] {
-    use sha2::Digest as _;
-    sha2::Sha256::digest(bytes).into()
-}
-
-pub fn ops_append(ops: OpsHash, record: &[u8]) -> OpsHash {
-    let mut v = ops.to_vec();
-    v.extend_from_slice(record);
-    sha256(&v)
-}
-
-/// A canonical Goldilocks element as 8 big-endian bytes.
-pub fn element_bytes(e: F) -> [u8; 8] {
-    e.to_canonical_u64().to_be_bytes()
+/// Poseidon(chain id, rollup address, L2 id): what ties proofs to one L2 of one contract.
+pub fn domain(chain_id: u64, rollup: [u8; 20], l2_id: u32) -> Digest {
+    let mut w = words(&chain_id.to_be_bytes());
+    w.extend(words(&rollup));
+    w.push(l2_id);
+    hash(&w.into_iter().map(F::from_canonical_u32).collect::<Vec<_>>())
 }
 
 pub fn digest_bytes(d: Digest) -> [u8; 32] {
-    let mut out = [0u8; 32];
-    for (i, e) in d.elements.iter().enumerate() {
-        out[8 * i..8 * i + 8].copy_from_slice(&element_bytes(*e));
+    d.elements.map(element_bytes).concat().try_into().unwrap()
+}
+
+/// As the circuits read 32 bytes from L1: eight bytes an element, mod p.
+pub fn digest_from_bytes(b: &[u8; 32]) -> Digest {
+    Digest { elements: digest_of_words(&words(b)) }
+}
+
+pub fn chain(previous: [u8; 32], record: &[u8]) -> [u8; 32] {
+    let mut h = Sha256::new();
+    h.update(previous);
+    h.update(record);
+    h.finalize().into()
+}
+
+// ------------------------------------------------------------------------ elections
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[repr(u8)]
+pub enum Status {
+    Open = 1,
+    Closed = 2,
+}
+
+/// The sums of all ballots, option pair by option pair.
+pub type Sums = [(Point, Point); CIPHERTEXTS];
+pub const NO_BALLOTS: Sums = [(Point::NEUTRAL, Point::NEUTRAL); CIPHERTEXTS];
+
+pub fn sums_limbs(s: &Sums) -> Vec<F> {
+    crate::voter::ballot_limbs(s)
+}
+
+/// One election, as the state tree has it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Election {
+    pub status: Status,
+    pub start: u32,
+    pub end: u32,
+    pub ballots: u32,
+    pub key: Digest,
+    pub roll: Digest,
+    pub nullifiers: Digest,
+    pub sums: Sums,
+}
+
+impl Election {
+    pub fn leaf(&self) -> Digest {
+        let mut v = vec![
+            F::from_canonical_u8(self.status as u8),
+            F::from_canonical_u32(self.start),
+            F::from_canonical_u32(self.end),
+            F::from_canonical_u32(self.ballots),
+        ];
+        for d in [self.key, self.roll, self.nullifiers, hash(&sums_limbs(&self.sums))] {
+            v.extend(d.elements);
+        }
+        hash(&v)
+    }
+}
+
+/// The nullifiers at one place, in the order they came; 0 is free.
+pub type Bucket = [u64; 4];
+
+pub fn bucket_digest(b: &Bucket) -> Digest {
+    Digest { elements: b.map(F::from_canonical_u64) }
+}
+
+pub fn place_of(nullifier: u64) -> u64 {
+    nullifier >> (64 - NULLIFIER_DEPTH)
+}
+
+/// What a nullifier's place held before a step, and its path.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Place {
+    pub bucket: Bucket,
+    pub siblings: Vec<Digest>,
+}
+
+/// The nullifiers used in one election. The upper levels of the tree are stored, the rest
+/// (nearly always a single bucket) is worked out when needed.
+#[derive(Clone, Default)]
+pub struct Nullifiers {
+    buckets: BTreeMap<u64, Bucket>,
+    count: usize,
+    /// Nodes at `STORED` and above, by (height, index).
+    nodes: HashMap<(u8, u64), Digest>,
+}
+
+const STORED: usize = 16;
+
+impl Nullifiers {
+    pub fn len(&self) -> usize {
+        self.count
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
+    pub fn contains(&self, n: u64) -> bool {
+        n != 0 && self.buckets.get(&place_of(n)).is_some_and(|b| b.contains(&n))
+    }
+
+    /// Whether a ballot with this nullifier can be counted.
+    pub fn takes(&self, n: u64) -> bool {
+        n != 0 && self.buckets.get(&place_of(n)).map_or(true, |b| !b.contains(&n) && b.contains(&0))
+    }
+
+    fn at(&self, height: usize, index: u64) -> Digest {
+        if height >= STORED {
+            return self.nodes.get(&(height as u8, index)).copied().unwrap_or_else(|| empty(height));
+        }
+        let first = index << height;
+        let mut inside = self.buckets.range(first..first + (1 << height));
+        match (inside.next(), inside.next()) {
+            (None, _) => empty(height),
+            (Some((&place, b)), None) => {
+                let path: Vec<Digest> = (0..height).map(empty).collect();
+                root_over(bucket_digest(b), place, &path)
+            }
+            _ => node(self.at(height - 1, index << 1), self.at(height - 1, (index << 1) | 1)),
+        }
+    }
+
+    pub fn root(&self) -> Digest {
+        self.at(NULLIFIER_DEPTH, 0)
+    }
+
+    pub fn place(&self, n: u64) -> Place {
+        let p = place_of(n);
+        Place {
+            bucket: self.buckets.get(&p).copied().unwrap_or_default(),
+            siblings: (0..NULLIFIER_DEPTH).map(|h| self.at(h, (p >> h) ^ 1)).collect(),
+        }
+    }
+
+    /// Marks n as used and returns its place as it was. The caller has asked `takes`.
+    pub fn insert(&mut self, n: u64) -> Place {
+        assert!(self.takes(n), "this nullifier cannot be used");
+        let was = self.place(n);
+        let p = place_of(n);
+        let bucket = self.buckets.entry(p).or_default();
+        *bucket.iter_mut().find(|e| **e == 0).unwrap() = n;
+        self.count += 1;
+        let mut h = bucket_digest(bucket);
+        for (i, s) in was.siblings.iter().enumerate() {
+            h = if (p >> i) & 1 == 1 { node(*s, h) } else { node(h, *s) };
+            if i + 1 >= STORED {
+                self.nodes.insert((i as u8 + 1, p >> (i + 1)), h);
+            }
+        }
+        was
+    }
+}
+
+/// A tree of digests of which few are set: the elections, and the pages of a roll.
+#[derive(Clone)]
+pub struct Tree {
+    depth: usize,
+    /// The root of an untouched subtree at the leaves of this tree is `empty(base)`.
+    base: usize,
+    nodes: HashMap<(u8, u64), Digest>,
+}
+
+impl Tree {
+    pub fn new(depth: usize, base: usize) -> Self {
+        Self { depth, base, nodes: HashMap::new() }
+    }
+
+    fn at(&self, height: usize, index: u64) -> Digest {
+        self.nodes.get(&(height as u8, index)).copied().unwrap_or_else(|| empty(self.base + height))
+    }
+
+    pub fn root(&self) -> Digest {
+        self.at(self.depth, 0)
+    }
+
+    pub fn siblings(&self, index: u64) -> Vec<Digest> {
+        (0..self.depth).map(|h| self.at(h, (index >> h) ^ 1)).collect()
+    }
+
+    pub fn set(&mut self, index: u64, value: Digest) {
+        let mut h = value;
+        self.nodes.insert((0, index), h);
+        for i in 0..self.depth {
+            let s = self.at(i, (index >> i) ^ 1);
+            h = if (index >> i) & 1 == 1 { node(s, h) } else { node(h, s) };
+            self.nodes.insert((i as u8 + 1, index >> (i + 1)), h);
+        }
+    }
+}
+
+/// The root over a page's entries; missing ones are zero.
+pub fn page_root(entries: &[Digest]) -> Digest {
+    let mut level: Vec<Digest> = (0..PAGE).map(|i| entries.get(i).copied().unwrap_or(ZERO)).collect();
+    while level.len() > 1 {
+        level = level.chunks(2).map(|p| node(p[0], p[1])).collect();
+    }
+    level[0]
+}
+
+/// The path of an entry within its page.
+pub fn page_siblings(entries: &[Digest], index: usize) -> Vec<Digest> {
+    let mut level: Vec<Digest> = (0..PAGE).map(|i| entries.get(i).copied().unwrap_or(ZERO)).collect();
+    let mut out = Vec::with_capacity(PAGE_DEPTH);
+    let mut at = index;
+    while level.len() > 1 {
+        out.push(level[at ^ 1]);
+        level = level.chunks(2).map(|p| node(p[0], p[1])).collect();
+        at >>= 1;
     }
     out
 }
 
-pub fn limb_bytes(limbs: &[u32]) -> Vec<u8> {
-    limbs.iter().flat_map(|l| l.to_be_bytes()).collect()
+// ------------------------------------------------------------------------ requests from L1
+
+/// The first word of every request and record.
+pub mod tag {
+    pub const CREATE: u32 = 1;
+    pub const PAGE: u32 = 2;
+    pub const FORCED: u32 = 3;
+    pub const CLOSE: u32 = 4;
+    /// The one kind of record in a batch's data; the lower bits count its nullifiers.
+    pub const COUNT: u32 = 1 << 24;
 }
 
-/// L1's 32-byte config hash as eight big-endian 32-bit limbs, and its leaf digest.
-pub fn config_limbs(config: &[u8; 32]) -> [u32; 8] {
-    std::array::from_fn(|i| u32::from_be_bytes(config[4 * i..4 * i + 4].try_into().unwrap()))
+/// What people ask on L1. L1 has checked: ids are consecutive, keys are in the group, layouts
+/// are valid, pages come before the start, forced ballots have a valid proof and come within
+/// the voting time, and an election is closed once, after its end.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Request {
+    Create { election: u32, start: u32, end: u32, joint_key: Point, options: u8, question_starts: u8 },
+    /// Entries of the roll, `PAGE` at most, replacing what the page had.
+    Page { election: u32, page: u32, entries: Vec<Digest> },
+    Forced { election: u32, nullifier: u64, roll: Digest, key: Digest, ballot: Box<Ballot> },
+    Close { election: u32 },
 }
 
-pub fn config_digest(config: &[u8; 32]) -> Digest {
-    hash(&config_limbs(config).map(F::from_canonical_u32))
-}
-
-/// BALLOT / accepted FORCED_BALLOT record (70 bytes):
-/// type(4 + forced) id(4) nullifier(32) commitment(32) forced(1). For a forced ballot the
-/// commitment field holds `forced_binding(commitment, eligibleRoot)` (see `ballot_field`).
-pub fn ballot_record(election_id: u32, nullifier: &[u32; NULLIFIER_LIMBS], commitment: Digest, forced: bool) -> Vec<u8> {
-    let mut v = vec![OP_BALLOT + forced as u8];
-    v.extend_from_slice(&election_id.to_be_bytes());
-    v.extend(limb_bytes(nullifier));
-    v.extend_from_slice(&digest_bytes(commitment));
-    v.push(forced as u8);
-    debug_assert_eq!(v.len(), BALLOT_RECORD_BYTES);
+pub fn page_bytes(entries: &[Digest]) -> Vec<u8> {
+    let mut v: Vec<u8> = entries.iter().flat_map(|e| digest_bytes(*e)).collect();
+    v.resize(32 * PAGE, 0);
     v
 }
 
-/// What binds a forced ballot to its L1 request: Poseidon(commitment || eligibleRoot), which
-/// L1 computes in `forceBallot`. The commitment fixes the ciphertexts; the eligible root is
-/// the roll the voter proved against, which the circuits compare with the election leaf.
-pub fn forced_binding(commitment: Digest, eligible_root: Digest) -> Digest {
-    let mut v = commitment.elements.to_vec();
-    v.extend_from_slice(&eligible_root.elements);
-    hash(&v)
-}
-
-/// The ballot record's commitment field for a ballot witness.
-pub fn ballot_field(w: &BallotWitness) -> Digest {
-    if w.forced {
-        forced_binding(w.commitment, w.claim_root)
-    } else {
-        w.commitment
+impl Request {
+    pub fn election(&self) -> u32 {
+        match self {
+            Request::Create { election, .. }
+            | Request::Page { election, .. }
+            | Request::Forced { election, .. }
+            | Request::Close { election } => *election,
+        }
     }
-}
 
-pub fn ballot_op(ops: OpsHash, election_id: u32, nullifier: &[u32; NULLIFIER_LIMBS], commitment: Digest, forced: bool) -> OpsHash {
-    ops_append(ops, &ballot_record(election_id, nullifier, commitment, forced))
-}
-
-/// Priority record (134 bytes): type(1) id(4) body(129), the body zero-padded.
-/// CREATE: config(32) start(4) cutoff(4) options(1) questionStarts(1) jointKey(80).
-/// REGISTER: commitment(32). DISQUALIFY: commitment(32) reason(2).
-/// CLOSE: ballotCount(4) accumulatorDigest(32).
-/// FORCED_BALLOT rejected: nullifier(32) forced_binding(32) accepted(1) = 0.
-pub fn priority_record(w: &PriorityWitness) -> Vec<u8> {
-    let mut v = Vec::with_capacity(PRIORITY_RECORD_BYTES);
-    match w.kind {
-        PriorityKind::Create => {
-            v.push(OP_CREATE);
-            v.extend_from_slice(&w.election_id.to_be_bytes());
-            v.extend(limb_bytes(&w.config));
-            v.extend_from_slice(&(w.start as u32).to_be_bytes());
-            v.extend_from_slice(&(w.cutoff as u32).to_be_bytes());
-            v.push(w.option_count as u8);
-            v.push(w.question_starts);
-            for e in w.joint_key.limbs() {
-                v.extend_from_slice(&element_bytes(e));
+    /// What L1 adds to its queue chain.
+    pub fn record(&self) -> Vec<u8> {
+        let mut v = Vec::new();
+        let mut word = |w: u32| v.extend(w.to_be_bytes());
+        match self {
+            Request::Create { election, start, end, joint_key, options, question_starts } => {
+                [tag::CREATE, *election, *start, *end].into_iter().for_each(&mut word);
+                word(((*options as u32) << 8) | *question_starts as u32);
+                v.extend(joint_key.limbs().map(element_bytes).concat());
             }
+            Request::Page { election, page, entries } => {
+                [tag::PAGE, *election, *page].into_iter().for_each(&mut word);
+                v.extend(Sha256::digest(page_bytes(entries)));
+            }
+            Request::Forced { election, nullifier, roll, key, ballot } => {
+                [tag::FORCED, *election].into_iter().for_each(&mut word);
+                v.extend(nullifier.to_be_bytes());
+                for d in [*roll, *key, crate::voter::commitment(ballot)] {
+                    v.extend(digest_bytes(d));
+                }
+            }
+            Request::Close { election } => [tag::CLOSE, *election].into_iter().for_each(&mut word),
         }
-        PriorityKind::Register => {
-            v.push(OP_REGISTER);
-            v.extend_from_slice(&w.election_id.to_be_bytes());
-            v.extend_from_slice(&digest_bytes(w.commitment));
-        }
-        PriorityKind::Disqualify => {
-            v.push(OP_DISQUALIFY);
-            v.extend_from_slice(&w.election_id.to_be_bytes());
-            v.extend_from_slice(&digest_bytes(w.commitment));
-            v.extend_from_slice(&(w.reason as u16).to_be_bytes());
-        }
-        PriorityKind::Close => {
-            v.push(OP_CLOSE);
-            v.extend_from_slice(&w.election_id.to_be_bytes());
-            v.extend_from_slice(&(w.leaf.ballot_count as u32).to_be_bytes());
-            v.extend_from_slice(&digest_bytes(w.leaf.accumulator));
-        }
-        PriorityKind::ForcedReject => {
-            v.push(OP_FORCED);
-            v.extend_from_slice(&w.election_id.to_be_bytes());
-            v.extend(limb_bytes(&w.nullifier));
-            v.extend_from_slice(&digest_bytes(forced_binding(w.commitment, w.claim_root)));
-            v.push(0);
-        }
+        v
     }
-    v.resize(PRIORITY_RECORD_BYTES, 0);
-    v
 }
 
-pub fn priority_op(ops: OpsHash, w: &PriorityWitness) -> OpsHash {
-    ops_append(ops, &priority_record(w))
+// ------------------------------------------------------------------------ the running value
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Run {
+    pub state: Digest,
+    pub data: [u8; 32],
+    pub queue: [u8; 32],
+    pub phase: u64,
+    pub counted: Digest,
 }
 
-/// The deployment domain: Poseidon(chain id, rollup address as five big-endian 32-bit limbs).
-pub fn domain_of(chain_id: u32, rollup: &[u8; 20]) -> Digest {
-    let mut v = vec![F::from_canonical_u32(chain_id)];
-    v.extend((0..5).map(|i| F::from_canonical_u32(u32::from_be_bytes(rollup[4 * i..4 * i + 4].try_into().unwrap()))));
-    hash(&v)
+/// The phase in which all counts are published. Above every election id.
+pub const PUBLISHED: u64 = 1 << 33;
+
+impl Run {
+    pub fn digest(&self) -> Digest {
+        let mut v = self.state.elements.to_vec();
+        for w in words(&self.data).into_iter().chain(words(&self.queue)) {
+            v.push(F::from_canonical_u32(w));
+        }
+        v.push(F::from_canonical_u64(self.phase));
+        v.extend(self.counted.elements);
+        hash(&v)
+    }
 }
 
-/// The value `ZkVotingRollup` passes to the batch verifier:
-/// sha256(prevRoot(32) newRoot(32) batchNumber(8) timestamp(8) chainId(8) rollup(20) ops(32))
-/// with the top three bits cleared (a 253-bit value, as `FriBatchVerifier` takes it).
-pub fn batch_commitment(
-    prev: Digest,
-    new: Digest,
-    batch_number: u64,
-    timestamp: u64,
-    chain_id: u32,
-    rollup: &[u8; 20],
-    ops: OpsHash,
-) -> [u8; 32] {
-    let mut v = Vec::with_capacity(140);
-    v.extend_from_slice(&digest_bytes(prev));
-    v.extend_from_slice(&digest_bytes(new));
-    v.extend_from_slice(&batch_number.to_be_bytes());
-    v.extend_from_slice(&timestamp.to_be_bytes());
-    v.extend_from_slice(&(chain_id as u64).to_be_bytes());
-    v.extend_from_slice(rollup);
-    v.extend_from_slice(&ops);
-    let mut c = sha256(&v);
-    c[0] &= 0x1f;
-    c
+/// Binds every proof of a batch to one L2 and one time.
+pub fn context(domain: Digest, time: u32) -> Digest {
+    let [a, b, c, d] = domain.elements;
+    hash(&[a, b, c, d, F::from_canonical_u32(time)])
 }
 
-/// Roots of an empty roll (depth 20) and an empty members / nullifier tree (depth 256).
-pub fn empty_roots() -> (Digest, Digest, Digest) {
-    let deep = SparseTree::new(NULLIFIER_DEPTH).root();
-    (SparseTree::new(ROLL_DEPTH).root(), deep, deep)
+/// A ballot in a batch.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Entry {
+    pub nullifier: u64,
+    pub ballot: Ballot,
 }
 
-/// An L2 BALLOT op appended to the running ops hash, exactly as the circuit does.
-pub fn ops_step(ops: OpsHash, election_id: u32, nullifier: &[u32; NULLIFIER_LIMBS], commitment: Digest) -> OpsHash {
-    ballot_op(ops, election_id, nullifier, commitment, false)
+/// One step of a batch with everything its circuit needs besides the ballots' proofs.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Step {
+    pub domain: Digest,
+    pub time: u32,
+    pub before: Run,
+    pub after: Run,
+    pub election: u32,
+    pub siblings: Vec<Digest>,
+    /// The election before the step (`None` where there was none).
+    pub was: Option<Election>,
+    pub kind: Kind,
 }
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum Kind {
+    /// Ordinary ballots, each with the place of its nullifier.
+    Ballots { entries: Vec<Entry>, places: Vec<Place>, slots: usize },
+    /// The nullifiers counted since the last publication, and the encrypted sums.
+    Publish { nullifiers: Vec<u64>, slots: usize },
+    Create { request: Request },
+    Page { request: Request, old_page: Digest, siblings: Vec<Digest> },
+    Forced { request: Request, place: Place },
+    Close,
+}
+
+// ------------------------------------------------------------------------ the state
 
 #[derive(Clone)]
-pub struct State {
-    pub elections: SparseTree,
-    pub leaves: HashMap<u32, ElectionLeaf>,
-    pub nullifiers: HashMap<u32, SparseTree>,
-    /// (joint key, option count, question starts) per election.
-    pub keys: HashMap<u32, (Point, usize, u8)>,
-    pub accumulators: HashMap<u32, Accumulator>,
-    pub rolls: HashMap<u32, SparseTree>,
-    pub members: HashMap<u32, SparseTree>,
-    /// The operator's private copy of each stored ballot, for revotes.
-    pub ballots: HashMap<(u32, [u32; NULLIFIER_LIMBS]), Vec<Ciphertext>>,
+struct Open {
+    election: Election,
+    pages: Tree,
+    used: Nullifiers,
 }
 
-impl Default for State {
-    fn default() -> Self {
-        Self::new()
-    }
+/// Everything an operator keeps for one L2.
+#[derive(Clone)]
+pub struct L2State {
+    pub domain: Digest,
+    elections: BTreeMap<u32, Open>,
+    tree: Tree,
+    pub run: Run,
+    /// What `run.counted` is the chain of.
+    unpublished: Vec<u64>,
 }
 
-impl State {
-    pub fn new() -> Self {
-        Self {
-            elections: SparseTree::new(ELECTION_DEPTH),
-            leaves: HashMap::new(),
-            nullifiers: HashMap::new(),
-            keys: HashMap::new(),
-            accumulators: HashMap::new(),
-            rolls: HashMap::new(),
-            members: HashMap::new(),
-            ballots: HashMap::new(),
-        }
+/// The chain over no records or requests.
+pub const START: [u8; 32] = [0; 32];
+
+impl L2State {
+    pub fn new(domain: Digest) -> Self {
+        let tree = Tree::new(ELECTION_DEPTH, 0);
+        let run = Run { state: tree.root(), data: START, queue: START, phase: 0, counted: ZERO };
+        Self { domain, elections: BTreeMap::new(), tree, run, unpublished: vec![] }
     }
 
-    pub fn root(&self) -> Digest {
-        self.elections.root()
+    pub fn election(&self, id: u32) -> Option<&Election> {
+        self.elections.get(&id).map(|o| &o.election)
     }
 
-    fn put(&mut self, id: u32, leaf: ElectionLeaf) {
-        self.elections.set(&election_bits(id), leaf.hash());
-        self.leaves.insert(id, leaf);
+    pub fn siblings(&self, id: u32) -> Vec<Digest> {
+        self.tree.siblings(id as u64)
     }
 
-    /// CREATE_ELECTION with its ballot layout (`question_sizes`: options per question). The
-    /// roll and members start empty; the accumulator at (G, PK).
-    #[allow(clippy::too_many_arguments)]
-    pub fn create(
-        &mut self,
-        id: u32,
-        config: [u8; 32],
-        joint_key: Point,
-        question_sizes: &[usize],
-        start: u64,
-        cutoff: u64,
-    ) -> Result<PriorityWitness> {
-        if self.leaves.contains_key(&id) {
-            bail!("election {id} exists");
-        }
-        let Ok((option_count, question_starts)) = layout(question_sizes) else { bail!("bad ballot layout") };
-        if start >= cutoff || cutoff >= 1 << 32 {
-            bail!("bad election config");
-        }
-        let mut w = self.priority_witness(PriorityKind::Create, id);
-        w.config = config_limbs(&config);
-        w.joint_key = joint_key;
-        w.option_count = option_count;
-        w.question_starts = question_starts;
-        w.start = start;
-        w.cutoff = cutoff;
-        let nullifiers = SparseTree::new(NULLIFIER_DEPTH);
-        let roll = SparseTree::new(ROLL_DEPTH);
-        let members = SparseTree::new(NULLIFIER_DEPTH);
-        let acc = empty_accumulator(joint_key);
-        let leaf = ElectionLeaf {
-            config: config_digest(&config),
-            election_key: election_key(joint_key, option_count, question_starts),
-            eligible_root: roll.root(),
-            members_root: members.root(),
-            nullifier_root: nullifiers.root(),
-            accumulator: accumulator_hash(&acc),
-            roll_size: 0,
-            ballot_count: 0,
-            status: STATUS_OPEN,
-            start_time: start,
-            cutoff_time: cutoff,
-        };
-        self.nullifiers.insert(id, nullifiers);
-        self.rolls.insert(id, roll);
-        self.members.insert(id, members);
-        self.keys.insert(id, (joint_key, option_count, question_starts));
-        self.accumulators.insert(id, acc);
-        self.put(id, leaf);
-        Ok(w)
+    pub fn used(&self, id: u32) -> Option<&Nullifiers> {
+        self.elections.get(&id).map(|o| &o.used)
     }
 
-    /// Test and benchmark shorthand: create an election and register a roll.
-    #[allow(clippy::too_many_arguments)]
-    pub fn create_election(
-        &mut self,
-        id: u32,
-        config: [u8; 32],
-        joint_key: Point,
-        question_sizes: &[usize],
-        roll: &[Digest],
-        start: u64,
-        cutoff: u64,
-    ) {
-        self.create(id, config, joint_key, question_sizes, start, cutoff).unwrap();
-        for c in roll {
-            self.register(id, *c).unwrap();
-        }
+    /// Starts a batch: no records yet, requests first.
+    pub fn begin(&mut self) {
+        assert!(matches!(self.run.phase, 0 | PUBLISHED), "the last batch did not publish its count");
+        self.run.data = START;
+        self.run.phase = 0;
     }
 
-    /// REGISTER one commitment: appended to the roll, unless already registered or
-    /// disqualified (then a no-op, as the operator does).
-    pub fn register(&mut self, id: u32, commitment: Digest) -> Result<PriorityWitness> {
-        if commitment == zero_digest() {
-            bail!("zero commitment");
+    fn step(&mut self, time: u32, id: u32, kind: Kind, was: Option<Election>, f: impl FnOnce(&mut Run)) -> Step {
+        let before = self.run;
+        let siblings = self.tree.siblings(id as u64);
+        if let Some(o) = self.elections.get(&id) {
+            self.tree.set(id as u64, o.election.leaf());
         }
-        let mut w = self.member_witness(PriorityKind::Register, id, commitment)?;
-        let mut leaf = self.leaves[&id];
-        if w.member_old == zero_digest() {
-            let index = leaf.roll_size;
-            let roll = self.rolls.get_mut(&id).unwrap();
-            let bits = roll_index_bits(index);
-            w.roll_index = index;
-            w.roll_old = roll.get(&bits);
-            w.roll_siblings = roll.siblings(&bits);
-            roll.set(&bits, commitment);
-            let members = self.members.get_mut(&id).unwrap();
-            members.set(&member_bits(commitment), member_registered(index));
-            leaf.eligible_root = roll.root();
-            leaf.members_root = members.root();
-            leaf.roll_size += 1;
-            self.put(id, leaf);
-        }
-        Ok(w)
+        self.run.state = self.tree.root();
+        f(&mut self.run);
+        Step { domain: self.domain, time, before, after: self.run, election: id, siblings, was, kind }
     }
 
-    /// DISQUALIFY: mark the commitment; if it was registered, clear its roll entry.
-    pub fn disqualify(&mut self, id: u32, commitment: Digest, reason: u16) -> Result<PriorityWitness> {
-        let mut w = self.member_witness(PriorityKind::Disqualify, id, commitment)?;
-        w.reason = reason as u64;
-        let mut leaf = self.leaves[&id];
-        let old = w.member_old;
-        if old.elements[0] == F::ONE {
-            let index = old.elements[1].to_canonical_u64();
-            let roll = self.rolls.get_mut(&id).unwrap();
-            let bits = roll_index_bits(index);
-            w.roll_index = index;
-            w.roll_old = roll.get(&bits);
-            w.roll_siblings = roll.siblings(&bits);
-            roll.set(&bits, zero_digest());
-            leaf.eligible_root = roll.root();
+    /// Whether these ballots can go into a batch of this time, in this order.
+    pub fn check_ballots(&self, time: u32, id: u32, entries: &[Entry]) -> Result<()> {
+        let o = self.elections.get(&id).ok_or_else(|| anyhow::anyhow!("unknown election {id}"))?;
+        let e = &o.election;
+        ensure!(e.status == Status::Open, "election {id} is closed");
+        ensure!(e.start <= time && time < e.end, "election {id} does not take ballots at {time}");
+        let mut seen = BTreeSet::new();
+        for b in entries {
+            ensure!(o.used.takes(b.nullifier) && seen.insert(b.nullifier), "a nullifier is used twice");
         }
-        let members = self.members.get_mut(&id).unwrap();
-        members.set(&member_bits(commitment), member_disqualified());
-        leaf.members_root = members.root();
-        self.put(id, leaf);
-        Ok(w)
+        Ok(())
     }
 
-    /// CLOSE: status := closed. The response is the ballot count and the accumulator.
-    pub fn close(&mut self, id: u32) -> Result<PriorityWitness> {
-        let Some(&leaf) = self.leaves.get(&id) else { bail!("unknown election") };
-        let mut w = self.priority_witness(PriorityKind::Close, id);
-        w.accumulator = self.accumulators[&id].clone();
-        let mut next = leaf;
-        next.status = STATUS_CLOSED;
-        self.put(id, next);
-        Ok(w)
+    /// Counts ordinary ballots of one election. `slots` is the size of the circuit.
+    pub fn ballots(&mut self, time: u32, id: u32, entries: Vec<Entry>, slots: usize) -> Result<Step> {
+        ensure!(!entries.is_empty() && entries.len() <= slots, "1 to {slots} ballots a step");
+        self.check_ballots(time, id, &entries)?;
+        let waiting = id as u64 + 1;
+        ensure!([0, PUBLISHED, waiting].contains(&self.run.phase), "publish the other election's count first");
+        let o = self.elections.get_mut(&id).unwrap();
+        let was = Some(o.election.clone());
+        let mut counted = self.run.counted;
+        let mut places = Vec::with_capacity(entries.len());
+        for b in &entries {
+            places.push(o.used.insert(b.nullifier));
+            add_ballot(&mut o.election, &b.ballot);
+            counted = count_nullifier(counted, b.nullifier);
+        }
+        o.election.nullifiers = o.used.root();
+        self.unpublished.extend(entries.iter().map(|b| b.nullifier));
+        Ok(self.step(time, id, Kind::Ballots { entries, places, slots }, was, |r| {
+            r.phase = waiting;
+            r.counted = counted;
+        }))
     }
 
-    pub fn close_election(&mut self, id: u32) {
-        self.close(id).unwrap();
+    /// Publishes the count of the election that was just counted: the nullifiers since the last
+    /// publication and the encrypted sums. `slots` is the size of the circuit.
+    pub fn publish(&mut self, time: u32, slots: usize) -> Result<Step> {
+        ensure!(![0, PUBLISHED].contains(&self.run.phase), "nothing to publish");
+        let id = (self.run.phase - 1) as u32;
+        ensure!(self.unpublished.len() <= slots, "at most {slots} ballots a publication");
+        let e = self.elections[&id].election.clone();
+        let nullifiers = std::mem::take(&mut self.unpublished);
+        let record = count_record(id, &e, &nullifiers, slots);
+        Ok(self.step(time, id, Kind::Publish { nullifiers, slots }, Some(e), |r| {
+            r.data = chain(r.data, &record);
+            r.phase = PUBLISHED;
+            r.counted = ZERO;
+        }))
     }
 
-    /// True when an L1 forced ballot must be applied: the election is open and the voter
-    /// proved against its roll. (L1 checked the proof, the key and the voting window.)
-    pub fn forced_applies(&self, id: u32, claim_root: Digest) -> bool {
-        self.leaves.get(&id).is_some_and(|l| l.status == STATUS_OPEN && l.eligible_root == claim_root)
-    }
-
-    /// A FORCED_BALLOT rejected (state unchanged): the election is not open, or the ballot was
-    /// proved against another roll.
-    pub fn forced_reject(
-        &mut self,
-        id: u32,
-        nullifier: [u32; NULLIFIER_LIMBS],
-        commitment: Digest,
-        claim_root: Digest,
-    ) -> Result<PriorityWitness> {
-        if !self.leaves.contains_key(&id) {
-            bail!("unknown election");
-        }
-        if self.forced_applies(id, claim_root) {
-            bail!("an open election must take a forced ballot proved against its roll");
-        }
-        let mut w = self.priority_witness(PriorityKind::ForcedReject, id);
-        w.nullifier = nullifier;
-        w.commitment = commitment;
-        w.claim_root = claim_root;
-        Ok(w)
-    }
-
-    /// Apply an accepted FORCED_BALLOT. `ballot.proof` is any valid voter proof (the chunk
-    /// circuit's dummy): the real one was checked on L1. No window check: L1 queued it inside
-    /// the window.
-    pub fn apply_forced(&mut self, ballot: &crate::voter::SignedBallot, claim_root: Digest) -> Result<BallotWitness> {
-        if !self.forced_applies(ballot.election_id, claim_root) {
-            bail!("the forced ballot must be rejected");
-        }
-        let mut w = self.apply(ballot, None)?;
-        w.forced = true;
-        w.claim_root = claim_root;
-        Ok(w)
-    }
-
-    /// The witness skeleton for a priority op on `id` (tests use it to build invalid ops).
-    pub fn priority_witness(&self, kind: PriorityKind, id: u32) -> PriorityWitness {
-        let mut w = PriorityWitness::filler(kind);
-        w.election_id = id;
-        if let Some(leaf) = self.leaves.get(&id) {
-            w.leaf = *leaf;
-        }
-        w.election_siblings = self.elections.siblings(&election_bits(id));
-        w
-    }
-
-    fn member_witness(&self, kind: PriorityKind, id: u32, commitment: Digest) -> Result<PriorityWitness> {
-        if !self.leaves.contains_key(&id) {
-            bail!("unknown election");
-        }
-        let mut w = self.priority_witness(kind, id);
-        let members = &self.members[&id];
-        let bits = member_bits(commitment);
-        w.commitment = commitment;
-        w.member_old = members.get(&bits);
-        w.member_siblings = members.siblings(&bits);
-        Ok(w)
-    }
-
-    /// Apply a voter's BALLOT op at batch time `timestamp`, returning the circuit witness.
-    /// A revote (nullifier already used) replaces the commitment and leaves the count.
-    /// The voter proof is checked by the circuit, not here.
-    pub fn apply_ballot(&mut self, ballot: &crate::voter::SignedBallot, timestamp: u64) -> Result<BallotWitness> {
-        self.apply(ballot, Some(timestamp))
-    }
-
-    fn apply(&mut self, ballot: &crate::voter::SignedBallot, timestamp: Option<u64>) -> Result<BallotWitness> {
-        let (election_id, nullifier, commitment) = (ballot.election_id, ballot.nullifier, ballot.commitment);
-        let Some(&leaf) = self.leaves.get(&election_id) else { bail!("unknown election") };
-        if leaf.status != STATUS_OPEN {
-            bail!("election not open");
-        }
-        if timestamp.is_some_and(|t| t < leaf.start_time || t >= leaf.cutoff_time) {
-            bail!("outside the voting window");
-        }
-        if commitment == zero_digest() {
-            bail!("zero commitment");
-        }
-        let (_, option_count, _) = self.keys[&election_id];
-        if ballot.ciphertexts.len() != option_count {
-            bail!("wrong number of options");
-        }
-        let witness = self.witness_for(ballot);
-        if !witness.sums_can_be_proved() {
-            bail!("this ballot cannot be added to the running sum; encrypt it again with fresh randomness");
-        }
-        let tree = self.nullifiers.get_mut(&election_id).unwrap();
-        let bits = nullifier_bits(&nullifier);
-        let is_new = tree.get(&bits) == zero_digest();
-        tree.set(&bits, commitment);
-        let acc = self.accumulators.get_mut(&election_id).unwrap();
-        let old = self.ballots.insert((election_id, nullifier), ballot.ciphertexts.clone());
-        for (i, (c1, c2)) in ballot.ciphertexts.iter().enumerate() {
-            let (o1, o2) = old.as_ref().map(|o| o[i]).unwrap_or((Point::Infinity, Point::Infinity));
-            acc[i] = (acc[i].0.sub(o1).add(*c1), acc[i].1.sub(o2).add(*c2));
-        }
-        let mut next = leaf;
-        next.nullifier_root = tree.root();
-        next.ballot_count += u64::from(is_new);
-        next.accumulator = accumulator_hash(acc);
-        self.put(election_id, next);
-        Ok(witness)
-    }
-
-    /// The witness for a ballot against the current state, without checking or applying it.
-    /// Tests use it to build ballots the circuit must refuse.
-    pub fn witness_for(&self, ballot: &crate::voter::SignedBallot) -> BallotWitness {
-        self.witness_at(ballot.election_id, ballot)
-    }
-
-    /// As `witness_for`, but against another election's leaf (tests: a misdirected ballot).
-    pub fn witness_at(&self, election_id: u32, ballot: &crate::voter::SignedBallot) -> BallotWitness {
-        let (nullifier, commitment) = (ballot.nullifier, ballot.commitment);
-        let leaf = self.leaves[&election_id];
-        let (joint_key, option_count, question_starts) = self.keys[&election_id];
-        let old = self.ballots.get(&(election_id, nullifier)).cloned().unwrap_or_default();
-        let tree = &self.nullifiers[&election_id];
-        let bits = nullifier_bits(&nullifier);
-        let old_value = tree.get(&bits);
-        let accumulator = self.accumulators[&election_id].clone();
-        let mut ciphertexts = Vec::with_capacity(MAX_OPTIONS);
-        let mut old_ciphertexts = Vec::with_capacity(MAX_OPTIONS);
-        for (i, sum) in accumulator.iter().enumerate() {
-            let (new, prev, t) = (ballot.ciphertexts.get(i), old.get(i), 2 * i as u64);
-            let o = (stand_in(prev.map(|c| c.0), sum.0, 100 + t), stand_in(prev.map(|c| c.1), sum.1, 101 + t));
-            // What the new ballot is added to: the sum without the old one, on a revote.
-            let base = if old_value == zero_digest() { *sum } else { (sum.0.sub(o.0), sum.1.sub(o.1)) };
-            ciphertexts.push((stand_in(new.map(|c| c.0), base.0, t), stand_in(new.map(|c| c.1), base.1, 1 + t)));
-            old_ciphertexts.push(o);
-        }
-        BallotWitness {
-            election_id,
-            leaf,
-            election_siblings: self.elections.siblings(&election_bits(election_id)),
-            nullifier,
-            old_value,
-            nullifier_siblings: tree.siblings(&bits),
-            commitment,
-            forced: false,
-            claim_root: leaf.eligible_root,
-            voter_proof: ballot.proof.clone(),
-            joint_key,
-            option_count,
-            question_starts,
-            ciphertexts,
-            old_ciphertexts,
-            accumulator,
-        }
-    }
-}
-
-impl BallotWitness {
-    /// True when the circuit has an answer for every point addition of this ballot, in its
-    /// order: sum - old (kept on a revote only), then + new. A voter who picks their own
-    /// randomness can hit the exception (c1 = G in the first ballot, for one); it must be
-    /// refused here, because a batch that contains it can never be proved.
-    pub fn sums_can_be_proved(&self) -> bool {
-        let revote = self.old_value != zero_digest();
-        let one = |sum: Point, old: Point, new: Point| {
-            if !addable(sum, old) {
-                return false;
+    /// Applies the next request of the L1 queue. It cannot fail for a request that L1 took.
+    pub fn request(&mut self, time: u32, request: Request) -> Result<Step> {
+        ensure!(self.run.phase == 0, "requests come before ballots");
+        let id = request.election();
+        let record = request.record();
+        let was = self.election(id).cloned();
+        let kind = match &request {
+            Request::Create { start, end, joint_key, options, question_starts, .. } => {
+                ensure!(was.is_none(), "election {id} exists");
+                let election = Election {
+                    status: Status::Open,
+                    start: *start,
+                    end: *end,
+                    ballots: 0,
+                    key: election_key(*joint_key, *options as usize, *question_starts),
+                    roll: empty(ROLL_DEPTH),
+                    nullifiers: empty(NULLIFIER_DEPTH),
+                    sums: NO_BALLOTS,
+                };
+                let pages = Tree::new(ROLL_DEPTH - PAGE_DEPTH, PAGE_DEPTH);
+                self.elections.insert(id, Open { election, pages, used: Nullifiers::default() });
+                Kind::Create { request }
             }
-            addable(if revote { sum.sub(old) } else { sum }, new)
+            Request::Page { page, entries, .. } => {
+                let o = self.open(id)?;
+                ensure!(o.election.status == Status::Open, "election {id} is closed");
+                ensure!((*page as usize) < PAGES && entries.len() <= PAGE, "no such page");
+                let (old_page, siblings) = (o.pages.at(0, *page as u64), o.pages.siblings(*page as u64));
+                o.pages.set(*page as u64, page_root(entries));
+                o.election.roll = o.pages.root();
+                Kind::Page { request, old_page, siblings }
+            }
+            Request::Forced { nullifier, roll, key, ballot, .. } => {
+                let o = self.open(id)?;
+                let e = &mut o.election;
+                let counts = o.used.takes(*nullifier) && e.status == Status::Open && e.roll == *roll && e.key == *key;
+                let place = if counts { o.used.insert(*nullifier) } else { o.used.place(*nullifier) };
+                if counts {
+                    add_ballot(e, ballot);
+                    e.nullifiers = o.used.root();
+                }
+                Kind::Forced { request, place }
+            }
+            Request::Close { .. } => {
+                let o = self.open(id)?;
+                ensure!(o.election.status == Status::Open, "election {id} is closed");
+                o.election.status = Status::Closed;
+                Kind::Close
+            }
         };
-        (0..MAX_OPTIONS).all(|i| {
-            let (sum, old, new) = (self.accumulator[i], self.old_ciphertexts[i], self.ciphertexts[i]);
-            one(sum.0, old.0, new.0) && one(sum.1, old.1, new.1)
-        })
+        Ok(self.step(time, id, kind, was, |r| r.queue = chain(r.queue, &record)))
+    }
+
+    fn open(&mut self, id: u32) -> Result<&mut Open> {
+        self.elections.get_mut(&id).ok_or_else(|| anyhow::anyhow!("unknown election {id}"))
+    }
+}
+
+fn add_ballot(e: &mut Election, ballot: &Ballot) {
+    e.ballots += 1;
+    for (sum, c) in e.sums.iter_mut().zip(ballot) {
+        *sum = (sum.0.add(c.0), sum.1.add(c.1));
+    }
+}
+
+/// The next value of `Run::counted`.
+pub fn count_nullifier(counted: Digest, n: u64) -> Digest {
+    let [a, b, c, d] = counted.elements;
+    hash(&[a, b, c, d, F::from_canonical_u64(n)])
+}
+
+/// The bytes of a record before its nullifiers: three words and eight points of 40 bytes.
+pub const COUNT_HEAD: usize = 12 + 80 * CIPHERTEXTS;
+
+/// What L1 receives of a count: how many nullifiers, the election, all its ballots so far, the
+/// encrypted sums, and the nullifiers (8 bytes each, zeros up to `slots`).
+pub fn count_record(id: u32, e: &Election, nullifiers: &[u64], slots: usize) -> Vec<u8> {
+    let mut v = Vec::with_capacity(COUNT_HEAD + 8 * slots);
+    for w in [tag::COUNT | nullifiers.len() as u32, id, e.ballots] {
+        v.extend(w.to_be_bytes());
+    }
+    for (c1, c2) in &e.sums {
+        for p in [c1, c2] {
+            v.extend(p.encode().0.map(element_bytes).concat());
+        }
+    }
+    v.extend(nullifiers.iter().flat_map(|n| n.to_be_bytes()));
+    v.resize(COUNT_HEAD + 8 * slots, 0);
+    v
+}
+
+/// The election and the nullifiers of a record.
+pub fn read_count(record: &[u8]) -> Result<(u32, Vec<u64>)> {
+    ensure!(record.len() >= COUNT_HEAD, "a record is too short");
+    let w = |i: usize| u32::from_be_bytes(record[4 * i..4 * i + 4].try_into().unwrap());
+    let n = (w(0) & 0xff_ffff) as usize;
+    ensure!(w(0) & 0xff00_0000 == tag::COUNT && record.len() >= COUNT_HEAD + 8 * n, "not a record of a count");
+    let nullifiers = record[COUNT_HEAD..].chunks_exact(8).take(n).map(|c| u64::from_be_bytes(c.try_into().unwrap()));
+    Ok((w(1), nullifiers.collect()))
+}
+
+impl L2State {
+    /// Repeats a batch from what L1 has of it: its requests and its records.
+    pub fn replay(&mut self, time: u32, requests: Vec<Request>, records: &[Vec<u8>]) -> Result<()> {
+        self.begin();
+        for r in requests {
+            self.request(time, r)?;
+        }
+        for record in records {
+            let (id, nullifiers) = read_count(record)?;
+            let o = self.open(id)?;
+            for n in nullifiers {
+                ensure!(o.used.takes(n), "a nullifier is used twice");
+                o.used.insert(n);
+            }
+            o.election.nullifiers = o.used.root();
+            o.election.ballots = u32::from_be_bytes(record[8..12].try_into().unwrap());
+            ensure!(o.election.ballots as usize == o.used.len(), "ballots and nullifiers differ");
+            for (i, p) in record[12..COUNT_HEAD].chunks(40).enumerate() {
+                let limbs = std::array::from_fn(|k| u64::from_be_bytes(p[8 * k..8 * k + 8].try_into().unwrap()));
+                let limbs = limbs.map(|v: u64| F::from_noncanonical_u64(v));
+                let p = Point::decode(plonky2::field::extension::quintic::QuinticExtension(limbs))
+                    .ok_or_else(|| anyhow::anyhow!("a sum is not a point of the group"))?;
+                let sum = &mut o.election.sums[i / 2];
+                *(if i % 2 == 0 { &mut sum.0 } else { &mut sum.1 }) = p;
+            }
+            let leaf = o.election.leaf();
+            self.tree.set(id as u64, leaf);
+            self.run = Run { state: self.tree.root(), data: chain(self.run.data, record), phase: PUBLISHED, ..self.run };
+        }
+        Ok(())
+    }
+}
+
+/// What a batch commits to on L1 (`ZkVotingRollupV2.commitBatch`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BatchClaim {
+    pub chain_id: u64,
+    pub rollup: [u8; 20],
+    pub l2_id: u32,
+    pub number: u64,
+    pub time: u32,
+    pub state: [Digest; 2],
+    pub queue: [[u8; 32]; 2],
+    pub data: [u8; 32],
+}
+
+impl BatchClaim {
+    pub fn bytes(&self) -> Vec<u8> {
+        let mut v = place(self.chain_id, self.rollup, self.l2_id);
+        v.extend(self.number.to_be_bytes());
+        v.extend(self.time.to_be_bytes());
+        for d in self.state {
+            v.extend(digest_bytes(d));
+        }
+        for b in [self.queue[0], self.queue[1], self.data] {
+            v.extend(b);
+        }
+        v
+    }
+
+    pub fn commitment(&self) -> [u8; 32] {
+        claim_hash(&self.bytes())
+    }
+}
+
+/// chain id (8), contract (20), L2 id (4): how every claim starts.
+pub fn place(chain_id: u64, rollup: [u8; 20], l2_id: u32) -> Vec<u8> {
+    [&chain_id.to_be_bytes()[..], &rollup, &l2_id.to_be_bytes()].concat()
+}
+
+/// SHA-256 with the top three bits cleared, so that it also fits a pairing curve's field.
+pub fn claim_hash(message: &[u8]) -> [u8; 32] {
+    let mut h: [u8; 32] = Sha256::digest(message).into();
+    h[0] &= 0x1f;
+    h
+}
+
+/// A number that a ballot proof can have as its nullifier: an element, not 0.
+pub fn is_nullifier(n: u64) -> bool {
+    n != 0 && n < <F as plonky2::field::types::Field64>::ORDER
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use plonky2::field::types::{PrimeField64, Sample};
+
+    /// The compact trees give the same roots and paths as hashing everything.
+    #[test]
+    fn compact_trees_are_ordinary_trees() {
+        let mut t = Nullifiers::default();
+        assert_eq!(t.root(), empty(NULLIFIER_DEPTH));
+        let near = 0x1234_5678_9abc_def0u64;
+        // Four at one place, one next to it, one that shares only the stored part of its path.
+        let mut all = vec![near, near ^ 1, near ^ 2, near ^ 3, near ^ (1 << 24), near ^ (1 << 45), 5, u64::MAX >> 1];
+        all.extend((0..30).map(|_| F::rand().to_canonical_u64()));
+        for n in all {
+            let before = t.root();
+            assert!(t.takes(n) && !t.contains(n));
+            let was = t.insert(n);
+            assert_eq!(root_over(bucket_digest(&was.bucket), place_of(n), &was.siblings), before);
+            let now = t.place(n);
+            assert_eq!(was.siblings, now.siblings);
+            assert_eq!(root_over(bucket_digest(&now.bucket), place_of(n), &now.siblings), t.root());
+            assert!(!t.takes(n) && t.contains(n));
+        }
+        assert_eq!(t.len(), 38);
+        assert_eq!(t.place(near).bucket, [near, near ^ 1, near ^ 2, near ^ 3]);
+        assert!(!t.takes(near ^ 4), "a place holds four");
+        assert!(!t.takes(0) && !t.contains(0));
+        let mut e = Tree::new(32, 0);
+        for i in [0u64, 1, 7, u32::MAX as u64] {
+            let v = Digest::rand();
+            let siblings = e.siblings(i);
+            assert_eq!(root_over(ZERO, i, &siblings), e.root());
+            e.set(i, v);
+            assert_eq!(root_over(v, i, &siblings), e.root());
+        }
+    }
+
+    /// A roll of pages is one tree of depth 24 over all entries.
+    #[test]
+    fn pages_make_one_roll() {
+        let entries: Vec<Digest> = (0..300).map(|_| Digest::rand()).collect();
+        let mut pages = Tree::new(ROLL_DEPTH - PAGE_DEPTH, PAGE_DEPTH);
+        assert_eq!(pages.root(), empty(ROLL_DEPTH));
+        for (i, p) in entries.chunks(PAGE).enumerate() {
+            pages.set(i as u64, page_root(p));
+        }
+        for i in [0usize, 5, 255, 256, 299] {
+            let page = i / PAGE;
+            let inside = &entries[page * PAGE..entries.len().min((page + 1) * PAGE)];
+            let path = [page_siblings(inside, i % PAGE), pages.siblings(page as u64)].concat();
+            assert_eq!(root_over(entries[i], i as u64, &path), pages.root());
+        }
     }
 }

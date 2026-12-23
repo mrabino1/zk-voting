@@ -1,190 +1,188 @@
 //! NOT FOR PROFIT - civic public good, not a commercial product.
 //!
-//! cargo run --release --bin l1_fixture [-- <out dir>]
-//! cargo run --release --bin l1_fixture -- --check
+//! l1_fixture [--check]
 //!
-//! `--check` only builds the circuits (about 75 s, no proving) and fails if the committed
-//! `FriBatchVerifierConstants.sol` is not what they produce: run the full command after any
-//! circuit change and commit what it writes.
+//! Writes the contracts' verifying keys (`FriVerifyingKeys.sol`) and, for their tests, a small
+//! election that went through the real service and circuits: the L1 requests, four batches, a
+//! ballot forced through L1 and the result, each with its proof. With --check it only compares
+//! the keys in the repository with the circuits.
 //!
-//! Runs the operator's prover service (default shape, so the production circuits) through a
-//! small election and writes what the contracts' tests read, for n = 1, 2, 3, 4:
-//!
-//! - `proof<n>.bin`, `commitment<n>.txt` (decimal), `trace<n>.json`: batch n's last-layer proof,
-//!   the commitment it proves, and the verifier's intermediate values. Batch 1 creates an
-//!   election with two questions (3 and 2 options) and registers two voters; batch 2
-//!   carries one ballot.
-//! - `forced1.bin`, `forced1.json`, `forced_trace1.json`: a forced ballot's last-layer proof,
-//!   the claim fields and ciphertexts `forceBallot` takes, and its trace.
-//! - Batch 3 applies that forced ballot from the L1 queue; batch 4 closes the election after
-//!   its cutoff. `rollup_v2.json` holds the L1 requests and the four batches' records and
-//!   roots, for `ZkVotingRollupV2`'s end-to-end test.
-//!
-//! It also regenerates `smart-contracts/src/verifiers/fri/FriBatchVerifierConstants.sol`, the
-//! batch and forced-ballot verifying keys.
+//! Everything is made from fixed numbers. It needs about 6 GB of memory.
 
-use std::path::PathBuf;
+use std::path::Path;
+use std::sync::mpsc::channel;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, ensure, Result};
 use num::bigint::BigUint;
+use plonky2::field::types::PrimeField64;
 use serde_json::{json, Value};
-use zk_voting_prover::keccak_wrap::solidity_constants;
-use zk_voting_prover::pipeline::Shape;
-use zk_voting_prover::service::{hex_decode, Service};
+use zk_voting_prover::ecgfp5::Point;
+use zk_voting_prover::forced::ballot_bytes;
+use zk_voting_prover::guardian::{Dealing, DecryptionShare, Keys};
+use zk_voting_prover::last::solidity_constants;
+use zk_voting_prover::pipeline::{Circuits, Pool, Worker};
+use zk_voting_prover::sample::{Numbers, Sample};
+use zk_voting_prover::service::{Options, Service};
+use zk_voting_prover::state::*;
+use zk_voting_prover::voter::VoterCircuit;
+use zk_voting_prover::wire::*;
 
-pub const CHAIN_ID: u32 = 11_155_111;
-pub const ROLLUP: [u8; 20] = [0xab; 20];
-
-fn call(s: &mut Service, req: Value) -> Result<Value> {
-    let log = |m: &str| println!("  {m}");
-    s.handle(&req, &log).map_err(|e| anyhow!("{}: {e}", req["op"]))
-}
-
-const CONSTANTS: &str = "../../smart-contracts/src/verifiers/fri/FriBatchVerifierConstants.sol";
+const CHAIN_ID: u64 = 11155111;
+const ROLLUP: [u8; 20] = [0xab; 20];
+const L2_ID: u32 = 1;
+const CONTRACTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../smart-contracts");
 
 fn main() -> Result<()> {
-    if std::env::args().nth(1).as_deref() == Some("--check") {
-        let log = |m: &str| println!("{m}");
-        let p = zk_voting_prover::pipeline::Pipeline::build(Shape::DEFAULT, &log);
-        let expected = solidity_constants(&p.wrap, &p.forced.wrap)?;
-        let committed = std::fs::read_to_string(CONSTANTS)?;
-        if committed != expected {
-            eprintln!("{CONSTANTS} is stale: run `cargo run --release --bin l1_fixture` and commit the new fixtures");
-            std::process::exit(1);
-        }
-        println!("verifying keys match the circuits");
+    let start = Instant::now();
+    let say = |m: &str| eprintln!("[{:6.1?}] {m}", start.elapsed());
+    let circuits = Arc::new(Circuits::build()?);
+    say("circuits built");
+    let keys = solidity_constants(circuits.last_batch(), &circuits.forced_claim().1, &circuits.tally().1)?;
+    say("last layers built");
+    let file = Path::new(CONTRACTS).join("src/verifiers/fri/FriVerifyingKeys.sol");
+    if std::env::args().any(|a| a == "--check") {
+        ensure!(std::fs::read_to_string(&file)? == keys, "{} does not match the circuits", file.display());
+        println!("the verifying keys match the circuits");
         return Ok(());
     }
-    let out = PathBuf::from(
-        std::env::args()
-            .nth(1)
-            .unwrap_or_else(|| "../../smart-contracts/test/fixtures/l1".into()),
-    );
+    std::fs::write(&file, keys)?;
+
+    let out = Path::new(CONTRACTS).join("test/fixtures/l1");
     std::fs::create_dir_all(&out)?;
-    let log = |m: &str| println!("{m}");
-    let mut s = Service::new(Shape::DEFAULT, CHAIN_ID, ROLLUP, None, &log)?;
-    s.test_helpers = true;
+    let dir = std::env::temp_dir().join(format!("zkv-fixture-{}", std::process::id()));
+    let (tx, rx) = channel::<Value>();
+    let tx = Mutex::new(tx);
+    let worker = circuits.clone();
+    let pool = Pool::new(vec![Box::new(move || Ok(Box::new(worker.clone()) as Box<dyn Worker>))]);
+    let options = Options { chain_id: CHAIN_ID, rollup: ROLLUP, l2_id: L2_ID, dir: dir.clone(), batch_ballots: 100 };
+    let service = Service::open(options, Arc::new(VoterCircuit::build()), Some(pool), Arc::new(move |e| {
+        let _ = tx.lock().unwrap().send(e);
+    }))?;
 
-    let key = call(&mut s, json!({ "op": "test_key", "secret": "31337" }))?["joint_key"].clone();
-    let voters = [
-        ([1u64, 2, 3, 4], [5u64, 6, 7, 8]),
-        ([9u64, 10, 11, 12], [13u64, 14, 15, 16]),
-    ];
-    call(
-        &mut s,
-        json!({ "op": "create", "election_id": 1, "config": format!("0x{}", "09".repeat(32)),
-                "joint_key": key, "question_sizes": [3, 2], "start": 50, "cutoff": 500 }),
-    )?;
-    let genesis = call(&mut s, json!({ "op": "status" }))?["state_root"].clone();
-    let mut registered = Vec::new();
-    for (t, sec) in voters {
-        let c = call(&mut s, json!({ "op": "identity", "trapdoor": t, "secret": sec }))?["commitment"].clone();
-        call(&mut s, json!({ "op": "register", "election_id": 1, "commitment": c }))?;
-        registered.push(c);
-    }
-    let batch = |s: &mut Service, n: u64, ts: u64| -> Result<Value> {
-        let r = call(s, json!({ "op": "seal", "batch_number": n, "timestamp": ts }))?;
-        let proof = hex_decode(r["proof"].as_str().unwrap())?;
-        let commitment = hex_decode(r["commitment"].as_str().unwrap())?;
-        std::fs::write(out.join(format!("proof{n}.bin")), &proof)?;
-        std::fs::write(
-            out.join(format!("commitment{n}.txt")),
-            format!("{}\n", BigUint::from_bytes_be(&commitment)),
-        )?;
-        let trace = s.pipeline.wrap.trace(s.last_l1_proof.as_ref().unwrap())?;
-        std::fs::write(
-            out.join(format!("trace{n}.json")),
-            serde_json::to_string_pretty(&trace)? + "\n",
-        )?;
-        println!(
-            "wrote proof{n}.bin ({} bytes, {:.1} s)",
-            proof.len(),
-            r["seconds"].as_f64().unwrap_or(0.0)
-        );
-        let keep = [
-            "batch_number",
-            "timestamp",
-            "prev_root",
-            "new_root",
-            "commitment",
-            "priority_records",
-            "ballot_records",
-        ];
-        Ok(Value::Object(
-            keep.iter().map(|k| (k.to_string(), r[*k].clone())).collect(),
-        ))
-    };
-    let b1 = batch(&mut s, 1, 100)?;
-
-    // Two questions: options 0..2, then 3..4. One choice per question.
-    let vote = |s: &mut Service, who: usize, choices: [u64; 2]| {
-        let (t, sec) = voters[who];
-        call(
-            s,
-            json!({ "op": "voter_prove", "election_id": 1, "trapdoor": t, "secret": sec,
-                        "choices": choices, "seed": 7 + who as u64 }),
-        )
-    };
-    let mut ballot = vote(&mut s, 0, [2, 0])?;
-    ballot["op"] = json!("ballot");
-    call(&mut s, ballot)?;
-    let b2 = batch(&mut s, 2, 250)?;
-
-    let mut forced = vote(&mut s, 1, [1, 1])?;
-    forced["op"] = json!("force_prove");
-    let r = call(&mut s, forced)?;
-    let proof = hex_decode(r["proof"].as_str().unwrap())?;
-    std::fs::write(out.join("forced1.bin"), &proof)?;
-    let mut claim = r.clone();
-    claim.as_object_mut().unwrap().remove("proof");
-    claim["chain_id"] = json!(CHAIN_ID);
-    claim["rollup"] = json!(format!("0x{}", "ab".repeat(20)));
-    claim["claim_decimal"] = json!(BigUint::from_bytes_be(&hex_decode(r["claim"].as_str().unwrap())?).to_string());
-    std::fs::write(out.join("forced1.json"), serde_json::to_string_pretty(&claim)? + "\n")?;
-    let wrap = &s.pipeline.forced.wrap;
-    std::fs::write(
-        out.join("forced_trace1.json"),
-        serde_json::to_string_pretty(&wrap.trace(s.last_l1_proof.as_ref().unwrap())?)? + "\n",
-    )?;
-    println!("wrote forced1.bin ({} bytes)", proof.len());
-
-    // L1 queues the forced ballot (`ForcedBallotQueued`); batch 3 applies it.
-    let ciphertexts: Vec<String> = r["ciphertexts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .flat_map(|pair| pair.as_array().unwrap().iter().flat_map(|p| p.as_array().unwrap().clone()))
-        .map(|l| l.as_str().unwrap().to_string())
+    // Three guardians, any two of whom open the result.
+    let mut n = Numbers::new(0x6775617264);
+    let mut random = move |b: &mut [u8]| b.iter_mut().for_each(|x| *x = n.element().to_canonical_u64() as u8);
+    let ceremony = [0x11u8; 32];
+    let receive: Vec<BigUint> = (0..3)
+        .map(|_| {
+            let mut b = [0u8; 48];
+            random(&mut b);
+            zk_voting_prover::ecgfp5::scalar_from_bytes(&b)
+        })
         .collect();
-    call(
-        &mut s,
-        json!({ "op": "forced", "election_id": 1, "nullifier": r["nullifier_limbs"],
-                "eligible_root": r["eligible_root"], "ciphertexts": r["ciphertexts"] }),
-    )?;
-    let b3 = batch(&mut s, 3, 300)?;
+    let to: Vec<Point> = receive.iter().map(|s| Point::generator().mul(s)).collect();
+    let dealings: Vec<Dealing> = (1..=3).map(|i| Dealing::new(&ceremony, i, 2, &to, &mut random)).collect::<Result<_>>()?;
+    let keys = Keys::from_dealings(&ceremony, 2, &dealings)?;
+    let mut secrets = vec![];
+    for (j, r) in receive.iter().enumerate() {
+        secrets.push(keys.my_share(&ceremony, &dealings, j + 1, r)?);
+    }
 
-    // Batch 4 closes the election after its cutoff (500).
-    call(&mut s, json!({ "op": "close", "election_id": 1 }))?;
-    let b4 = batch(&mut s, 4, 600)?;
-    // What `ZkVotingRollupV2`'s end-to-end test replays: the L1 requests, then the batches.
-    let v2 = json!({
-        "chain_id": CHAIN_ID,
-        "rollup": format!("0x{}", "ab".repeat(20)),
-        "genesis_root": genesis,
-        "election": { "id": 1, "config": format!("0x{}", "09".repeat(32)), "start": 50, "cutoff": 500,
-                      "question_sizes": [3, 2], "joint_key": key },
-        "registered": registered,
-        "forced": { "eligible_root": r["eligible_root"], "nullifier": r["nullifier"],
-                    "commitment": r["commitment"], "ciphertexts": ciphertexts },
-        "batch1": b1,
-        "batch2": b2,
-        "batch3": b3,
-        "batch4": b4,
+    let mut e = Sample::new(7, domain(CHAIN_ID, ROLLUP, L2_ID), 1, 300, &[3, 2]);
+    (e.start, e.end) = (2_000, 3_000);
+    e.joint_key = keys.joint_key;
+    let choices = [[0, 1], [2, 1], [2, 0], [1, 1], [2, 1], [0, 0], [2, 1], [2, 0], [1, 1]];
+    let ballots: Vec<_> = choices.iter().enumerate().map(|(i, c)| e.ballot(&circuits.voter, 30 * i, c)).collect::<Result<_>>()?;
+    say("ballots made");
+
+    let ask = |v: Value| service.handle(&v);
+    let mut requests = vec![];
+    let mut request = |r: &Request, v: Value| -> Result<()> {
+        let mut v = v;
+        v["op"] = json!("request");
+        v["index"] = json!(requests.len());
+        v["election"] = json!(r.election());
+        service.handle(&v)?;
+        requests.push(json!({ "record": hex(&r.record()) }));
+        Ok(())
+    };
+    let Request::Create { start: from, end, joint_key, options, question_starts, .. } = e.create() else { unreachable!() };
+    request(&e.create(), json!({
+        "kind": "create", "start": from, "end": end, "jointKey": point_hex(joint_key),
+        "options": options, "questionStarts": question_starts,
+    }))?;
+    let entries = |p: &Request| {
+        let Request::Page { entries, .. } = p else { unreachable!() };
+        hex(&entries.iter().flat_map(|d| digest_bytes(*d)).collect::<Vec<_>>())
+    };
+    let pages = e.pages();
+    for (i, p) in pages.iter().enumerate() {
+        request(p, json!({ "kind": "page", "page": i, "entries": entries(p) }))?;
+    }
+    let mut batches = vec![];
+    let mut seal = |time: u32| -> Result<()> {
+        let b = ask(json!({ "op": "seal", "time": time }))?["batch"].clone();
+        ensure!(!b.is_null(), "nothing to prove at {time}");
+        batches.push(b);
+        Ok(())
+    };
+    let send = |i: usize| ask(json!({ "op": "ballot", "ballot": hex(&ballot_bytes(&ballots[i].0.ballot)), "proof": hex(&ballots[i].1.to_bytes()) }));
+    seal(1_100)?;
+    // Seven ballots take two steps.
+    (0..7).try_for_each(|i| send(i).map(drop))?;
+    seal(2_100)?;
+    send(7)?;
+    let forced = ask(json!({ "op": "force", "ballot": hex(&ballot_bytes(&ballots[8].0.ballot)), "proof": hex(&ballots[8].1.to_bytes()) }))?;
+    say("forced ballot proved");
+    let r = e.forced(&ballots[8].0);
+    request(&r, json!({
+        "kind": "forced", "nullifier": forced["nullifier"], "roll": forced["roll"], "key": forced["key"],
+        "ballot": hex(&ballot_bytes(&ballots[8].0.ballot)),
+    }))?;
+    seal(2_200)?;
+    request(&Request::Close { election: 1 }, json!({ "kind": "close" }))?;
+    seal(3_000)?;
+    for _ in 0..batches.len() {
+        let event = rx.recv()?;
+        ensure!(event["event"] == "proved", "{event}");
+        say(&format!("batch {} proved", event["number"]));
+    }
+    for i in 1..=batches.len() {
+        let p = ask(json!({ "op": "proof", "number": i }))?;
+        std::fs::write(out.join(format!("batch{i}.bin")), unhex(text(&p, "proof")?)?)?;
+    }
+    std::fs::write(out.join("forced.bin"), unhex(text(&forced, "proof")?)?)?;
+
+    // Guardians 3 and 1 open the result.
+    let sums = {
+        let v = ask(json!({ "op": "election", "election": 1 }))?;
+        let list = v["sums"].as_array().ok_or_else(|| anyhow!("no sums"))?.clone();
+        let p = |v: &Value| parse_point(v.as_str().unwrap());
+        let all: Vec<(Point, Point)> = list.iter().map(|s| Ok((p(&s[0])?, p(&s[1])?))).collect::<Result<_>>()?;
+        all.try_into().map_err(|_| anyhow!("four sums"))?
+    };
+    let shares: Vec<Value> = [3usize, 1].iter().map(|&j| share_json(&DecryptionShare::new(j, &secrets[j - 1], &sums, &mut random))).collect();
+    let result = ask(json!({ "op": "open", "election": 1, "leastBallots": 5, "keys": keys_json(&keys), "shares": shares }))?;
+    say(&format!("result proved: {}", result["totals"]));
+    std::fs::write(out.join("result.bin"), unhex(text(&result, "proof")?)?)?;
+
+    let without_proof = |v: &Value| {
+        let mut v = v.clone();
+        v.as_object_mut().unwrap().retain(|k, _| k != "proof");
+        v
+    };
+    let mut forced = without_proof(&forced);
+    forced["ballot"] = json!(hex(&ballot_bytes(&ballots[8].0.ballot)));
+    let fixture = json!({
+        "about": "NOT FOR PROFIT. Made by voting_node/prover/src/bin/l1_fixture.rs. The secrets behind it are public: never use its keys.",
+        "chainId": CHAIN_ID,
+        "rollup": hex(&ROLLUP),
+        "l2Id": L2_ID,
+        "emptyState": digest_hex(L2State::new(ZERO).run.state),
+        "election": {
+            "start": from, "end": end, "questionSizes": e.question_sizes, "leastBallots": 5,
+            "ceremony": hex(&ceremony), "keys": keys_json(&keys),
+        },
+        "pages": pages.iter().map(entries).collect::<Vec<_>>(),
+        "requests": requests,
+        "batches": batches,
+        "forced": forced,
+        "result": without_proof(&result),
     });
-    std::fs::write(out.join("rollup_v2.json"), serde_json::to_string_pretty(&v2)? + "\n")?;
-
-    let sol = PathBuf::from(CONSTANTS);
-    std::fs::write(&sol, solidity_constants(&s.pipeline.wrap, &s.pipeline.forced.wrap)?)?;
-    println!("wrote {} and {}", out.display(), sol.display());
+    std::fs::write(out.join("election.json"), serde_json::to_string_pretty(&fixture)? + "\n")?;
+    let _ = std::fs::remove_dir_all(&dir);
+    say("done");
     Ok(())
 }
