@@ -303,6 +303,7 @@ dependencies = [
  "num-integer",
  "num-traits",
  "rand",
+ "serde",
 ]
 
 [[package]]
@@ -313,6 +314,7 @@ checksum = "73f88a1307638156682bada9d7604135552957b7818057dcef22705b4d509495"
 dependencies = [
  "num-traits",
  "rand",
+ "serde",
 ]
 
 [[package]]
@@ -343,6 +345,7 @@ dependencies = [
  "num-bigint",
  "num-integer",
  "num-traits",
+ "serde",
 ]
 
 [[package]]
@@ -754,8 +757,12 @@ name = "zk-voting-prover"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "log",
  "num",
  "plonky2",
+ "plonky2_maybe_rayon",
+ "rand",
+ "rand_chacha",
  "serde",
  "serde_json",
  "sha2",

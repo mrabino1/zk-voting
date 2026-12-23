@@ -53,10 +53,12 @@ COPY --chown=node:node apps/node/site ./apps/node/site
 COPY --chown=node:node plugins ./plugins
 # Self-hosting guides served at /docs (read-only Markdown).
 COPY --chown=node:node docs/self-hosting ./docs/self-hosting
-# outcomes.mjs imports the offline auditor from the repo-root tools/ path.
-COPY --chown=node:node tools/auditor/verify.mjs ./tools/auditor/verify.mjs
-COPY --chown=node:node tools/auditor/rollup.mjs ./tools/auditor/rollup.mjs
+# The site checks its own votes with the tool that anybody can use from outside, and whoever runs
+# the site finds that tool here as well (docs/AUDITOR.md).
+COPY --chown=node:node tools/auditor/cli.mjs tools/auditor/export.mjs tools/auditor/rollup.mjs tools/auditor/verify.mjs tools/auditor/verifyPoll.mjs tools/auditor/vote.mjs ./tools/auditor/
 COPY --chown=node:node l2/rollup/pubdata.mjs ./l2/rollup/pubdata.mjs
+# The site puts elections on the v2 rollup, and its contracts on the built-in chain.
+COPY --chown=node:node l2/rollup/v2/l1.mjs l2/rollup/v2/deploy.mjs l2/rollup/v2/gas.mjs ./l2/rollup/v2/
 # Fails the image build when a runtime import is missing from this stage.
 COPY --chown=node:node scripts/image-import-smoke.mjs ./scripts/image-import-smoke.mjs
 # The writer lease (src/writerMode.mjs) and the optional L1 RPC bearer helper.
@@ -73,8 +75,15 @@ RUN node /src/scripts/image-import-smoke.mjs
 # docker-entrypoint.sh drops to the node user before the server.
 USER root
 ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
+# ./update.sh removes older images with this label.
+LABEL org.opencontainers.image.title=zk-voting
 EXPOSE 3000
 # GET /health on PORT (default 3000). HTTP 200 is success for active and standby.
 HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=8 \
     CMD ["node", "-e", "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+# Which state of the source this is. setup.sh and update.sh say it. At the end, where it costs no rebuild.
+ARG SITE_COMMIT=
+ARG SITE_COMMIT_DATE=
+ARG SITE_BRANCH=
+ENV SITE_COMMIT=${SITE_COMMIT} SITE_COMMIT_DATE=${SITE_COMMIT_DATE} SITE_BRANCH=${SITE_BRANCH}
 CMD ["node", "src/server.mjs"]

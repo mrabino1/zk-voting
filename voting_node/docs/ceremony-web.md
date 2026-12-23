@@ -1,24 +1,27 @@
-# Web trusted-setup ceremony (legacy v1 voter proofs)
+# Web trusted-setup ceremony (retired)
 
-**NOT FOR PROFIT** — civic public good. Not a commercial product. See [`/NOT_FOR_PROFIT.md`](../NOT_FOR_PROFIT.md).
+**NOT FOR PROFIT** — civic public good. Not a commercial product. See [`NOT_FOR_PROFIT.md`](./NOT_FOR_PROFIT.md).
 
 License: AGPL-3.0-or-later.
 
-> **Legacy v1 voter-proof ceremony.** This ceremony is only for the v1 circom (Groth16) voter
-> proofs, which are still in the app. It is **not needed for the Plonky2 batch proofs**
-> (`voting_node/prover`), which have no trusted setup. Keep it while v1 voter proofs run.
+> **Retired in December 2026. Do not start one.** This ceremony made keys for the project's first
+> circuits (circom, Groth16). No vote that is counted uses such proofs, and their curve, BN254, counts as
+> broken since 6 December 2026 ([advisory](../../docs/audit/2026-12-06-bn254-advisory.md)): they can be
+> forged, however honest the contributors were. The node still shows, checks and finishes an old ceremony.
+> A new one, and the first opening of a draft, is refused with `410 CEREMONY_RETIRED`, unless the environment
+> says `CEREMONY_ALLOW_NEW=1` (for tests). What follows describes the design as it was made.
 
-The v1 circom voter proofs use Groth16. Groth16 needs a circuit-specific **phase-2** setup, and whoever knows all of its secret randomness ("toxic waste") can forge proofs that verify. A ceremony spreads that secret across many people: each adds fresh randomness and throws it away. The keys are safe if **at least one** contributor was honest.
+Groth16 needs a circuit-specific **phase-2** setup, and whoever knows all of its secret randomness ("toxic waste") can forge proofs that verify. A ceremony spreads that secret across many people: each adds fresh randomness and throws it away. On a sound curve the keys are safe if **at least one** contributor was honest.
 
 This page covers the browser ceremony served by the Node at `/ceremony`. The command-line runbook for the same phase 2 is [`CEREMONY.md`](./CEREMONY.md). Both use snarkjs and produce keys that `snarkjs zkey verify` accepts.
 
-**A production ceremony has not been run.** Keys exported by this tool are marked `trusted: false` and stay in the Node's data directory until a human reviews them. Nothing here deploys a verifier or edits `smart-contracts/`.
+**A production ceremony has not been run.** Keys exported by this tool are marked `trusted: false` and stay in the Node's data directory. Nothing here deploys a verifier or edits `smart-contracts/`.
 
 ---
 
-## Which ceremonies are needed
+## Which ceremonies were planned
 
-One ceremony per production circuit and parameter set:
+None is needed any more. The plan was one per circuit and parameter set:
 
 | Circuit | File | Parameters | Phase 1 |
 | --- | --- | --- | --- |
@@ -51,7 +54,9 @@ The server enforces the list on join, on upload, and again before accepting a ve
 
 ---
 
-## How to run a ceremony
+## How a ceremony runs
+
+Steps 3, 4 and 6 are refused without `CEREMONY_ALLOW_NEW=1`.
 
 1. **Compile the circuit** from the reviewed commit (`npm run circuits:compile`) and note the `.r1cs` SHA-256.
 2. **Fetch the phase-1 file yourself.** The Node never downloads it. The coordinator page lists the Hermez URLs and their published BLAKE2b-512 hashes.
@@ -62,7 +67,7 @@ The server enforces the list on join, on upload, and again before accepting a ve
 7. **Commit the beacon** before closing: a future Ethereum mainnet block at least `CEREMONY_BEACON_MIN_BLOCKS_AHEAD` (default 32) blocks past the current head (see below). It can be replaced while the window is open.
 8. **Close the window** once the minimum is met and a beacon is committed. The Node refuses to close if the committed block has already been reached; commit a later block first.
 9. **Finalize** once the committed block is **finalized** on Ethereum mainnet (about 13 minutes after it is produced). The Node reads the block hash itself, read-only, from `CEREMONY_ETH_RPC_URL`; there is nothing to paste. Keep the default 10 iterations (2^10 hashes) unless you have a reason, and wait for the job. The Node applies the beacon, verifies the final key against the `.r1cs` and ptau, and exports.
-10. **Review the exports** (`<circuit>_final.zkey`, `<circuit>_verification_key.json`, `<circuit>_Groth16Verifier.sol`, `export.json`). They carry `trusted: false` and a review banner. Copying a verifier into `smart-contracts/` is a separate, reviewed change.
+10. **Review the exports** (`<circuit>_final.zkey`, `<circuit>_verification_key.json`, `<circuit>_Groth16Verifier.sol`, `export.json`). They carry `trusted: false` and a banner that says not to deploy them.
 
 ### What a participant does
 
@@ -76,7 +81,7 @@ The server enforces the list on join, on upload, and again before accepting a ve
 
 Below the randomness box is an optional **Entropy string** field. Paste a `zke1:` string from [`zk-entropy`](../../zk-entropy/README.md): the output of a closed public entropy ceremony (`zke1:ceremony:…`, for example from ceremony.zk-voting.org) or one you made yourself (`node zk-entropy/bin/zk-entropy.js generate`, giving `zke1:local:…`). A bare 64-hex value is accepted too. The page checks the string's checksum as you type and refuses to start with a mistyped one.
 
-The 32-byte output is mixed in **in addition to** the pad randomness and fresh `crypto.getRandomValues` bytes (`pad ‖ pasted ‖ random`, then snarkjs adds its own draw), so a public or weak string can never make a contribution weaker. It stays in the tab like the rest. For the super admin the field is prefilled with the value saved at first-run setup (step 4) or `ZK_ENTROPY`.
+The 32-byte output is mixed in **in addition to** the pad randomness and fresh `crypto.getRandomValues` bytes (`pad ‖ pasted ‖ random`, then snarkjs adds its own draw), so a public or weak string can never make a contribution weaker. It stays in the tab like the rest. For the super admin the field is prefilled with `ZK_ENTROPY`, or with a value that was saved when `/setup` still asked for one.
 
 Contributors who want more assurance can use the CLI instead (`circuits/scripts/ceremony.mjs contribute` on an offline machine) and hand the result to the coordinator; the web flow is for reach, not for the strongest possible hygiene.
 
@@ -157,7 +162,7 @@ The RPC URL is a secret (it often carries an API key). It is never logged, shown
 | The server learns a contributor's randomness | Randomness is generated and used only in the browser worker. Only the resulting key is uploaded. |
 | A tampered page or script steals randomness | Pages are same-origin only with a strict CSP (below). snarkjs is served from the Node, not a CDN. A contributor who does not trust the host can use the CLI. |
 | A wrong phase-1 file | The ptau must match a pinned hash (Hermez preset or pasted). The Node never fetches it. |
-| Exports are deployed by accident | Exports stay in the data directory with `trusted: false` and a review banner. Nothing is copied into `smart-contracts/`. |
+| Exports are deployed by accident | Exports stay in the data directory with `trusted: false` and a banner that says not to deploy them. Nothing is copied into `smart-contracts/`. |
 
 Not covered: a compromised contributor device, or a host that serves malicious JavaScript to one participant. Independent contributors and the public transcript are the defence; the CLI path removes the browser from the trust base.
 
@@ -178,6 +183,7 @@ Only the ceremony pages carry a Content-Security-Policy, so the rest of the app 
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
+| `CEREMONY_ALLOW_NEW` | empty | `1`: a new ceremony can be started. For tests. |
 | `CEREMONY_DIR` | `DATA_DIR/ceremonies` | Per-ceremony files: inputs copied in, every zkey, transcript, exports |
 | `CEREMONY_INPUT_DIR` | `DATA_DIR/ceremony-inputs` | Where the coordinator's `.r1cs` and `.ptau` files are picked from |
 | `CEREMONY_MAX_ZKEY_MB` | `1024` | Largest contribution upload |

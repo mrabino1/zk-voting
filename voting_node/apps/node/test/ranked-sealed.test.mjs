@@ -609,8 +609,11 @@ describe('sealed ranked disclosure: one localized source', () => {
     const { SEALED_RANKED_DISCLOSURE } = await import('../src/rankedTally.mjs');
     const en = (await import('../public/locales/en.js')).default;
     assert.equal(SEALED_RANKED_DISCLOSURE, en.sealedRanked.disclosure);
-    assert.match(SEALED_RANKED_DISCLOSURE, /match each ranking to its encrypted ballot on chain/);
-    assert.match(SEALED_RANKED_DISCLOSURE, /show a coercer which on-chain ballot is theirs/);
+    // Each of the risks is in it: who sees what, no proof of the opening, and the two ways to force a vote.
+    assert.match(SEALED_RANKED_DISCLOSURE, /see each order that was handed in, without names, and which closed ballot it belongs to/);
+    assert.match(SEALED_RANKED_DISCLOSURE, /no proof shows that they were opened rightly/);
+    assert.match(SEALED_RANKED_DISCLOSURE, /ask for an unusual order and look for it in the list/);
+    assert.match(SEALED_RANKED_DISCLOSURE, /keeps the secret data of their ballot can also show somebody else/);
     const dir = new URL('../public/locales/', import.meta.url);
     for (const f of readdirSync(dir).filter((x) => x.endsWith('.js'))) {
       const cat = (await import(new URL(f, dir))).default;

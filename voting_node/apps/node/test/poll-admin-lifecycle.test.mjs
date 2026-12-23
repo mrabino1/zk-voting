@@ -194,7 +194,7 @@ describe('token poll administration', () => {
     fx.clock.t += 400;
     fx.chain.mine({ timestamp: BigInt(fx.clock.t) });
     const close = await fx.chain.blockBeforeTimestamp(fx.clock.t);
-    fx.chain.finalizeThrough(close.number);
+    fx.chain.finalizeThrough(close.number + 1n);
     const tally = await login(fx.api, 'tally1', 'tally_operator');
     const done = await fx.api('POST', `/api/polls/${poll.id}/tally?wait=1`, { jar: tally.jar });
     assert.equal(done.status, 200, done.text);

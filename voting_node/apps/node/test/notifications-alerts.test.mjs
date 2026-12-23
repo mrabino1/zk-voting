@@ -9,9 +9,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, beforeEach, describe, test } from 'node:test';
 
-import { createAlerts, formatEth, normalizeWebhookUrl, parseEth } from '../src/alerts.mjs';
+import { alertMessage, createAlerts, formatEth, normalizeWebhookUrl, parseEth } from '../src/alerts.mjs';
 import { createEventBus } from '../src/events.mjs';
 import { createNotifier, translate } from '../src/notify.mjs';
+import { lasts } from '../src/rollup/purse.mjs';
 import { RollupService } from '../src/rollup/service.mjs';
 import { createApp } from '../src/server.mjs';
 
@@ -217,7 +218,7 @@ describe('notifications and operator alerts', () => {
     }
     await created.lifecycle.scan(nowSec);
     const [digest] = noticesFor(registrar, 'registrationDigest');
-    assert.equal(digest.body, '3 registration requests for Digest vote are waiting for a registrar or clerk.');
+    assert.equal(digest.body, '3 people have asked to take part in Digest vote. Look at their requests.');
     await created.lifecycle.scan(nowSec + HOUR);
     assert.equal(noticesFor(registrar, 'registrationDigest').length, 1, 'once per digest window');
     // Nothing new after a day: still no second digest.
@@ -259,7 +260,7 @@ describe('notifications and operator alerts', () => {
     const emit = () => created.events.emit('rollup.threshold_not_met', { electionId: election.id, posted: 1, threshold: 2 });
     await emit();
     const [first] = noticesFor(guardianUser, 'guardianDecrypt');
-    assert.match(first.body, /1 of the 2 guardians needed/);
+    assert.match(first.body, /1 of the 2 guardians who are needed/);
     assert.equal(noticesFor(clerk, 'guardianDecrypt').length, 0, 'stage 0 goes to guardians');
     assert.ok(store.data.notifyQueue.some((e) => e.to === 'g2@example.org'), 'guardian without an account is emailed');
     await emit();
@@ -338,7 +339,7 @@ describe('notifications and operator alerts', () => {
     assert.equal(webhookCalls.length, 1);
     assert.equal(webhookCalls[0].url, 'https://hooks.example.org/zk');
     assert.equal(webhookCalls[0].body.event, 'alert.raised');
-    assert.equal(webhookCalls[0].body.alert.message, 'The L2 operator is not healthy (degraded).');
+    assert.equal(webhookCalls[0].body.alert.message, 'The part of the site that brings ballots to Ethereum does not work (degraded).');
     assert.equal(webhookCalls[0].body.nfp, true);
 
     await created.alerts.raise('test_alert', { severity: 'critical', source: 'test', messageKey: 'l2Unhealthy', vars: { status: 'unreachable' } });
@@ -355,6 +356,18 @@ describe('notifications and operator alerts', () => {
     assert.notEqual(again.id, a.id);
     await created.alerts.resolve('test_alert');
     created.store.data.runtime.alerts = {};
+  });
+
+  test('ballots that did not get to Ethereum in time are told to the administrators at once', async () => {
+    const election = { id: 'e-late-1', title: 'Town hall', startTime: nowSec - DAY, cutoffTime: nowSec - HOUR, rollup: { version: 2, electionId: 9, guardians: [] } };
+    store.data.elections.push(election);
+    await created.events.emit('rollup.ballots_too_late', { electionId: election.id, count: 6 });
+    const alert = store.data.opsAlerts.find((x) => x.key === 'too_late:e-late-1');
+    assert.equal(alert.severity, 'critical');
+    assert.match(alertMessage(alert), /^Town hall, ballots that are not counted: 6\. /);
+    assert.match(alertMessage(alert, 'es'), /^Town hall, boletas que no se cuentan: 6\. /);
+    await created.alerts.resolve('too_late:e-late-1');
+    store.data.elections = store.data.elections.filter((e) => e !== election);
   });
 
   test('the webhook is signed when ALERT_WEBHOOK_SECRET is set and a bad URL is refused', async () => {
@@ -382,17 +395,15 @@ describe('notifications and operator alerts', () => {
   });
 
   test('proactive checks: low and empty balance, RPC down, L2 unhealthy, lost writer lease', async () => {
-    let balance = { balanceWei: 10n ** 15n, gasPriceWei: 10n ** 9n };
+    let balance = { balanceWei: 5n * 10n ** 16n, gasPriceWei: 10n ** 9n };
     let rpcDown = false;
     let l2 = { status: 'degraded', reason: 'prover_behind' };
     const rollup = {
       enabled: true,
-      client: {
-        account: '0x00000000000000000000000000000000000000aa',
-        async accountBalance() {
-          if (rpcDown) throw new Error('fetch failed');
-          return balance;
-        },
+      client: {},
+      async funding() {
+        if (rpcDown) throw new Error('fetch failed');
+        return { account: '0x00000000000000000000000000000000000000aa', ...lasts(balance) };
       },
       async l2Health() {
         return l2;
@@ -410,7 +421,7 @@ describe('notifications and operator alerts', () => {
     });
     const status = await alerts.check();
     const open = (key) => store.data.opsAlerts.find((x) => x.key === key && !x.resolvedAt);
-    assert.equal(status.balance.eth, '0.0010');
+    assert.equal(status.balance.eth, '0.0500');
     assert.equal(status.balance.level, 'low');
     assert.equal(open('l1_balance').severity, 'warning');
     assert.equal(open('l2_health').severity, 'warning');
@@ -432,7 +443,40 @@ describe('notifications and operator alerts', () => {
     await alerts.check();
     for (const key of ['l1_rpc', 'l1_balance', 'l2_health', 'writer_lease']) assert.equal(open(key), undefined, key);
 
-    // An operator-chosen minimum overrides the ~20-transaction default.
+    // It answers, but something keeps it from its work. That is told when it does not pass by itself.
+    rollup.l2Troubles = async () => ['committing: insufficient funds for gas'];
+    await alerts.check();
+    await alerts.check();
+    assert.equal(open('l2_health'), undefined, 'not at once');
+    await alerts.check();
+    assert.deepEqual([open('l2_health').severity, open('l2_health').vars.status], ['warning', 'committing: insufficient funds for gas']);
+
+    // Around the end of a civic vote it is urgent: L1 takes its last ballots for a quarter of an hour.
+    const at = Math.floor(Date.now() / 1000);
+    const vote = { id: 'e-last-1', title: 'Mayor', startTime: at - DAY, cutoffTime: at + HOUR, rollup: { version: 2, electionId: 3, guardians: [] } };
+    store.data.elections.push(vote);
+    await alerts.check();
+    assert.equal(open('last_ballots:e-last-1'), undefined, 'an hour is left');
+    vote.cutoffTime = at - 5 * 60;
+    await alerts.check();
+    const urgent = open('last_ballots:e-last-1');
+    assert.equal(urgent.severity, 'critical');
+    assert.match(alertMessage(urgent), /^Mayor is at its end\. .*within a quarter of an hour.*insufficient funds.* are lost\.$/);
+    rollup.l2Troubles = async () => [];
+    await alerts.check();
+    assert.equal(open('last_ballots:e-last-1'), undefined, 'in order again');
+    assert.equal(open('l2_health'), undefined);
+    l2 = { status: 'unreachable', reason: null };
+    await alerts.check();
+    assert.match(alertMessage(open('last_ballots:e-last-1')), /unreachable/);
+    vote.cutoffTime = at - 16 * 60;
+    await alerts.check();
+    assert.equal(open('last_ballots:e-last-1'), undefined, 'nothing can be done any more');
+    l2 = { status: 'ok', reason: null };
+    await alerts.check();
+    store.data.elections = store.data.elections.filter((e) => e !== vote);
+
+    // A minimum that the operator has chosen wins over the default, one more election.
     store.data.runtime.alerts = { minBalanceEth: '2' };
     await alerts.check();
     assert.equal(open('l1_balance').messageKey, 'l1BalanceLow');
@@ -477,7 +521,7 @@ describe('notifications and operator alerts', () => {
     const raised = [];
     bus.on('mail.failed', (p) => raised.push(p));
     const flaky = {
-      sesReady: true,
+      ready: true,
       sent: [],
       async send() {
         throw new Error('SES throttled');
@@ -511,7 +555,7 @@ describe('notifications and operator alerts', () => {
     assert.equal(store.data.opsAlerts.find((x) => x.key === 'email_delivery' && !x.resolvedAt), undefined);
 
     const offStore = { ...fakeStore, data: { notifyQueue: [], notifyState: {} } };
-    const off = createNotifier({ store: offStore, mailer: { sesReady: false }, config: { captureEmail: false } });
+    const off = createNotifier({ store: offStore, mailer: { ready: false }, config: { captureEmail: false } });
     off.onNotification({ userId: 'u1', type: 'x', title: 'T', body: 'B', category: 'duties' });
     assert.equal(offStore.data.notifyQueue.length, 0);
     assert.equal(off.mailEnabled(), false);
@@ -532,7 +576,7 @@ describe('notifications and operator alerts', () => {
     for (const id of ['a', 'b', 'c']) fakeStore.users.set(id, { id, contactEmail: `${id}@example.org` });
     const notifier = createNotifier({
       store: fakeStore,
-      mailer: { sesReady: true, async send(m) { sent.push(m); return m; } },
+      mailer: { ready: true, async send(m) { sent.push(m); return m; } },
       config: { notifyDigestMinutes: 15, notifyEmailPerMinute: 2, publicBaseUrl: 'https://vote.example.org' },
       nowMs: () => ms,
     });
@@ -544,7 +588,7 @@ describe('notifications and operator alerts', () => {
     assert.equal(out.sent, 1);
     assert.equal(sent[0].subject, translate('en', 'notify.digestSubject', { count: 3 }));
     assert.match(sent[0].text, /one[\s\S]*two[\s\S]*three/);
-    assert.match(sent[0].text, /https:\/\/vote\.example\.org\/back-office#notices/);
+    assert.match(sent[0].text, /https:\/\/vote\.example\.org\/me#messages/);
 
     add('a', 'four');
     out = await notifier.flush();
@@ -598,7 +642,7 @@ describe('notifications and operator alerts', () => {
     const banner = await api('GET', '/api/ops/alerts', { jar: adminJar });
     assert.equal(banner.status, 200);
     const shown = banner.json.alerts.find((x) => x.key === 'http_alert');
-    assert.equal(shown.message, 'The L1 RPC cannot be reached.');
+    assert.equal(shown.message, 'The site cannot reach Ethereum.');
     assert.equal(banner.json.canResolve, true);
     assert.equal(banner.json.settings.webhookUrl, '');
 
@@ -639,7 +683,7 @@ describe('notifications and operator alerts', () => {
         assert.deepEqual(ph(value), ph(lookup(dicts.en, key)), `${code} ${key} placeholders`);
       }
     }
-    assert.equal(translate('ko', 'notify.msg.l1Unreachable'), 'L1 RPC에 연결할 수 없습니다.');
-    assert.equal(translate('xx', 'notify.alertsHeading'), 'Node alerts');
+    assert.equal(translate('ko', 'notify.msg.l1Unreachable'), '사이트가 Ethereum에 연결할 수 없습니다.');
+    assert.equal(translate('xx', 'notify.alertsHeading'), 'Trouble with the site');
   });
 });

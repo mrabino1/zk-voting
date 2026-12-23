@@ -17,12 +17,17 @@ import {
   withdrawProfile,
 } from '../delegates.mjs';
 import { asyncHandler } from '../http.mjs';
+import { limitPerMinute } from '../rateLimit.mjs';
 
 export function delegatesRouter(deps) {
   const router = Router();
+  // Anyone may call these, and each one reads the token through this site's RPC account.
+  const reads = limitPerMinute(120);
+  const writes = limitPerMinute(20);
 
   router.get(
     '/',
+    reads,
     asyncHandler(async (req, res) => {
       res.json(await listDelegates(deps, req.user, { hidden: req.query.hidden }));
     }),
@@ -38,6 +43,7 @@ export function delegatesRouter(deps) {
 
   router.post(
     '/',
+    writes,
     asyncHandler(async (req, res) => {
       res.status(201).json({ nfp: true, profile: await publishProfile(deps, req.body || {}) });
     }),
@@ -45,6 +51,7 @@ export function delegatesRouter(deps) {
 
   router.get(
     '/delegation-typed-data',
+    reads,
     asyncHandler(async (req, res) => {
       res.json(await delegationTypedDataView(deps, req.query || {}));
     }),
@@ -52,6 +59,7 @@ export function delegatesRouter(deps) {
 
   router.get(
     '/delegations',
+    reads,
     asyncHandler(async (req, res) => {
       res.json(
         await listDelegations(deps, {
@@ -65,6 +73,7 @@ export function delegatesRouter(deps) {
 
   router.post(
     '/delegations',
+    writes,
     asyncHandler(async (req, res) => {
       const out = await submitDelegation(deps, req.body || {});
       res.status(out.created ? 201 : 200).json({ nfp: true, ...out });
@@ -73,6 +82,7 @@ export function delegatesRouter(deps) {
 
   router.get(
     '/:address',
+    reads,
     asyncHandler(async (req, res) => {
       res.json(await getDelegate(deps, req.params.address, req.user));
     }),
@@ -80,6 +90,7 @@ export function delegatesRouter(deps) {
 
   router.post(
     '/:address/withdraw',
+    writes,
     asyncHandler(async (req, res) => {
       res.json({ nfp: true, profile: await withdrawProfile(deps, req.params.address, req.body || {}) });
     }),

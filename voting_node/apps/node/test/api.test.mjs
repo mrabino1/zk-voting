@@ -109,12 +109,12 @@ describe('ZK-Voting Node API', () => {
     assert.equal(typeof json.chainId, 'number');
   });
 
-  test('GET /api/config advertises proving path in progress', async () => {
+  test('GET /api/config says that the first circuits and their ceremony are retired', async () => {
     const { status, json } = await api('GET', '/api/config');
     assert.equal(status, 200);
     assert.equal(json.vote.origin, json.vote.fqdn ? `https://${json.vote.fqdn}` : null);
-    assert.equal(json.proving.path, 'in-progress');
-    assert.equal(json.proving.ceremony, 'not-done');
+    assert.equal(json.proving.path, 'retired');
+    assert.equal(json.proving.ceremony, 'retired');
     assert.equal(json.proving.mockVerifierDefault, true);
     assert.equal(json.proving.provingPath, false);
     assert.equal(json.proving.poseidonWired, true);

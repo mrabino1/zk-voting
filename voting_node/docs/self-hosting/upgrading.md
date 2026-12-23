@@ -9,35 +9,48 @@
 | **Stable** | `master` | Production. Changes reach `master` only after they have run on `test/unstable`. |
 | **Unstable** | `test/unstable` | Staging and development. Newest features, may break. |
 
-Images are built from source by your host (`docker compose up --build`, Coolify, Dokploy). Published, versioned images are planned; when they exist this page will list their tags.
+Do not run `test/unstable` on a site that holds a vote that matters.
 
-Do not deploy `test/unstable` to a host that is running a binding election.
+Site admin shows the version of your site, and says when there is a newer one. For that it asks GitHub at most
+once a day (setting `LOOK_FOR_UPDATES`).
 
-## Before you upgrade
-
-1. Read the commits or release notes since your current version. In your own clone of the project, `git log --oneline HEAD..origin/master`; in a fork, after `git fetch upstream`, `git log --oneline HEAD..upstream/master` (see [Forking](./forking.md#taking-an-upstream-release)).
-2. Do not upgrade while polls are open unless the change is a security fix.
-3. **Take a backup** of the data volumes (`postgres-data`, and `install` on the one-click Coolify file): [Backups](./backups.md).
-4. Note the current commit (`git rev-parse HEAD`) so you can [roll back](./rollback.md).
-
-## Pull the latest build
-
-### Plain Compose
+## Your own server
 
 ```bash
-cd zk-voting
-git fetch origin
-git checkout master && git pull --ff-only   # a fork: first merge upstream/master and push (forking.md)
-docker compose pull            # refreshes third-party images (tailscale/tailscale:stable)
-docker compose up -d --build   # rebuilds node and l2 from the new source
-curl -fsS http://127.0.0.1:3000/health
+cd zk-voting/voting_node
+./update.sh
 ```
 
-Add `-f docker-compose.tailscale.yml` to each command if you use the Tailscale file. `./system_actions.sh deploy-prod` does the same pull, build, and restart (it asks for confirmation first).
+It gets the newest version of the branch that you installed, builds it while the site goes on, makes a backup
+under `voting_node/backups`, and changes over in a few seconds. Civic votes can go on during an update: ballots
+that arrive in those seconds are sent again by the voters' browsers.
 
-### Coolify / Dokploy
+Around the end of a civic vote it changes nothing, and says so: the last ballots have to be on Ethereum within a quarter of an
+hour, and that is no time for surprises. Try again half an hour later. The same goes for restarts by hand, and for **Redeploy**
+on Coolify, which does not look for it.
 
-Click **Redeploy** (or enable auto-deploy on the branch). The platform pulls the branch, rebuilds, and swaps containers. With Coolify's rolling strategy, old and new containers overlap safely: see [Rolling updates](./rolling-updates.md).
+If the new version does not work for you, `./update.sh --back` returns to the one before, with today's data.
+`./update.sh --help` has the other options. In a fork, get the updates into it first
+([Forking](./forking.md#taking-an-upstream-release)).
+
+An installation from before December 2026 has no `update.sh` yet. Once:
+
+```bash
+git pull --ff-only
+./update.sh
+```
+
+It keeps its `.env`, its data, and civic votes that are going on.
+
+## Coolify and others
+
+Press **Redeploy**, or let the platform do it for every change of the branch. Take a [backup](./backups.md) first. With
+rolling updates the old and the new container get along: [Rolling updates](./rolling-updates.md).
+
+## Machines that make proofs
+
+When an update changes the prover, Site admin > Civic votes: proofs says so. Run `./prover.sh` on each such machine
+([A machine for proofs](./prover.md#after-an-update-of-the-site)).
 
 ## Data upgrades on boot
 
@@ -49,6 +62,73 @@ There are no `.sql` files and nothing to run by hand.
 - The CI workflow (`.github/workflows/ci.yml`, started by hand from the Actions tab) fails a change that adds a `.sql` file and boots the production image against an empty volume. It does not run automatically on pushes or pull requests.
 
 Because upgrades are additive, an older build can usually read a file written by a newer one. Still, restore the backup when you [roll back](./rollback.md) across many versions.
+
+## Version 0.2.0 (December 2026)
+
+**New:** `./setup.sh` asks for the address only; the rest is chosen in the browser, on `/setup` and in Site admin.
+Civic votes are on the second contract, with nothing but browsers for guardians and voters. `/office` is a simple
+way to make and run votes. Ten languages everywhere but in Site admin and the back office.
+
+**What an update does by itself**
+
+- *Civic votes that are going on* stay on the first contract until they are counted. New ones are made on the second.
+  The practice chain gets that contract when the site starts.
+- *Votes that were being prepared* move over. Invite their guardians once more, on the page of the vote. People who
+  are admitted already are asked to confirm with their passkey.
+- *Polls without guardians* had no key, and somebody typed their result in. One in which nobody has voted yet gets a
+  key and is counted like any other. One with ballots cannot be counted: make it anew.
+- *Ways to sign in* stay as they are on your site. A new site starts with passkeys and email.
+- *Terms of Use*: the template says how civic votes work now. A site without Terms of its own sends the new text by
+  email to everybody who signs in.
+
+**What you should look at**
+
+- *Overview* in Site admin lists what is still missing.
+- Guardians of a vote on the first contract who use the command-line tool need the one of the new version.
+- The service `l1-deploy` is gone, and the practice chain's port is not open to the host any more.
+- The Groth16 ceremony of the first circuits is retired, and no new one can be started. `ENTROPY_CEREMONY_URL` and
+  `ZK_ENTROPY` can go from your `.env`: nothing uses them.
+
+## Security release of December 2026
+
+This release closes holes that let someone vote more than once or learn a vote. The list is in
+[the review](https://github.com/mrabino1/zk-voting/blob/master/voting_node/docs/audit/whole-repo/2026-12-23-WholeRepo-Audit-ClaudeCode.md).
+Update soon, and read this first.
+
+**Before you update**
+
+- **Let open polls end, and count them.** Ballots of a poll now carry a proof that they are valid, and a poll
+  that holds ballots from an older version cannot be counted afterwards. If you cannot wait, cancel the
+  poll and start it again after the update. Somebody who has opened a ballot but not sent it opens it anew.
+- **Look through your `.env`.** Compose used to ignore 31 settings that the documentation offered
+  (among them `RESULTS_MIN_VOTES`, `DISCLOSURE_*`, `CLIENT_*`, `LANDING_FILE` and `CUSTOM_*_FILE`).
+  They now reach the node, so a value you set long ago takes effect.
+
+**After you update**
+
+- **Back up one more thing.** A new poll without guardians has its tally key on your node: in
+  `zkv_secrets` on Postgres, otherwise in `election-keys/` under `DATA_DIR`. Without the key the
+  poll cannot be counted. A `pg_dump` and the backup from Site admin both contain it.
+- **Custom CSS** may no longer load anything, not even from your own site, because such a request
+  can tell how someone voted. Open Site admin > Custom CSS & HTML once: pictures and fonts are
+  embedded in the stylesheet, and the editor does that for you. Until then the page shows without them.
+- **Plugins** no longer run on pages with a ballot.
+- **Officer roles given to a wallet address** work only for someone who has signed in with that
+  wallet. A handle that is spelled like the address no longer counts.
+- **Poll guardians** need the current `guardian.mjs`: a deal now carries a proof, and a ceremony
+  that was under way has to collect its deals again.
+- **Your own L2 operator:** set the same `L2_BALLOT_TOKEN` for the node and the operator. Without it
+  the operator takes no ballots, except on the local test chain. Compose already asks for it.
+- **Token polls:** `VOTING_TOKEN_START_BLOCK` must be the block in which the token was deployed.
+  New polls sign a message with the title and the chosen words; running ones keep theirs. A script
+  that reads the auditor's answer should accept `consistent` (checked offline) next to `verified`
+  (checked against a chain with `--rpc`).
+- **A site that shows your pages in a frame** has to be named in `FRAME_ANCESTORS`.
+- **Votes on the first contract** go on, but that contract has the weaknesses that the review found. New votes are
+  on the second one.
+- **Civic votes** need at least two guardians to open a result, and at least five ballots to show one.
+- **https:** the session cookie is now marked `Secure` when `PUBLIC_BASE_URL` starts with `https://`.
+  If you also reach the node by plain http under that setting, sign-in does not stick there.
 
 ## Breaking: legacy name removed (reset test data; rename env vars)
 

@@ -136,7 +136,6 @@ print_banner() {
   info "  only and never fund them on a real network."
   info ""
   info "  Next:  ./scripts/deploy.sh --target local --rpc-url $RPC_URL"
-  info "         ./scripts/get-gas-economics.sh --measure --l2-rpc $RPC_URL"
   info ""
 }
 

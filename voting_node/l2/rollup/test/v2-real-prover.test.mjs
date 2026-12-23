@@ -1,112 +1,134 @@
 // NOT FOR PROFIT — civic public good, not a commercial product.
-// OPT-IN, slow: the v2 operator with the real Rust prover service (default shape, so the
-// production circuits and the verifying key compiled into FriBatchVerifier) against
-// ZkVotingRollupV2 on Anvil, deployed by script/DeployV2.s.sol with the FRI verifiers.
-// An election: CREATE + two REGISTERs, one L2 ballot, one forced ballot proved for L1 and
-// queued with forceBallot, then CLOSE: four batches, each proved, committed, verified on L1
-// with its ~160 KB proof, and executed.
+// OPT-IN, slow: an election on ZkVotingRollupV2 with real proofs and the real verifiers on
+// Anvil, in two parts of 83 KB for each proof: requests, ordinary ballots, one ballot that its
+// voter brings to L1 without the operator, the end, and the result.
 //
-//   (cd voting_node/prover && cargo build --release)
+// And a second one, where the operator makes no proofs and another machine makes them all.
+//
+//   npm run prover:build && npm run ballot:build
 //   ZKV_E2E_REAL_PROVER=1 node --test l2/rollup/test/v2-real-prover.test.mjs
 //
-// About 10-20 minutes on 4 cores (circuit build 2-3 min, then each batch's proof: the first
-// batch's lanes take ~220 s). Needs more than 12 GB of RAM: the Keccak last layer of the
-// default shape peaked above 11.8 GB, and a 16 GB container shared with other work OOM-killed it.
+// About 5 minutes on 4 cores. Needs 10 GB of memory.
 
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 
-import { DEFAULT_BINARY, startProver } from '../prover.mjs';
-import { createL1V2 } from '../v2/l1.mjs';
-import { OperatorV2 } from '../v2/operator.mjs';
-import { DEV_KEY, OPERATOR_ADDRESS, OPERATOR_KEY, deployV2, foundryAvailable, startAnvil } from './helpers/anvil.mjs';
+import express from 'express';
 
-const skip =
-  process.env.ZKV_E2E_REAL_PROVER !== '1'
-    ? 'opt-in: set ZKV_E2E_REAL_PROVER=1 (slow, needs the prover built and Foundry)'
-    : !existsSync(DEFAULT_BINARY)
-      ? 'zkv_prover not built (cd voting_node/prover && cargo build --release)'
-      : !foundryAvailable()
-        ? 'Foundry (anvil, forge) not installed'
-        : false;
+import { openBooth } from '../../../packages/ballot/booth.js';
+import { nodeBallotMaker } from '../../../packages/ballot/node.js';
+import { operatorDoor } from '../../../apps/node/src/routes/l2.mjs';
+import { startWorker, versionOf, workFor } from '../../../prover/box/box.mjs';
+import { DEFAULT_BINARY } from '../prover.mjs';
+import { hashOf } from '../v2/machines.mjs';
+import { skipV2, startWorld, until } from './helpers/v2.mjs';
 
-let anvil;
-let prover;
+const install = createRequire(import.meta.url)('../../../packages/chain-client/install.js');
+
+const skip = process.env.ZKV_E2E_REAL_PROVER !== '1' ? 'opt-in: set ZKV_E2E_REAL_PROVER=1 (slow)' : skipV2;
+
+let world;
+let maker;
 after(async () => {
-  await prover?.stop();
-  anvil?.stop();
+  maker?.close();
+  await world?.close();
 });
 
-const strip = ({ id, ok, ...rest }) => rest;
+test('an election with real proofs', { skip, timeout: 3_600_000 }, async () => {
+  world = await startWorld({ verifier: 'fri' });
+  maker = nodeBallotMaker();
+  const a = await world.operator();
+  const since = Date.now();
+  const log = (what) => console.log(`${((Date.now() - since) / 1000).toFixed(0).padStart(5)} s  ${what}`);
+  const settled = async (number, what) => {
+    await until(async () => (await a.op.tick(), a.op.l2.finalized >= number), { tries: 2000, ms: 500, what });
+    log(`${what}: batch ${number} is final on L1`);
+    assert.deepEqual(a.op.status().troubles, {});
+  };
+  assert.equal(a.op.status().trustedSettlement, false);
 
-test('a v2 election settles on L1 with real FRI proofs', { skip, timeout: 3_600_000 }, async () => {
-  const dataDir = mkdtempSync(path.join(tmpdir(), 'zkv-l2v2-real-'));
-  const log = (...m) => console.log(new Date().toISOString(), ...m);
-  try {
-    anvil = await startAnvil();
-    const deployment = deployV2(anvil.rpcUrl, { verifier: 'fri', operator: OPERATOR_ADDRESS });
-    const l1 = createL1V2({ rpcUrl: anvil.rpcUrl, chainId: 31337, rollup: deployment.rollup, privateKey: OPERATOR_KEY });
-    const clerk = createL1V2({ rpcUrl: anvil.rpcUrl, chainId: 31337, rollup: deployment.rollup, privateKey: DEV_KEY });
-    assert.equal(await l1.isMockVerifier(), false);
+  const e = await (await world.election(a, { voters: 7, startsIn: 7200 })).create();
+  await until(async () => (await a.op.prover.request('status')).batches >= 1);
+  await a.op.tick();
+  const sealed = async () => (await a.op.prover.request('status')).batches;
+  await settled(await sealed(), 'the election and its roll');
+  await world.anvil.warp(7300);
+  await a.op.follow();
 
-    let t = Date.now();
-    prover = await startProver({ chainId: 31337, rollup: l1.address, stateLog: path.join(dataDir, 'prover-state.log'), log });
-    log(`prover ready in ${((Date.now() - t) / 1000).toFixed(1)} s, shape ${JSON.stringify(prover.shape)}`);
-    const op = await new OperatorV2({ l1, prover, chainId: 31337, dataDir, log }).init();
+  const booth = await openBooth({ place: world.place, rpc: world.anvil.rpcUrl, operator: a.url, election: e.id, maker });
+  for (const [i, choices] of [[1, 0], [2, 0], [1, 1], [0, 1], [1, 0]].entries()) await booth.vote({ secret: e.people[i].secret, choices });
+  log('five ballots are with the operator');
+  await a.op.tick();
+  const withBallots = await sealed();
+  await settled(withBallots, 'five ballots');
 
-    const { joint_key } = await prover.request('test_key', { secret: '31337' });
-    const voters = [
-      { trapdoor: [1, 2, 3, 4], secret: [5, 6, 7, 8] },
-      { trapdoor: [9, 10, 11, 12], secret: [13, 14, 15, 16] },
-    ];
-    const commitments = [];
-    for (const v of voters) commitments.push((await prover.request('identity', v)).commitment);
+  // Another voter goes to L1. Whoever makes the proof for it learns no more than the operator.
+  const own = await openBooth({ place: world.place, rpc: world.anvil.rpcUrl, operator: a.url, election: e.id, maker });
+  await assert.rejects(async () => {
+    const stop = globalThis.fetch;
+    globalThis.fetch = (url, init) => (String(url).endsWith('v2/ballots') ? Promise.reject(new Error('the operator refuses')) : stop(url, init));
+    try {
+      await own.vote({ secret: e.people[5].secret, choices: [2, 1] });
+    } finally {
+      globalThis.fetch = stop;
+    }
+  }, /the operator refuses/);
+  const f = await a.op.prover.request('force', own.ballot());
+  log('its proof for L1 is made');
+  await a.l1.bring('forcedBallots', BigInt(f.claim), f.proof);
+  await a.l1.send('forceBallot', [world.place.l2Id, e.id, f.nullifier, f.roll, f.key, f.commitment, own.ballot().ballot]);
+  await a.op.tick();
+  await settled(await sealed(), 'the forced ballot');
+  assert.equal(await booth.counted(own.ballot().nullifier), true);
 
-    const now = await anvil.now();
-    await clerk.send('createElection', [`0x${'09'.repeat(32)}`, now + 600, now + 3600, [3], joint_key.map(BigInt)]);
-    await clerk.send('registerVoters', [1, commitments]);
+  await world.anvil.warp(3600);
+  await until(async () => (await a.op.tick(), a.op.elections.get(e.id).status === 'closing'), { what: 'the end' });
+  await a.op.tick();
+  await settled(await sealed(), 'the end');
+  await e.guardian(0, 'open', e.dir);
+  await e.guardian(1, 'open', e.dir);
+  await until(async () => (await a.op.tick(), a.op.elections.get(e.id).status === 'counted'), { ms: 500, what: 'the result' });
+  log('the result is on L1');
+  assert.deepEqual(a.op.elections.get(e.id).result.totals, [1, 3, 2, 3, 3]);
+  assert.equal(a.op.elections.get(e.id).result.ballots, 6);
+  for (const line of world.lines.filter((l) => /batch|failed/.test(l))) console.log(line);
+});
 
-    const settle = async (label) => {
-      const t0 = Date.now();
-      const b = await op.tick();
-      log(`${label}: batch ${b.batchNumber} proved in ${Number(b.provingSeconds).toFixed(1)} s, settled in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
-      assert.ok(b.txs.commit && b.txs.verify && b.txs.execute, `${label} settled`);
-      return b;
-    };
-    const b1 = await settle('create + register');
-    assert.equal(b1.priorityRecords, 3);
-
-    // Voting opens. Voter 1 votes through L2; voter 2 forces a ballot through L1.
-    await anvil.warp(700);
-    await op.sync();
-    const ballot = strip(await prover.request('voter_prove', { election_id: 1, ...voters[0], choices: [2], seed: 7 }));
-    const receipt = await op.submitBallot({ electionId: 1, nullifier: ballot.nullifier, ciphertexts: ballot.ciphertexts, proof: ballot.proof });
-    assert.equal(receipt.status, 'pending');
-    const b2 = await settle('one L2 ballot');
-    assert.equal(b2.ballotRecords, 1);
-
-    const late = strip(await prover.request('voter_prove', { election_id: 1, ...voters[1], choices: [1], seed: 8 }));
-    t = Date.now();
-    const forced = await prover.forceProve(late);
-    log(`forced ballot proved in ${((Date.now() - t) / 1000).toFixed(1)} s`);
-    const flat = forced.ciphertexts.flatMap(([c1, c2]) => [...c1, ...c2]).map(BigInt);
-    await clerk.send('forceBallot', [1, forced.eligible_root, forced.nullifier, flat, forced.proof]);
-    const b3 = await settle('forced ballot');
-    assert.equal(b3.ballotRecords, 1);
-    assert.equal(await l1.read('openPriorityRequests'), 0n);
-
-    await anvil.warp(3600);
-    await clerk.send('closeElection', [1]);
-    await settle('close');
-    const e = await l1.read('election', [1]);
-    assert.equal(e.status, 3, 'Closed');
-    assert.equal(e.ballotCount, 2);
-    assert.equal(await l1.read('totalBatchesExecuted'), 4n);
-    assert.equal((await prover.status()).state_root, await l1.read('executedStateRoot'));
-  } finally {
-    rmSync(dataDir, { recursive: true, force: true });
-  }
+test('proofs from another machine only', { skip, timeout: 3_600_000 }, async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'zkv-install-'));
+  const token = 'a-code-that-somebody-has-pasted';
+  install.writeJsonFile(dir, install.INSTALL_FILES.provers, { here: false, machines: [{ id: 'box', name: 'box', hash: hashOf(token) }] });
+  const w = await startWorld({ verifier: 'fri', env: { INSTALL_DIR: dir } });
+  const a = await w.operator();
+  // The site is in between, as in real life.
+  const app = express().use('/l2', operatorDoor({ l2Url: a.url }));
+  const site = await new Promise((r) => {
+    const s = app.listen(0, '127.0.0.1', () => r(s));
+  });
+  const stop = new AbortController();
+  const binary = process.env.ZKV_PROVER_BIN || DEFAULT_BINARY;
+  const worker = startWorker(binary, (why) => assert.ok(stop.signal.aborted, why));
+  t.after(async () => {
+    stop.abort();
+    worker.stop();
+    site.closeAllConnections();
+    site.close();
+    await w.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  await (await w.election(a, { voters: 7, startsIn: 7200 })).create();
+  const sealed = await until(async () => (await a.op.prover.request('status')).batches, { what: 'a batch' });
+  await a.op.tick();
+  assert.equal(a.op.machines.list()[0].state, 'never', 'it waits for a machine');
+  assert.ok(a.op.l2.finalized < sealed);
+  await worker.started;
+  const work = workFor({ site: `http://127.0.0.1:${site.address().port}`, token, version: versionOf(binary), worker, signal: stop.signal });
+  work.catch(() => {});
+  await until(async () => (await a.op.tick(), a.op.l2.finalized >= sealed), { tries: 2000, ms: 500, what: 'its proof on L1' });
+  assert.deepEqual(a.op.status().troubles, {});
+  assert.ok(a.op.machines.list()[0].jobs >= 3);
 });

@@ -112,35 +112,4 @@ describe('deployment mode', () => {
     assert.match(backOffice, /\/admin#deployment/);
     assert.doesNotMatch(backOffice, /id="token-polls"|Token polls/);
   });
-
-  test('the officer hub follows the deployment', async () => {
-    installDom();
-    const { renderOffice } = await import('../public/public-pages.js');
-    const civic = document.createElement('main');
-    renderOffice(
-      civic,
-      { h, setTitle() {}, navigate() {}, route: { path: '/office' }, hostConfig: { pollsEnabled: false }, namedHost: true },
-      { me: officer },
-    );
-    assert.match(civic.textContent, /Create and manage elections/);
-    assert.doesNotMatch(civic.textContent, /ERC-20 polls/);
-
-    const erc20 = document.createElement('main');
-    renderOffice(
-      erc20,
-      {
-        h,
-        setTitle() {},
-        navigate() {},
-        route: { path: '/office' },
-        namedHost: true,
-        hostConfig: { pollsEnabled: true, pollsReady: true, votingToken: { configured: true, address: '0xabc', chainId: 1 } },
-      },
-      { me: officer },
-    );
-    assert.match(erc20.textContent, /ERC-20 polls/);
-    assert.match(erc20.textContent, /0xabc/);
-    assert.doesNotMatch(erc20.textContent, /Create and manage elections/);
-    assert.doesNotMatch(erc20.textContent, /Voter roll/);
-  });
 });

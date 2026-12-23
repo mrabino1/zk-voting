@@ -3,7 +3,7 @@
  *
  * History router with hash fallback for static hosting.
  * Routes: `/`, `/public`, `/about`, `/faq`, `/p/:slug`, `/signin`, `/me`, `/app`,
- * `/office`, `/office/pages`, `/office/site`,
+ * `/office`, `/office/new`, `/office/votes/:id`, `/office/pages`, `/office/site`,
  * `/register`, `/profile`, `/verify`, `/vote/:id`, `/v/:shortCode`, `/e/:shortCode`,
  * `/setup`, `/elections`, `/elections/:id/results`, `/elections/:id/info`, `/terms`, `/feedback`, `/receipt`,
  * `/outcomes`, `/outcomes/verify`, `/outcomes/:id`, `/monitor`,
@@ -59,6 +59,9 @@ export function parseRoute(loc = window.location) {
   if (path === "/office/pages") return { name: "officePages", path, params: {}, query };
   if (path === "/office/site") return { name: "officeSite", path, params: {}, query };
   if (path === "/office") return { name: "office", path, params: {}, query };
+  if (path === "/office/new") return { name: "officeNewVote", path, params: {}, query };
+  const officeVote = path.match(/^\/office\/votes\/([^/]+)(\/edit)?$/);
+  if (officeVote) return { name: officeVote[2] ? "officeEditVote" : "officeVote", path, params: { id: decodeURIComponent(officeVote[1]) }, query };
   const cmsPage = path.match(/^\/p\/([^/]+)$/);
   if (cmsPage) {
     return {
@@ -189,10 +192,22 @@ function emit() {
   for (const fn of listeners) fn(route);
 }
 
+/** Pages that show a ballot. No plugin code or plugin style ever runs on them. */
+export const isBallotPath = (path) => /^\/vote(\/|$)/.test(path);
+
+/**
+ * Plugin code never shares a page with a ballot. Going to one from a page that loaded plugins
+ * (plugin-runtime.js), or back, is therefore a full page load instead of a repaint.
+ */
+function crossesPluginBoundary(pathOnly) {
+  const plugins = document.documentElement.dataset.plugins;
+  return isBallotPath(pathOnly) ? plugins === "loaded" : plugins === "kept-out";
+}
+
 export function navigate(path, { replace = false } = {}) {
   const next = path.startsWith("/") ? path : `/${path}`;
   const pathOnly = next.split("?")[0].split("#")[0];
-  if (typeof window !== "undefined" && isStandaloneHtmlPath(pathOnly)) {
+  if (typeof window !== "undefined" && (isStandaloneHtmlPath(pathOnly) || crossesPluginBoundary(pathOnly))) {
     if (replace) window.location.replace(next);
     else window.location.assign(next);
     return;

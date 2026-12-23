@@ -122,6 +122,8 @@ async function audit(page, url, { cookie, scheme = 'light' } = {}) {
   await page.setBypassCSP(true);
   await page.goto(url, { waitUntil: 'networkidle0', timeout: 30000 });
   await settle(page);
+  const stray = await page.evaluate(() => document.body.innerText.split('\n').map((line) => line.trim()).filter((line) => /^(null|undefined|NaN|\[object \w+\])$/.test(line)));
+  assert.deepEqual(stray, [], `${url} shows a value that is not there`);
   await page.addScriptTag({ path: axePath });
   const violations = await page.evaluate(async (tags) => {
     const out = await window.axe.run(document, {
@@ -151,6 +153,8 @@ describe('WCAG 2.2 AA axe', () => {
       quiet: true,
       port: 0,
       disclosureIntervalSeconds: 0,
+      // Retired: only a test may start one, to look at its pages.
+      ceremonyAllowNew: true,
       ceremonyInputDir: path.join(tmp, 'ceremony-inputs'),
       // Stand-in for CEREMONY_ETH_RPC_URL so the coordinator page shows chain state.
       ceremonyEthRpc: {
@@ -273,8 +277,13 @@ describe('WCAG 2.2 AA axe', () => {
     ['results', null, 'voter'],
     ['platform admin', '/admin', 'admin'],
     ['back office', '/back-office', 'admin'],
-    ['admin hub', '/office', 'admin'],
+    ['votes of the office', '/office', 'admin'],
+    ['new vote', '/office/new', 'admin'],
+    ['desk of a vote', null, 'admin'],
+    ['change a vote', null, 'admin'],
     ['explorer', '/explorer', 'admin'],
+    ['site admin overview', '/site-admin', 'admin'],
+    ...['settings', 'identity', 'network', 'proofs', 'token', 'email', 'texts', 'mails', 'terms', 'files', 'landing', 'customize', 'backup'].map((view) => [`site admin ${view}`, `/site-admin/${view}`, 'admin']),
     ['site admin roles', '/site-admin/roles', 'admin'],
     ['site admin layout', '/site-admin/layout', 'admin'],
     ['site admin plugins', '/site-admin/plugins', 'admin'],
@@ -299,6 +308,8 @@ describe('WCAG 2.2 AA axe', () => {
             pathname ||
             {
               ballot: `/vote/${electionId}`,
+              'desk of a vote': `/office/votes/${electionId}`,
+              'change a vote': `/office/votes/${electionId}/edit`,
               results: `/elections/${electionId}/results`,
               'ceremony detail (not invited)': `/ceremony/${ceremonyId}`,
               'ceremony detail (invited)': `/ceremony/${ceremonyId}`,
@@ -312,6 +323,28 @@ describe('WCAG 2.2 AA axe', () => {
       });
     }
   }
+
+  test('two light colours picked in Appearance give a readable site', async () => {
+    const csrf = await (await fetch(`${base}/api/site-admin/me`, { headers: { cookie: `${adminCookie.name}=${adminCookie.value}` } })).json();
+    const save = (theme) =>
+      fetch(`${base}/api/site-admin/layout`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json', cookie: `${adminCookie.name}=${adminCookie.value}`, 'x-csrf-token': csrf.csrfToken },
+        body: JSON.stringify({ layout: { theme } }),
+      });
+    const page = await browser.newPage();
+    try {
+      await page.setViewport({ width: 1280, height: 900 });
+      assert.equal((await save({ light: { canvas: '#faf7f0', card: '#ffffff' }, dark: {} })).status, 200);
+      await audit(page, `${base}/vote/${electionId}`, { cookie: voterCookie });
+      assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.choice, .option, fieldset label') || document.body).colorScheme), 'light');
+      await audit(page, `${base}/me`, { cookie: voterCookie });
+      await audit(page, `${base}/site-admin/layout`, { cookie: adminCookie });
+    } finally {
+      await save({ light: {}, dark: {} });
+      await page.close();
+    }
+  });
 
   test('keyboard skip link, language listbox, and route focus', async () => {
     const context = await browser.createBrowserContext();
@@ -380,7 +413,7 @@ describe('WCAG 2.2 AA axe', () => {
       }));
       assert.equal(rtl.lang, 'ar');
       assert.equal(rtl.dir, 'rtl');
-      assert.equal(rtl.mainLang, 'en');
+      assert.equal(rtl.mainLang, null, 'the page itself is in the language of the document');
       assert.match(rtl.skip, /المحتوى/);
       assert.equal(rtl.about, 'حول');
       assert.equal(rtl.overflow, false);

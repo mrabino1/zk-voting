@@ -7,6 +7,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 
+import { recastFields } from './recast-fixture.mjs';
+import { brandName, setBrandingProvider } from '../src/branding.mjs';
 import { createApp } from '../src/server.mjs';
 import {
   RECEIPT_SCHEMA,
@@ -318,7 +320,7 @@ describe('email receipt, PDF, and verify portal', () => {
     const captured = mailer.lastVoteReceipt();
     assert.ok(captured);
     assert.equal(captured.to, 'voter@example.org');
-    assert.match(captured.subject, /not your choices/i);
+    assert.match(captured.text, /that you voted, not how/i);
     assert.match(captured.text, /BEGIN ZK-VOTING VOTE RECEIPT/);
     assert.match(captured.html, /BEGIN ZK-VOTING VOTE RECEIPT/);
     // Thin, opt-in email: token only. No attachment, nullifier, ballot hash.
@@ -361,6 +363,20 @@ describe('email receipt, PDF, and verify portal', () => {
     const enc = readPdfEncryption(pdfBuf);
     assert.ok(enc);
     assert.equal(pdfAllowsModify(enc.permissions), false);
+
+    // The site gets another name: the PDF stays the one of the day of the vote, byte for byte.
+    const old = brandName();
+    setBrandingProvider(() => ({ name: 'Elmwood votes' }));
+    const later = await api('POST', '/api/receipts/pdf', { body: { token: receipt.token } });
+    assert.equal(later.status, 200, later.text);
+    assert.equal(later.res.headers.get('x-pdf-sha256'), receipt.pdfSha256);
+    // One from before names were kept with receipts, from a site that had its first name then.
+    const { pdfName } = row;
+    assert.equal(pdfName, old);
+    delete row.pdfName;
+    assert.equal((await api('POST', '/api/receipts/pdf', { body: { token: receipt.token } })).res.headers.get('x-pdf-sha256'), receipt.pdfSha256);
+    row.pdfName = pdfName;
+    setBrandingProvider(null);
 
     const byPdf = await api('POST', '/api/receipts/verify', {
       body: { pdf: pdfBuf.toString('base64') },
@@ -591,6 +607,7 @@ describe('re-vote receipt lookup', () => {
       body: {
         proof: { accept: true },
         publicInputs: { nullifier: '0xabc', electionId: id },
+        ...recastFields('0xabc'),
         encryptedBallot: '0x01',
         identityCommitment: '0xca11',
         votePass: pass,
@@ -601,6 +618,7 @@ describe('re-vote receipt lookup', () => {
       body: {
         proof: { accept: true },
         publicInputs: { nullifier: '0xabc', electionId: id },
+        ...recastFields('0xabc'),
         encryptedBallot: '0x02',
         identityCommitment: '0xca11',
         votePass: pass,
@@ -750,6 +768,7 @@ describe('re-vote receipt lookup', () => {
       body: {
         proof: { accept: true },
         publicInputs: { nullifier: '0xcee', electionId: id },
+        ...recastFields('0xcee'),
         encryptedBallot: '0x01',
         identityCommitment: '0xca33',
         votePass: pass,
@@ -760,6 +779,7 @@ describe('re-vote receipt lookup', () => {
       body: {
         proof: { accept: true },
         publicInputs: { nullifier: '0xcee', electionId: id },
+        ...recastFields('0xcee'),
         encryptedBallot: '0x02',
         identityCommitment: '0xca33',
         votePass: pass,
@@ -892,6 +912,7 @@ describe('re-vote receipt uses its own hour', () => {
       body: {
         proof: { accept: true },
         publicInputs: { nullifier: '0xabc', electionId: id },
+        ...recastFields('0xabc'),
         encryptedBallot: '0x01',
         identityCommitment: '0xca11',
         votePass: pass,
@@ -903,6 +924,7 @@ describe('re-vote receipt uses its own hour', () => {
       body: {
         proof: { accept: true },
         publicInputs: { nullifier: '0xabc', electionId: id },
+        ...recastFields('0xabc'),
         encryptedBallot: '0x02',
         identityCommitment: '0xca11',
         votePass: pass,
@@ -1025,6 +1047,7 @@ describe('re-vote receipt uses its own hour', () => {
       body: {
         proof: { accept: true },
         publicInputs: { nullifier: '0xbee', electionId: id },
+        ...recastFields('0xbee'),
         encryptedBallot: '0x01',
         identityCommitment: '0xca22',
         votePass: pass,
@@ -1036,6 +1059,7 @@ describe('re-vote receipt uses its own hour', () => {
       body: {
         proof: { accept: true },
         publicInputs: { nullifier: '0xbee', electionId: id },
+        ...recastFields('0xbee'),
         encryptedBallot: '0x02',
         identityCommitment: '0xca22',
         votePass: pass,
@@ -1158,6 +1182,7 @@ describe('first-ballot receipts keep the disclosure gates', () => {
       body: {
         proof: { accept: true },
         publicInputs: { nullifier: '0xabc', electionId: id },
+        ...recastFields('0xabc'),
         encryptedBallot: '0x01',
         identityCommitment: '0xca11',
       },

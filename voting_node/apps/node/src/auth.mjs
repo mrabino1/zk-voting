@@ -2,6 +2,7 @@
 
 import { publicApiKey } from './apiKeys.mjs';
 import { apiKeyAllowsOperation, matchBotOperation } from './botApiCatalog.mjs';
+import { LANGUAGES } from './config.mjs';
 import { parseCookies, setSessionCookie, clearSessionCookie, clearMfaCookie, HttpError } from './http.mjs';
 import { isPlatformOperator, isSuperAdmin, publicUser } from './roles.mjs';
 
@@ -17,6 +18,9 @@ function presentedApiKey(req) {
 export function attachAuth(store, config) {
   return function authMiddleware(req, _res, next) {
     const cookies = parseCookies(req.headers.cookie);
+    // The language of the page that asks (public/app.js), for what is sent to this person.
+    const language = req.get('x-site-language');
+    req.locale = LANGUAGES.includes(language) ? language : null;
     const sid = cookies[config.sessionCookie];
     const mfaName = config.mfaCookie || 'zk-voting.mfa';
     req.sessionId = sid || null;
@@ -62,6 +66,8 @@ export function attachAuth(store, config) {
       req.user = null;
       req.session = null;
     }
+    // Saved with whatever is saved next; not with a ballot, which nothing here should follow.
+    if (req.locale && req.user && !isBallotRequest(req)) req.user.locale = req.locale;
     req.publicUser = publicUser(req.user);
     next();
   };
@@ -72,6 +78,17 @@ export function isBallotRequest(req) {
   if (req.method !== 'POST') return false;
   const p = String(req.originalUrl || req.url || '').split('?')[0];
   return /^\/api\/elections\/[^/]+\/vote\/?$/.test(p);
+}
+
+/**
+ * Requests that name one ballot: casting it, or looking it or its receipt up. The access log
+ * keeps none of them, because a line with a time (or a nullifier) could be lined up with the
+ * vote pass someone asked for a moment earlier.
+ */
+export function isUnloggedRequest(req) {
+  if (isBallotRequest(req)) return true;
+  const p = String(req.originalUrl || req.url || '').split('?')[0];
+  return /^\/api\/elections\/[^/]+\/rollup\/receipts(\/|$)/.test(p) || /^\/api\/receipts\/(verify|pdf|email)\/?$/.test(p);
 }
 
 const API_KEY_ERROR = Object.freeze({

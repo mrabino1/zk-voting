@@ -56,7 +56,7 @@
   <link rel="apple-touch-icon" href="apple-touch-icon.png?v=c968590ce2" sizes="180x180">
   <!-- #0d0d0f is this page's background. The app manifest uses #0e0f11, which is that page's canvas. -->
   <link rel="manifest" href="site.webmanifest">
-  <link rel="stylesheet" href="styles.css?v=75f16a0e4f">
+  <link rel="stylesheet" href="styles.css?v=8bf074e0b9">
 </head>
 <body>
   <!-- NOT FOR PROFIT: civic public good, not a commercial product. No tracking, no third-party assets, no embedded demo. -->
@@ -100,7 +100,7 @@
       <div class="wrap">
         <p class="eyebrow" data-i18n="hero.eyebrow">Open source &middot; Not for profit &middot; Self-hostable</p>
         <h1 data-i18n-html="hero.title">Ballots designed so nobody can read them.</h1>
-        <p class="lead" data-i18n="hero.lead">ZK-Voting lets any group run its own elections and polls. A civic election is one person, one vote, and the choice is designed to stay unpublished. Separately, a host can run an advisory token signal on Ethereum mainnet: weight comes from an ERC-20 at one finalized block, there is no registration, signing is free, and the choice stays public. When creating a civic election, the operator chooses a poll or a vote and whether re-voting is allowed. That setting can't be changed afterward. Turnout is published on a delayed hourly schedule for both kinds. A poll also publishes per-choice counts on that schedule once 100 voters have cast their first ballot, or at the scheduled end, whichever comes first. A vote publishes choices only at the deadline. Zero-knowledge proofs are designed to show that only eligible people voted, each one once, and that the published tally matches the ballots (tests currently use a mock verifier). Individual choices are designed not to be published.</p>
+        <p class="lead" data-i18n="hero.lead">ZK-Voting lets any group run its own elections and polls, on its own server. In a civic vote every person has one vote, closed on their own device. No single ballot is ever opened, not even by whoever runs the site, and Ethereum checks a proof that the total is right. For quicker questions there are polls, and advisory signals among the holders of a token.</p>
         <div class="cta">
           <a class="btn" href="https://community.zk-voting.org" data-i18n="hero.discuss">Join the discussion</a>
           <a class="btn btn-ghost" href="https://demo.zk-voting.org" data-i18n="hero.demo">Try the voting demo &rarr;</a>
@@ -118,12 +118,12 @@
       <div class="wrap">
         <p class="eyebrow" data-i18n="vision.eyebrow">The big picture</p>
         <h2 id="vision-title" data-i18n="vision.title">Many civic L2s, one shared record on Ethereum</h2>
-        <p class="sub" data-i18n="vision.sub">Anyone can run a civic L2 for their own elections. Each one batches votes and settles them to Ethereum L1, so the record outlives any single operator.</p>
+        <p class="sub" data-i18n="vision.sub">Anyone can run a civic L2 for their own elections. Each one adds encrypted ballots up and brings them to one shared contract on Ethereum with a proof, so the result outlives any single operator.</p>
         <div class="vision-grid">
           <figure class="vz">
             <svg class="vz-svg" viewBox="0 0 520 470" width="100%" fill="#a1a1ad" font-size="14" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" role="img" aria-labelledby="vz-macro-title vz-macro-desc" focusable="false">
               <title id="vz-macro-title" data-i18n="vision.macroTitle">Macro view: many independent civic L2s settling to Ethereum L1</title>
-              <desc id="vz-macro-desc" data-i18n="vision.macroDesc">Three civic L2 boxes labeled A, B and C, plus a dashed box for unlimited more. Each holds election chips with no limit on how many. Arrows carry vote batches from every L2 down to one Ethereum L1 box, where each batch is keyed by hash of the L2 ID and the election UUID. A two-way arrow notes that results can be rebuilt from either the L2 or L1.</desc>
+              <desc id="vz-macro-desc" data-i18n="vision.macroDesc">Three civic L2 boxes labeled A, B and C, plus a dashed box for unlimited more. Each holds election chips with no limit on how many. Arrows carry batches of ballots, each with a proof, from every L2 down to one Ethereum L1 box. Below it stands that the results stay there, whatever becomes of an L2.</desc>
               <rect class="vz-bg" width="520" height="470" rx="12" fill="#141418"/>
               <defs>
                 <marker id="vz-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#a78bfa"/></marker>
@@ -160,36 +160,33 @@
               <path class="vz-flow" fill="none" stroke="#a78bfa" stroke-width="2" d="M323 176V262" marker-end="url(#vz-arrow)"/>
               <path class="vz-flow vz-dash-line" fill="none" stroke="#a78bfa" stroke-width="2" stroke-dasharray="5 5" d="M452 176V262" marker-end="url(#vz-arrow)"/>
               <rect class="vz-pill" fill="#141418" stroke="#a78bfa" stroke-width="1.5" x="100" y="196" width="320" height="46" rx="23"/>
-              <text class="vz-s" fill="#e9e9ee" font-size="13" x="260" y="215" text-anchor="middle" data-i18n="vision.batchesKeyed">vote batches, each keyed by</text>
-              <text class="vz-code" fill="#a78bfa" font-size="14" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" x="260" y="234" text-anchor="middle" data-i18n="vision.hashFormula">hash(L2 ID, election UUID)</text>
+              <text class="vz-s" fill="#e9e9ee" font-size="13" x="260" y="215" text-anchor="middle" data-i18n="vision.batchesKeyed">batches of encrypted ballots,</text>
+              <text class="vz-code" fill="#a78bfa" font-size="14" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" x="260" y="234" text-anchor="middle" data-i18n="vision.hashFormula">each with a proof</text>
               <rect class="vz-l1" fill="#231d36" stroke="#8b5cf6" stroke-width="2" x="10" y="270" width="500" height="92" rx="14"/>
               <text class="vz-h" fill="#e9e9ee" font-size="17" font-weight="700" x="260" y="306" text-anchor="middle" data-i18n="vision.ethereum">Ethereum L1</text>
-              <text class="vz-m" fill="#a1a1ad" font-size="14" x="260" y="332" text-anchor="middle" data-i18n="vision.l1Sub">Shared settlement layer and permanent public record</text>
-              <path class="vz-flow" fill="none" stroke="#a78bfa" stroke-width="2" d="M140 384H380" marker-start="url(#vz-arrow)" marker-end="url(#vz-arrow)"/>
-              <text class="vz-m" fill="#a1a1ad" font-size="14" x="70" y="389" text-anchor="middle" data-i18n="vision.l2data">L2 data</text>
-              <text class="vz-m" fill="#a1a1ad" font-size="14" x="450" y="389" text-anchor="middle" data-i18n="vision.l1record">L1 record</text>
-              <text class="vz-label" fill="#a78bfa" font-size="14" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" x="260" y="424" text-anchor="middle" data-i18n="vision.rebuild">Results can be rebuilt from either one</text>
-              <text class="vz-m" fill="#a1a1ad" font-size="14" x="260" y="450" text-anchor="middle" data-i18n="vision.noTrust">No single operator has to be trusted to keep them</text>
+              <text class="vz-m" fill="#a1a1ad" font-size="14" x="260" y="332" text-anchor="middle" data-i18n="vision.l1Sub">One shared contract checks every proof</text>
+              <text class="vz-label" fill="#a78bfa" font-size="14" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" x="260" y="404" text-anchor="middle" data-i18n="vision.rebuild">Results stay on Ethereum</text>
+              <text class="vz-m" fill="#a1a1ad" font-size="14" x="260" y="430" text-anchor="middle" data-i18n="vision.noTrust">No single operator has to be trusted to keep them</text>
             </svg>
             <figcaption>
               <h3 data-i18n="vision.macroCaption">Macro view</h3>
               <ul class="vz-points">
                 <li data-i18n="vision.macroP1">Anyone can run a civic L2, and there's no limit on how many exist.</li>
                 <li data-i18n="vision.macroP2">Each L2 can hold any number of elections.</li>
-                <li data-i18n-html="vision.macroP3">Every L2 settles its vote batches to Ethereum L1, keyed by <code>hash(L2 ID, election UUID)</code>.</li>
-                <li data-i18n="vision.macroP4">Results can be rebuilt from the L2's data or from the L1 record.</li>
+                <li data-i18n-html="vision.macroP3">Every L2 brings its batches to one shared contract on Ethereum. A batch without a valid proof is not accepted.</li>
+                <li data-i18n="vision.macroP4">Results stay on Ethereum, whatever becomes of the L2 or its operator.</li>
               </ul>
             </figcaption>
           </figure>
           <figure class="vz">
             <svg class="vz-svg" viewBox="0 0 520 470" width="100%" fill="#a1a1ad" font-size="14" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" role="img" aria-labelledby="vz-l2-title vz-l2-desc" focusable="false">
               <title id="vz-l2-title" data-i18n="vision.l2Title">L2 view: one election team's L2</title>
-              <desc id="vz-l2-desc" data-i18n="vision.l2Desc">Voters at the edge vote for free and send ballots to the sequencer. A voter who is not pre-approved is rejected by the prover. The sequencer batches the accepted votes. The L2 computes the state root and the tally. L1 commits that state root and is designed to check a proof later, in order. An unproven root publishes nothing and can roll back after a timeout. Until a real aggregate verifier is in place, the tally is checked by summing ciphertexts on chain. The operator's minimally funded L1 key pays to submit each batch to Ethereum L1. The L2 ID is bound to the operator key plus a salt, and election UUIDs are unique within the L2.</desc>
+              <desc id="vz-l2-desc" data-i18n="vision.l2Desc">Voters make their ballots on their own devices and vote for free. Somebody who is not on the roll has no valid proof, so their ballot is refused. The operator puts ballots into batches, and the prover proves that the encrypted ballots were added up rightly. The operator's minimally funded Ethereum account pays to submit each batch. Ethereum checks the proof of every batch and of the result.</desc>
               <rect class="vz-bg" width="520" height="470" rx="12" fill="#141418"/>
               <rect class="vz-frame" fill="none" stroke="#8b5cf6" stroke-width="1.5" stroke-dasharray="8 6" x="6" y="6" width="508" height="352" rx="16"/>
               <text class="vz-label" fill="#a78bfa" font-size="14" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" x="24" y="34" data-i18n="vision.oneTeam">One election team's L2</text>
-              <text class="vz-code" fill="#a78bfa" font-size="14" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" x="496" y="34" text-anchor="end" data-i18n="vision.idFormula">L2 ID = operator key + salt</text>
-              <text class="vz-m" fill="#a1a1ad" font-size="14" x="24" y="66" data-i18n="vision.votersEdge">Voters at the edge &middot; vote free</text>
+              <text class="vz-code" fill="#a78bfa" font-size="14" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" x="496" y="34" text-anchor="end" data-i18n="vision.idFormula">its own number on Ethereum</text>
+              <text class="vz-m" fill="#a1a1ad" font-size="14" x="24" y="66" data-i18n="vision.votersEdge">Voters' own devices · vote free</text>
               <g>
                 <circle class="vz-ok" fill="#8b5cf6" stroke="#a78bfa" cx="44" cy="96" r="15"/><text class="vz-tick" fill="#ffffff" font-size="15" font-weight="700" x="44" y="101" text-anchor="middle">&#10003;</text>
                 <circle class="vz-ok" fill="#8b5cf6" stroke="#a78bfa" cx="92" cy="96" r="15"/><text class="vz-tick" fill="#ffffff" font-size="15" font-weight="700" x="92" y="101" text-anchor="middle">&#10003;</text>
@@ -197,7 +194,7 @@
                 <circle class="vz-ok" fill="#8b5cf6" stroke="#a78bfa" cx="188" cy="96" r="15"/><text class="vz-tick" fill="#ffffff" font-size="15" font-weight="700" x="188" y="101" text-anchor="middle">&#10003;</text>
                 <circle class="vz-no" fill="none" stroke="#fca5a5" stroke-width="2" stroke-dasharray="4 3" cx="300" cy="96" r="15"/><text class="vz-x" fill="#fca5a5" font-size="15" font-weight="700" x="300" y="101" text-anchor="middle">?</text>
                 <text class="vz-m" fill="#a1a1ad" font-size="14" x="324" y="92" data-i18n="vision.notLine">not</text>
-                <text class="vz-m" fill="#a1a1ad" font-size="14" x="324" y="110" data-i18n="vision.preapproved">pre-approved</text>
+                <text class="vz-m" fill="#a1a1ad" font-size="14" x="324" y="110" data-i18n="vision.preapproved">on the roll</text>
               </g>
               <path class="vz-flow" fill="none" stroke="#a78bfa" stroke-width="2" d="M116 116V150" marker-end="url(#vz-arrow2)"/>
               <path class="vz-flow vz-dash-line" fill="none" stroke="#a78bfa" stroke-width="2" stroke-dasharray="5 5" d="M300 116V150" marker-end="url(#vz-arrow2)"/>
@@ -205,33 +202,33 @@
                 <marker id="vz-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#a78bfa"/></marker>
               </defs>
               <rect class="vz-box" fill="#0d0d0f" stroke="#26262d" stroke-width="1.5" x="24" y="156" width="200" height="74" rx="12"/>
-              <text class="vz-h" fill="#e9e9ee" font-size="17" font-weight="700" x="124" y="188" text-anchor="middle" data-i18n="vision.sequencer">Sequencer</text>
-              <text class="vz-m" fill="#a1a1ad" font-size="14" x="124" y="212" text-anchor="middle" data-i18n="vision.sequencerSub">orders and batches votes</text>
+              <text class="vz-h" fill="#e9e9ee" font-size="17" font-weight="700" x="124" y="188" text-anchor="middle" data-i18n="vision.sequencer">Operator</text>
+              <text class="vz-m" fill="#a1a1ad" font-size="14" x="124" y="212" text-anchor="middle" data-i18n="vision.sequencerSub">puts ballots into batches</text>
               <path class="vz-flow" fill="none" stroke="#a78bfa" stroke-width="2" d="M226 193H272" marker-end="url(#vz-arrow2)"/>
               <rect class="vz-box" fill="#0d0d0f" stroke="#26262d" stroke-width="1.5" x="278" y="156" width="218" height="74" rx="12"/>
               <text class="vz-h" fill="#e9e9ee" font-size="17" font-weight="700" x="387" y="188" text-anchor="middle" data-i18n="vision.prover">Prover</text>
-              <text class="vz-m" fill="#a1a1ad" font-size="14" x="387" y="212" text-anchor="middle" data-i18n="vision.proverSub">state root and tally</text>
-              <text class="vz-reject" fill="#fca5a5" font-size="14" font-weight="600" x="312" y="142" data-i18n="vision.rejected">&#10005; rejected by the prover</text>
+              <text class="vz-m" fill="#a1a1ad" font-size="14" x="387" y="212" text-anchor="middle" data-i18n="vision.proverSub">proves the encrypted sums</text>
+              <text class="vz-reject" fill="#fca5a5" font-size="14" font-weight="600" x="312" y="142" data-i18n="vision.rejected">✗ no valid proof, no vote</text>
               <path class="vz-flow" fill="none" stroke="#a78bfa" stroke-width="2" d="M387 232V268" marker-end="url(#vz-arrow2)"/>
-              <text class="vz-m" fill="#a1a1ad" font-size="14" x="24" y="262" data-i18n="vision.uuids1">Election UUIDs are unique</text>
-              <text class="vz-m" fill="#a1a1ad" font-size="14" x="24" y="282" data-i18n="vision.uuids2">within this L2</text>
+              <text class="vz-m" fill="#a1a1ad" font-size="14" x="24" y="262" data-i18n="vision.uuids1">Ballots are deleted</text>
+              <text class="vz-m" fill="#a1a1ad" font-size="14" x="24" y="282" data-i18n="vision.uuids2">once they are counted</text>
               <rect class="vz-box vz-key" fill="#0d0d0f" stroke="#8b5cf6" stroke-width="1.5" x="218" y="274" width="278" height="70" rx="12"/>
-              <text class="vz-h" fill="#e9e9ee" font-size="17" font-weight="700" x="357" y="302" text-anchor="middle" data-i18n="vision.operatorKey">Operator L1 key</text>
+              <text class="vz-h" fill="#e9e9ee" font-size="17" font-weight="700" x="357" y="302" text-anchor="middle" data-i18n="vision.operatorKey">Operator's Ethereum account</text>
               <text class="vz-m" fill="#a1a1ad" font-size="14" x="357" y="326" text-anchor="middle" data-i18n="vision.operatorSub">minimally funded, pays to submit</text>
               <path class="vz-flow" fill="none" stroke="#a78bfa" stroke-width="2" d="M357 346V384" marker-end="url(#vz-arrow2)"/>
               <text class="vz-s" fill="#e9e9ee" font-size="13" x="347" y="372" text-anchor="end" data-i18n="vision.batchWord">batch</text>
               <rect class="vz-l1" fill="#231d36" stroke="#8b5cf6" stroke-width="2" x="10" y="388" width="500" height="72" rx="14"/>
               <text class="vz-h" fill="#e9e9ee" font-size="17" font-weight="700" x="260" y="420" text-anchor="middle" data-i18n="vision.ethereum">Ethereum L1</text>
-              <text class="vz-m" fill="#a1a1ad" font-size="14" x="260" y="444" text-anchor="middle" data-i18n="vision.settled">root committed under hash(L2 ID, election UUID)</text>
+              <text class="vz-m" fill="#a1a1ad" font-size="14" x="260" y="444" text-anchor="middle" data-i18n="vision.settled">checks the proof of every batch and result</text>
             </svg>
             <figcaption>
               <h3 data-i18n="vision.l2Caption">L2 view: one election team</h3>
               <ul class="vz-points">
-                <li data-i18n="vision.l2p1">Voters at the edge vote for free.</li>
-                <li data-i18n="vision.l2p2">Only pre-approved voters are accepted. The prover rejects everyone else. (with the mock verifier in tests, this check is not yet enforced)</li>
-                <li data-i18n="vision.l2p3">The sequencer batches the votes. The L2 computes the state root and the tally. L1 commits that root hourly and is designed to check a proof of the computation later, in order. An unproven root publishes nothing and can roll back after a timeout. Until a real aggregate verifier is in place, the tally is checked by summing ciphertexts on chain.</li>
-                <li data-i18n="vision.l2p4">The operator's minimally funded L1 key pays to submit each batch to L1.</li>
-                <li data-i18n="vision.l2p5">The L2 ID is bound to the operator key plus a salt, and election UUIDs are unique within the L2.</li>
+                <li data-i18n="vision.l2p1">Voters vote for free, on their own devices.</li>
+                <li data-i18n="vision.l2p2">A device can only make a valid ballot for somebody who is on the roll and has not voted. Its proof does not say who that is.</li>
+                <li data-i18n="vision.l2p3">The operator adds the encrypted ballots up and proves that it did so rightly. Ethereum checks each proof and keeps the encrypted sums. After the end the guardians open only the total, and Ethereum checks that as well.</li>
+                <li data-i18n="vision.l2p4">The operator's minimally funded Ethereum account pays for the batches. If the operator stops, anybody can go on.</li>
+                <li data-i18n="vision.l2p5">Every L2 has its own number on the shared contract, its own queue and its own operator. No other L2 can touch it.</li>
               </ul>
             </figcaption>
           </figure>
@@ -244,11 +241,11 @@
         <h2 data-i18n="why.title">Why it matters</h2>
         <p class="sub" data-i18n="why.sub">Most elections still ask voters, candidates and courts to trust a few operators: who is on the roll, who was turned away, whether a ballot was counted, whether the result matches. ZK-Voting turns those claims into things anyone can check.</p>
         <div class="grid">
-          <article class="card"><h3 data-i18n="why.privateTitle">Private by design</h3><p data-i18n="why.privateBody">The option you pick is designed never to be a readable field in a transaction or a database. Receipts are hashes, designed so they don't show how you voted.</p></article>
-          <article class="card"><h3 data-i18n="why.publicTitle">Publicly verifiable</h3><p data-i18n="why.publicBody">Registrations and disqualification codes are public. Turnout is published on a delayed hourly schedule for both kinds. A poll also publishes per-choice counts on that schedule once 100 voters have cast their first ballot, or at the scheduled end, whichever comes first. A published hourly block is designed to stay as first published. A vote's choices stay sealed until the deadline. An independent auditor is designed to be able to rebuild a published result without the operator's private database.</p></article>
-          <article class="card"><h3 data-i18n="why.oneTitle">One person, one vote</h3><p data-i18n="why.oneBody">Every ballot carries a proof that the voter is on the frozen roll and not disqualified. The operator decides at creation whether re-voting is allowed, and that setting can't be changed afterward. If it is allowed, the last ballot before the deadline counts. If not, a second ballot is rejected.</p></article>
-          <article class="card"><h3 data-i18n="why.coerceTitle">Built to resist coercion</h3><p data-i18n="why.coerceBody">Nothing a voter is given is designed to prove their choice to someone pressuring them. Choose a vote when a running choice count would add pressure. Turnout is published on a delayed hourly schedule, as in a poll. A poll also publishes per-choice counts on that schedule once 100 voters have cast their first ballot, or at the scheduled end, whichever comes first. The choices stay encrypted until the deadline. If the operator allowed re-voting at creation, a voter can replace their ballot until then.</p></article>
-          <article class="card"><h3 data-i18n="why.dueTitle">Due process for disqualification</h3><p data-i18n="why.dueBody">Barring someone is a public, coded, on-chain change with a stated reason, not a silent database flag.</p></article>
+          <article class="card"><h3 data-i18n="why.privateTitle">Private by design</h3><p data-i18n="why.privateBody">Your ballot is closed on your own device before it leaves it. No single ballot is ever opened in a civic vote, and what you chose stands in no transaction and no database. A receipt doesn't show how you voted.</p></article>
+          <article class="card"><h3 data-i18n="why.publicTitle">Publicly verifiable</h3><p data-i18n="why.publicBody">How many people were admitted or refused, and why, is public. A civic vote shows nothing before its end; then Ethereum checks a proof of the result, and anybody can check it there without asking the site. A poll shows how it stands by the hour, once 100 people have voted or at its end, whichever comes first.</p></article>
+          <article class="card"><h3 data-i18n="why.oneTitle">One person, one vote</h3><p data-i18n="why.oneBody">Every ballot of a civic vote carries a proof that it comes from somebody on the roll who has not voted yet. Nobody can add a ballot, not even whoever runs the site. Each person has one ballot, and it is final. A poll can allow voting again; then the last ballot counts.</p></article>
+          <article class="card"><h3 data-i18n="why.coerceTitle">A receipt that keeps quiet</h3><p data-i18n="why.coerceBody">What a voter gets shows that the ballot counts, not what it says. Choose a civic vote when a running count would add pressure: nobody sees how it stands before the end. No software can protect somebody who is watched while they vote.</p></article>
+          <article class="card"><h3 data-i18n="why.dueTitle">Due process for disqualification</h3><p data-i18n="why.dueBody">Taking somebody off a roll is public, with a coded reason. It is not a silent database flag.</p></article>
           <article class="card"><h3 data-i18n="why.vendorTitle">No vendor lock-in</h3><p data-i18n="why.vendorBody">AGPL-licensed, run at cost, built to be forked and rebranded. Your group owns the node, the roll and the record.</p></article>
         </div>
       </div>
@@ -259,12 +256,12 @@
         <h2 data-i18n="who.title">Who it's for</h2>
         <p class="sub" data-i18n="who.sub">Any body that needs a roll, a ballot and a result people will accept.</p>
         <div class="grid">
-          <article class="card"><h3 data-i18n="who.citiesTitle">Cities, counties and districts</h3><p data-i18n="who.citiesBody">Run civic elections and referendums with nested districts, measures and articles. Observers follow turnout while the election is open and the choices after the deadline.</p></article>
+          <article class="card"><h3 data-i18n="who.citiesTitle">Cities, counties and districts</h3><p data-i18n="who.citiesBody">Run civic elections and referendums with nested districts, measures and articles. Observers check the result on Ethereum, without asking whoever counted.</p></article>
           <article class="card"><h3 data-i18n="who.unionsTitle">Unions and member associations</h3><p data-i18n="who.unionsBody">Hold leadership elections and contract ratification votes where members trust the count without trusting the officers.</p></article>
-          <article class="card"><h3 data-i18n="who.coopsTitle">Cooperatives and boards</h3><p data-i18n="who.coopsBody">Take board votes and member polls, including weighted and ranked-choice ballots: ranked choice in polls and, as an opt-in, in sealed votes (guardians then see individual rankings, not identities), with an auditable outcome report.</p></article>
+          <article class="card"><h3 data-i18n="who.coopsTitle">Cooperatives and boards</h3><p data-i18n="who.coopsBody">Take board votes and member polls, including weighted and ranked-choice polls, with an auditable outcome report.</p></article>
           <article class="card"><h3 data-i18n="who.schoolsTitle">Schools and campuses</h3><p data-i18n="who.schoolsBody">Run student government and faculty votes with passkey sign-in and a ballot that's accessible on any device.</p></article>
-          <article class="card"><h3 data-i18n="who.clubsTitle">Communities and clubs</h3><p data-i18n="who.clubsBody">Quick yes/no, single-choice or multiple-choice polls for any group that wants a private ballot and an honest show of hands. Turnout is published on a delayed hourly schedule for both kinds. A poll also publishes per-choice counts on that schedule once 100 voters have cast their first ballot, or at the scheduled end, whichever comes first.</p></article>
-          <article class="card"><h3 data-i18n="who.auditorsTitle">Observers and auditors</h3><p data-i18n="who.auditorsBody">Follow registrations and disqualification codes on the public explorer, and verify an outcome report once that contest is allowed to show it. Turnout is published on a delayed hourly schedule for both kinds. A poll also publishes per-choice counts on that schedule once 100 voters have cast their first ballot, or at the scheduled end, whichever comes first. A vote publishes choices only at the deadline.</p></article>
+          <article class="card"><h3 data-i18n="who.clubsTitle">Communities and clubs</h3><p data-i18n="who.clubsBody">Quick yes/no, single-choice or multiple-choice polls for any group that wants a private ballot and an honest show of hands. A poll shows how it stands by the hour, once 100 people have voted or at its end, whichever comes first.</p></article>
+          <article class="card"><h3 data-i18n="who.auditorsTitle">Observers and auditors</h3><p data-i18n="who.auditorsBody">Read the public record: who may vote as numbers without names, how many were refused and why, the rules, and the result with its proof. A civic vote can be checked with nothing but Ethereum.</p></article>
         </div>
       </div>
     </section>
@@ -279,9 +276,9 @@
             <h3 data-i18n="modes.civicName">Civic election</h3>
             <p class="ballot-summary" data-i18n="modes.civicSummary">One person, one vote. Registration. A secret ballot.</p>
             <ul>
-              <li data-i18n="modes.civic1">People register. The roll stores an identity commitment, not a wallet address.</li>
-              <li data-i18n="modes.civic2">A zero-knowledge proof is designed to show eligibility without publishing the choice.</li>
-              <li data-i18n="modes.civic3">Ballots are batched on the civic L2 and can be settled to Ethereum.</li>
+              <li data-i18n="modes.civic1">People register. The roll holds a number, not a name and not a wallet address.</li>
+              <li data-i18n="modes.civic2">A zero-knowledge proof shows that a ballot is from somebody on the roll who has not voted yet, and nothing more.</li>
+              <li data-i18n="modes.civic3">Ballots are added up on the group's own L2, and Ethereum checks the proofs.</li>
             </ul>
           </article>
           <article class="ballot-sheet">
@@ -289,7 +286,7 @@
             <p class="ballot-summary" data-i18n="modes.tokenSummary">Weight comes from an ERC-20 on Ethereum mainnet. No registration.</p>
             <ul>
               <li data-i18n="modes.token1">The operator picks the token. Holding it at the snapshot is the credential. There is no sign-up.</li>
-              <li data-i18n="modes.token2">Delegated voting power is read at one finalized Ethereum block. A Poseidon root commits that list, using the same hash as the civic proofs. The choice stays public.</li>
+              <li data-i18n="modes.token2">Delegated voting power is read at one finalized Ethereum block, and that list is fixed. The choice stays public.</li>
               <li data-i18n="modes.token3">Signing a ballot is free. Delegating is the token transaction that costs gas. This mode does not use the civic L2. It only needs an Ethereum mainnet RPC.</li>
             </ul>
           </article>
@@ -320,7 +317,7 @@
             </label>
           </div>
           <h2 id="poll-vote-title" data-i18n="pollVote.title">Poll vs Vote</h2>
-          <p class="sub" data-i18n="pollVote.intro">The creator chooses a poll or a vote. A poll publishes per-choice counts hourly, with a 30-minute delay, after a gate. A vote keeps choices sealed until the deadline. Both end with one final L1 batch at the deadline, a challenge window, and, after the grace period, a supplementary batch anyone may post, then the final tally.</p>
+          <p class="sub" data-i18n="pollVote.intro">Whoever makes it chooses. A poll is counted by the site and shows how it stands by the hour, with a 30-minute delay, after a gate. A vote is counted on Ethereum and shows nothing before its end.</p>
           <div class="ballot-compare">
             <article class="ballot-sheet" id="poll-column" aria-labelledby="poll-column-title">
               <h3 id="poll-column-title" data-i18n="pollVote.poll.name">Poll</h3>
@@ -345,12 +342,12 @@
                 <li data-i18n="pollVote.poll.gate">Counts stay hidden until 100 voters have cast their first ballot or the scheduled end arrives, whichever comes first.</li>
                 <li data-i18n="pollVote.poll.hourly">After that gate, per-choice counts publish for each hourly block, 30 minutes after the hour closes.</li>
                 <li data-i18n="pollVote.poll.merge">An hour with fewer than 10 ballots merges forward until a block has at least 10.</li>
-                <li data-i18n="pollVote.poll.freeze">Published hourly blocks never change: each block is designed to stay as first published. Replacement ballots, if re-voting is allowed, show up only in the final tally.</li>
+                <li data-i18n="pollVote.poll.freeze">Published hourly blocks never change. If voting again is allowed, replaced ballots show up only in the final count.</li>
               </ul>
             </article>
             <article class="ballot-sheet" id="vote-column" aria-labelledby="vote-column-title">
               <h3 id="vote-column-title" data-i18n="pollVote.vote.name">Vote</h3>
-              <p class="ballot-summary" data-i18n="pollVote.vote.summary">Choices stay sealed until the deadline.</p>
+              <p class="ballot-summary" data-i18n="pollVote.vote.summary">Nothing is shown before the end.</p>
               <div class="ballot-visual">
                 <svg class="mini-ballot" viewBox="0 0 300 168" width="100%" aria-hidden="true" focusable="false" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif">
                   <rect x="0.5" y="0.5" width="299" height="167" rx="8" fill="#0d0d0f" stroke="#26262d"/>
@@ -359,32 +356,32 @@
                   <rect x="16" y="64" width="268" height="16" rx="4" fill="#2a2140" stroke="#6f5aa3"/>
                   <rect x="16" y="88" width="268" height="16" rx="4" fill="#2a2140" stroke="#6f5aa3"/>
                   <text x="16" y="124" fill="#a1a1ad" font-size="13" data-i18n="pollVote.vote.sealedLabel">Sealed</text>
-                  <text x="16" y="148" fill="#e9e9ee" font-size="14" data-i18n="pollVote.vote.turnoutLabel">Turnout</text>
+                  <text x="16" y="148" fill="#e9e9ee" font-size="14" data-i18n="pollVote.vote.turnoutLabel">Ballots on Ethereum</text>
                   <text x="284" y="148" fill="#a78bfa" font-size="14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" text-anchor="end">265</text>
                 </svg>
               </div>
               <ul>
-                <li data-i18n="pollVote.vote.sealed">Choices stay sealed until the deadline.</li>
-                <li data-i18n="pollVote.vote.guardians">They are designed to be decrypted only as an aggregate, by k-of-n guardians. The design gives the operator no key share.</li>
-                <li data-i18n="pollVote.vote.keyL2">Choices are encrypted to a public key posted on the L2.</li>
-                <li data-i18n="pollVote.vote.shamir">The matching private key is split among the guardians with Shamir secret sharing, designed so no single party, including the operator, can decrypt early.</li>
-                <li data-i18n="pollVote.vote.noInterim">There are no interim per-choice counts.</li>
+                <li data-i18n="pollVote.vote.sealed">Nobody sees how it stands before the end, not even whoever runs the site.</li>
+                <li data-i18n="pollVote.vote.guardians">After the end several guardians open the total together, and nothing else.</li>
+                <li data-i18n="pollVote.vote.keyL2">Ballots are closed with a key that the guardians have made together. Each of them checks and signs the questions first.</li>
+                <li data-i18n="pollVote.vote.shamir">Every guardian makes a part of the key in their own browser. The whole key is never in one place, and the operator has no part of it.</li>
+                <li data-i18n="pollVote.vote.noInterim">With too few ballots the total stays closed for good, because it could give somebody away.</li>
               </ul>
             </article>
           </div>
           <h3 data-i18n="pollVote.both.title">Both</h3>
           <ul class="both-grid">
-            <li data-i18n="pollVote.both.revote">The operator decides at creation whether re-voting is allowed, and that setting can't be changed afterward. If it is allowed, the last ballot before the deadline counts. If not, a second ballot is rejected.</li>
-            <li data-i18n="pollVote.both.receipt">Every ballot, including a re-vote, gets a receipt.</li>
-            <li data-i18n="pollVote.both.turnout">Turnout is published on a delayed hourly schedule, with no padding.</li>
-            <li data-i18n="pollVote.both.batch">Ballots batch hourly while open. One final batch goes to L1 at the deadline. After the grace period, anyone may post a missing final batch and the supplementary batch, before the final tally.</li>
-            <li data-i18n="pollVote.both.challenge">A challenge window, which must be longer than zero, comes before the final tally.</li>
+            <li data-i18n="pollVote.both.revote">One person, one ballot. In a civic vote it is final. A poll can allow voting again, and then the last ballot counts.</li>
+            <li data-i18n="pollVote.both.receipt">Every ballot gets a receipt. It doesn't show how you voted.</li>
+            <li data-i18n="pollVote.both.turnout">Ballots are encrypted on the voter's own device before they leave it.</li>
+            <li data-i18n="pollVote.both.batch">The result comes with a proof that anybody can check: on Ethereum for a vote, in the browser for a poll.</li>
+            <li data-i18n="pollVote.both.challenge">Questions, options and times are fixed before the start. Nobody can change them while people vote.</li>
           </ul>
           <div class="flow-figure">
-            <h3 data-i18n="pollVote.flow.heading">How a ballot moves</h3>
+            <h3 data-i18n="pollVote.flow.heading">The way of a ballot in a civic vote</h3>
             <svg id="ballot-flow" class="flow-svg" viewBox="0 0 480 728" width="100%" role="img" aria-labelledby="flow-title flow-desc" focusable="false" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif">
-              <title id="flow-title" data-i18n="pollVote.flow.name">Ballot flow for a poll and a vote</title>
-              <desc id="flow-desc" data-i18n="pollVote.flow.desc">Cast, then a receipt, then an hourly batch in which the L2 computes the state root and the tally. L1 commits that root and is designed to check a proof later, in order. An unproven root publishes nothing and can roll back after a timeout. A poll shows hourly turnout, and choice counts after the gate. A vote stays sealed and shows turnout only. Then the deadline and one final L1 batch, a challenge window designed to open after that proof, a supplementary batch anyone may post after the grace period, and the final tally. Until a real aggregate verifier is in place, the tally is checked by summing ciphertexts on chain.</desc>
+              <title id="flow-title" data-i18n="pollVote.flow.name">The way of a ballot in a civic vote</title>
+              <desc id="flow-desc" data-i18n="pollVote.flow.desc">Cast, then a receipt, then a batch in which encrypted ballots are added up, then Ethereum, which checks a proof of the batch. Meanwhile Ethereum has encrypted sums but no ballot and no name, and the site shows nothing. Then the end and the last batch, the guardians, who each open a part, the total, for which Ethereum checks a proof, and the result.</desc>
               <rect width="480" height="728" rx="12" fill="#141418"/>
               <defs>
                 <marker id="bf-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
@@ -398,13 +395,13 @@
               <text x="240" y="110" fill="#e9e9ee" font-size="16" font-weight="700" text-anchor="middle" data-i18n="pollVote.flow.receipt">Receipt</text>
               <path class="flow-edge" d="M240 128V144" fill="none" stroke="#a78bfa" stroke-width="2" marker-end="url(#bf-arrow)"/>
               <rect x="40" y="144" width="400" height="64" rx="10" fill="#0d0d0f" stroke="#26262d" stroke-width="1.5"/>
-              <text x="240" y="170" fill="#e9e9ee" font-size="16" font-weight="700" text-anchor="middle" data-i18n="pollVote.flow.batch">Hourly batch</text>
-              <text x="240" y="192" fill="#a1a1ad" font-size="13" text-anchor="middle" data-i18n="pollVote.flow.batchSub">State root and tally</text>
+              <text x="240" y="170" fill="#e9e9ee" font-size="16" font-weight="700" text-anchor="middle" data-i18n="pollVote.flow.batch">Batch</text>
+              <text x="240" y="192" fill="#a1a1ad" font-size="13" text-anchor="middle" data-i18n="pollVote.flow.batchSub">Encrypted ballots added up</text>
               <path class="flow-edge" d="M240 208V224" fill="none" stroke="#a78bfa" stroke-width="2" marker-end="url(#bf-arrow)"/>
               <g id="flow-commit">
                 <rect x="40" y="224" width="400" height="64" rx="10" fill="#0d0d0f" stroke="#26262d" stroke-width="1.5"/>
-                <text x="240" y="250" fill="#e9e9ee" font-size="16" font-weight="700" text-anchor="middle" data-i18n="pollVote.flow.commit">L1 commits the root</text>
-                <text x="240" y="272" fill="#a1a1ad" font-size="13" text-anchor="middle" data-i18n="pollVote.flow.commitSub">Unproven roots publish nothing</text>
+                <text x="240" y="250" fill="#e9e9ee" font-size="16" font-weight="700" text-anchor="middle" data-i18n="pollVote.flow.commit">Ethereum</text>
+                <text x="240" y="272" fill="#a1a1ad" font-size="13" text-anchor="middle" data-i18n="pollVote.flow.commitSub">Checks a proof of the batch</text>
               </g>
               <path class="flow-edge" d="M240 288V298" fill="none" stroke="#a78bfa" stroke-width="2"/>
               <path class="flow-edge" d="M122 298H358" fill="none" stroke="#a78bfa" stroke-width="2"/>
@@ -412,46 +409,46 @@
               <path class="flow-edge" d="M358 298V306" fill="none" stroke="#a78bfa" stroke-width="2" marker-end="url(#bf-arrow)"/>
               <g id="flow-poll-lane">
                 <rect x="12" y="306" width="220" height="96" rx="10" fill="#0d0d0f" stroke="#a78bfa" stroke-width="1.5"/>
-                <text x="122" y="332" fill="#a78bfa" font-size="12" font-weight="700" text-anchor="middle" data-i18n="pollVote.flow.pollLane">Poll</text>
-                <text x="122" y="360" fill="#e9e9ee" font-size="15" font-weight="700" text-anchor="middle" data-i18n="pollVote.flow.pollResults">Hourly turnout</text>
-                <text x="122" y="382" fill="#a1a1ad" font-size="13" text-anchor="middle" data-i18n="pollVote.flow.pollChoices">Choices after the gate</text>
+                <text x="122" y="332" fill="#a78bfa" font-size="12" font-weight="700" text-anchor="middle" data-i18n="pollVote.flow.pollLane">On Ethereum</text>
+                <text x="122" y="360" fill="#e9e9ee" font-size="15" font-weight="700" text-anchor="middle" data-i18n="pollVote.flow.pollResults">Encrypted sums</text>
+                <text x="122" y="382" fill="#a1a1ad" font-size="13" text-anchor="middle" data-i18n="pollVote.flow.pollChoices">No ballot, no name</text>
               </g>
               <g id="flow-vote-lane">
                 <rect x="248" y="306" width="220" height="96" rx="10" fill="#0d0d0f" stroke="#a78bfa" stroke-width="1.5" stroke-dasharray="5 4"/>
-                <text x="358" y="332" fill="#a78bfa" font-size="12" font-weight="700" text-anchor="middle" data-i18n="pollVote.flow.voteLane">Vote</text>
+                <text x="358" y="332" fill="#a78bfa" font-size="12" font-weight="700" text-anchor="middle" data-i18n="pollVote.flow.voteLane">On the site</text>
                 <text x="358" y="360" fill="#e9e9ee" font-size="15" font-weight="700" text-anchor="middle" data-i18n="pollVote.flow.voteSealed">Sealed</text>
-                <text x="358" y="382" fill="#a1a1ad" font-size="13" text-anchor="middle" data-i18n="pollVote.flow.voteTurnout">Turnout only</text>
+                <text x="358" y="382" fill="#a1a1ad" font-size="13" text-anchor="middle" data-i18n="pollVote.flow.voteTurnout">Nothing is shown</text>
               </g>
               <path class="flow-edge" d="M122 402V412" fill="none" stroke="#a78bfa" stroke-width="2"/>
               <path class="flow-edge" d="M358 402V412" fill="none" stroke="#a78bfa" stroke-width="2"/>
               <path class="flow-edge" d="M122 412H358" fill="none" stroke="#a78bfa" stroke-width="2"/>
               <path class="flow-edge" d="M240 412V420" fill="none" stroke="#a78bfa" stroke-width="2" marker-end="url(#bf-arrow)"/>
               <rect x="40" y="420" width="400" height="64" rx="10" fill="#0d0d0f" stroke="#26262d" stroke-width="1.5"/>
-              <text x="240" y="446" fill="#e9e9ee" font-size="16" font-weight="700" text-anchor="middle" data-i18n="pollVote.flow.deadline">Deadline</text>
-              <text x="240" y="468" fill="#a1a1ad" font-size="13" text-anchor="middle" data-i18n="pollVote.flow.deadlineSub">One final L1 batch</text>
+              <text x="240" y="446" fill="#e9e9ee" font-size="16" font-weight="700" text-anchor="middle" data-i18n="pollVote.flow.deadline">End</text>
+              <text x="240" y="468" fill="#a1a1ad" font-size="13" text-anchor="middle" data-i18n="pollVote.flow.deadlineSub">The last batch</text>
               <path class="flow-edge" d="M240 484V500" fill="none" stroke="#a78bfa" stroke-width="2" marker-end="url(#bf-arrow)"/>
               <rect x="40" y="500" width="400" height="64" rx="10" fill="#0d0d0f" stroke="#26262d" stroke-width="1.5"/>
-              <text x="240" y="526" fill="#e9e9ee" font-size="16" font-weight="700" text-anchor="middle" data-i18n="pollVote.flow.challenge">Challenge window</text>
-              <text x="240" y="548" fill="#a1a1ad" font-size="13" text-anchor="middle" data-i18n="pollVote.flow.challengeSub">After that proof</text>
+              <text x="240" y="526" fill="#e9e9ee" font-size="16" font-weight="700" text-anchor="middle" data-i18n="pollVote.flow.challenge">Guardians</text>
+              <text x="240" y="548" fill="#a1a1ad" font-size="13" text-anchor="middle" data-i18n="pollVote.flow.challengeSub">Each opens a part</text>
               <path class="flow-edge" d="M240 564V580" fill="none" stroke="#a78bfa" stroke-width="2" marker-end="url(#bf-arrow)"/>
               <g id="flow-supplementary">
                 <rect x="40" y="580" width="400" height="64" rx="10" fill="#0d0d0f" stroke="#26262d" stroke-width="1.5"/>
-                <text x="240" y="606" fill="#e9e9ee" font-size="16" font-weight="700" text-anchor="middle" data-i18n="pollVote.flow.supplementary">Supplementary batch</text>
-                <text x="240" y="628" fill="#a1a1ad" font-size="13" text-anchor="middle" data-i18n="pollVote.flow.supplementarySub">Anyone after the grace</text>
+                <text x="240" y="606" fill="#e9e9ee" font-size="16" font-weight="700" text-anchor="middle" data-i18n="pollVote.flow.supplementary">Total</text>
+                <text x="240" y="628" fill="#a1a1ad" font-size="13" text-anchor="middle" data-i18n="pollVote.flow.supplementarySub">Ethereum checks a proof of it</text>
               </g>
               <path class="flow-edge" d="M240 644V660" fill="none" stroke="#a78bfa" stroke-width="2" marker-end="url(#bf-arrow)"/>
               <rect x="40" y="660" width="400" height="52" rx="10" fill="#231d36" stroke="#8b5cf6" stroke-width="2"/>
-              <text x="240" y="692" fill="#e9e9ee" font-size="16" font-weight="700" text-anchor="middle" data-i18n="pollVote.flow.tally">Final tally</text>
+              <text x="240" y="692" fill="#e9e9ee" font-size="16" font-weight="700" text-anchor="middle" data-i18n="pollVote.flow.tally">Result</text>
             </svg>
-            <p class="sub flow-caption" data-i18n="pollVote.flow.caption">The L2 computes the state root and the tally. L1 commits that root hourly and is designed to check a proof later, in order. An unproven root publishes nothing and can roll back after a timeout. A poll shows hourly turnout, and choice counts after the gate. A vote stays sealed and shows turnout only. One final L1 batch is posted at the deadline. The challenge window is designed to open after that proof. After the grace period, anyone may post a missing final batch and the supplementary batch. Then the final tally is posted. Until a real aggregate verifier is in place, the tally is checked by summing ciphertexts on chain.</p>
+            <p class="sub flow-caption" data-i18n="pollVote.flow.caption">The voter's device closes the ballot, proves that it is valid, and sends it without a name. The operator adds encrypted ballots up and proves each batch. Ethereum keeps encrypted sums and one number for each ballot, which says nothing about its voter. After the end the guardians open the total, and Ethereum checks a proof of it. A poll stays on the site that holds it, and the site counts it.</p>
           </div>
         </div>
         <ol class="steps">
-          <li><span class="n">1</span><h3 data-i18n="how.s1title">Register</h3><p data-i18n="how.s1body">Members sign up with a passkey, wallet, email or ID. The roll stores an identity commitment, never an address or document number.</p></li>
-          <li><span class="n">2</span><h3 data-i18n="how.s2title">Freeze the roll</h3><p data-i18n="how.s2body">Officials commit the eligible set and any disqualifications for the election.</p></li>
-          <li><span class="n">3</span><h3 data-i18n="how.s3title">Vote with a proof</h3><p data-i18n="how.s3body">Each ballot proves eligibility. The operator decides at creation whether re-voting is allowed, and that setting can't be changed afterward. If it is allowed, the last ballot before the deadline counts. If not, a second ballot is rejected.</p></li>
-          <li><span class="n">4</span><h3 data-i18n="how.s4title">While it is open</h3><p data-i18n="how.s4body">A poll publishes per-choice counts once 100 voters have cast their first ballot, or the scheduled end arrives, whichever comes first. Each hour publishes 30 minutes after it closes. An hour with fewer than 10 ballots merges forward until a block has at least 10. A vote publishes turnout on the same delayed hourly schedule and keeps choices sealed.</p></li>
-          <li><span class="n">5</span><h3 data-i18n="how.s5title">After the closing date</h3><p data-i18n="how.s5body">No more ballots are accepted. A poll's published hourly blocks are designed to stay as first published. If re-voting was allowed, replacement ballots show up only in the final tally. A vote's choices are designed to be decrypted only as an aggregate by k-of-n guardians. One final batch goes to L1 at the deadline. The challenge window is designed to open after that batch's proof. After the grace period, anyone may post a missing final batch and the supplementary batch, before the final tally. Anyone can check that the published totals match the accepted ballots.</p></li>
+          <li><span class="n">1</span><h3 data-i18n="how.s1title">Register</h3><p data-i18n="how.s1body">Members sign up with a passkey or an email code. The roll of a civic vote holds a number that the voter's own device has made, never a name, an address or a document number.</p></li>
+          <li><span class="n">2</span><h3 data-i18n="how.s2title">Close the roll</h3><p data-i18n="how.s2body">Officials admit people until registration closes. Then the roll goes to Ethereum, as numbers without names, and nobody can be added any more.</p></li>
+          <li><span class="n">3</span><h3 data-i18n="how.s3title">Vote with a proof</h3><p data-i18n="how.s3body">The voter's device closes the ballot and proves that it is valid and made by somebody on the roll, without saying who. In a civic vote each person has one ballot, and it is final. A poll can allow voting again.</p></li>
+          <li><span class="n">4</span><h3 data-i18n="how.s4title">While it is open</h3><p data-i18n="how.s4body">A civic vote shows nobody how it stands. A poll publishes per-choice counts once 100 voters have cast their first ballot, or the scheduled end arrives, whichever comes first. Each hour publishes 30 minutes after it closes. An hour with fewer than 10 ballots merges forward until a block has at least 10.</p></li>
+          <li><span class="n">5</span><h3 data-i18n="how.s5title">After the closing date</h3><p data-i18n="how.s5body">No more ballots are accepted. The guardians of a civic vote open the total together, each in their own browser. Nothing else is opened: no single ballot, and no total of too few. Ethereum checks a proof of the result. A poll is counted by the site, with a proof that your browser can check.</p></li>
         </ol>
       </div>
     </section>
@@ -460,16 +457,16 @@
       <div class="wrap two-col">
         <div>
           <h2 data-i18n="host.title">Run it yourself</h2>
-          <p data-i18n-html="host.body">Your group runs its own node with Docker Compose, Coolify, Dokploy or CapRover, optionally kept private behind a Tailscale sidecar. Every node serves its self-hosting guides at <code>/docs</code>.</p>
-          <p data-i18n="host.l2">Day-to-day activity lands on the ZK-Voting L2, a purpose-built civic sequencer and prover that settles to Ethereum. Final tallies can be mirrored on Ethereum mainnet.</p>
+          <p data-i18n-html="host.body">Your group runs its own node with Docker, on a server of its own or with Coolify, Dokploy or CapRover, optionally kept private behind a Tailscale sidecar. One command installs it, and everything else is chosen in the browser: name, looks, texts, languages, email and civic votes. Every node serves its guides at <code>/docs</code>.</p>
+          <p data-i18n="host.l2">Civic votes run on an L2 of your own. One contract on Ethereum, shared by everybody, checks a proof of every count. Nobody has to approve your site. For a large vote, a Linux machine of its own can make the proofs.</p>
           <pre class="terminal" aria-label="Self-host quickstart" data-i18n-aria-label="host.terminalLabel"><span class="dim" dir="auto" data-i18n="host.terminalComment"># run your own node</span>
-cp .env.example .env
-docker compose up -d --build
-curl -fsS http://127.0.0.1:3000/health</pre>
+git clone https://github.com/mrabino1/zk-voting.git
+cd zk-voting/voting_node
+./setup.sh</pre>
         </div>
         <div class="panel">
           <h3 data-i18n="host.statusTitle">Honest status</h3>
-          <p data-i18n="host.statusBody">ZK-Voting is under active development. Tests use a mock verifier, the first proving path is in progress and the trusted-setup ceremony hasn't happened yet. Don't use it for a binding election today.</p>
+          <p data-i18n="host.statusBody">ZK-Voting is under active development, and nobody outside the project has audited it yet. Civic votes run on a practice chain that comes with every node, or on a test network. Don't use it for a binding election today.</p>
           <p data-i18n="host.statusAct">Passing a vote never auto-executes anything. Outcomes are verifiable; acting on them stays with the people.</p>
         </div>
       </div>

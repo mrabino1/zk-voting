@@ -6,8 +6,10 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { after, before, describe, test } from 'node:test';
 
+import { toFunctionSelector } from 'viem';
+
 import * as bc from '../public/ballot-crypto.js';
-import { createRollupClient } from '../src/rollup/client.mjs';
+import { createRollupClient, RollupError } from '../src/rollup/client.mjs';
 import { RollupService } from '../src/rollup/service.mjs';
 import { encryptRollupBallot, rollupChoices } from '../public/rollup-vote.js';
 
@@ -17,6 +19,16 @@ class MemStore {
     this.registrations = [];
     this.disqualifications = [];
     this.persists = 0;
+    this.spent = new Set();
+  }
+  votePassSpent(id, hash) {
+    return this.spent.has(`${id}:${hash}`);
+  }
+  async spendVotePass(id, hash) {
+    this.spent.add(`${id}:${hash}`);
+  }
+  async unspendVotePass(id, hash) {
+    this.spent.delete(`${id}:${hash}`);
   }
   add(e) {
     this.elections.set(e.id, e);
@@ -40,6 +52,9 @@ class MemStore {
     this.persists += 1;
   }
 }
+
+/** What votePass.verify returns: the hash of one voter's pass. */
+const passHash = (n) => n.toString(16).padStart(64, '0');
 
 const vote = (over = {}) => ({
   id: 'e1',
@@ -93,14 +108,63 @@ describe('rollup service rules (fake L1/L2)', () => {
     store.add(vote({ id: 'poll', electionType: 'poll' }));
     await assert.rejects(svc.prepare('poll'), /only civic votes/);
     store.add(vote({ id: 'two', questions: [vote().questions[0], { ...vote().questions[0], id: 'q2' }] }));
-    assert.equal((await svc.prepare('two')).minBallots >= 1, true, 'two questions of 3 fit');
+    assert.equal((await svc.prepare('two')).minBallots >= 5, true, 'two questions of 3 fit');
     store.add(vote({ id: 'three', questions: [1, 2, 3].map((i) => ({ ...vote().questions[0], id: `q${i}` })) }));
     await assert.rejects(svc.prepare('three'), (err) => err.extra?.code === 'BAD_BALLOT_SHAPE' && /at most 8 options/.test(err.message));
     store.add(vote({ id: 'one-option', questions: [{ id: 'q', options: [{ id: 'a' }] }] }));
     await assert.rejects(svc.prepare('one-option'), /at least 2 options/);
     store.add(vote());
-    const r = await svc.prepare('e1', { minBallots: 3 });
-    assert.equal(r.minBallots, 3);
+    // The contract shows no totals of fewer than five ballots.
+    await assert.rejects(svc.prepare('e1', { minBallots: 4 }), (err) => err.extra?.code === 'BAD_MIN_BALLOTS');
+    const r = await svc.prepare('e1', { minBallots: 6 });
+    assert.equal(r.minBallots, 6);
+  });
+
+  test('a vote whose chain is gone is left alone, and so is the one that has its number now', async () => {
+    const store = new MemStore();
+    const client = fakeClient();
+    const logs = [];
+    const events = [];
+    const svc = new RollupService({ store, client, config: {}, log: (m) => logs.push(m) });
+    svc.events = { emit: (type) => events.push(type) };
+    store.add(vote({ rollup: { electionId: 7, configHash: '0xAB', threshold: 2, guardians: [], synced: { commitments: [], disqualified: [] }, mailbox: [] } }));
+    store.registrations.push({ electionId: 'e1', identityCommitment: '5' });
+    const another = { ...client.info, configHash: '0xcd' };
+    for (const info of [null, another]) {
+      client.info = info;
+      await svc.tick();
+      await svc.tick();
+      for (const call of ['view', 'syncRoll', 'close', 'finalize', 'ballotContext']) {
+        await assert.rejects(svc[call]('e1'), (err) => err.status === 409 && err.extra?.code === 'NOT_ON_THIS_CHAIN', call);
+      }
+    }
+    assert.deepEqual(client.calls, [], 'its voters are not put on the roll of the other vote');
+    assert.equal(logs.length, 1, 'said once');
+    assert.deepEqual(events, [], 'and no alarm');
+    client.info = { ...another, configHash: '0xab' };
+    await svc.tick();
+    assert.deepEqual(client.calls.map((c) => c[0]), ['registerVoters'], 'its own vote is recognised');
+  });
+
+  test('waiting for the guardians is no failure', async () => {
+    const store = new MemStore();
+    const client = fakeClient();
+    client.info = { ...client.info, status: 'closed', threshold: 2 };
+    const events = [];
+    const svc = new RollupService({ store, client, config: {} });
+    svc.events = { emit: (type, data) => events.push([type, data.posted]) };
+    store.add(vote({ rollup: { electionId: 7, threshold: 2, guardians: [{ index: 1 }, { index: 2 }], synced: { commitments: [], disqualified: [] }, mailbox: [] } }));
+    await svc.tick();
+    assert.deepEqual(events, [['rollup.observed', undefined], ['rollup.threshold_not_met', 0], ['rollup.tick_ok', undefined]]);
+  });
+
+  test('one guardian alone cannot open a result', async () => {
+    const store = new MemStore();
+    const svc = new RollupService({ store, client: fakeClient(), config: {} });
+    store.add(vote());
+    await svc.prepare('e1');
+    await svc.enrollGuardian('e1', { identityKey: bc.identityKeypair().key.map(String) });
+    await assert.rejects(svc.publish('e1'), (err) => err.extra?.code === 'ONE_GUARDIAN_ALONE');
   });
 
   test('guardians enroll by identity key before publishing, and publish sends them to L1', async () => {
@@ -146,8 +210,8 @@ describe('rollup service rules (fake L1/L2)', () => {
     const e = store.add(vote({ rollup: { electionId: 7, guardians: [], synced: { commitments: [], disqualified: [] }, receipts: {}, mailbox: [] } }));
     const ctx = bc.contextOf({ chainId: 31337, rollup: client.address });
     const jointKey = bc.mulBase(5n);
-    const ballot = bc.encryptBallot({ ctx, electionId: 7, jointKey, optionCount: 3, choice: 1 });
-    const receipt = await svc.castBallot('e1', bc.toJSONSafe({ nullifier: 123n, ...ballot }));
+    const ballot = bc.encryptBallot({ ctx, electionId: 7, nullifier: 123n, jointKey, optionCount: 3, choice: 1 });
+    const receipt = await svc.castBallot('e1', bc.toJSONSafe({ nullifier: 123n, ...ballot }), { passHash: passHash(1) });
     assert.equal(receipt.status, 'pending');
     assert.equal(client.calls.find((c) => c[0] === 'submitBallot')[1].electionId, 7);
     const stored = JSON.stringify(bc.toJSONSafe(e));
@@ -191,18 +255,65 @@ describe('rollup service rules (fake L1/L2)', () => {
     const svc = new RollupService({ store, client, config: {} });
     store.add(vote({ rollup: { electionId: 7, guardians: [], synced: { commitments: [], disqualified: [] }, receipts: {}, mailbox: [] } }));
     const ctx = bc.contextOf({ chainId: 31337, rollup: client.address });
-    const ballot = () => bc.toJSONSafe({ nullifier: 55n, ...bc.encryptBallot({ ctx, electionId: 7, jointKey: bc.mulBase(5n), optionCount: 3, choice: 0 }) });
-    const first = svc.castBallot('e1', ballot());
-    await assert.rejects(svc.castBallot('e1', ballot()), (err) => err.extra?.code === 'NULLIFIER_USED' || err.code === 'NULLIFIER_USED');
+    const ballot = () => bc.toJSONSafe({ nullifier: 55n, ...bc.encryptBallot({ ctx, electionId: 7, nullifier: 55n, jointKey: bc.mulBase(5n), optionCount: 3, choice: 0 }) });
+    const first = svc.castBallot('e1', ballot(), { passHash: passHash(1) });
+    await assert.rejects(svc.castBallot('e1', ballot(), { passHash: passHash(2) }), (err) => err.extra?.code === 'NULLIFIER_USED');
     release();
     await first;
     client.receipt = async () => ({ status: 'pending' });
-    await assert.rejects(svc.castBallot('e1', ballot()), /already cast/);
+    await assert.rejects(svc.castBallot('e1', ballot(), { passHash: passHash(2) }), /already cast/);
     assert.equal(client.calls.filter((c) => c[0] === 'submitBallot').length, 1);
     // A ballot the batch rejected may be cast again.
     client.receipt = async () => ({ status: 'rejected', reason: 'not on the roll' });
-    await svc.castBallot('e1', ballot());
+    await svc.castBallot('e1', ballot(), { passHash: passHash(2) });
     assert.equal(client.calls.filter((c) => c[0] === 'submitBallot').length, 2);
+  });
+
+  test('one pass is one ballot: in parallel, after a refusal, and when the answer is lost', async () => {
+    const store = new MemStore();
+    const client = fakeClient();
+    const svc = new RollupService({ store, client, config: {} });
+    const e = store.add(vote({ rollup: { electionId: 7, guardians: [], synced: { commitments: [], disqualified: [] }, receipts: {}, mailbox: [] } }));
+    const ballot = (nullifier) => ({ nullifier, ciphertexts: [[[1n, 2n], [3n, 4n]]], proof: { a: 1n } });
+    const pass = { passHash: passHash(9) };
+    const spent = (err) => err.extra?.code === 'VOTE_PASS_SPENT';
+    const at = [];
+    let answer = async () => ({ status: 'pending', commitment: '1' });
+    client.submitBallot = async (b) => {
+      // The pass is already spent when the ballot leaves the node.
+      assert.equal(store.votePassSpent('e1', pass.passHash), true);
+      at.push(String(b.nullifier));
+      return answer();
+    };
+    await assert.rejects(svc.castBallot('e1', ballot(1n)), (err) => err.extra?.code === 'VOTE_PASS_REQUIRED');
+
+    // The operator refuses: nothing was cast, so the pass is good again.
+    answer = async () => {
+      throw new RollupError('ballot proof does not verify', { status: 400, code: 'L2_REJECTED' });
+    };
+    await assert.rejects(svc.castBallot('e1', ballot(1n), pass), /does not verify/);
+    assert.equal(store.votePassSpent('e1', pass.passHash), false);
+
+    // No answer: the operator may hold the ballot. The pass can only repeat that one ballot.
+    answer = async () => {
+      throw new RollupError('the L2 operator is unreachable', { status: 503, code: 'L2_UNREACHABLE' });
+    };
+    await assert.rejects(svc.castBallot('e1', ballot(1n), pass), /unreachable/);
+    await assert.rejects(svc.castBallot('e1', ballot(2n), pass), spent);
+    answer = async () => ({ status: 'pending', commitment: '1' });
+    const both = await Promise.allSettled([svc.castBallot('e1', ballot(1n), pass), svc.castBallot('e1', ballot(3n), pass)]);
+    assert.deepEqual(both.map((r) => r.status), ['fulfilled', 'rejected']);
+    await assert.rejects(svc.castBallot('e1', ballot(4n), pass), spent);
+    assert.deepEqual([...new Set(at)], ['1'], 'only one nullifier ever reached the operator');
+    assert.deepEqual(Object.keys(e.rollup.receipts), ['1']);
+    assert.deepEqual(e.rollup.attempts, {});
+
+    // Ten at once with a fresh pass: one ballot.
+    at.length = 0;
+    pass.passHash = passHash(10);
+    const ten = await Promise.allSettled(Array.from({ length: 10 }, (_, i) => svc.castBallot('e1', ballot(BigInt(100 + i)), pass)));
+    assert.equal(ten.filter((r) => r.status === 'fulfilled').length, 1);
+    assert.equal(at.length, 1);
   });
 });
 
@@ -239,6 +350,52 @@ describe('rollup client chain guard', () => {
       server.close();
     }
   });
+});
+
+describe('a contract from before December 2026', () => {
+  // A site that is updated keeps the contract it has. Two calls do not name the recipient there.
+  for (const older of [true, false]) {
+    test(`${older ? 'an older' : 'the present'} contract gets the calls it knows`, async () => {
+      const selectors = [];
+      const server = http.createServer((req, res) => {
+        let body = '';
+        req.on('data', (c) => (body += c));
+        req.on('end', () => {
+          const { id, method, params } = JSON.parse(body);
+          const selector = method === 'eth_call' ? params[0].data.slice(0, 10) : null;
+          const minBallots = selector === toFunctionSelector('MIN_BALLOTS()');
+          if (selector && !minBallots) selectors.push(selector);
+          let answer = { error: { code: -32601, message: 'the test ends here' } };
+          if (method === 'eth_chainId') answer = { result: '0x7a69' };
+          else if (minBallots && older) answer = { error: { code: 3, message: 'execution reverted', data: '0x' } };
+          else if (minBallots) answer = { result: `0x${'5'.padStart(64, '0')}` };
+          else if (selector) answer = { result: '0x' };
+          res.setHeader('content-type', 'application/json');
+          res.end(JSON.stringify({ jsonrpc: '2.0', id, ...answer }));
+        });
+      });
+      await new Promise((r) => server.listen(0, '127.0.0.1', r));
+      try {
+        const client = createRollupClient({
+          l1Rpc: `http://127.0.0.1:${server.address().port}`,
+          chainId: 31337,
+          address: `0x${'11'.repeat(20)}`,
+          privateKey: `0x${'22'.repeat(32)}`,
+        });
+        await assert.rejects(client.revealShare(1, 2, 3, 4n), RollupError);
+        await assert.rejects(client.expireShareDispute(1, 2, 3), RollupError);
+        assert.deepEqual(
+          selectors,
+          (older
+            ? ['revealShare(uint32,uint8,uint256)', 'expireShareDispute(uint32,uint8)']
+            : ['revealShare(uint32,uint8,uint8,uint256)', 'expireShareDispute(uint32,uint8,uint8)']
+          ).map((signature) => toFunctionSelector(signature)),
+        );
+      } finally {
+        server.close();
+      }
+    });
+  }
 });
 
 describe('civic vote through node, L2 operator and L1', { skip }, () => {
@@ -288,7 +445,7 @@ describe('civic vote through node, L2 operator and L1', { skip }, () => {
     // Two questions: where (3 options) and whether to build a pool (Yes / No / Abstain).
     const pool = { id: 'pool', prompt: 'Build a pool?', options: [{ id: 'y', label: 'Yes' }, { id: 'n', label: 'No' }, { id: 'x', label: 'Abstain' }] };
     store.add(vote({ startTime: now + 2 * 3600, cutoffTime: now + 3 * 3600, questions: [vote().questions[0], pool] }));
-    await svc.prepare('e1', { threshold: 2, minBallots: 3 });
+    await svc.prepare('e1', { threshold: 2, minBallots: 5 });
     const guardians = [1, 2, 3].map((index) => ({ index, ...bc.identityKeypair() }));
     for (const g of guardians) await svc.enrollGuardian('e1', { label: `G${g.index}`, identityKey: g.key.map(String) });
     let view = await svc.publish('e1');
@@ -318,13 +475,13 @@ describe('civic vote through node, L2 operator and L1', { skip }, () => {
     }
 
     // Registrations made on the node reach L1 at finalizeKey; the operator applies them.
-    const voters = [1, 2, 3, 4].map((i) => ({ secret: 500n + BigInt(i), commitment: bc.poseidon2(400n + BigInt(i), 500n + BigInt(i)) }));
+    const voters = [1, 2, 3, 4, 5].map((i) => ({ secret: 500n + BigInt(i), commitment: bc.poseidon2(400n + BigInt(i), 500n + BigInt(i)) }));
     for (const v of voters) store.registrations.push({ electionId: 'e1', identityCommitment: v.commitment.toString() });
     await anvil.warp(3601);
     view = await svc.finalizeKey('e1');
     assert.equal(view.l1.status, 'scheduled');
     await op.tick();
-    assert.equal(op.state.publicView(electionId).rollSize, 4);
+    assert.equal(op.state.publicView(electionId).rollSize, 5);
 
     // Voting: the browser's job, then POST /vote → castBallot.
     await anvil.warp(3601);
@@ -336,32 +493,34 @@ describe('civic vote through node, L2 operator and L1', { skip }, () => {
       [{ questionId: 'q', optionId: 'c' }, { questionId: 'pool', optionId: 'y' }],
       [{ questionId: 'q', optionId: 'a' }, { questionId: 'pool', optionId: 'x' }],
       [{ questionId: 'q', optionId: 'c' }, { questionId: 'pool', optionId: 'n' }],
+      [{ questionId: 'q', optionId: 'b' }, { questionId: 'pool', optionId: 'n' }],
       [{ questionId: 'q', optionId: 'c' }, { questionId: 'pool', optionId: 'y' }],
     ];
     for (const [i, a] of answers.entries()) {
       const body = encryptRollupBallot({ context, choices: rollupChoices(a, context), nullifier: bc.nullifierOf(voters[i].secret, electionId) });
-      await svc.castBallot('e1', body);
+      await svc.castBallot('e1', body, { passHash: passHash(20 + i) });
     }
     await op.tick();
     const receipt = await svc.receipt('e1', bc.nullifierOf(voters[0].secret, electionId));
     assert.equal(receipt.status, 'settled');
 
     // After the cutoff the node's tick closes the vote; guardians post shares; the node finalizes.
+    // Somebody clicks in the same moment: both must succeed.
     await anvil.warp(3601);
-    await svc.tick();
+    await Promise.all([svc.tick(), svc.close('e1'), svc.close('e1')]);
     await op.tick();
     view = await svc.view('e1');
     assert.equal(view.l1.status, 'closed');
     const accumulator = view.accumulator.map((w) => [w[0].map(BigInt), w[1].map(BigInt)]);
-    for (const g of guardians.slice(0, 2)) {
-      await svc.postShares('e1', g.index, bc.toJSONSafe(
+    await Promise.all(guardians.slice(0, 2).map((g) =>
+      svc.postShares('e1', g.index, bc.toJSONSafe(
         bc.decryptionShares({ ctx, electionId, index: g.index, secretShare: g.share, accumulator }),
-      ));
-    }
-    await svc.tick();
+      )),
+    ));
+    await Promise.all([svc.finalize('e1'), svc.tick(), svc.finalize('e1')]);
     view = await svc.view('e1');
     assert.equal(view.l1.status, 'finalized');
-    assert.deepEqual(view.result.counts, ['1', '0', '3', '2', '1', '1']);
+    assert.deepEqual(view.result.counts, ['1', '1', '3', '2', '2', '1']);
     assert.deepEqual(view.l1.questionSizes, [3, 3]);
   });
 });

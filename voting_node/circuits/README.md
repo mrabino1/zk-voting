@@ -1,6 +1,6 @@
 # Circuits
 
-**NOT FOR PROFIT** — civic public good. Not a commercial product. See [`/NOT_FOR_PROFIT.md`](../NOT_FOR_PROFIT.md).
+**NOT FOR PROFIT** — civic public good. Not a commercial product. See [`NOT_FOR_PROFIT.md`](../docs/NOT_FOR_PROFIT.md).
 
 Circom 2 circuits for ZK-Voting. The vote hasher is **Poseidon(2)** (`zk-voting.hash.poseidon-bn254-x5-t3-v1`), the circomlib bn254 parameter set, vendored as t=3 constants (not a full circomlib checkout). Hash versions: [`HASH_SCHEME.md`](./HASH_SCHEME.md).
 
@@ -9,7 +9,7 @@ Circom 2 circuits for ZK-Voting. The vote hasher is **Poseidon(2)** (`zk-voting.
 > them. See [`docs/audit/2026-12-06-bn254-advisory.md`](../../docs/audit/2026-12-06-bn254-advisory.md). The v2 prover is
 > `voting_node/prover` (Plonky2).
 
-**Proving path status: in progress.** Poseidon matches Circom, JS, the browser helper, and `PoseidonHasher`. A committed **untrusted** Vote(4) Groth16 fixture can be verified. There is **no** published ceremony. `MockVerifier` remains the Foundry unit-test default. Do not use the local keys for a binding election.
+**What still runs.** Poseidon matches Circom, JS, the browser helper, and `PoseidonHasher`. A committed **untrusted** Vote(4) Groth16 fixture can be verified. Nobody has held a ceremony, and nobody should. `MockVerifier` remains the Foundry unit-test default. Do not use the local keys for a vote.
 
 | File | Job |
 | --- | --- |
@@ -95,7 +95,7 @@ The vote circuit binds `ballotHash` to `Poseidon(choice, choiceRandomness)` with
 
 ---
 
-## Exact commands (proving path in progress)
+## Exact commands
 
 Circom 2.0+ and snarkjs. Powers of tau, zkeys, and `verification_key.json` live **outside git** (`circuits/build/` is gitignored). Wrapper: `node circuits/scripts/proving-path.mjs` or `npm run circuits:*`.
 
@@ -139,7 +139,7 @@ snarkjs zkey export solidityverifier build/vote_final.zkey build/vote_Groth16Ver
 
 **Do not** `export solidityverifier` onto `smart-contracts/src/zk/VoteVerifier.sol`. That file is the structural verifier with a zero VK. Deploy the generated contract and wrap it with `Groth16VerifierAdapter`.
 
-Ceremony status: **not done.** Phase-2 tooling (contribute, verify, beacon, export) is in [`circuits/scripts/ceremony.mjs`](./scripts/ceremony.mjs). The runbook is [`docs/CEREMONY.md`](../docs/CEREMONY.md). `npm run circuits:ceremony:toy` checks a published-entropy multi-contributor transcript. That run is not a ceremony, and the scripts cannot mark keys trusted.
+**No ceremony** was held for these circuits, and none should be. The phase-2 tooling (contribute, verify, beacon, export) is in [`circuits/scripts/ceremony.mjs`](./scripts/ceremony.mjs). The runbook is [`docs/CEREMONY.md`](../docs/CEREMONY.md). `npm run circuits:ceremony:toy` checks a published-entropy multi-contributor transcript. That run is not a ceremony, and the scripts cannot mark keys trusted.
 
 - **Foundry unit tests** use `MockVerifier` (`acceptAll = true`) and `KeccakHasher`.
 - **`UntrustedGroth16Test`** verifies the committed Vote(4) proof with the exported verifier. Missing files revert `GROTH16_KEYS_MISSING`.
@@ -169,10 +169,13 @@ Witness inputs for `vote` (JSON for snarkjs) look like:
 
 ---
 
-## What the Node expects
+## Who still uses them
 
-The Node (`apps/node`) may orchestrate proving in the browser or a helper; it must not be the only place a proof can be produced. `POST /api/elections/:id/vote` takes the Groth16 proof plus `publicInputs` and `encryptedBallot`, with a vote pass and no cookies. The voter's account is **not** the Merkle leaf and is **not** sitting next to the ballot.
+No vote that is counted.
 
-These circuits are the **poll** path. Civic votes use ZkVotingRollup, whose ballot proofs (0/1 and sum-to-one, in `apps/node/public/ballot-crypto.js`) are checked by the L2 operator; its batch circuit is not built yet ([`smart-contracts/docs/ROLLUP.md`](../../smart-contracts/docs/ROLLUP.md)).
+- **Polls.** A ballot comes with a blind vote pass, and carries proofs of another kind that it is a valid vote (P-256, [`docs/POLLS.md`](../docs/POLLS.md)). The node looks at a Groth16 proof (`apps/node/src/voteProof.mjs`) only when there is no pass, and that only the test suite can send (`allowMockProofs`).
+- **Civic votes** are proved with Plonky2, on the voter's device and by the L2 ([`prover`](../prover/README.md), [`ROLLUP-V2.md`](../../docs/proposals/ROLLUP-V2.md)).
+
+What is here stays for the fixtures of the Foundry tests and for whoever has to read an old transcript.
 
 See [`HASH_SCHEME.md`](./HASH_SCHEME.md), [`docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md), [`docs/PASSKEYS.md`](../docs/PASSKEYS.md), and [`packages/proof-helpers`](../packages/proof-helpers).

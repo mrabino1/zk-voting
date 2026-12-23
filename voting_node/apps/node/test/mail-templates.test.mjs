@@ -87,12 +87,11 @@ describe('role-promotion mail templates', () => {
       assert.match(rendered.subject, /ZK-Voting/);
       assert.match(rendered.text, /NOT FOR PROFIT/);
       assert.match(rendered.text, /not a vote receipt/i);
-      assert.match(rendered.text, /never written on chain/i);
       assert.match(rendered.html, /NOT FOR PROFIT/);
       assert.match(rendered.html, /not a vote receipt/i);
       assert.doesNotMatch(rendered.html, /<script>/);
       assert.match(rendered.html, new RegExp(escapeHtml('officer<script>')));
-      assert.match(rendered.html, /href="http:\/\/localhost:3000\/(admin|back-office)"/);
+      assert.match(rendered.html, /href="http:\/\/localhost:3000\/(site-admin|admin|office)"/);
     }
   });
 
@@ -251,7 +250,9 @@ describe('role-promotion mail API', () => {
     assert.equal(webhookPosts[0].json.nfp, true);
     assert.equal(webhookPosts[0].json.templateId, 'role_promoted.clerk');
     assert.equal(webhookPosts[0].json.to, 'north.clerk@example.gov');
-    assert.match(webhookPosts[0].json.text, /Demo jurisdiction/);
+    // The body that every site begins with goes by the name of the site.
+    assert.match(webhookPosts[0].json.text, /ZK-Voting/);
+    assert.doesNotMatch(webhookPosts[0].json.text, /Demo jurisdiction/);
     assert.match(webhookPosts[0].json.html, /NOT FOR PROFIT/);
   });
 
@@ -287,7 +288,7 @@ describe('role-promotion mail API', () => {
       jar: superJar,
     });
     assert.equal(full.status, 200);
-    assert.match(full.json.mail.html, /platform admin/i);
+    assert.match(full.json.mail.html, /you are now Admin/i);
     assert.doesNotMatch(full.json.mail.text, /Demo jurisdiction/);
   });
 
@@ -364,10 +365,11 @@ describe('role-promotion mail API', () => {
     assert.equal(granted.json.mail.reason, 'no_user');
   });
 
-  test('admin SPA includes the promotion-mail panel', async () => {
+  test('the back office says where the words of the emails are', async () => {
     const page = await api('GET', '/admin', { jar: superJar });
     assert.equal(page.status, 200);
-    assert.match(page.text, /Role-promotion emails/);
-    assert.match(page.text, /mail-template/);
+    assert.match(page.text, /href="\/site-admin\/mails"/);
+    const { json } = await api('GET', '/api/site-admin/texts?language=en', { jar: superJar });
+    assert.ok(json.texts.some((t) => t.kind === 'mail' && t.key === 'mail.role.subject'), 'the email to somebody with a new role can be reworded');
   });
 });

@@ -54,16 +54,70 @@ export function p256Negate(point) {
   return { x: point.x, y: point.y === 0n ? 0n : P - point.y };
 }
 
+// Jacobian coordinates {X, Y, Z} with x = X/Z², y = Y/Z³ (Z = 0 is the identity), so a scalar
+// multiplication costs one inversion instead of one per step. a = -3 formulas (EFD dbl-2001-b,
+// add-2007-bl / madd). Not constant time: BigInt is not either.
+function jDouble(p) {
+  if (!p || p.Z === 0n || p.Y === 0n) return null;
+  const delta = (p.Z * p.Z) % P;
+  const gamma = (p.Y * p.Y) % P;
+  const beta = (p.X * gamma) % P;
+  const alpha = (3n * mod(p.X - delta) * (p.X + delta)) % P;
+  const X = mod(alpha * alpha - 8n * beta);
+  const Z = mod((p.Y + p.Z) * (p.Y + p.Z) - gamma - delta);
+  const Y = mod(alpha * mod(4n * beta - X) - 8n * gamma * gamma);
+  return { X, Y, Z };
+}
+
+/** p (Jacobian) + q (affine). */
+function jAddAffine(p, q) {
+  if (!q) return p;
+  if (!p || p.Z === 0n) return { X: q.x, Y: q.y, Z: 1n };
+  const zz = (p.Z * p.Z) % P;
+  const u2 = (q.x * zz) % P;
+  const s2 = (((q.y * p.Z) % P) * zz) % P;
+  const h = mod(u2 - p.X);
+  const r = mod(s2 - p.Y);
+  if (h === 0n) return r === 0n ? jDouble(p) : null;
+  const hh = (h * h) % P;
+  const hhh = (h * hh) % P;
+  const v = (p.X * hh) % P;
+  const X = mod(r * r - hhh - 2n * v);
+  const Y = mod(r * mod(v - X) - p.Y * hhh);
+  return { X, Y, Z: (p.Z * h) % P };
+}
+
+function jToAffine(p) {
+  if (!p || p.Z === 0n) return null;
+  const zi = inv(p.Z);
+  const zi2 = (zi * zi) % P;
+  return { x: (p.X * zi2) % P, y: (((p.Y * zi2) % P) * zi) % P };
+}
+
 export function p256Mul(scalar, point) {
-  let k = mod(scalar, N);
+  return p256MulAdd(scalar, point, 0n, null);
+}
+
+/** a·A + b·B in one pass (Shamir's trick). Null points and zero scalars are the identity. */
+export function p256MulAdd(a, A, b, B) {
+  const ka = A ? mod(a, N) : 0n;
+  const kb = B ? mod(b, N) : 0n;
+  const both = ka && kb ? p256Add(A, B) : null;
   let acc = null;
-  let base = point;
-  while (k > 0n) {
-    if (k & 1n) acc = p256Add(acc, base);
-    base = p256Add(base, base);
-    k >>= 1n;
+  for (let i = BigInt(Math.max(ka.toString(2).length, kb.toString(2).length)) - 1n; i >= 0n; i -= 1n) {
+    acc = jDouble(acc);
+    const bitA = (ka >> i) & 1n;
+    const bitB = (kb >> i) & 1n;
+    if (bitA && bitB) acc = jAddAffine(acc, both);
+    else if (bitA) acc = jAddAffine(acc, A);
+    else if (bitB) acc = jAddAffine(acc, B);
   }
-  return acc;
+  return jToAffine(acc);
+}
+
+export function p256Equal(p, q) {
+  if (!p || !q) return !p && !q;
+  return p.x === q.x && p.y === q.y;
 }
 
 function hex32(value) {

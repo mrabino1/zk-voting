@@ -50,7 +50,7 @@ async function cast(fx, poll, account, answers, { issuedAt = fx.clock.t } = {}) 
 async function closeTally(fx, poll, admin) {
   fx.chain.mine({ timestamp: BigInt(fx.clock.t + 400) });
   const close = await fx.chain.blockBeforeTimestamp(fx.clock.t + 400);
-  fx.chain.finalizeThrough(close.number);
+  fx.chain.finalizeThrough(close.number + 1n);
   fx.clock.t += 400;
   const tallied = await fx.api('POST', `/api/polls/${poll.id}/tally?wait=1`, { jar: admin.jar });
   assert.equal(tallied.status, 200, tallied.text);

@@ -34,8 +34,7 @@ redact_rpc() {
 cmd_data_status() {
   source_project_env
   echo
-  printf '%s%s%s\n' "$BLD" "JSON data store (no SQL database)" "$RST"
-  echo "  this repo has no db:push / db:migrate — clerks write $STORE_FILE"
+  printf '%s%s%s\n' "$BLD" "JSON data store (development; with Docker the data is in Postgres)" "$RST"
   echo "  path      $STORE_FILE"
   if [[ ! -f "$STORE_FILE" ]]; then
     warn "  missing — Node will create it on first boot"

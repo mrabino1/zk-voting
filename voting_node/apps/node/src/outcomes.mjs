@@ -13,7 +13,8 @@ import {
   presentElection,
   rollFixed,
 } from './electionState.mjs';
-import { buildAuditorPack } from './auditorPack.mjs';
+import { buildAuditorPack, rollupOf } from './auditorPack.mjs';
+import { publicRoots } from './civicRoll.mjs';
 import { sealedResultsBody, voteResultsSealed } from './electionType.mjs';
 import { buildResults } from './results.mjs';
 import { verifyAuditorBundle } from '../../../tools/auditor/verify.mjs';
@@ -157,8 +158,8 @@ function chainStatusView(election, deps) {
     rollup: election.rollup?.electionId
       ? {
           electionId: election.rollup.electionId,
-          address: deps.rollup?.client?.address || null,
-          chainId: deps.rollup?.client?.chainId || null,
+          address: rollupOf(deps, election)?.address || null,
+          chainId: rollupOf(deps, election)?.chainId || null,
         }
       : null,
   };
@@ -169,15 +170,15 @@ function freezeView(election) {
     rollFrozen: Boolean(election.rollFrozen),
     frozenAt: election.frozenAt || null,
     lateUpdateAllowed: Boolean(election.lateUpdateAllowed),
-    frozenEligibleRoot: election.frozenEligibleRoot || null,
-    frozenDisqualificationRoot: election.frozenDisqualificationRoot || null,
+    frozenEligibleRoot: publicRoots(election).frozenEligibleRoot,
+    frozenDisqualificationRoot: publicRoots(election).frozenDisqualificationRoot,
   };
 }
 
 function rootsView(election) {
   return {
-    eligibleRoot: election.eligibleRoot || null,
-    disqualificationRoot: election.disqualificationRoot || null,
+    eligibleRoot: publicRoots(election).eligibleRoot || null,
+    disqualificationRoot: publicRoots(election).disqualificationRoot || null,
     ballotSpecHash: election.ballotSpecHash || null,
   };
 }
@@ -242,6 +243,7 @@ export function presentOutcomeSummary(election, deps, opts = {}) {
     ...publicIdFields(election),
     title: election.title,
     jurisdictionId: election.jurisdictionId,
+    jurisdictionName: dto.jurisdictionName,
     phase,
     phaseLabel: PHASE_LABELS[phase],
     state,
@@ -252,6 +254,7 @@ export function presentOutcomeSummary(election, deps, opts = {}) {
     cutoffTime: election.cutoffTime,
     rollFrozen: Boolean(election.rollFrozen),
     tallied: dto.resultsSealed ? false : tallied,
+    cancelled: dto.cancelled ?? null,
     electionType: dto.electionType,
     electionTypeName: dto.electionTypeName,
     resultsSealed: Boolean(dto.resultsSealed),
@@ -303,11 +306,13 @@ export function presentOutcomeDetail(election, deps, opts = {}) {
     ...publicIdFields(election),
     title: election.title,
     jurisdictionId: election.jurisdictionId,
+    jurisdictionName: dto.jurisdictionName,
     phase,
     phaseLabel: PHASE_LABELS[phase],
     phaseNote: PHASE_NOTES[phase],
     state,
     stateName: dto.stateName || STATE_NAMES[state],
+    cancelled: dto.cancelled ?? null,
     electionType: dto.electionType,
     electionTypeName: dto.electionTypeName,
     resultsSealed: sealed,

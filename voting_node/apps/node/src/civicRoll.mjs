@@ -11,7 +11,9 @@ import { keccak256, stringToHex } from 'viem';
 
 import { HttpError } from './http.mjs';
 import { personEmailMethods } from './identity.mjs';
+import { renderMail, whenFor } from './mails/index.mjs';
 import { toBytes32 } from './merkle.mjs';
+import { formatWhen } from './notify.mjs';
 
 /** Shortest public reason accepted when an election is cancelled. */
 export const CANCEL_REASON_MIN = 10;
@@ -23,11 +25,32 @@ export const ROLL_CLOSE_WARNING_SECONDS = 24 * 3600;
 
 export const isPublishedToL1 = (election) => Boolean(election?.rollup?.electionId);
 
-/** When new names stop reaching the roll: startTime for a civic vote on L1; null otherwise. */
+/**
+ * When new names stop reaching the roll. A vote on ZkVotingRollupV2: some time before the start,
+ * so that the whole roll can go to L1 at once and be in a batch by then. A vote on the first
+ * rollup: at the start, once it is on L1. Null otherwise.
+ */
 export function rollCloseTime(election) {
-  if (!isPublishedToL1(election)) return null;
-  const t = Number(election.startTime);
-  return Number.isFinite(t) ? t : null;
+  const t = Number(election?.startTime);
+  if (!Number.isFinite(t)) return null;
+  if (election.rollup?.version === 2) return t - (Number(election.rollup.rollLead) || 0);
+  return isPublishedToL1(election) ? t : null;
+}
+
+/**
+ * Until when somebody can be taken off the roll of a civic vote, in seconds. After registration has
+ * closed the roll is written to L1, and written again if it gets shorter. Shortly before the start
+ * that would come too late: it has to be in a batch by then.
+ */
+export function rollFinalTime(election) {
+  if (election?.rollup?.version !== 2 || !election.rollup.electionId) return null;
+  return Number(election.startTime) - (Number(election.rollup.rollLead) || 0) / 3;
+}
+
+/** The same for whoever takes somebody off: the site needs a moment to notice. */
+export function rollIsFinal(election, now) {
+  const at = rollFinalTime(election);
+  return at != null && now >= at - Math.min(60, (Number(election.rollup.rollLead) || 0) / 6);
 }
 
 /** True once the roll can take no new or replaced names. */
@@ -51,7 +74,7 @@ export function assertRollOpenOnL1(election, now) {
   if (election?.cancelled) throw cancelledError();
   const close = rollCloseTime(election);
   if (close != null && now >= close) {
-    throw new HttpError(409, 'registration closed when voting opened: new names can no longer reach the roll on L1', {
+    throw new HttpError(409, 'registration is closed: new names can no longer reach the roll on L1', {
       code: 'ROLL_CLOSED',
       closedAt: close,
     });
@@ -74,12 +97,34 @@ export function syncedToL1(election, identityCommitment) {
 }
 
 /**
+ * What may be public of this site's own roll: nothing on ZkVotingRollupV2. There the roll is on L1, sorted, so that
+ * nobody sees who was admitted when. This site's tree is in the order of admission, and whoever saw its root change and
+ * knows the entries on L1 could work that order out; with few voters, from the last root alone.
+ */
+export function publicRoots(election) {
+  const own = election.rollup?.version !== 2;
+  return {
+    eligibleRoot: own ? election.eligibleRoot ?? null : null,
+    disqualificationRoot: own ? election.disqualificationRoot ?? null : null,
+    frozenEligibleRoot: own ? election.frozenEligibleRoot || null : null,
+    frozenDisqualificationRoot: own ? election.frozenDisqualificationRoot || null : null,
+  };
+}
+
+/** Of an event in the public log that is about somebody's place on the roll: the entry and the roots, where they may be public. */
+export function publicRollChange(election, identityCommitment) {
+  if (election.rollup?.version === 2) return {};
+  return { identityCommitment, eligibleRoot: election.eligibleRoot, disqualificationRoot: election.disqualificationRoot };
+}
+
+/**
  * Where a voter stands, in words the voter page can show:
  *   on_l1        — on the roll held on L1; can vote once voting opens
  *   waiting_l1   — approved here, waiting for the node to send it to L1 (before voting opens)
  *   approved     — on this node's roll (polls, and civic votes not yet on L1)
  *   pending      — waiting for a registrar or clerk
  *   too_late     — approved or requested, but voting opened before it reached L1
+ *   not_admitted — requested, but registration ended before anybody approved it (ZkVotingRollupV2)
  *   closed       — no request, and the roll is closed
  *   disqualified — on the roll, then disqualified
  *   not_registered
@@ -87,13 +132,16 @@ export function syncedToL1(election, identityCommitment) {
 export function rollStage({ election, link, pending, disqualified = false, now }) {
   const closed = rollClosed(election, now);
   const onL1 = isPublishedToL1(election);
+  const v2 = election?.rollup?.version === 2;
   if (link) {
     if (disqualified) return 'disqualified';
     if (!onL1) return 'approved';
     if (syncedToL1(election, link.identityCommitment)) return 'on_l1';
-    return closed ? 'too_late' : 'waiting_l1';
+    // On ZkVotingRollupV2 registration ends some time before voting starts, and in between the whole
+    // roll goes to L1.
+    return closed && (!v2 || now >= Number(election.startTime)) ? 'too_late' : 'waiting_l1';
   }
-  if (pending) return closed ? 'too_late' : 'pending';
+  if (pending) return !closed ? 'pending' : v2 ? 'not_admitted' : 'too_late';
   if (closed || election?.cancelled) return 'closed';
   return 'not_registered';
 }
@@ -175,7 +223,11 @@ export function listEntryForUser(election, user) {
   const keyHash = user.personKeyHash ? String(user.personKeyHash).toLowerCase() : null;
   return (
     entries.find(
-      (e) => (e.kind === 'email' && emails.has(e.value)) || (e.kind === 'voterId' && keyHash && e.value === keyHash),
+      (e) =>
+        (e.kind === 'email' && emails.has(e.value)) ||
+        (e.kind === 'voterId' && keyHash && e.value === keyHash) ||
+        // Somebody who was approved for this vote or an earlier one (store.askToRegisterAgain).
+        (e.kind === 'user' && e.value === user.id),
     ) || null
   );
 }
@@ -188,6 +240,7 @@ export function publicEligibilitySummary(election) {
     total: entries.length,
     emails: entries.filter((e) => e.kind === 'email').length,
     voterIds: entries.filter((e) => e.kind === 'voterId').length,
+    people: entries.filter((e) => e.kind === 'user').length,
     invited: entries.filter((e) => e.invitedAt).length,
     imports: (list?.imports || []).map((i) => ({ at: i.at, by: i.by, added: i.added, total: i.total })),
   };
@@ -233,30 +286,11 @@ export function createRecoveryCodes({ nowMs = () => Date.now() } = {}) {
   };
 }
 
-export function recoveryCodeEmail({ code, product, electionTitle }) {
-  const lines = [
-    `Your ${product} code to replace a lost device for "${electionTitle}" is ${code}.`,
-    '',
-    'It expires in 15 minutes. A registrar or clerk still has to approve the change.',
-    'If you did not ask for this, ignore this message and tell the election office.',
-    '',
-    'NOT FOR PROFIT — civic public good. Not a commercial product.',
-  ];
-  return { subject: `${product} lost-device code`, text: lines.join('\n') };
-}
+export const recoveryCodeEmail = ({ code, electionTitle, locale }) =>
+  renderMail('lostDevice', { locale, vars: { code, election: electionTitle, minutes: RECOVERY_CODE_TTL_MS / 60_000 } });
 
-export function invitationEmail({ product, electionTitle, registerUrl, closesAt }) {
-  const lines = [
-    `You are on the list of people who may vote in "${electionTitle}".`,
-    '',
-    `To get on the roll, sign in with this email address and request registration: ${registerUrl}`,
-    'Because your address is on the eligibility list, the request is approved without waiting for an officer.',
-    closesAt ? `Registration closes when voting opens: ${new Date(closesAt * 1000).toUTCString()}.` : '',
-    '',
-    'NOT FOR PROFIT — civic public good. Not a commercial product.',
-  ].filter((l) => l !== null);
-  return { subject: `${product}: you are invited to register for ${electionTitle}`, text: lines.join('\n') };
-}
+export const invitationEmail = ({ electionTitle, registerUrl, closesAt, locale }) =>
+  renderMail('rollInvitation', { locale, vars: { election: electionTitle, url: registerUrl, closes: whenFor(locale, closesAt) } });
 
 export function normalizeCancelReason(reason) {
   const text = String(reason ?? '').trim().replace(/\s+/g, ' ');
@@ -294,26 +328,7 @@ export const RECOVERY_REASON_CODE = 4; // DUPLICATE_IDENTITY
  * What a voter is told when their commitment goes on the roll. A civic vote is only
  * votable once the node has sent the commitment to L1, so it never says "registered" alone.
  */
-export function registeredNotice(election, { how = 'officer', isCivicVote = false } = {}) {
-  const title = election.title;
-  if (how === 'recovery') {
-    return {
-      title: 'New device approved',
-      body: `Your new passkey replaces the lost one on the roll for ${title}. The old one can no longer vote. Choice is never shown here.`,
-    };
-  }
-  const by =
-    how === 'eligibility_list'
-      ? 'Your email or voter id is on the eligibility list, so your request was approved'
-      : how === 'copied'
-        ? 'Your identity from an earlier election was copied to the roll'
-        : 'A civil officer approved your registration';
-  if (isCivicVote) {
-    const opens = Number.isFinite(Number(election.startTime)) ? new Date(Number(election.startTime) * 1000).toUTCString() : 'voting opens';
-    return {
-      title: 'Approved — waiting to be sent to L1',
-      body: `${by} for ${title}. This node sends it to the roll on L1 before voting opens (${opens}). Check your status on the vote page. Choice is never shown here.`,
-    };
-  }
-  return { title: 'You are registered', body: `${by} for ${title}. Choice is never shown here.` };
+export function registeredNotice(election, { how = 'officer' } = {}) {
+  const vars = { title: election.title, start: formatWhen(election.startTime) };
+  return { key: how === 'recovery' ? 'newDevice' : 'registered', vars, link: `/vote/${encodeURIComponent(election.id)}` };
 }

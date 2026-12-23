@@ -6,6 +6,7 @@
 
 import { redactL1RpcAuth } from '../../../../l2/l1RpcAuth.js';
 import { auditRollupElection } from '../../../../tools/auditor/rollup.mjs';
+import { auditV2 } from './auditV2.mjs';
 
 const FINAL = new Set(['finalized', 'withheld', 'halted']);
 const OPEN_TTL_MS = 60_000;
@@ -17,13 +18,19 @@ const cache = new Map();
  */
 export async function rollupAudit(election, deps, { now = Date.now() } = {}) {
   const id = election?.rollup?.electionId;
-  const cfg = deps.config?.rollup;
+  const second = election?.rollup?.version === 2;
+  const cfg = second ? deps.config?.rollup : (deps.config?.rollupV1 ?? deps.config?.rollup);
   if (!id || !cfg?.l1Rpc || !cfg?.address) return null;
   const key = `${cfg.address}:${id}`;
   const hit = cache.get(key);
   if (hit && (hit.final || now - hit.at < OPEN_TTL_MS)) return hit.value;
   let value;
   try {
+    if (second) {
+      value = await auditV2(election, deps.rollup.of(election));
+      cache.set(key, { value, at: now, final: ['counted', 'withheld', 'cancelled', 'unopened'].includes(value?.summary.status) });
+      return value;
+    }
     const audit = await auditRollupElection({
       rpc: cfg.l1Rpc,
       rollup: cfg.address,

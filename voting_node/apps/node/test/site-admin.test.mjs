@@ -188,6 +188,12 @@ describe('site admin: roles, layout, plugins', () => {
     assert.equal(pub.json.layout.branding.productName, 'ZK-Voting');
     const css = await api('GET', '/api/layout/theme.css');
     assert.match(css.text, /--focus:\s*#1d4ed8/);
+    // Every page links it from the server, Site admin and the docs too, under a name that changes with it.
+    for (const page of ['/', '/docs', '/site-admin']) {
+      const linked = /href="(\/api\/layout\/theme-[0-9a-f]{16}\.css[^"]*)"/.exec((await api('GET', page, { jar: jars.super })).text)?.[1];
+      assert.ok(linked, page);
+      assert.match((await fetch(base + linked)).headers.get('cache-control'), /immutable/);
+    }
   });
 
   test('layout rejects unsafe hrefs and theme values', async () => {

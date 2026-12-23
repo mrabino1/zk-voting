@@ -1,16 +1,53 @@
 # Independent auditor tooling
 
-**NOT FOR PROFIT** — civic public good. Not a commercial product. See [`/NOT_FOR_PROFIT.md`](../NOT_FOR_PROFIT.md).
+**NOT FOR PROFIT** — civic public good. Not a commercial product. See [`/NOT_FOR_PROFIT.md`](./NOT_FOR_PROFIT.md).
 
 This pack lets an observer, losing candidate, or court **export public election artifacts** and **verify tally / uniqueness invariants offline** without the Node’s private database (`apps/node/data/zk-voting.json`). The Node is allowed to be down. Canonical truth is the chain; the Node may publish a convenience JSON pack of already-public fields.
 
-It does **not** replace a trusted-setup ceremony.
+---
+
+## Civic votes: `verify-vote`
+
+The contract checks every ballot, every sum and the result itself: a wrong count has no proof, whoever runs the site. What
+is left for an observer is to see that the vote on Ethereum is the one that people were shown, and what came out. That
+takes the address of any page of the vote, and an Ethereum server that you trust:
+
+```bash
+git clone https://github.com/mrabino1/zk-voting.git && cd zk-voting/voting_node && npm ci
+node tools/auditor/cli.mjs verify-vote https://vote.example.org/elections/ID/results --rpc "$L1_RPC" --contract 0x…
+```
+
+It prints the questions with the numbers that Ethereum has, and what it has checked:
+
+| Check | What it means |
+| --- | --- |
+| `contract` | The vote is on the contract that you have named. Without `--contract`, compare the address in the answer with an [official source](../../README.md#contract-address) yourself. |
+| `questionsOnL1` | Ethereum has the hash of the questions and options that you read here. |
+| `guardiansSigned` | Every guardian has signed them, with the times, the key and the rules. |
+| `timesOnL1`, `threshold` | Ethereum has the same start and end, and the same number of guardians and ballots for a result. |
+| `countsFit` | In every question the numbers add up to the number of ballots. |
+| `proofsChecked` | The contract checks proofs. On a practice chain it believes whoever runs the site, and the answer says so. |
+
+On the server of the site everything for it is there already, and the practice chain can only be reached from there:
+
+```bash
+docker compose exec node node ../../tools/auditor/cli.mjs verify-vote http://127.0.0.1:3000/elections/ID --rpc http://l1:8545
+```
+
+The site is asked for the signed papers only (`GET /api/elections/ID/rollup/papers`), and none of what it says is believed.
+Keep a copy of that answer during the vote, and the check needs nothing from the site later. Exit code 0: in order; 2: not in
+order; 3: in order, but only practice; 1: it could not be checked. `--json` is for programs.
+
+What nobody can see from outside: whether the people whom the registrar has admitted are the right ones. The roll is on
+Ethereum as a list of numbers, so its length and every change are public.
+
+The site makes the same check for its visitors (`/outcomes/ID`).
 
 ---
 
-## Civic votes: `verify-rollup`
+## Votes on the first contract: `verify-rollup`
 
-A civic vote is audited from Ethereum alone. Give it an RPC, the ZkVotingRollup address and the
+This is for votes from before December 2026 (`ZkVotingRollup`). They are audited from Ethereum alone. Give the program an RPC, the ZkVotingRollup address and the
 L1 election id (`rollupElectionId`); it needs neither the Node nor the L2 operator:
 
 ```bash
@@ -133,12 +170,21 @@ node tools/auditor/cli.mjs verify --file poll-bundle.json --offline
 node tools/auditor/cli.mjs verify --file poll-bundle.json --rpc "$TOKEN_RPC_1"
 ```
 
-`--offline` checks signatures, one row per address, choices, weighted math, `resultHash`, and `ballotsRoot`. `--rpc` re-derives each final weight from the token chain. Civic `verifyAuditorBundle` is unchanged. The Node route is `GET /api/polls/:id/artifacts` when `POLLS_ENABLED=1`.
+**Offline** the auditor checks that the pack agrees with itself and with the voters' signatures:
 
-The report has a `status`: `verified`, `failed`, or `pending_disclosure`. The CLI exits 0, 2, or 3 for them.
+- the rules shown hash to `pollParamsHash`, and the title, questions and options to `ballotSpecHash`;
+- every ballot is for this poll, signed inside the voting time by its address, follows the question's rules, and its `ballotDigest` is what was signed (with [signature format 3](./POLLS.md#holding-is-the-only-credential) that includes the poll's words and rules);
+- one ballot per address, and each status follows from its weight and the minimum;
+- the count, turnout, quorum, outcome, `ballotsRoot` and `resultHash` follow from the ballots.
+
+Token weights, the close block and the total supply are then still what the Node says, so the best offline answer is `consistent`, and `notChecked` lists what it does not cover. **With `--rpc`** they are read from Ethereum again: each weight, the last block before the cutoff, the supply, the snapshot block (also against an announced snapshot time), and the start block when tokens must be held since voting opened. Then the answer can be `verified`. Use an RPC of your own choice, not the Node's.
+
+A pack cannot show that a ballot was left out. Look up an address you know on the poll page, or compare the pack with a voter's receipt.
+
+The Node route is `GET /api/polls/:id/artifacts` when `POLLS_ENABLED=1`. The report has a `status`: `verified`, `consistent`, `failed`, or `pending_disclosure`. The CLI exits 0 for the first two, 2, or 3.
 
 **Pending disclosure.** Each ballot's choice stays private until its disclosure hour ends, but the result's `ballotsRoot` and counts cover every ballot. A pack downloaded right after the tally can therefore miss the last hour's ballots. The pack says so: `complete: false`, `ballotCount` (all ballots), and `pendingDisclosure` with the number withheld and `completeAfter` (unix time). The auditor still checks the disclosed ballots (signatures, choices, proofs, weights with `--rpc`) but does not recompute the root or the tally, and reports `pending_disclosure`. Download the pack again after `completeAfter` for a full check. We chose this over publishing hashes of the withheld rows: a row hash can be brute-forced over the few options and reveal a choice early. A pack that says `complete: true` but is missing a ballot fails.
 
-**Contract wallets (ERC-1271).** Offline, a contract-wallet ballot cannot be checked; the report lists it under `contractSignatures` as `unverified (contract wallet)` (`summary.contractWalletsUnverified`). With `--rpc`, the auditor calls `isValidSignature(hash, sig)` on the voter contract at the ballot's vote block, then at the latest block if that fails (a wallet deployed or rotated later). Each entry says which: `at: "vote_block"` or `at: "latest"`. A signature neither accepts fails the audit.
+**Contract wallets (ERC-1271).** Offline, a contract-wallet ballot cannot be checked; the report lists it under `contractSignatures` as `unverified (contract wallet)` (`summary.contractWalletsUnverified`). With `--rpc`, the auditor calls `isValidSignature(hash, sig)` on the voter contract at the block where the Node asked (`sigBlock`, reported as `at: "checked_block"`). Packs from before that block was kept are asked at the ballot's vote block, then at the latest block (`at: "vote_block"` or `at: "latest"`). A signature the contract does not accept fails the audit.
 
 **Exclusions.** If an operator excluded `erc20_votes` ballots after a checkpoint mismatch (see [POLLS.md](./POLLS.md#tally)), the result lists each one in `exclusions` (inside `resultHash`) with the `BALLOTS_EXCLUDED` flag. The auditor fails a pack where an excluded ballot is not listed, or a listed one is not marked excluded.

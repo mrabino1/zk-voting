@@ -1,0 +1,10 @@
+# NOT FOR PROFIT. The client is for browsers: `cargo build --release` gives
+# target/wasm32-unknown-unknown/release/zk_voting_client.wasm.
+[build]
+target = "wasm32-unknown-unknown"
+rustflags = ["-C", "target-feature=+simd128"]
+
+[env]
+# A library puts random numbers into what it builds. Fixed, so that everybody who builds the
+# same source gets the same file. They only spread keys in hash tables.
+CONST_RANDOM_SEED = "zk-voting"

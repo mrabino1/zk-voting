@@ -8,11 +8,14 @@
 #   curl -fsS http://127.0.0.1:3001/health    # "mode":"standby"
 #   curl -fsS http://127.0.0.1:3000/health    # "mode":"active"
 #
-# There is no l2-next. The rollup operator has no writer lease yet, and two
-# operators on one l2-data volume would commit conflicting batches. Update the
-# l2 service by recreating it (stop, then start). While it is down the node
-# answers ballot submissions with 503 L2_UNREACHABLE and the voter retries;
-# nothing is lost, because a ballot is only accepted once the operator queues it.
+# There is no l2-next. The L2 operator has no writer lease, and two on one
+# l2-data volume, with one key, would write the same files. (Two with a key and a
+# volume of their own get along: docs/L2.md.) Update the l2 service by recreating
+# it (stop, then start). While it is down a ballot of a civic vote gets a 502, and
+# the voter's device sends it again by itself for some 25 seconds. A ballot of a
+# vote on the first contract gets a 503 L2_UNREACHABLE, and the voter tries again.
+# What the operator has accepted is in its files. Not around the end of a vote:
+# docs/ROLLING_UPDATES.md.
 
 name: zk-voting
 
@@ -29,8 +32,12 @@ services:
       HOST: "0.0.0.0"
       PORT: "3000"
       DATA_DIR: /data
-      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL to postgres://USER:PASSWORD@db:5432/DB}
-      CHAIN_ID: ${CHAIN_ID:-27427}
+      INSTALL_DIR: /install
+      POSTGRES_USER: ${POSTGRES_USER:-zkvote}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+      POSTGRES_DB: ${POSTGRES_DB:-zkvote}
+      DATABASE_URL: ${DATABASE_URL:-}
+      CHAIN_ID: ${CHAIN_ID:-}
       VOTE_FQDN: ${VOTE_FQDN:-}
       RP_ID: ${RP_ID:-localhost}
       WEBAUTHN_ORIGINS: ${WEBAUTHN_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
@@ -40,23 +47,28 @@ services:
       SUPER_ADMIN_EMAIL: ${SUPER_ADMIN_EMAIL:-}
       # Empty or omitted is a real election. Set true or 1 only on the public demo.
       IS_DEMO: ${IS_DEMO:-}
-      DISCLOSURE_INTERVAL_SECONDS: ${DISCLOSURE_INTERVAL_SECONDS:-3600}
+      DISCLOSURE_INTERVAL_SECONDS: ${DISCLOSURE_INTERVAL_SECONDS:-}
       ALLOW_DEV_LOGIN: ${ALLOW_DEV_LOGIN:-}
       # Same rollup settings as the active Node. Standby does not send L1 transactions.
-      L1_RPC: ${L1_RPC:-http://l1:8545}
+      L1_RPC: ${L1_RPC:-}
       L1_RPC_AUTH_TOKEN: ${L1_RPC_AUTH_TOKEN:-}
       L1_CHAIN_ID: ${L1_CHAIN_ID:-}
       ROLLUP_ADDRESS: ${ROLLUP_ADDRESS:-}
       ROLLUP_DEPLOYMENT_FILE: ${ROLLUP_DEPLOYMENT_FILE:-}
+      ROLLUP_VERSION: ${ROLLUP_VERSION:-}
+      ROLLUP_L2_ID: ${ROLLUP_L2_ID:-}
+      ROLLUP_DEPLOY_BLOCK: ${ROLLUP_DEPLOY_BLOCK:-}
+      ROLLUP_V1_DEPLOYMENT_FILE: ${ROLLUP_V1_DEPLOYMENT_FILE:-}
       ROLLUP_JURISDICTION_ID: ${ROLLUP_JURISDICTION_ID:-}
       ROLLUP_PRIVATE_KEY: ${ROLLUP_PRIVATE_KEY:-}
       L2_URL: http://l2:8546
-      L2_BALLOT_TOKEN: ${L2_BALLOT_TOKEN:?Set L2_BALLOT_TOKEN}
+      L2_BALLOT_TOKEN: ${L2_BALLOT_TOKEN:-}
       # Empty or false: l2 exits if the rollup is not usable. 1: l2 stays up
       # degraded and retries. The node reports that state from l2 /health.
       L2_ALLOW_DEGRADED: ${L2_ALLOW_DEGRADED:-}
     volumes:
       - node-data:/data
+      - install:/install
       - l1-deployment:/deployments:ro
     depends_on:
       db:
@@ -72,6 +84,7 @@ services:
 
 volumes:
   node-data:
+  install:
   l1-deployment:
 
 networks:

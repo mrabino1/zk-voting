@@ -8,9 +8,11 @@
  * go to the node. The curve work takes well under a second, so it runs on the page.
  */
 
-import { localeTag, onLocaleChange, t } from "./i18n.js";
+import { noAnswer, serverError } from "./errors.js";
+import { onLocaleChange, regionTag, t } from "./i18n.js";
 import * as bc from "./ballot-crypto.js";
 import * as core from "./guardian-core.js";
+import { present } from "./nodes.js";
 
 const root = document.getElementById("g-root");
 const flashEl = document.getElementById("g-flash");
@@ -61,14 +63,9 @@ async function http(path, { method = "GET", body } = {}) {
     credentials: "same-origin",
     headers: { accept: "application/json", ...(body !== undefined ? { "content-type": "application/json" } : {}) },
     body: body !== undefined ? JSON.stringify(bc.toJSONSafe(body)) : undefined,
-  });
+  }).catch((err) => Promise.reject(noAnswer(err)));
   const json = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const err = new Error(json.error || `HTTP ${res.status}`);
-    err.status = res.status;
-    err.code = json.code;
-    throw err;
-  }
+  if (!res.ok) throw serverError(res.status, json);
   return json;
 }
 
@@ -108,7 +105,7 @@ async function downloadBackup() {
 // ------------------------------------------------------------------------ data
 
 const mySlot = () => state.seat?.slots?.[0] || null;
-const fmt = (s) => new Intl.DateTimeFormat(localeTag(), { dateStyle: "medium", timeStyle: "short" }).format(new Date(Number(s) * 1000));
+const fmt = (s) => new Intl.DateTimeFormat(regionTag(), { dateStyle: "medium", timeStyle: "short" }).format(new Date(Number(s) * 1000));
 
 async function load() {
   state.user = await http("/api/me").then((r) => r.user || null).catch(() => null);
@@ -124,8 +121,15 @@ async function load() {
     sessionStorage.removeItem(`zkv-guardian-invite:${state.electionId}`);
     history.replaceState(null, "", window.location.pathname);
   }
+  const view = await http(base());
+  if (view.version === 2) {
+    // A vote on ZkVotingRollupV2 has other steps, and a page of its own.
+    const { mountGuardianV2 } = await import("./guardian-v2.js");
+    await mountGuardianV2({ root, flash, el, http, electionId: state.electionId, user: state.user });
+    return true;
+  }
   state.seat = await http(`${base()}/guardians/me`);
-  state.view = bc.fromJSONSafe(await http(base()));
+  state.view = bc.fromJSONSafe(view);
 }
 
 async function refresh() {
@@ -281,7 +285,21 @@ function keyPanel(slot) {
   if (state.me) {
     const key = core.publicKeyOf(state.me);
     kids.push(
-      el("p", { class: "field-hint" }, t("guardian.keyReady", { fingerprint: `${key[0].slice(0, 6)}…${key[0].slice(-4)}` })),
+      el("p", { class: "field-hint" }, t("guardian.keyReady")),
+      el("p", {}, el("code", { class: "guardian-fingerprint" }, core.keyFingerprint(key))),
+      state.view?.published && state.view.l1
+        ? el(
+            "details",
+            {},
+            el("summary", {}, t("guardian.checkTitle")),
+            el("p", {}, t("guardian.checkBody")),
+            el(
+              "pre",
+              { class: "guardian-check" },
+              `npm run guardian:rollup -- check --me me.json --rpc <Ethereum RPC> --rollup ${state.view.l1.rollup} --l1-election ${state.view.l1.electionId} --index ${slot.index}`,
+            ),
+          )
+        : null,
       state.dirtyBackup ? el("p", { class: "notice notice-warn" }, t("guardian.backupNote")) : null,
       el(
         "div",
@@ -366,7 +384,11 @@ function statusPanel(slot) {
     );
     return el("section", { class: "panel" }, kids);
   }
-  const { step } = core.nextStep(view, state.me, slot.index);
+  const { step, replaced } = core.nextStep(view, state.me, slot.index);
+  if (step === "key_replaced") {
+    kids.push(el("p", { class: "notice notice-error", role: "alert" }, t("guardian.step_key_replaced", { index: replaced.join(", ") })));
+    return el("section", { class: "panel" }, kids);
+  }
   kids.push(el("p", { class: WAITING.has(step) ? "field-hint" : "" }, statusText(step, view)));
   const button = { commit: "guardian.btnCommit", receive: "guardian.btnReceive", decrypt: "guardian.btnDecrypt" }[step];
   if (button) {
@@ -394,13 +416,13 @@ function render() {
     root.replaceChildren(el("p", { class: "notice notice-warn" }, t("guardian.notGuardian")));
     return;
   }
-  root.replaceChildren(
+  root.replaceChildren(...present(
     el("h2", {}, t("guardian.seat", { index: slot.index, label: slot.label })),
     state.seat.electionTitle ? el("p", { class: "field-hint" }, state.seat.electionTitle) : null,
     statusPanel(slot),
     keyPanel(slot),
     deadlinesPanel(),
-  );
+  ));
 }
 
 async function main() {
@@ -410,7 +432,7 @@ async function main() {
     return;
   }
   try {
-    await load();
+    if (await load()) return;
   } catch (err) {
     flash("err", err.message);
   }

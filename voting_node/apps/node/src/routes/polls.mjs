@@ -36,6 +36,7 @@ import {
 } from '../polls.mjs';
 import { pollMonitorView } from '../pollMonitor.mjs';
 import { jobView } from '../pollTally.mjs';
+import { limitPerMinute } from '../rateLimit.mjs';
 
 function tallyActor(req, res, next) {
   if (!req.user) {
@@ -52,6 +53,10 @@ function nudgeSnapshots(deps) {
 
 export function pollsRouter(deps) {
   const router = Router();
+  // Anyone may call these, and each one reads the token through this site's RPC account.
+  const reads = limitPerMinute(120);
+  const ballots = limitPerMinute(60);
+  const proposals = limitPerMinute(10);
   router.param('id', uuidParam('id'));
   // Drafts are private: every public read of a draft id answers 404, like an unknown id.
   router.param('id', (req, _res, next, id) => {
@@ -85,6 +90,7 @@ export function pollsRouter(deps) {
 
   router.post(
     '/proposals',
+    proposals,
     asyncHandler(async (req, res) => {
       res.status(201).json(await proposePoll(deps, req.body || {}));
     }),
@@ -174,13 +180,15 @@ export function pollsRouter(deps) {
 
   router.get(
     '/:id/snapshot-proof',
+    reads,
     asyncHandler(async (req, res) => {
-      res.json(snapshotProofView(deps, req.params.id, req.query.address));
+      res.json(await snapshotProofView(deps, req.params.id, req.query.address));
     }),
   );
 
   router.get(
     '/:id/weight',
+    reads,
     asyncHandler(async (req, res) => {
       res.json(await weightView(deps, req.params.id, req.query.address));
     }),
@@ -208,6 +216,7 @@ export function pollsRouter(deps) {
 
   router.post(
     '/:id/ballots',
+    ballots,
     asyncHandler(async (req, res) => {
       const body = { ...(req.body || {}), pollId: req.params.id };
       res.status(201).json(await castBallot(deps, body));

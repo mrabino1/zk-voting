@@ -4,27 +4,19 @@ import { Router } from 'express';
 
 import { requireAuth, requireElectionRole, requireJurisdictionRoleFromBody, requirePlatformOperator } from '../auth.mjs';
 import { assertExternalClearance } from '../voteGate.mjs';
-import {
-  electionHasRanked,
-  payloadsFromEnvelopes,
-  tallyBallots,
-  normalizeBallotMethod,
-  parseTallyCounts,
-  withQuestionMethods,
-} from '../ballot.mjs';
+import { electionHasRanked, normalizeBallotMethod, withQuestionMethods } from '../ballot.mjs';
 import {
   normalizeQuestions,
   presentPublicBallotInfo,
   presentPublicOptionInfo,
   resolveBallotSpecHash,
 } from '../ballotSpec.mjs';
-import { presentElection, electionState, publishDue, electionDisclosure } from '../electionState.mjs';
+import { presentElection, publishDue, electionDisclosure } from '../electionState.mjs';
 import { asyncHandler, HttpError, sanitizeVoteBody } from '../http.mjs';
 import { emptyTree } from '../merkle.mjs';
 import { presentResults } from '../results.mjs';
 import { reasonName } from '../reasonCodes.mjs';
 import { relayVote } from '../relay.mjs';
-import { tallyAllowedAt } from '../supplementaryBatch.mjs';
 import { uuidParam } from '../recordIds.mjs';
 import { electionDisclosurePolicy, publicVoteRecord } from '../store.mjs';
 import {
@@ -35,20 +27,11 @@ import {
   sealedResultsMessage,
 } from '../electionType.mjs';
 import { acceptChoiceBlockPartials, acceptDeal, acceptPartials, enrollGuardian } from '../guardianFlow.mjs';
-import {
-  RANKED_VERIFICATION,
-  assertSealedRankingAllowed,
-  firstChoiceMatches,
-  openRankedTally,
-  rankingSetHash,
-  roundsHash,
-  sealedRankedChoiceFromCreateBody,
-  splitRankingsForGuardians,
-} from '../rankedTally.mjs';
-import { isOpensBallots, openBallots, rejectInventedCounts, withoutExcludedEnvelopes } from '../tallyOpen.mjs';
+import { sealedRankedChoiceFromCreateBody, splitRankingsForGuardians } from '../rankedTally.mjs';
+import { withoutExcludedEnvelopes } from '../tallyOpen.mjs';
 import { publicCeremonyView } from '../tallyCrypto.mjs';
 import { buildAuditorPack } from '../auditorPack.mjs';
-import { dispatchOfficialOutcomeReports } from '../outcomeReports.mjs';
+import { createSiteTally, siteHeld } from '../siteTally.mjs';
 import { createVotePassService } from '../votePass.mjs';
 import { partiesRouter } from './parties.mjs';
 import { proxiesRouter } from './proxies.mjs';
@@ -60,21 +43,23 @@ import {
   proxyRollupError,
   proxyVotingEnabled,
 } from '../proxyVoting.mjs';
-import { tallyCountsHash } from '../results.mjs';
 import { isRollupElection } from '../rollup/service.mjs';
 import { publicUser } from '../roles.mjs';
 import { deliverRolePromotion } from '../promotionMail.mjs';
-import { cancelledError, registeredNotice } from '../civicRoll.mjs';
-import { announceApproval } from './civicRoll.mjs';
+import { cancelledError, publicRollChange, registeredNotice } from '../civicRoll.mjs';
+import { countPoll } from '../countPoll.mjs';
+import { closeRoll } from '../office.mjs';
+import { announceApproval, registerEvent, tellDenied } from './civicRoll.mjs';
+import { tell, translate } from '../notify.mjs';
 
-const RECEIPT_TAIL = 'Download the receipt or paste it at /receipt — it cannot prove how you voted.';
-const REVOTE_SENTENCE = 'A later ballot before the deadline updates the final tally only. A published block keeps the first ballot.';
-const ONCE_SENTENCE = 'You may vote only once; a second ballot for this nullifier is rejected.';
+const RECEIPT_TAIL = 'Keep the receipt: it shows that your ballot is there, not how you voted.';
+const REVOTE_SENTENCE = 'You can vote again until the end; only your last ballot counts.';
+const ONCE_SENTENCE = 'You can vote only once; a second ballot from you is refused.';
 
 function ballotAcceptedMessage({ published, allowRevote }) {
   const base = published
-    ? 'Ballot accepted. Choice is not stored in the clear.'
-    : 'Ballot accepted for relay. Public proof is published after this hour closes so a person leaving a voting office cannot be matched to a live jurisdiction tick. Choice is not stored in the clear.';
+    ? 'Your ballot is accepted.'
+    : 'Your ballot is accepted. It is published when this hour is over, so that nobody who saw you vote can tell which one is yours.';
   return `${base} ${allowRevote ? REVOTE_SENTENCE : ONCE_SENTENCE} ${RECEIPT_TAIL}`;
 }
 
@@ -127,18 +112,20 @@ async function revokeHandler(req, store, explorer) {
   });
   await explorer.append('revoke', {
     electionId: String(election.id),
-    identityCommitment: record.identityCommitment,
+    ...publicRollChange(election, record.identityCommitment),
     evidenceHash: record.revokeEvidenceHash,
-    eligibleRoot: election.eligibleRoot,
-    disqualificationRoot: election.disqualificationRoot,
     eligibleCount: election.eligibleCount,
   });
   return election;
 }
 
+const MAX_FAILED_BALLOTS = 10;
+const REFUSED_BALLOT_WINDOW_MS = 10 * 60 * 1000;
+
 export function electionsRouter(deps) {
   const { store, explorer, config, pin, rollup } = deps;
   const votePass = deps.votePass || createVotePassService(config, { store });
+  const siteTally = deps.siteTally || createSiteTally(config, { store });
   const proxies = deps.proxies || createProxyService(deps);
   const router = Router();
   router.param('id', uuidParam('id'));
@@ -147,6 +134,10 @@ export function electionsRouter(deps) {
   // On a node connected to the rollup, a civic vote takes ballots only once it is on L1.
   // It is never counted on the node instead. (A node without the rollup keeps the demo path.)
   function assertCivicVoteOnL1(election) {
+    if (election.rollup?.version === 2) {
+      // Such a ballot never comes through here: this site must not get to know who votes when.
+      throw new HttpError(409, "this vote takes ballots from the voter's own device; load the page again", { code: 'VOTE_ON_YOUR_DEVICE' });
+    }
     if (!rollup?.enabled || electionTypeOf(election) !== ELECTION_TYPE_VOTE) return;
     if (!election.rollup?.electionId) {
       throw new HttpError(409, 'this civic vote is not published to L1 yet', { code: 'VOTE_NOT_ON_L1' });
@@ -170,6 +161,14 @@ export function electionsRouter(deps) {
   router.post(
     '/',
     requireAuth,
+    // Nobody has to say whose vote it is where there is only one body, or none yet.
+    asyncHandler(async (req, _res, next) => {
+      if (!req.body?.jurisdictionId && !store.getJurisdiction('demo')) {
+        const jurisdictionId = await deps.office?.bodyFor(req.user);
+        if (jurisdictionId) req.body = { ...req.body, jurisdictionId };
+      }
+      next();
+    }),
     requireJurisdictionRoleFromBody(store, 'clerk'),
     asyncHandler(async (req, res) => {
       const body = req.body || {};
@@ -243,8 +242,17 @@ export function electionsRouter(deps) {
         threshold: body.threshold,
         guardianCount: body.guardianCount,
         aggregation: body.aggregation,
+        settlesOnL1: Boolean(rollup?.enabled) && electionType === ELECTION_TYPE_VOTE,
+        runsItself: body.runsItself !== false,
         createdBy: req.user.id,
       });
+      // A vote on ZkVotingRollupV2 needs neither a tally key nor vote passes: the voter's device
+      // proves the right to vote. Its guardians can be invited from now on.
+      const onV2 = electionType === ELECTION_TYPE_VOTE && rollup?.enabled && rollup.version === 2;
+      if (onV2) await rollup.start(election);
+      if (siteHeld(election)) await siteTally.open(election);
+      // Both public keys go on the public record before anyone can vote.
+      if (!config.allowMockProofs && !onV2) await votePass.publicKey(election.id);
       await explorer.append('election_created', {
         electionId: String(election.id),
         shortCode: election.shortCode,
@@ -252,6 +260,8 @@ export function electionsRouter(deps) {
         jurisdictionId: election.jurisdictionId,
         startTime: election.startTime,
         cutoffTime: election.cutoffTime,
+        ...(election.votePassKeyHash ? { votePassKeyHash: election.votePassKeyHash } : {}),
+        ...(siteHeld(election) ? { tallyPubKey: election.tallyPubKey } : {}),
         ...(proxyVoting ? { proxyVoting: true } : {}),
       });
       const dto = presentElection(election, deps);
@@ -463,7 +473,8 @@ export function electionsRouter(deps) {
     asyncHandler(async (req, res) => {
       await publishDue(deps);
       const election = store.requireElection(req.params.id);
-      res.json(presentResults(election, deps));
+      await siteTally.openDueBlocks(election, deps);
+      res.json({ ...presentResults(election, deps), practice: Boolean(rollup?.practiceOf?.(election)) });
     }),
   );
 
@@ -639,18 +650,12 @@ export function electionsRouter(deps) {
             identityCommitment: result.identityCommitment,
             me: store.voterStatus(election.id, userId),
             request: store.publicRegistrationRequest(result.request),
-            message: registeredNotice(election, { how: 'eligibility_list', isCivicVote: electionTypeOf(election) === ELECTION_TYPE_VOTE }).body,
+            message: translate('en', 'notify.registeredBody', registeredNotice(election).vars),
           });
           return;
         }
         if (created) {
-          await store.addNotification({
-            userId,
-            type: 'registration_pending',
-            title: 'Registration pending civil review',
-            body: `A registrar or clerk of this election must approve before you are on the roll for ${election.title}. Choice is never shown here.`,
-            electionId: election.id,
-          });
+          await tell(store, { userId, type: 'registration_pending', key: 'registrationAsked', vars: { title: election.title }, electionId: election.id });
         }
         res.status(202).json({
           ok: true,
@@ -672,17 +677,8 @@ export function electionsRouter(deps) {
         pending.reviewedBy = req.user.id;
         await store.persist();
       }
-      await explorer.append('register', {
-        electionId: String(result.election.id),
-        identityCommitment: result.identityCommitment,
-        leafIndex: result.leafIndex,
-      });
-      await store.addNotification({
-        userId,
-        type: 'registered',
-        ...registeredNotice(result.election, { isCivicVote: electionTypeOf(result.election) === ELECTION_TYPE_VOTE }),
-        electionId: result.election.id,
-      });
+      await explorer.append('register', registerEvent(result.election, result));
+      await tell(store, { userId, type: 'registered', ...registeredNotice(result.election), electionId: result.election.id });
       res.status(201).json({
         ok: true,
         status: 'registered',
@@ -727,13 +723,7 @@ export function electionsRouter(deps) {
         reviewer: req.user,
         reason: req.body?.reason,
       });
-      await store.addNotification({
-        userId: result.request.userId,
-        type: 'registration_denied',
-        title: 'Registration not approved',
-        body: `A civil officer declined your registration for ${result.election.title}. You may bind another credential and request again.`,
-        electionId: result.election.id,
-      });
+      await tellDenied(store, result.election, result.request);
       res.json({
         ok: true,
         nfp: true,
@@ -749,33 +739,24 @@ export function electionsRouter(deps) {
     requireAuth,
     requireElectionRole(store, 'clerk'),
     asyncHandler(async (req, res) => {
-      const election = await store.freezeElection(req.params.id);
-      await explorer.append('roll_frozen', {
-        electionId: String(election.id),
-        eligibleRoot: election.eligibleRoot,
-        disqualificationRoot: election.disqualificationRoot,
-        frozenEligibleRoot: election.frozenEligibleRoot,
-        frozenDisqualificationRoot: election.frozenDisqualificationRoot,
-        participantCount: election.participantCount,
-        eligibleCount: election.eligibleCount,
-      });
+      const election = await closeRoll(deps, req.params.id);
       res.json({ ok: true, election: presentElection(election, deps), nfp: true });
     }),
   );
 
-  // Public key for session-less vote passes (RSA blind signatures).
+  // This election's public key for session-less vote passes (RSA blind signatures).
   router.get(
     '/:id/vote-pass',
     asyncHandler(async (req, res) => {
       const election = store.requireElection(req.params.id);
-      res.json({ ...(await votePass.publicKey()), electionId: String(election.id), nfp: true });
+      res.json({ ...(await votePass.publicKey(election.id)), electionId: String(election.id), nfp: true });
     }),
   );
 
-  // Eligibility step, separate from the ballot. This request may carry the
-  // session, the vote PIN token and (for external-party elections) the
-  // identity commitment. It returns a blind signature only; the Node never
-  // sees the token it signs, so it cannot link this request to the ballot.
+  // Eligibility step, separate from the ballot. This request carries the session and the vote
+  // PIN token. One pass per voter on the roll, signed with this election's own key. It returns
+  // a blind signature only; the Node never sees the token it signs, so it cannot link this
+  // request to the ballot.
   router.post(
     '/:id/vote-pass',
     asyncHandler(async (req, res) => {
@@ -789,81 +770,62 @@ export function electionsRouter(deps) {
       if (body.blinded == null || body.blinded === '') {
         throw new HttpError(400, 'blinded vote pass required', { code: 'VOTE_PASS_BAD' });
       }
-      const hasParties = store.listActiveExternalParties(election.id).length > 0;
+      const withProxies = proxyVotingEnabled(election);
       const onBehalfOf = body.onBehalfOf == null || body.onBehalfOf === '' ? null : String(body.onBehalfOf);
-      let commitmentSubject = null;
-      // Proxy voting: the pass is the roll gate (one per member, signed in), and a proxy may
-      // take an absent member's pass. The pass stays blind either way.
-      let proxyClaim = null;
-      if (onBehalfOf && !proxyVotingEnabled(election)) {
+      if (onBehalfOf && !withProxies) {
         throw new HttpError(409, 'proxy voting is off for this election', { code: 'PROXY_VOTING_OFF' });
       }
-      if (proxyVotingEnabled(election)) {
-        if (isRollupElection(election)) throw proxyRollupError();
-        if (!req.user) throw new HttpError(401, 'sign in to get a vote pass', { code: 'SIGN_IN_REQUIRED' });
-        let personId = req.user.id;
-        let personCommitment;
-        if (onBehalfOf) {
-          proxyClaim = proxies.prepareOnBehalf(election, req.user, onBehalfOf);
-          personId = proxyClaim.grantorUserId;
-          personCommitment = proxyClaim.grantorCommitment;
-        } else {
-          const link = store.findLink(election.id, req.user.id);
-          if (!link || !store.isEligible(election.id, link.identityCommitment)) {
-            throw new HttpError(403, 'you are not on the roll for this election', { code: 'NOT_ON_ROLL' });
-          }
-          proxies.assertSelfPassOpen(election, req.user.id);
-          personCommitment = link.identityCommitment;
+      if (withProxies && isRollupElection(election)) throw proxyRollupError();
+      // The pass is the gate for polls and civic votes alike: the ballot itself says nothing
+      // about who cast it, so who may cast one is decided here.
+      if (!req.user) throw new HttpError(401, 'sign in to get a vote pass', { code: 'SIGN_IN_REQUIRED' });
+
+      // Proxy voting: a proxy may take an absent member's pass. The pass stays blind either way.
+      const proxyClaim = onBehalfOf
+        ? proxies.prepareOnBehalf(election, req.user, onBehalfOf, {
+            isRetry: (grantorId) => votePass.isRetry(election.id, proxyPassSubject(grantorId), body.blinded),
+          })
+        : null;
+      const personId = proxyClaim ? proxyClaim.grantorUserId : req.user.id;
+      let commitment = proxyClaim?.grantorCommitment;
+      if (!proxyClaim) {
+        const link = store.findLink(election.id, req.user.id);
+        if (!link || !store.isEligible(election.id, link.identityCommitment)) {
+          throw new HttpError(403, 'you are not on the roll for this election', { code: 'NOT_ON_ROLL' });
         }
-        if (hasParties) await assertExternalClearance(store, election.id, personCommitment, { now: config.nowFn() });
-        commitmentSubject = proxyPassSubject(personId);
-      } else {
-        if (hasParties) {
-          const rawCommitment = body.identityCommitment;
-          if (rawCommitment == null || rawCommitment === '') {
-            throw new HttpError(400, 'identityCommitment required for external party clearance', {
-              code: 'IDENTITY_COMMITMENT_REQUIRED',
-            });
-          }
-          await assertExternalClearance(store, election.id, rawCommitment, { now: config.nowFn() });
-          commitmentSubject = `c:${String(rawCommitment)}`;
+        commitment = link.identityCommitment;
+        if (withProxies) proxies.assertSelfPassOpen(election, req.user.id);
+      }
+      // External parties clear the commitment on the roll, never one the caller names.
+      if (store.listActiveExternalParties(election.id).length) {
+        await assertExternalClearance(store, election.id, commitment, { now: config.nowFn() });
+      }
+      if (pin) pin.assertVoteAllowed(req.user, body.pinToken);
+
+      const subject = proxyPassSubject(personId);
+      // Same voter, same blinded value: the answer was lost on the way. Give it again.
+      const retry = votePass.assertNotIssued(election.id, subject, body.blinded);
+      const blindSignature = await votePass.signBlinded(election.id, body.blinded);
+      if (!retry) {
+        // Proxy: mark the appointment used (or, for a member's own pass, end their active
+        // appointment) in the same tick as the poll-book write, so a revoke cannot race it.
+        let proxyStep = null;
+        if (proxyClaim) {
+          proxyStep = { undo: proxies.beginUse(proxyClaim.row), row: proxyClaim.row, used: true };
+        } else if (withProxies) {
+          proxyStep = proxies.beginSelfPass(election, req.user.id);
         }
-        if (isRollupElection(election)) {
-          // A civic vote's ballot reaches the L2 operator with no eligibility proof yet
-          // (the batch circuit is not built), so the pass is the gate: only a signed-in
-          // voter whose registered commitment is on the roll, and one pass each. The pass
-          // stays blind, so the ballot still cannot be tied to this request.
-          if (!req.user) throw new HttpError(401, 'sign in to get a vote pass', { code: 'SIGN_IN_REQUIRED' });
-          const link = store.findLink(election.id, req.user.id);
-          if (!link || !store.isEligible(election.id, link.identityCommitment)) {
-            throw new HttpError(403, 'you are not on the roll for this vote', { code: 'NOT_ON_ROLL' });
-          }
-          commitmentSubject = commitmentSubject || `u:${req.user.id}`;
+        // One pass per voter, recorded in the store's poll book before the signature leaves, so
+        // a restart cannot issue a second pass.
+        try {
+          await votePass.claimIssue(election.id, subject, body.blinded);
+        } catch (err) {
+          proxyStep?.undo();
+          throw err;
         }
+        if (proxyStep?.used) await proxies.finishUse(election, proxyStep.row);
+        else if (proxyStep?.row) await proxies.finishSelfPass(election, proxyStep.row);
       }
-      if (req.user && pin) {
-        pin.assertVoteAllowed(req.user, body.pinToken);
-      }
-      votePass.assertNotIssued(election.id, commitmentSubject);
-      const blindSignature = await votePass.signBlinded(body.blinded);
-      // Proxy: mark the appointment used (or, for a member's own pass, end their active
-      // appointment) in the same tick as the poll-book write, so a revoke cannot race it.
-      let proxyStep = null;
-      if (proxyClaim) {
-        proxyStep = { undo: proxies.beginUse(proxyClaim.row), row: proxyClaim.row, used: true };
-      } else if (proxyVotingEnabled(election)) {
-        proxyStep = proxies.beginSelfPass(election, req.user.id);
-      }
-      // One pass per cleared commitment or voter, recorded in the store's poll book
-      // before the signature leaves, so a restart cannot issue a second pass.
-      try {
-        await votePass.claimIssue(election.id, commitmentSubject);
-      } catch (err) {
-        proxyStep?.undo();
-        throw err;
-      }
-      if (proxyStep?.used) await proxies.finishUse(election, proxyStep.row);
-      else if (proxyStep?.row) await proxies.finishSelfPass(election, proxyStep.row);
       res.status(201).json({
         ok: true,
         nfp: true,
@@ -875,6 +837,24 @@ export function electionsRouter(deps) {
       });
     }),
   );
+
+  // A valid pass lets its holder make the node check ballot proofs. Refuse one that keeps
+  // sending ballots that fail, by the pass's hash (never by person), for a while.
+  const failedBallots = new Map();
+  function assertPassNotFlooding(passHash) {
+    const row = failedBallots.get(passHash);
+    if (row && row.until <= Date.now()) failedBallots.delete(passHash);
+    else if (row && row.count >= MAX_FAILED_BALLOTS) {
+      throw new HttpError(429, 'too many refused ballots with this pass; wait ten minutes and try again', {
+        code: 'TOO_MANY_REFUSED_BALLOTS',
+      });
+    }
+  }
+  function noteRefusedBallot(passHash) {
+    if (failedBallots.size > 10_000) failedBallots.clear();
+    const row = failedBallots.get(passHash) || { count: 0 };
+    failedBallots.set(passHash, { count: row.count + 1, until: Date.now() + REFUSED_BALLOT_WINDOW_MS });
+  }
 
   // Ballot submission. Session-less by design: identity fields in the body are
   // dropped (see relay.mjs), no outcome subscription is created here, and when
@@ -890,24 +870,24 @@ export function electionsRouter(deps) {
       if (electionForGate) assertCivicVoteOnL1(electionForGate);
       const rawBody = req.body || {};
       let spentPassHash = null;
-      // Civic vote: a ballot the batch rejected may be cast again under its nullifier with
-      // a pass that is already spent (as for re-vote, the pass stays an unlinked hash).
-      let recast = false;
       if (rawBody.votePass && electionForGate) {
         spentPassHash = await votePass.verify(electionForGate.id, rawBody.votePass);
+        assertPassNotFlooding(spentPassHash);
         // A spent pass may replace a stored ballot only while re-vote is on.
         // The pass stays an unlinked hash: any already-spent pass qualifies,
         // and nothing records which pass belongs to this nullifier.
-        const storedBallot = config.allowRevote === true && !isRollupElection(electionForGate)
-          ? store.findVote(electionForGate.id, bodyNullifier(rawBody))
-          : null;
-        const spent = store.votePassSpent(electionForGate.id, spentPassHash);
-        if (spent && isRollupElection(electionForGate) && rollup?.canRecast) {
-          recast = await rollup.canRecast(electionForGate.id, bodyNullifier(rawBody), rawBody.recastSecret);
-        }
-        if (spent && !storedBallot && !recast) {
+        // For a civic vote, rollup.castBallot decides (it also takes back rejected ballots).
+        if (
+          !isRollupElection(electionForGate) &&
+          store.votePassSpent(electionForGate.id, spentPassHash) &&
+          !(config.allowRevote === true && store.findVote(electionForGate.id, bodyNullifier(rawBody)))
+        ) {
           throw new HttpError(409, 'vote pass already used', { code: 'VOTE_PASS_SPENT' });
         }
+      } else if (electionForGate && !config.allowMockProofs) {
+        // One ballot per pass, one pass per voter on the roll. Nothing else shows that a
+        // ballot is allowed, so there is no way in without one.
+        throw new HttpError(403, 'a vote pass is required', { code: 'VOTE_PASS_REQUIRED' });
       } else if (electionForGate && proxyVotingEnabled(electionForGate)) {
         // With proxy voting on, the pass is the roll gate: one per member, taken by them or their proxy.
         throw new HttpError(403, 'a vote pass is required in an election with proxy voting', { code: 'VOTE_PASS_REQUIRED' });
@@ -925,18 +905,14 @@ export function electionsRouter(deps) {
         // Civic vote on the rollup: the encrypted vector goes to the L2 operator.
         // This node keeps the receipt only, never the ciphertexts.
         // The pass is the only eligibility gate until the batch circuit proves roll
-        // membership, so it is required here (no signed-in PIN shortcut).
-        if (!spentPassHash) {
-          throw new HttpError(403, 'a vote pass is required', { code: 'VOTE_PASS_REQUIRED' });
-        }
-        // A second ballot under a nullifier is refused in castBallot (NULLIFIER_USED):
-        // nullifiers are public in batch pubdata and nothing yet proves the sender owns
-        // one, so a replacement could overwrite another voter's ballot.
-        if (store.votePassSpent(electionForGate.id, spentPassHash) && !recast) {
-          throw new HttpError(409, 'vote pass already used', { code: 'VOTE_PASS_SPENT' });
-        }
-        const receipt = await rollup.castBallot(electionForGate.id, rawBody);
-        if (spentPassHash) await store.spendVotePass(electionForGate.id, spentPassHash);
+        // membership, so castBallot requires it (no signed-in PIN shortcut) and spends it.
+        // It refuses a second ballot under a nullifier (NULLIFIER_USED): nullifiers are public
+        // in batch pubdata and nothing yet proves the sender owns one, so a replacement could
+        // overwrite another voter's ballot.
+        const receipt = await rollup.castBallot(electionForGate.id, rawBody, { passHash: spentPassHash }).catch((err) => {
+          if (spentPassHash && err.status === 400) noteRefusedBallot(spentPassHash);
+          throw err;
+        });
         res.status(201).json({
           ok: true,
           accepted: true,
@@ -947,16 +923,18 @@ export function electionsRouter(deps) {
         });
         return;
       }
-      const body = sanitizeVoteBody(rawBody);
       const result = await relayVote({
         store,
         explorer,
         config,
         electionId: req.params.id,
-        body,
+        body: sanitizeVoteBody(rawBody),
         now: config.nowFn(),
         intervalSeconds: config.disclosureIntervalSeconds,
         spentPassHash,
+      }).catch((err) => {
+        if (spentPassHash && err.extra?.code === 'BALLOT_INVALID') noteRefusedBallot(spentPassHash);
+        throw err;
       });
       res.status(201).json({
         ok: true,
@@ -989,21 +967,13 @@ export function electionsRouter(deps) {
       });
       await explorer.append('disqualify', {
         electionId: String(election.id),
-        identityCommitment: record.identityCommitment,
+        ...publicRollChange(election, record.identityCommitment),
         reasonCode: record.reasonCode,
         evidenceHash: record.evidenceHash,
-        eligibleRoot: election.eligibleRoot,
-        disqualificationRoot: election.disqualificationRoot,
         eligibleCount: election.eligibleCount,
       });
       const linked = store.findUserIdForCommitment(election.id, record.identityCommitment);
-      await store.addNotification({
-        userId: linked,
-        type: 'disqualified',
-        title: 'Disqualified',
-        body: `Reason code ${record.reasonCode} (${reasonName(record.reasonCode)}).`,
-        electionId: election.id,
-      });
+      await tell(store, { userId: linked, type: 'disqualified', key: 'takenOff', vars: { title: election.title, reasonKey: `reasons.${reasonName(record.reasonCode) || 'OTHER'}` }, electionId: election.id });
       res.status(201).json({
         ok: true,
         disqualification: {
@@ -1050,8 +1020,9 @@ export function electionsRouter(deps) {
         guardians: 0,
         production: false,
         aggregation: null,
-        warning:
-          'No tally encryption key. Legacy sum-only demo: any counts that sum to acceptedBallots are accepted.',
+        warning: isRollupElection(election)
+          ? 'This vote is counted on L1. Its guardians hold the key; see /rollup.'
+          : 'No tally encryption key, so no ballot can be cast or counted here.',
       };
       const ceremony = publicCeremonyView(election.tallyCeremony) || fallback;
       res.json({
@@ -1106,9 +1077,11 @@ export function electionsRouter(deps) {
       const bucket = store.guardianMaterial(election.id);
       const encryptedShares = {};
       const commitmentsByDealer = {};
+      const proofsByDealer = {};
       for (const deal of bucket?.deals || []) {
         if (deal.encryptedShares?.[String(index)]) encryptedShares[String(deal.index)] = deal.encryptedShares[String(index)];
         commitmentsByDealer[String(deal.index)] = deal.commitments;
+        proofsByDealer[String(deal.index)] = deal.proof || null;
       }
       res.json({
         electionId: String(election.id),
@@ -1120,6 +1093,7 @@ export function electionsRouter(deps) {
         transportPublicKey: member.transportPublicKey,
         encryptedShares,
         commitmentsByDealer,
+        proofsByDealer,
         nfp: true,
       });
     }),
@@ -1162,127 +1136,12 @@ export function electionsRouter(deps) {
           code: 'ROLLUP_TALLY',
         });
       }
-      const now = config.nowFn();
-      const state = electionState(election, now);
-      if (now < tallyAllowedAt(election, config.tallyChallengeSeconds)) {
-        throw new HttpError(400, 'election still open', { code: 'NOT_CLOSED', state });
-      }
-      let nums;
-      let source = 'sum_only';
-      let openedBallots = null;
-      let opened = null;
-      let irv = null;
-      const countedBallots = Math.max(
-        0,
-        Number(election.acceptedBallots) - store.hiddenVoteCount(election.id) - store.liveExcludedCount(election.id),
-      );
-
-
-      if (isOpensBallots(election)) {
-        assertSealedRankingAllowed(election);
-        const bucket = store.guardianMaterial(election.id);
-        const listed = store.listEnvelopes(election.id, { includeDeleted: true });
-        const split = withoutExcludedEnvelopes(listed, store.excludedNullifiers(election.id));
-        opened = await openBallots(
-          election,
-          split.envelopes,
-          bucket?.partials || [],
-          election.questions,
-          split.excludedLive,
-        );
-        if (Array.isArray(req.body?.counts) && req.body.counts.length > 0) {
-          const submitted = req.body.counts.map((n) => Number(n));
-          if (submitted.some((n) => !Number.isInteger(n) || n < 0)) {
-            throw new HttpError(400, 'counts must be non-negative integers');
-          }
-          rejectInventedCounts(submitted, opened.counts);
-        }
-        nums = opened.counts;
-        source = 'opens_ballots';
-        openedBallots = null;
-        if (electionHasRanked(election)) {
-          // Sealed ranked-choice: guardians opened each ranking envelope; IRV
-          // runs here and is recomputable from the published ranking set.
-          // Ranking hashes were already bound at cast time (AG tag).
-          irv = await openRankedTally(election, split.envelopes.filter((env) => env?.is_deleted !== true), bucket?.rankingPartials || []);
-          irv.aggregateFirstRoundMatches = firstChoiceMatches(election, nums, irv.counts);
-        }
-      } else {
-        if (!electionHasRanked(election)) {
-          nums = parseTallyCounts(
-            req.body || {},
-            election.questions || [],
-            countedBallots,
-            election.ballotMethod,
-          );
-        } else {
-          // Fixture / sum-only ranked elections: rankings were validated as
-          // plaintext payloads at intake, so IRV runs on them directly.
-          const listed = store.listEnvelopes(election.id);
-          const live = withoutExcludedEnvelopes(listed, store.excludedNullifiers(election.id)).envelopes;
-          const ballots = payloadsFromEnvelopes(live);
-          const ran = tallyBallots(election, ballots);
-          const rankedQuestions = ran.questions.filter((q) => q.ballotMethod === 'ranked_choice');
-          irv = {
-            ...ran,
-            rankedBallots: ballots.length,
-            invalidRankings: 0,
-            rankingSetHash: rankingSetHash(ballots),
-            roundsHash: roundsHash(rankedQuestions),
-            verification: RANKED_VERIFICATION,
-          };
-          // Counts are derived from the rankings (first-round for ranked
-          // questions), never typed in by the operator.
-          nums = ran.counts;
-        }
-      }
-
-      const countsHash = tallyCountsHash(nums);
-      const extras = {
-        countsHash,
-        ballotMethod: irv?.ballotMethod || (source === 'opens_ballots' ? 'plurality' : election.ballotMethod || 'plurality'),
-        source,
-        openedBallots,
-        aggregation: opened?.aggregation || null,
-        guardianThreshold: election.tallyCeremony?.threshold ?? null,
-      };
-      if (irv?.questions?.length) extras.questions = irv.questions;
-      if (irv?.rankingSetHash) {
-        extras.ranked = {
-          rankingSetHash: irv.rankingSetHash,
-          roundsHash: irv.roundsHash,
-          rankedBallots: irv.rankedBallots,
-          invalidRankings: irv.invalidRankings,
-          swappedRankings: irv.swappedRankings ?? 0,
-          firstChoiceMismatches: irv.firstChoiceMismatches ?? 0,
-          unboundRankings: irv.unboundRankings ?? 0,
-          firstChoiceConsistent: irv.firstChoiceConsistent,
-          aggregateFirstRoundMatches: irv.aggregateFirstRoundMatches ?? null,
-          openedRankings: irv.openedRankings || null,
-          rankingHashes: irv.rankingHashes || null,
-          verification: irv.verification,
-        };
-      }
-      const tallied = await store.setTally(election.id, nums, extras);
-      await explorer.append('tally', {
-        electionId: String(tallied.id),
-        counts: nums,
-        acceptedBallots: tallied.acceptedBallots,
-        countedBallots,
-        source,
-        production: false,
-        countsHash,
-        ballotMethod: tallied.tally?.ballotMethod,
-        winners: (tallied.tally?.questions || []).map((q) => q.winner).filter(Boolean),
-        ...(extras.ranked ? { ranked: extras.ranked } : {}),
-      });
-      const fresh = store.requireElection(tallied.id);
-      await dispatchOfficialOutcomeReports(deps, { electionId: fresh.id });
+      const { election: fresh, counts, source, openedBallots } = await countPoll({ ...deps, siteTally }, election, req.body);
       res.json({
         ok: true,
         election: presentElection(fresh, deps),
         tally: {
-          counts: nums,
+          counts,
           source,
           production: false,
           openedBallots,

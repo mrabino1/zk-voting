@@ -5,6 +5,7 @@
 import proofHelpers from '@zk-voting/proof-helpers';
 
 import { presentTally } from './ballot.mjs';
+import { bodyOfVote } from './bodies.mjs';
 import { electionState, publicElection } from './electionState.mjs';
 import { electionTypeName, electionTypeOf, isPollElection, sealedResultsBody } from './electionType.mjs';
 import { buildPollChoiceView } from './pollChoiceBlocks.mjs';
@@ -302,8 +303,9 @@ export function buildResults(election, extra = {}) {
       : EMPTY_RESULT_MESSAGES[status] || EMPTY_RESULT_MESSAGES.awaiting_tally,
     questions,
     tallyPostedAt: election?.tally?.postedAt || null,
+    // Ballots in the count. Adding up the options only gives that when each voter picks one.
     certifiedBallots: available
-      ? election.tally.counts.reduce((n, c) => n + (Number(c) || 0), 0)
+      ? election.tally.proof?.ballots ?? election.tally.counts.reduce((n, c) => n + (Number(c) || 0), 0)
       : null,
     publishedAcceptedBallots:
       typeof publishedAcceptedBallots === 'number' ? publishedAcceptedBallots : null,
@@ -329,6 +331,7 @@ export function presentResults(election, deps, opts = {}) {
       publishedAcceptedBallots,
       resultsSealed: true,
     });
+    dto.jurisdictionName = bodyOfVote(deps.store, election);
     const seal = sealedResultsBody(election, now);
     return {
       ...dto,
@@ -374,6 +377,7 @@ export function presentResults(election, deps, opts = {}) {
     publishedAcceptedBallots,
     resultsSealed: false,
   });
+  dto.jurisdictionName = bodyOfVote(deps.store, election);
   const results = buildResults(election, { now, publishedAcceptedBallots });
   const choiceBlocks = isPollElection(election) ? buildPollChoiceView(election, deps, now) : null;
   if (choiceBlocks && isPollElection(election)) {
@@ -392,6 +396,7 @@ export function presentResults(election, deps, opts = {}) {
       const gate = Number(policy.minVotes) || 0;
       if (!choiceBlocks.gateOpen) {
         results.message = `Option counts stay hidden until the results gate opens: ${gate} ballots, or the scheduled end, whichever comes first.`;
+        results.hiddenUntil = gate;
       } else if ((choiceBlocks.blocks || []).length) {
         results.message =
           'Almost-live per-choice sums for this poll. A published block stays as first published. The final tally at close counts the latest ballot.';

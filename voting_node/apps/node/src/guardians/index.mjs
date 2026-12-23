@@ -12,6 +12,7 @@ export {
   finalizeShare,
   initGuardian,
   jointPublicKey,
+  verifyDealProof,
   verifyFeldmanShare,
 } from './dkg.mjs';
 export {

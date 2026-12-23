@@ -403,7 +403,8 @@ function buildLifecycle(host) {
 /** Warn before voting opens while approvals are not on L1 or requests still wait. */
 export function rollWarningText(view) {
   const roll = view?.roll;
-  if (!roll) return "";
+  // A vote on ZkVotingRollupV2 says so itself (civic-office.js).
+  if (!roll || view.version === 2) return "";
   if (roll.closed) return t("civicRoll.office.rollClosedNote", { when: when(roll.closesAt) });
   if (!roll.warn) return "";
   return t("civicRoll.office.rollWarn", { when: when(roll.closesAt), unsynced: roll.unsynced, pending: roll.pendingRequests });

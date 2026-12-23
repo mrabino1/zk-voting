@@ -13,8 +13,9 @@
 //   --passphrase-file F  read the passphrase from F (else BACKUP_PASSPHRASE, else a prompt)
 //   --force              replace existing data: drops the node's tables (zkv_*) in that
 //                        database and overwrites existing files
+//   --files-only         leave the database of the backup out
 //   --data-dir D / --install-dir D / --database-url U   override DATA_DIR / INSTALL_DIR /
-//                        DATABASE_URL
+//                        DATABASE_URL. In the node's container all three are known already
 //
 // The archive is decrypted and checked completely before anything is changed.
 
@@ -23,6 +24,7 @@ import { mkdir, readdir } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 
 import { extractBackup, restoreBackup } from '../src/backup/restore.mjs';
+import { platformEnv } from '../src/platformEnv.mjs';
 
 async function promptHidden(question) {
   if (!process.stdin.isTTY) throw new Error('no passphrase: set BACKUP_PASSPHRASE or pass --passphrase-file');
@@ -54,7 +56,9 @@ async function promptHidden(question) {
   });
 }
 
-export async function main(argv = process.argv.slice(2), env = process.env) {
+export async function main(argv = process.argv.slice(2), given = process.env) {
+  // The container has POSTGRES_USER, POSTGRES_PASSWORD and POSTGRES_DB. The node makes DATABASE_URL of them.
+  const { env } = platformEnv(given);
   const { values, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,
@@ -63,6 +67,7 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
       extract: { type: 'string' },
       restore: { type: 'boolean', default: false },
       force: { type: 'boolean', default: false },
+      'files-only': { type: 'boolean', default: false },
       'passphrase-file': { type: 'string' },
       'data-dir': { type: 'string' },
       'install-dir': { type: 'string' },
@@ -95,7 +100,8 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
     return 0;
   }
   const result = await restoreBackup(file, passphrase, {
-    databaseUrl: values['database-url'] ?? env.DATABASE_URL,
+    databaseUrl: values['files-only'] ? '' : (values['database-url'] ?? env.DATABASE_URL),
+    filesOnly: values['files-only'],
     dataDir: values['data-dir'] ?? env.DATA_DIR,
     installDir: values['install-dir'] ?? env.INSTALL_DIR,
     force: values.force,

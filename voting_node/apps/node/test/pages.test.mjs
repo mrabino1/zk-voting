@@ -157,9 +157,9 @@ describe('cms helpers', () => {
     assert.equal(parseRoute(loc('/polls/poll-1/results')).name, 'pollResults');
     assert.equal(parseRoute(loc('/elections/1')).name, 'results');
     const pub = mainNav('public').map((i) => i.label);
-    assert.deepEqual(pub, ['Results', 'Receipt', 'Outcomes', 'Sign in', 'Register', 'About']);
+    assert.deepEqual(pub, ['Votes', 'Results', 'Receipt', 'Sign in', 'Register', 'About']);
     const withExtra = mainNav('public', [{ href: '/p/hours', label: 'Hours' }]).map((i) => i.label);
-    assert.deepEqual(withExtra, ['Results', 'Receipt', 'Outcomes', 'Hours', 'Sign in', 'Register', 'About']);
+    assert.deepEqual(withExtra, ['Votes', 'Results', 'Receipt', 'Hours', 'Sign in', 'Register', 'About']);
   });
 
   test('canManagePages: platform_admin all; clerk scoped; registrar no', () => {

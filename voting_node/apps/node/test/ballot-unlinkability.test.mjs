@@ -12,7 +12,7 @@ import { after, before, describe, test } from 'node:test';
 
 import { createApp } from '../src/server.mjs';
 import { resetLogBuffer, setLogLevel, tailLogs } from '../src/superAdmin/logs.mjs';
-import { isBallotRequest } from '../src/auth.mjs';
+import { isBallotRequest, isUnloggedRequest } from '../src/auth.mjs';
 import { VOTE_IDENTITY_KEYS, sanitizeVoteBody } from '../src/http.mjs';
 import { coarseAcceptedAt } from '../src/relay.mjs';
 import { BALLOT_TIMING_COLLECTIONS, scrubBallotLinkage } from '../src/store.mjs';
@@ -87,7 +87,7 @@ async function openElection(title = 'Unlinkability contest') {
   const id = made.json.id;
   const reg = await api('POST', `/api/elections/${id}/register`, {
     jar: adminJar,
-    body: { identityCommitment: '0xfeed01' },
+    body: { identityCommitment: '0xfeed01', userId: store.getUserByHandle('unlink-voter').id },
   });
   assert.equal(reg.status, 201, reg.json?.error);
   const freeze = await api('POST', `/api/elections/${id}/freeze`, { jar: adminJar });
@@ -95,13 +95,16 @@ async function openElection(title = 'Unlinkability contest') {
   return id;
 }
 
-async function getPass(id, extra = {}, jar = undefined) {
+/** The voter's pass: signed in, on the roll, PIN entered. */
+async function getPass(id) {
   const key = await api('GET', `/api/elections/${id}/vote-pass`);
   assert.equal(key.status, 200, key.json?.error);
   const pending = await blindVotePass(key.json, id);
+  const verified = await api('POST', '/api/me/pin/verify', { jar: voterJar, body: { pin: '2580', purpose: 'vote' } });
+  assert.equal(verified.status, 200, verified.json?.error);
   const issued = await api('POST', `/api/elections/${id}/vote-pass`, {
-    jar,
-    body: { blinded: pending.blinded, ...extra },
+    jar: voterJar,
+    body: { blinded: pending.blinded, pinToken: verified.json.pinToken },
   });
   assert.equal(issued.status, 201, issued.json?.error);
   // The Node only ever saw the blinded value — never the token it will verify.
@@ -142,22 +145,30 @@ describe('ballot unlinkability (off-chain)', () => {
   });
 
   test('vote pass FDH is identical in the Node and the browser module', async () => {
-    const svc = createVotePassService({ writerActive: true });
-    const key = await svc.publicKey();
+    const svc = createVotePassService({ writerActive: true, dataDir: tmp });
+    const key = await svc.publicKey('42');
     for (const token of ['00'.repeat(32), 'ab'.repeat(32), 'f0e1'.repeat(16)]) {
       assert.equal(await browserFdh(key.n, '42', token), nodeFdh(key.n, '42', token));
     }
   });
 
-  test('blind pass: verifies once, rejects forgeries and cross-election reuse', async () => {
-    const svc = createVotePassService({ writerActive: true });
-    const key = await svc.publicKey();
+  test('blind pass: verifies, rejects forgeries, and is worth nothing in another election', async () => {
+    const svc = createVotePassService({ writerActive: true, dataDir: tmp });
+    const key = await svc.publicKey('e1');
     const pending = await blindVotePass(key, 'e1');
-    const sig = await svc.signBlinded(pending.blinded);
+    const sig = await svc.signBlinded('e1', pending.blinded);
     const pass = await unblindVotePass(key, 'e1', pending, sig);
     assert.notEqual(pass.signature, sig, 'unblinded signature differs from what the signer saw');
     assert.equal(await svc.verify('e1', pass), hashVotePassToken(pass.token));
     await assert.rejects(() => svc.verify('e2', pass), (err) => err.extra?.code === 'VOTE_PASS_INVALID');
+    // The signer is blind, so it signs a message for e2 when asked by a voter of e1. Only a
+    // key per election makes that signature useless in e2.
+    const other = await svc.publicKey('e2');
+    assert.notEqual(other.n, key.n);
+    const smuggled = await blindVotePass(key, 'e2');
+    const stolen = await unblindVotePass(key, 'e2', smuggled, await svc.signBlinded('e1', smuggled.blinded));
+    await assert.rejects(() => svc.verify('e2', stolen), (err) => err.extra?.code === 'VOTE_PASS_INVALID');
+    await assert.rejects(() => svc.verify('e1', stolen), (err) => err.extra?.code === 'VOTE_PASS_INVALID');
     const forged = { token: pass.token, signature: (BigInt(`0x${pass.signature}`) + 1n).toString(16) };
     await assert.rejects(() => svc.verify('e1', forged), (err) => err.extra?.code === 'VOTE_PASS_INVALID');
   });
@@ -230,11 +241,14 @@ describe('ballot unlinkability (off-chain)', () => {
   test('a signed-in voter casts without cookies; the account is never on the ballot request', async () => {
     const id = await openElection('Session-less cast');
     // Eligibility request: signed in (session cookie) and PIN-gated.
+    const signedOut = await api('POST', `/api/elections/${id}/vote-pass`, { body: { blinded: '0x1234' } });
+    assert.equal(signedOut.json.code, 'SIGN_IN_REQUIRED');
+    // Signed in is not enough: the officer is not on the roll of voters.
+    const offRoll = await api('POST', `/api/elections/${id}/vote-pass`, { jar: adminJar, body: { blinded: '0x1234' } });
+    assert.equal(offRoll.json.code, 'NOT_ON_ROLL');
     const pinless = await api('POST', `/api/elections/${id}/vote-pass`, { jar: voterJar, body: { blinded: '0x1234' } });
     assert.equal(pinless.status, 403);
-    const verified = await api('POST', '/api/me/pin/verify', { jar: voterJar, body: { pin: '2580', purpose: 'vote' } });
-    assert.equal(verified.status, 200, verified.json?.error);
-    const pass = await getPass(id, { pinToken: verified.json.pinToken }, voterJar);
+    const pass = await getPass(id);
     const before = JSON.stringify(store.getUserByHandle('unlink-voter'));
     const voted = await api('POST', `/api/elections/${id}/vote`, { body: voteBody(id, '0x6001', { votePass: pass }) });
     assert.equal(voted.status, 201, voted.json?.error);
@@ -267,6 +281,19 @@ describe('ballot unlinkability (off-chain)', () => {
   test('outcome reports are opt-in: /api/config says so', async () => {
     const cfg = await api('GET', '/api/config');
     assert.equal(cfg.json.outcomes.officialReport.defaultSubscribeOnVote, false);
+  });
+
+  test('requests that name one ballot stay out of the access log', () => {
+    for (const [method, originalUrl, unlogged] of [
+      ['POST', '/api/elections/abc/vote', true],
+      ['POST', '/api/elections/abc/rollup/receipts', true],
+      ['GET', '/api/elections/abc/rollup/receipts/123?x=1', true],
+      ['POST', '/api/receipts/pdf', true],
+      ['POST', '/api/elections/abc/vote-pass', false],
+      ['GET', '/api/elections/abc/rollup', false],
+    ]) {
+      assert.equal(isUnloggedRequest({ method, originalUrl }), unlogged, `${method} ${originalUrl}`);
+    }
   });
 
   test('API keys are not stamped with lastUsedAt by the ballot request', () => {

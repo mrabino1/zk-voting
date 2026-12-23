@@ -43,7 +43,7 @@
       </div>
     </header>
 
-    <main id="main" class="site-main" tabindex="-1">
+    <main id="main" class="site-main" tabindex="-1" lang="en" dir="ltr">
       <header class="page-head">
         <p class="kicker">Voting admin</p>
         <h1>Back office</h1>
@@ -256,18 +256,18 @@
             </div>
           </div>
           <div class="field">
-            <label class="field-label" for="e-tally-scheme">Tally binding</label>
+            <label class="field-label" for="e-tally-scheme">Who can open a poll's result</label>
             <select id="e-tally-scheme" name="tallyScheme">
-              <option value="sum_only" selected>sum_only — any counts that sum to accepted ballots (legacy demo)</option>
-              <option value="opens_ballots">opens_ballots — Feldman t-of-n guardians (NON-PRODUCTION)</option>
+              <option value="site_key" selected>This site: the result is ready when the poll closes</option>
+              <option value="opens_ballots">Guardians: several people open it together (NON-PRODUCTION)</option>
             </select>
-            <span class="field-hint">opens_ballots starts a guardian ceremony. Homomorphic aggregation and a mixnet are an open product decision; neither is selected. The Node does not keep a tally private key.</span>
+            <span class="field-hint">Ballots are encrypted in the voter's browser, and only the total is opened, with a proof anyone can check. If this site holds the key, whoever runs it could open a single ballot, without a name on it. With guardians they cannot. A civic vote always has guardians and is counted on L1.</span>
           </div>
           <div class="grid-2">
             <div class="field">
               <label class="field-label" for="e-threshold">Guardian threshold t</label>
               <input id="e-threshold" name="threshold" type="number" min="2" max="16" value="2" />
-              <span class="field-hint">Used when tally binding is opens_ballots. t-1 guardians cannot decrypt.</span>
+              <span class="field-hint">For a poll with guardians. t-1 guardians cannot open anything.</span>
             </div>
             <div class="field">
               <label class="field-label" for="e-guardian-count">Guardians n</label>
@@ -628,12 +628,12 @@
             <div class="grid-2">
               <div class="field">
                 <label class="field-label" for="ru-threshold">Guardians needed to decrypt (k)</label>
-                <input id="ru-threshold" type="number" min="1" max="16" placeholder="majority" />
+                <input id="ru-threshold" type="number" min="2" max="16" placeholder="majority" />
                 <span class="field-hint">Empty = a majority of the enrolled guardians.</span>
               </div>
               <div class="field">
                 <label class="field-label" for="ru-min-ballots">Anonymity floor (ballots)</label>
-                <input id="ru-min-ballots" type="number" min="1" value="5" />
+                <input id="ru-min-ballots" type="number" min="5" value="5" />
                 <span class="field-hint">Fewer ballots than this and the result is Withheld: no totals.</span>
               </div>
             </div>
@@ -705,11 +705,14 @@
           <div class="flash" id="flash-rollup" role="status"></div>
         </div>
 
+        <!-- A vote on ZkVotingRollupV2: civic-office.js -->
+        <div id="tally-civic-v2" class="tally-mode stack" hidden></div>
+
         <div id="tally-poll" class="tally-mode" hidden>
           <h3>Poll on this Node</h3>
-          <p class="field-hint">Post per-question plurality counts after cutoff; each question is counted on its own options. Ranked-choice questions are computed with IRV from the ranking envelopes (leave the plurality vector blank on an all-ranked ballot). NON-PRODUCTION.</p>
+          <p class="field-hint">After the poll closes, count it here. The node adds up the encrypted ballots, opens only the total and publishes the proof. Ranked questions are counted with IRV. NON-PRODUCTION.</p>
           <details class="poll-guardians" id="poll-guardians">
-            <summary>Guardian ceremony (<code>opens_ballots</code> polls only)</summary>
+            <summary>Guardian ceremony (polls with guardians only)</summary>
             <p class="field-hint">Guardians enroll, publish Feldman deals and, after the cutoff, submit partial decryptions. t of n must verify before the Node opens envelopes. Invented partitions are rejected.</p>
             <div id="guardian-status" class="field-hint">Choose an election to see the guardian ceremony.</div>
             <form id="form-guardian-enroll" class="form-grid">

@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 
 import { HttpError } from './http.mjs';
 import { normalizeEmail, userEmail } from './identity.mjs';
+import { localeOf, renderMail } from './mails/index.mjs';
 import { buildDeterministicPdf } from './pdf.mjs';
 
 const PKG_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -196,47 +197,17 @@ export function publicTermsView(doc = getTermsDocument()) {
     pdfSha256: doc.pdfSha256,
     markdownSha256: doc.markdownSha256,
     plainTextSha256: doc.plainTextSha256,
-    note: 'termsHash stored on accept is SHA-256 of the exact PDF bytes (the emailed attachment). plainTextSha256 (same bytes as markdownSha256) is SHA-256 of the UTF-8 /terms plain text after front matter. Sign-in stores that digest as termsNotifiedHash only after a successful SES send.',
+    note: 'termsHash stored on accept is SHA-256 of the exact PDF bytes (the emailed attachment). plainTextSha256 (same bytes as markdownSha256) is SHA-256 of the UTF-8 /terms plain text after front matter. Sign-in stores that digest as termsNotifiedHash only after the mail has gone out.',
     blocks: doc.blocks,
     markdown: doc.markdown,
   };
 }
 
-export function termsEmailBodies(doc) {
-  const subject = `${brandName()} Terms of Use (PDF copy)`;
-  const text = [
-    'NOT FOR PROFIT — civic public good. Not a commercial product.',
-    '',
-    `A PDF of the ${brandName()} Terms of Use you accepted is attached (${doc.filename}).`,
-    '',
-    `PDF SHA-256: ${doc.pdfSha256}`,
-    `Markdown SHA-256: ${doc.markdownSha256}`,
-    `Version: ${doc.version} · Last updated: ${doc.lastUpdated}`,
-    '',
-    'The recorded fingerprint is SHA-256 of the exact PDF bytes. Keep this message if you need to show which text you agreed to.',
-    '',
-    'If you did not accept these Terms, ignore this message.',
-  ].join('\n');
-  const html = `<!DOCTYPE html>
-<html lang="en"><body style="font-family:ui-sans-serif,system-ui,sans-serif;line-height:1.5;color:#111">
-<p class="nfp" style="font-weight:700;letter-spacing:0.04em">NOT FOR PROFIT</p>
-<p>A PDF of the ${escapeHtml(brandName())} Terms of Use you accepted is attached (<code>${doc.filename}</code>).</p>
-<p>PDF SHA-256 (stored fingerprint):</p>
-<p style="font-family:ui-monospace,monospace;font-size:0.85rem;word-break:break-all">${doc.pdfSha256}</p>
-<p>Markdown SHA-256: <code>${doc.markdownSha256}</code></p>
-<p>Version ${doc.version} · Last updated ${doc.lastUpdated}.</p>
-<p style="color:#444">Civic public good. Not a commercial product. The recorded hash is of the exact PDF bytes.</p>
-</body></html>`;
-  return { subject, text, html };
-}
+const fingerprints = (doc) => [['SHA-256 of the PDF', doc.pdfSha256], ['SHA-256 of the text', doc.plainTextSha256]];
 
-function escapeHtml(value) {
-  return String(value || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
+/** The copy for somebody who has just accepted them. */
+export const termsEmailBodies = (doc, { locale, pageUrl = '/terms' } = {}) =>
+  renderMail('termsCopy', { locale, vars: { version: doc.version, date: doc.lastUpdated, url: pageUrl }, blocks: { fingerprints: fingerprints(doc) } });
 
 export function termsPageUrls(config = {}) {
   const base = String(config.publicBaseUrl || '').trim().replace(/\/+$/, '');
@@ -244,38 +215,9 @@ export function termsPageUrls(config = {}) {
   return { pageUrl: `${base}/terms`, pdfUrl: `${base}/terms.pdf` };
 }
 
-/**
- * Sign-in notice. The PDF is attached and the public /terms URL is in the body.
- * Sent once per member per plain-text hash.
- */
-export function termsUpdatedEmailBodies(doc, { pageUrl = '/terms', pdfUrl = '/terms.pdf' } = {}) {
-  const subject = `${brandName()} Terms of Use were updated`;
-  const text = [
-    'NOT FOR PROFIT — civic public good. Not a commercial product.',
-    '',
-    `The ${brandName()} Terms of Use were updated. The current terms are attached as a PDF.`,
-    '',
-    `Read them: ${pageUrl}`,
-    `PDF: ${pdfUrl}`,
-    '',
-    `Plain-text SHA-256: ${doc.plainTextSha256}`,
-    `PDF SHA-256: ${doc.pdfSha256}`,
-    `Version: ${doc.version} · Last updated: ${doc.lastUpdated}`,
-    '',
-    'This message is sent once for this text, the next time you sign in.',
-  ].join('\n');
-  const html = `<!DOCTYPE html>
-<html lang="en"><body style="font-family:ui-sans-serif,system-ui,sans-serif;line-height:1.5;color:#111">
-<p class="nfp" style="font-weight:700;letter-spacing:0.04em">NOT FOR PROFIT</p>
-<p>The ${escapeHtml(brandName())} Terms of Use were updated. The current terms are attached as a PDF.</p>
-<p><a href="${escapeHtml(pageUrl)}">Read the Terms of Use</a></p>
-<p>PDF SHA-256: <code>${escapeHtml(doc.pdfSha256)}</code></p>
-<p>Plain-text SHA-256: <code>${escapeHtml(doc.plainTextSha256)}</code></p>
-<p>Version ${escapeHtml(doc.version)} · Last updated ${escapeHtml(doc.lastUpdated)}.</p>
-<p style="color:#444">Civic public good. Not a commercial product. Sent once per version of this text.</p>
-</body></html>`;
-  return { subject, text, html };
-}
+/** At the next sign-in after a change, once for each text. */
+export const termsUpdatedEmailBodies = (doc, { locale, pageUrl = '/terms' } = {}) =>
+  renderMail('termsUpdated', { locale, vars: { version: doc.version, date: doc.lastUpdated, changes: doc.changes || '', url: pageUrl }, blocks: { fingerprints: fingerprints(doc) } });
 
 function publicRecord(row) {
   if (!row) return null;
@@ -298,7 +240,7 @@ function publicRecord(row) {
 /**
  * @param {{ store: import('./store.mjs').Store, mailer: ReturnType<typeof import('./mailer.mjs').createMailer>, config?: object }} deps
  */
-export function createTermsService({ store, mailer, config = {}, getDocument = null }) {
+export function createTermsService({ store, mailer, config = {}, getDocument = null, agreed = null }) {
   const inflight = new Map();
 
   function document() {
@@ -307,7 +249,7 @@ export function createTermsService({ store, mailer, config = {}, getDocument = n
 
   /**
    * On sign-in, email the current terms once per member per plain-text hash.
-   * The stored hash and sent timestamp change only after SES (or the capture
+   * The stored hash and sent timestamp change only after the mail service (or the capture
    * mailer) accepts the message. A send failure leaves them unchanged and
    * does not throw, so sign-in can continue.
    */
@@ -340,7 +282,7 @@ export function createTermsService({ store, mailer, config = {}, getDocument = n
     if (!mailer) return { sent: false, reason: 'no_mailer', plainTextSha256: hash };
 
     const urls = termsPageUrls(config);
-    const bodies = termsUpdatedEmailBodies(doc, urls);
+    const bodies = termsUpdatedEmailBodies(doc, { ...urls, locale: localeOf(account, config) });
     try {
       await mailer.send({
         to,
@@ -348,7 +290,7 @@ export function createTermsService({ store, mailer, config = {}, getDocument = n
         attachments: [
           {
             filename: doc.filename,
-            contentType: 'application/pdf',
+            contentType: doc.type || 'application/pdf',
             content: doc.pdf,
           },
         ],
@@ -426,7 +368,7 @@ export function createTermsService({ store, mailer, config = {}, getDocument = n
       if (already) {
         row.emailSkipped = 'already_sent_this_hash';
       } else {
-        const bodies = termsEmailBodies(doc);
+        const bodies = termsEmailBodies(doc, { ...termsPageUrls(config), locale: localeOf(user, config) });
         try {
           await mailer.send({
             to,
@@ -434,7 +376,7 @@ export function createTermsService({ store, mailer, config = {}, getDocument = n
             attachments: [
               {
                 filename: doc.filename,
-                contentType: 'application/pdf',
+                contentType: doc.type || 'application/pdf',
                 content: doc.pdf,
               },
             ],
@@ -450,6 +392,9 @@ export function createTermsService({ store, mailer, config = {}, getDocument = n
           if (user) {
             user.termsEmailSentAt = now;
             user.termsEmailHash = doc.pdfSha256;
+            // They have this text now: no second mail that says it has changed.
+            user.termsNotifiedHash = doc.plainTextSha256;
+            user.termsNotifiedAt = now;
           }
         } catch (err) {
           if (Number(err.status) === 503) {
@@ -512,12 +457,16 @@ export function createTermsService({ store, mailer, config = {}, getDocument = n
   return {
     document,
     publicView: () => publicTermsView(document()),
+    /** Has this person agreed to what counts now? */
+    agreed: (userId) => {
+      const mine = store.latestTermsAcceptance(userId);
+      return agreed ? agreed(mine) : Boolean(mine && mine.pdfSha256 === document().pdfSha256);
+    },
     accept,
     view,
     maybeAcceptNewPerson,
     maybeNotifyTermsUpdated,
     publicRecord,
-    vendor: 'ses',
     hashOf: TERMS_HASH_OF,
     config,
   };

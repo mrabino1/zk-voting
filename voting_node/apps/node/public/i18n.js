@@ -5,9 +5,16 @@
  * Arabic, French, Korean, Portuguese, Hindi. Fallback is English. Persist only
  * in localStorage (no navigator sniff). Smart-contract code and
  * operator documentation stay English.
+ *
+ * Every text has a key: t("home.checkReceipt", "Check a receipt"). The English next to the key is
+ * for texts that are not in locales/en.js; in HTML it is what stands in the element with data-i18n.
+ * A site can have its own words for any of them, and a first language of its own (Site admin >
+ * Texts, src/siteTexts.mjs): the server puts them into the page as a block of JSON, so they are
+ * there before anything is drawn. What an election, a person or the Node says has no key and never
+ * passes through t(): whoever may reword a text must not be able to change what is voted on.
  */
 
-import { brandName, escapeBrandHtml } from "./brand.js";
+import { brandName } from "./brand.js";
 import en from "./locales/en.js";
 import es from "./locales/es.js";
 import zh from "./locales/zh.js";
@@ -54,6 +61,15 @@ const NAME_KEYS = {
   hi: "lang.hindi",
 };
 
+/** What this site has set: { first?: "es", languages?: ["es", "en"], texts?: { es: { key: text } } } */
+const SITE = (() => {
+  try {
+    return JSON.parse(globalThis.document?.getElementById?.("site-texts")?.textContent || "{}") || {};
+  } catch {
+    return {};
+  }
+})();
+
 let currentLocale = DEFAULT_LOCALE;
 const listeners = new Set();
 
@@ -61,13 +77,24 @@ export function isSupportedLocale(code) {
   return typeof code === "string" && SUPPORTED_LOCALES.includes(code);
 }
 
+/** The languages that this site offers, in its order. */
+export function offeredLocales() {
+  const chosen = (Array.isArray(SITE.languages) ? SITE.languages : []).filter(isSupportedLocale);
+  return chosen.length ? chosen : SUPPORTED_LOCALES;
+}
+
+/** The language for somebody who has not chosen one. */
+export function firstLocale() {
+  if (offeredLocales().includes(SITE.first)) return SITE.first;
+  return offeredLocales().includes(DEFAULT_LOCALE) ? DEFAULT_LOCALE : offeredLocales()[0];
+}
+
 function readStoredLocale() {
   try {
-    if (typeof localStorage === "undefined") return DEFAULT_LOCALE;
-    const stored = localStorage.getItem(STORAGE_KEY);
-    return isSupportedLocale(stored) ? stored : DEFAULT_LOCALE;
+    const stored = typeof localStorage === "undefined" ? null : localStorage.getItem(STORAGE_KEY);
+    return offeredLocales().includes(stored) ? stored : firstLocale();
   } catch {
-    return DEFAULT_LOCALE;
+    return firstLocale();
   }
 }
 
@@ -100,23 +127,55 @@ export function localeTag(locale = getLocale()) {
   return HTML_LANG[code] || HTML_LANG[DEFAULT_LOCALE];
 }
 
+/**
+ * For dates and numbers: as it is done where the reader lives, when their browser speaks the
+ * language of the page ("23 Dec 2026" in Dublin), and else as it is usual in that language.
+ */
+export function regionTag() {
+  const plain = (tag) => String(tag).toLowerCase().split("-")[0].replace(/^tl$/, "fil");
+  return (globalThis.navigator?.languages || []).find((tag) => plain(tag) === getLocale()) || localeTag();
+}
+
 /** Receipt copy follows ALLOW_REVOTE. Off is the default, and a configured chain forces it off. */
 export function receiptHelpKey(allowRevote) {
   return allowRevote === true ? "vote.receiptHelpRevote" : "vote.receiptHelp";
 }
 
-export function t(key, vars) {
+/** The site's own words, or those that come with the software in that language. */
+const wordsFor = (locale, key) => SITE.texts?.[locale]?.[key] ?? lookup(CATALOGS[locale], key);
+
+/**
+ * The text for a key in the reader's language.
+ * @param {string} key
+ * @param {string} [english] for keys that are not in locales/en.js
+ * @param {Record<string, unknown>} [vars] for its {placeholders}. `count: 1` takes `<key>_one`
+ */
+export function t(key, english, vars) {
+  if (typeof english !== "string") {
+    vars = english;
+    english = undefined;
+  }
   const locale = getLocale();
   let template;
-  if (vars && vars.count === 1) {
-    template = lookup(CATALOGS[locale], `${key}_one`) || lookup(CATALOGS.en, `${key}_one`);
-  }
-  if (template == null) {
-    template = lookup(CATALOGS[locale], key) || lookup(CATALOGS.en, key);
-  }
+  if (vars && vars.count === 1) template = wordsFor(locale, `${key}_one`) ?? wordsFor("en", `${key}_one`);
+  template ??= wordsFor(locale, key) ?? wordsFor("en", key) ?? english;
   if (template == null) return key;
   // `{brand}` is the product name from site admin; callers may override it.
   return interpolate(template, { brand: brandName(), ...(vars || {}) });
+}
+
+/**
+ * A text with elements in it: parts("I agree to the {terms}.", { terms: link }) gives the words
+ * before {terms}, the link, and the words after it, wherever a language puts them.
+ * @param {string} text
+ * @param {Record<string, Node>} nodes
+ * @returns {(string | Node)[]}
+ */
+export function parts(text, nodes) {
+  return String(text)
+    .split(/(\{\w+\})/)
+    .filter(Boolean)
+    .map((piece) => nodes[/^\{(\w+)\}$/.exec(piece)?.[1]] ?? piece);
 }
 
 export function applyDocumentLang(locale = getLocale()) {
@@ -124,13 +183,6 @@ export function applyDocumentLang(locale = getLocale()) {
   const code = isSupportedLocale(locale) ? locale : DEFAULT_LOCALE;
   document.documentElement.lang = localeTag(code);
   document.documentElement.dir = RTL_LOCALES.includes(code) ? "rtl" : "ltr";
-  // Route bodies are still English. Mark them so a screen reader does not
-  // pronounce that copy with the chrome language. Header and footer use t().
-  const main = document.getElementById("main");
-  if (main) {
-    if (code === DEFAULT_LOCALE) main.removeAttribute("lang");
-    else main.setAttribute("lang", DEFAULT_LOCALE);
-  }
 }
 
 const ATTR_MAP = [
@@ -141,6 +193,15 @@ const ATTR_MAP = [
   ["data-i18n-content", "content"],
 ];
 
+/** The English that stands in a page, for marks whose key is in no catalog. */
+const written = new WeakMap();
+function writtenIn(el, where, now) {
+  const words = written.get(el) || {};
+  words[where] ??= now;
+  written.set(el, words);
+  return words[where];
+}
+
 export function applyStatic(root) {
   if (typeof document === "undefined") return;
   const scope = root || document;
@@ -148,17 +209,12 @@ export function applyStatic(root) {
   scope.querySelectorAll("[data-i18n]").forEach((el) => {
     const key = el.getAttribute("data-i18n");
     if (!key) return;
-    el.textContent = t(key);
-  });
-  scope.querySelectorAll("[data-i18n-html]").forEach((el) => {
-    const key = el.getAttribute("data-i18n-html");
-    if (!key) return;
-    el.innerHTML = t(key, { brand: escapeBrandHtml(brandName()) });
+    el.textContent = t(key, writtenIn(el, "text", el.textContent));
   });
   for (const [dataAttr, attr] of ATTR_MAP) {
     scope.querySelectorAll(`[${dataAttr}]`).forEach((el) => {
       const key = el.getAttribute(dataAttr);
-      if (key) el.setAttribute(attr, t(key));
+      if (key) el.setAttribute(attr, t(key, writtenIn(el, attr, el.getAttribute(attr) || "")));
     });
   }
 }
@@ -519,6 +575,11 @@ export function mountLanguageSwitcher(root) {
   if (typeof document === "undefined") return null;
   const host = root || document.getElementById("lang-switcher");
   if (!host) return null;
+  if (offeredLocales().length < 2) {
+    host.replaceChildren();
+    host.hidden = true;
+    return host;
+  }
   bindSwitcherDismiss();
   const locale = getLocale();
   host.classList.add("lang-switcher");
@@ -544,7 +605,7 @@ export function mountLanguageSwitcher(root) {
   menu.hidden = true;
   menu.setAttribute("role", "listbox");
   menu.setAttribute("aria-label", t("lang.group"));
-  menu.append(...SUPPORTED_LOCALES.map((code) => optionButton(code)));
+  menu.append(...offeredLocales().map((code) => optionButton(code)));
 
   function openMenu() {
     menu.hidden = false;
@@ -607,6 +668,7 @@ export function resetLocaleForTests(locale = DEFAULT_LOCALE) {
 
 export const ZkVotingI18n = {
   SUPPORTED_LOCALES,
+  offeredLocales,
   RTL_LOCALES,
   HTML_LANG,
   DEFAULT_LOCALE,

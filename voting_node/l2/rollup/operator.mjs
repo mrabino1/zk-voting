@@ -8,7 +8,7 @@ import path from 'node:path';
 import * as bc from '../../apps/node/public/ballot-crypto.js';
 import { keccak256 } from '../../apps/node/public/keccak.js';
 import { redactL1RpcAuth, scrubL1RpcAuthError } from '../l1RpcAuth.js';
-import { batchCommitment, buildBatch } from './batch.mjs';
+import { batchCommitment, buildBatch, placeOf } from './batch.mjs';
 import { OP, decodeRequest, fromHex, toHex } from './pubdata.mjs';
 import { RollupState } from './state.mjs';
 
@@ -28,6 +28,8 @@ export class Operator {
    * @param {(ballot, election) => boolean|Promise<boolean>} [opts.checkEligibility]
    *        verifies the voter's eligibility proof. Without one, only mock eligibility is
    *        accepted, and only when `allowMockProofs` is set.
+   * @param {(ballot) => boolean} [opts.checkForcedEligibility] same, for a ballot forced in
+   *        through L1. Without one, forced ballots are rejected.
    * @param {boolean} [opts.allowMockProofs]
    * @param {(batch) => Promise<string>} [opts.prove] batch prover, returning the proof as 0x hex
    *        (`FriBatchVerifier`: the prover service's `seal` proof). Defaults to the mock
@@ -36,12 +38,13 @@ export class Operator {
    *        0 seals every tick. A batch is also sealed when it is full, when a priority request
    *        is waiting, and in time for every waiting ballot's cutoff.
    */
-  constructor({ l1, dataDir, chainId, checkEligibility, allowMockProofs = false, prove, batchMaxWaitSeconds = 0, log = () => {} }) {
+  constructor({ l1, dataDir, chainId, checkEligibility, checkForcedEligibility = null, allowMockProofs = false, prove, batchMaxWaitSeconds = 0, log = () => {} }) {
     this.batchMaxWaitSeconds = Math.max(0, Number(batchMaxWaitSeconds) || 0);
     this.l1 = l1;
     this.dataDir = dataDir;
     this.ctx = bc.contextOf({ chainId, rollup: l1.address });
     this.checkEligibility = checkEligibility;
+    this.checkForcedEligibility = checkForcedEligibility;
     this.allowMockProofs = allowMockProofs;
     this.prove = prove ?? (async () => MOCK_PROOF);
     this.log = log;
@@ -72,6 +75,10 @@ export class Operator {
       this.last = g.stored;
       this.syncedBlock = g.block - 1n;
       if (this.state.root !== this.last.stateRoot) throw new Error('L1 genesis root is not the empty L2 state');
+    }
+    this.place = await placeOf(this.l1, this.ctx.chainId);
+    if (!this.place.rollup) {
+      this.log('this ZkVotingRollup is from before December 2026: it goes on working; for the repaired one see docs/self-hosting/upgrading.md');
     }
     await this.sync();
     return this;
@@ -106,7 +113,7 @@ export class Operator {
     if (reason) throw fail(409, reason);
     const n = BigInt(nullifier);
     if (n <= 0n || n >= bc.P) throw fail(400, 'bad nullifier');
-    const ok = bc.verifyBallot({ ctx: this.ctx, electionId, jointKey: e.jointKey, questionSizes: bc.questionSizesOf(e.optionCount, e.questionStarts), ciphertexts, proof });
+    const ok = bc.verifyBallot({ ctx: this.ctx, electionId, nullifier: n, jointKey: e.jointKey, questionSizes: bc.questionSizesOf(e.optionCount, e.questionStarts), ciphertexts, proof });
     if (!ok) throw fail(400, 'ballot proof does not verify');
     const eligible = this.checkEligibility
       ? await this.checkEligibility({ electionId, nullifier: n, ciphertexts, eligibility }, this.state.publicView(electionId))
@@ -177,9 +184,16 @@ export class Operator {
     return out;
   }
 
-  /** A forced ballot's payload is JSON `{ ciphertexts, proof }`; it must match the request. */
+  /**
+   * A forced ballot's payload is JSON `{ ciphertexts, proof }`; it must match the request.
+   * Anyone can call `forceBallot` on L1, for any nullifier, and nothing in a v1 payload shows
+   * that the sender is on the roll. So without `checkForcedEligibility` every forced ballot is
+   * recorded as rejected: accepting them would let outsiders add ballots at will. (v2 forced
+   * ballots carry a proof L1 checks; see docs/proposals/ROLLUP-V2.md §6.)
+   */
   verifyForced = (e, req, payloadHex) => {
     try {
+      if (!this.checkForcedEligibility) return null;
       const bytes = fromHex(payloadHex);
       if (BigInt(toHex(keccak256(bytes))) !== req.payloadHash) return null;
       const body = bc.fromJSONSafe(JSON.parse(Buffer.from(bytes).toString('utf8')));
@@ -187,12 +201,13 @@ export class Operator {
       const ok = bc.verifyBallot({
         ctx: this.ctx,
         electionId: e.id,
+        nullifier: req.nullifier,
         jointKey: e.jointKey,
         questionSizes: bc.questionSizesOf(e.optionCount, e.questionStarts),
         ciphertexts: body.ciphertexts,
         proof: body.proof,
       });
-      return ok ? body : null;
+      return ok && this.checkForcedEligibility({ electionId: e.id, nullifier: req.nullifier, ...body }) ? body : null;
     } catch {
       return null;
     }
@@ -205,6 +220,7 @@ export class Operator {
     const built = buildBatch({ state: this.state, requests, ballots, timestamp, verifyForced: this.verifyForced });
     const number = BigInt(this.last.batchNumber) + 1n;
     const expected = batchCommitment({
+      ...this.place,
       prevStateRoot: prevRoot,
       newStateRoot: built.newStateRoot,
       batchNumber: number,
@@ -314,7 +330,8 @@ export class Operator {
       requests: [...this.requests.values()],
       payloads: [...this.payloads],
       mempool: [...this.mempool.values()],
-      receipts: [...this.receipts],
+      // Not when a ballot arrived: next to its nullifier, that time would help tell whose it is.
+      receipts: [...this.receipts].map(([key, { receivedAt, ...receipt }]) => [key, receipt]),
       batches: this.batches,
       unsettled: this.unsettled,
       syncedBlock: this.syncedBlock,

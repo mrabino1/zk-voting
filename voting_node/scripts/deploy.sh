@@ -4,14 +4,15 @@
 #
 # Targets:
 #   local   DeployLocal.s.sol  rollup + MockBatchVerifier + a sample jurisdiction on Anvil (31337)
-#   public  Deploy.s.sol       rollup + FriBatchVerifier (deploy ONCE; local chain until v2)
+#   public  Deploy.s.sol       v1 rollup + FriBatchVerifier; refuses every chain but the local one.
+#                              v2, for Sepolia and Hoodi: docs/L2.md
 #
 # The forge script writes the deployment record (smart-contracts/deployments/local.json or
 # deployments/<chainId>.json). This wrapper adds the one-time guard, the signer, the mainnet
 # confirmation, and prints the lines to put in .env. Nothing is hardcoded.
 #
-# Docker Compose does the local deploy itself (the l1-deploy service); use --target local here
-# for a host-side Anvil started with ./scripts/start-anvil.sh.
+# This is the first contract, for votes from before December 2026. A site puts the second one on its
+# practice chain by itself. --target local is for an Anvil started with ./scripts/start-anvil.sh.
 set -euo pipefail
 
 # shellcheck source-path=SCRIPTDIR source=lib/common.sh
@@ -44,8 +45,8 @@ local reads OPERATOR, CLERK and JURISDICTION_ID (all optional; DeployLocal.s.sol
 public needs GOVERNOR (the governance address, ideally a multisig). It deploys
 FriBatchVerifier, which checks the prover's proofs directly with FRI (no ceremony, no
 BN254; its verifying key is compiled in). Deploy.s.sol refuses every chain but the local
-one (31337) until the v2 contracts land: this rollup still computes the v1 batch
-commitment, so no real proof could verify (docs/proposals/ROLLUP-V2.md).
+one (31337), because the prover proves v2's batches and not this rollup's. For Sepolia and
+Hoodi deploy v2 with script/DeployV2.s.sol (docs/L2.md).
 USAGE
 }
 

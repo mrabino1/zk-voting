@@ -4,6 +4,8 @@
  * while a pad is on screen so a watcher cannot read a typed pattern.
  */
 
+import { t } from "./i18n.js";
+
 export const STANDARD_PAD = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"];
 export const PIN_MIN_LEN = 4;
 export const PIN_MAX_LEN = 8;
@@ -48,23 +50,53 @@ export function renderPinPad(h, {
   labelledBy = "pin-pad-label",
   onChange,
   onConfirm,
-  confirmText = "Confirm PIN",
+  confirmText = t("pin.confirm", "Confirm PIN"),
 } = {}) {
   ensurePinGuard();
   const digits = [...(layout || STANDARD_PAD)];
   while (digits.length < 10) digits.push(String(digits.length % 10));
-  const current = String(value || "").replace(/\D/g, "").slice(0, maxLength);
+  let current = String(value || "").replace(/\D/g, "").slice(0, maxLength);
+
+  const dotsShown = h("p", { class: "pin-dots", "aria-live": "polite" });
+  const countShown = h("p", { class: "visually-hidden" });
+  const confirmButton = h("button", {
+    type: "button",
+    class: "btn",
+    text: confirmText,
+    onClick: () => {
+      if (current.length < minLength || current.length > maxLength) return;
+      onConfirm && onConfirm(current);
+    },
+  });
+  const clearButton = h("button", { type: "button", class: "btn btn-secondary", text: t("pin.clear", "Clear"), onClick: () => set("") });
+
+  function show() {
+    dotsShown.textContent = current ? dots(current) : "○".repeat(minLength);
+    countShown.textContent = current ? t("pin.entered", "{count} digits entered", { count: current.length }) : t("pin.noneEntered", "No digits entered");
+    confirmButton.disabled = Boolean(disabled || current.length < minLength);
+    clearButton.disabled = Boolean(disabled || !current);
+  }
+
+  // The pad shows a tap by itself and at once. If it waited until the page is drawn anew, quick
+  // taps would be lost, and the key that was pressed would lose the focus.
+  function set(next) {
+    current = next;
+    show();
+    onChange && onChange(current);
+  }
 
   function pushDigit(d) {
     if (disabled) return;
     if (current.length >= maxLength) return;
-    onChange && onChange(current + String(d));
+    set(current + String(d));
   }
 
   function backspace() {
     if (disabled) return;
-    onChange && onChange(current.slice(0, -1));
+    set(current.slice(0, -1));
   }
+
+  show();
 
   function key(label, opts = {}) {
     return h("button", {
@@ -93,15 +125,8 @@ export function renderPinPad(h, {
       role: "group",
       "aria-labelledby": labelledBy,
     },
-    h("p", {
-      class: "pin-dots",
-      "aria-live": "polite",
-      text: current ? dots(current) : "○".repeat(minLength),
-    }),
-    h("p", {
-      class: "visually-hidden",
-      text: current ? `${current.length} digits entered` : "No digits entered",
-    }),
+    dotsShown,
+    countShown,
     ...rows.map((row) =>
       h(
         "div",
@@ -109,7 +134,7 @@ export function renderPinPad(h, {
         ...row.map((d) =>
           key(d, {
             digit: d,
-            aria: `Digit ${d}`,
+            aria: t("pin.digit", "Digit {digit}", { digit: d }),
             onClick: () => pushDigit(d),
           })
         )
@@ -121,44 +146,29 @@ export function renderPinPad(h, {
       h("span", { class: "pin-key pin-key-spacer", "aria-hidden": "true" }),
       key(digits[9], {
         digit: digits[9],
-        aria: `Digit ${digits[9]}`,
+        aria: t("pin.digit", "Digit {digit}", { digit: digits[9] }),
         onClick: () => pushDigit(digits[9]),
       }),
       key("⌫", {
         class: "pin-key pin-key-back",
-        aria: "Delete last digit",
+        aria: t("pin.deleteLast", "Delete last digit"),
         onClick: backspace,
       })
     ),
     h(
       "div",
       { class: "toolbar pin-pad-actions" },
-      h("button", {
-        type: "button",
-        class: "btn",
-        disabled: Boolean(disabled || current.length < minLength),
-        text: confirmText,
-        onClick: () => {
-          if (current.length < minLength || current.length > maxLength) return;
-          onConfirm && onConfirm(current);
-        },
-      }),
-      h("button", {
-        type: "button",
-        class: "btn btn-secondary",
-        disabled: Boolean(disabled || !current),
-        text: "Clear",
-        onClick: () => onChange && onChange(""),
-      })
+      confirmButton,
+      clearButton
     ),
     scramble
       ? h("p", {
           class: "field-hint",
-          text: "Keys are in phone layout. The numbers on them are shuffled for you on this visit so a watcher cannot copy a tap pattern.",
+          text: t("pin.care.shuffled", "The digits change places each time, so that nobody who looks on can copy where you tap."),
         })
       : h("p", {
           class: "field-hint",
-          text: "Tap the keypad. Keyboard typing is disabled so the PIN cannot be entered as a visible keystroke pattern.",
+          text: t("pin.care.tap", "Tap the digits here; the keyboard does not work for them, so that nobody can record it."),
         })
   );
 }
@@ -185,6 +195,10 @@ export function renderPinManager(h, {
     forgotEmail: "",
     busy: false,
   });
+  // Between two answers of the Node only this part of the page changes, so only it is drawn anew.
+  // `pinUi.redraw` belongs to the one on the page now; an answer may come after a later drawing.
+  const redraw = () => pinUi.redraw();
+
   const bound = Boolean(identity?.pinBound);
   const resetGranted = Boolean(identity?.pinResetGranted);
   const locked = Boolean(busy || pinUi.busy);
@@ -196,7 +210,7 @@ export function renderPinManager(h, {
     try {
       await fn();
     } catch (err) {
-      pinUi.error = err.message || "PIN request failed.";
+      pinUi.error = err.message || t("pin.failed", "That did not work with the PIN.");
       announce && announce(pinUi.error);
     } finally {
       pinUi.busy = false;
@@ -210,7 +224,7 @@ export function renderPinManager(h, {
     } catch {
       pinUi[field] = { layout: STANDARD_PAD, scramble: purpose === "vote" || purpose === "verify" };
     }
-    onUpdated && (await onUpdated());
+    redraw();
   }
 
   if (bound && !resetGranted && !pinUi.currentKeypad && !pinUi.loadingCurrent) {
@@ -232,24 +246,23 @@ export function renderPinManager(h, {
     value: pinUi.digits,
     disabled: locked,
     labelledBy: "vote-pin-heading",
-    confirmText: pinUi.confirmDigits ? "Save PIN" : "Continue",
+    confirmText: pinUi.confirmDigits ? t("pin.save", "Save PIN") : t("pin.next", "Continue"),
     onChange: (next) => {
       pinUi.digits = next;
-      onUpdated && onUpdated();
     },
     onConfirm: (pin) => {
       if (!pinUi.confirmDigits) {
         pinUi.confirmDigits = pin;
         pinUi.digits = "";
-        pinUi.info = "Enter the same PIN again to confirm.";
-        onUpdated && onUpdated();
+        pinUi.info = t("pin.again", "Enter the same PIN again to confirm.");
+        redraw();
         return;
       }
       if (pin !== pinUi.confirmDigits) {
-        pinUi.error = "PIN confirmation does not match. Try again.";
+        pinUi.error = t("pin.differs", "That was another PIN. Try again.");
         pinUi.digits = "";
         pinUi.confirmDigits = "";
-        onUpdated && onUpdated();
+        redraw();
         return;
       }
       run(async () => {
@@ -264,7 +277,7 @@ export function renderPinManager(h, {
         pinUi.digits = "";
         pinUi.confirmDigits = "";
         pinUi.currentDigits = "";
-        pinUi.info = "Vote PIN saved. You will enter it on a scrambled keypad when you vote.";
+        pinUi.info = t("pin.saved", "Your vote PIN is saved. You need it when you hand in a ballot.");
         announce && announce(pinUi.info);
       });
     },
@@ -277,27 +290,26 @@ export function renderPinManager(h, {
         value: pinUi.currentDigits,
         disabled: locked,
         labelledBy: "vote-pin-current-label",
-        confirmText: "Use this current PIN",
+        confirmText: t("pin.useCurrent", "Use this PIN"),
         onChange: (next) => {
           pinUi.currentDigits = next;
-          onUpdated && onUpdated();
         },
         onConfirm: (pin) => {
           pinUi.currentDigits = pin;
-          pinUi.info = "Current PIN captured. Enter a new PIN below.";
-          onUpdated && onUpdated();
+          pinUi.info = t("pin.currentTaken", "Now the new PIN.");
+          redraw();
         },
       })
     : null;
 
-  return h(
+  const section = h(
     "section",
     { class: "panel pin-panel", "aria-labelledby": "vote-pin-heading" },
-    h("h2", { id: "vote-pin-heading", text: "Vote PIN" }),
+    h("h2", { id: "vote-pin-heading", text: t("pin.title", "Vote PIN") }),
     h("p", {
       text: bound
-        ? "Your vote PIN is set. Change it anytime, or use forgot PIN (email MFA) the same way as a password reset. At the ballot the keypad numbers are shuffled for you."
-        : "Set a 4–8 digit PIN now. You will tap it on a scrambled phone keypad when you finalize a ballot. The Node stores a hash, never the digits.",
+        ? t("pin.care.isSet", "Your vote PIN is set. You can change it at any time. If you forget it, you get a code by email and set a new one.")
+        : t("pin.care.setNow", "Set a PIN of 4 to 8 digits now. You tap it when you hand in a ballot. The site does not keep the PIN itself, only a fingerprint of it."),
     }),
     pinUi.error ? h("div", { class: "notice notice-error", role: "alert" }, h("p", { text: pinUi.error })) : null,
     pinUi.info ? h("p", { class: "field-hint", text: pinUi.info }) : null,
@@ -313,16 +325,16 @@ export function renderPinManager(h, {
                 const result = await api("/api/auth/mfa/verify", { method: "POST", body: { code } });
                 pinUi.mfa = null;
                 pinUi.info = result.pinResetGranted
-                  ? "Email confirmed. Enter a new vote PIN on the keypad."
-                  : "Signed in.";
+                  ? t("pin.emailConfirmed", "Your address is confirmed. Now the new PIN.")
+                  : t("pin.signedIn", "Signed in.");
               });
             },
           },
-          h("p", { text: pinUi.mfa.message || `Enter the 6-digit code sent to ${pinUi.mfa.emailHint || "your email"}.` }),
+          h("p", { text: pinUi.mfa.message || t("signin.enterCode", "Enter the 6 digits that we sent to {email}.", { email: pinUi.mfa.emailHint || t("signin.yourEmail", "your email") }) }),
           h(
             "label",
             { class: "field", for: "pin-reset-otp" },
-            "One-time code",
+            t("signin.oneTimeCode", "One-time code"),
             h("input", {
               id: "pin-reset-otp",
               name: "code",
@@ -332,14 +344,14 @@ export function renderPinManager(h, {
               required: true,
             })
           ),
-          h("div", { class: "toolbar" }, h("button", { class: "btn", type: "submit", text: "Verify code" }))
+          h("div", { class: "toolbar" }, h("button", { class: "btn", type: "submit", text: t("signin.verifyCode", "Check the code") }))
         )
       : null,
     !pinUi.mfa && bound && !resetGranted
       ? [
-          h("h3", { id: "vote-pin-current-label", text: "Current PIN" }),
+          h("h3", { id: "vote-pin-current-label", text: t("pin.current", "Current PIN") }),
           changeCurrent,
-          h("h3", { text: "New PIN" }),
+          h("h3", { text: t("pin.new", "New PIN") }),
         ]
       : null,
     !pinUi.mfa ? setupPad : null,
@@ -351,20 +363,22 @@ export function renderPinManager(h, {
             type: "button",
             class: "btn btn-secondary",
             disabled: locked,
-            text: "Forgot PIN — email me a code",
+            text: t("pin.forgot", "Forgot it? Send me a code"),
             onClick: () =>
               run(async () => {
                 const result = identity?.personId || identity?.pinBound
                   ? await api("/api/me/pin/forgot", { method: "POST", body: {} })
                   : await api("/api/pin/forgot", { method: "POST", body: { email: pinUi.forgotEmail } });
                 pinUi.mfa = result;
-                pinUi.info = result.message || "Check your email for a PIN reset code.";
+                pinUi.info = result.message || t("pin.checkEmail", "We have sent you a code by email.");
               }),
           })
         )
       : null,
     identity?.pinSetAt
-      ? h("p", { class: "field-hint", text: `PIN last set ${String(identity.pinSetAt).slice(0, 10)}.` })
+      ? h("p", { class: "field-hint", text: t("pin.lastSet", "Set {when}.", { when: String(identity.pinSetAt).slice(0, 10) }) })
       : null
   );
+  pinUi.redraw = () => section.replaceWith(renderPinManager(h, { api, identity, ui, announce, onUpdated, busy }));
+  return section;
 }

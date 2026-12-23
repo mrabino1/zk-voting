@@ -9,8 +9,9 @@
 //                                      claim the row (first finish wins)
 //   PUT  /api/setup/chain-id           super admin, before setup is finished,
 //                                      only when CHAIN_ID is not set in env
-//   PUT  /api/setup/ceremony           super admin, before finish: is there a
-//                                      public entropy ceremony, and its host
+//   PUT  /api/setup/ceremony           retired with the Groth16 ceremony, as the
+//                                      next two (no page asks for them): is there
+//                                      a public entropy ceremony, and its host
 //   PUT  /api/setup/entropy            super admin, before finish: save the
 //                                      closed ceremony's output or local
 //                                      entropy (zke1 string), or skip
@@ -22,9 +23,13 @@
 //                                      shown read-only in setupStatus.site
 //   POST /api/setup/complete           super admin: mark setup finished
 //
-//   GET  /api/setup/voting/approval    super admin: shared network only, has the
-//                                      governor approved this site on L1 yet?
-//                                      Saves the jurisdiction id when it appears
+//   GET  /api/setup/voting             super admin: where civic votes are counted
+//   PUT  /api/setup/voting             super admin: choose. A public network is
+//                                      only prepared by this
+//   GET  /api/setup/voting/next        super admin: the account to send ETH to for
+//                                      that network, and how starting the L2 goes
+//   POST /api/setup/voting/next/start  super admin: start this site's L2 there
+//   DELETE /api/setup/voting/next      super admin: forget that network
 //   GET  /api/setup/polls              super admin: step 7, token polls (ERC-20)
 //   POST /api/setup/polls/check        super admin: live checks on token + RPC
 //   POST /api/setup/polls/start-block  super admin: find the token's deploy block
@@ -67,11 +72,13 @@ import {
   unclaimedSuperAdmin,
 } from '../setup.mjs';
 import { appendSiteAudit } from '../siteAudit.mjs';
-import { approvalStatus, saveVotingMode, votingSetupStatus } from '../votingSetup.mjs';
+import { forgetNext, nextStatus, saveVotingMode, startNext, votingSetupStatus } from '../votingSetup.mjs';
 import { checkTokenSetup, findTokenStartBlock, pollsSetupStatus, savePollsSetup } from '../pollsSetup.mjs';
 import { mailSetupStatus, saveMailSetup, sendSetupTestMail } from '../mailSetup.mjs';
 import { insecurePublicUrl, settingSource } from '../platformEnv.mjs';
+import { LANGUAGE_NAMES } from '../settings.mjs';
 import { parseIdentityInput, resolveSiteIdentity } from '../siteIdentity.mjs';
+import { NEW_SITE_WAYS } from '../signInWays.mjs';
 import { requireAcceptedTerms } from '../terms.mjs';
 import {
   ENTROPY_MODES,
@@ -87,9 +94,11 @@ import {
  * setup token as set / not set.
  */
 export function siteInfo(deps) {
-  const { config, layoutService } = deps;
-  const branding = layoutService?.effective().layout.branding || {};
+  const { config, layoutService, settings } = deps;
+  const look = layoutService?.effective().layout || {};
+  const branding = look.branding || {};
   const saved = layoutService?.saved().branding || {};
+  const language = settings?.view('DEFAULT_LANGUAGE');
   return {
     voteFqdn: config.voteFqdn || null,
     publicOrigin: config.origins?.[0] || null,
@@ -101,6 +110,9 @@ export function siteInfo(deps) {
     productName: branding.productName || brandDefaults().name,
     productNameDefault: brandDefaults().name,
     productNameSaved: Boolean(saved.productName),
+    logoUrl: saved.logoUrl || null,
+    colour: look.theme?.light?.project || null,
+    language: language ? { value: language.value, fixed: language.fixed, options: Object.entries(LANGUAGE_NAMES) } : null,
     env: 'VOTE_FQDN, ZK_VOTING_PORT, TRUST_PROXY, DATABASE_URL, BRAND_NAME',
     // Where each value came from: "environment" (typed by the operator), "platform"
     // (derived from the hosting platform, e.g. Coolify's domain), or "unset".
@@ -248,6 +260,8 @@ export function setupRouter(deps) {
       setup.adminCreatedAt = new Date().toISOString();
       setup.adminUserId = account.id;
       await store.persist();
+      // Wallets, cards and document numbers are for sites that ask for them.
+      if (deps.settings && !deps.settings.view('SIGN_IN_METHODS').fixed) await deps.settings.save('SIGN_IN_METHODS', NEW_SITE_WAYS, account);
       if (config.setupTokenGenerated) config.setupTokenConsumed = true;
       if (!config.quiet) console.info('[zk-voting] first-run setup: platform super admin created');
       const payload = await mfa.completeFactor(res, {
@@ -367,9 +381,11 @@ export function setupRouter(deps) {
     }),
   );
 
-  // "How will civic votes be counted?" (src/votingSetup.mjs). Super admin only. Unlike
-  // the chain id, this stays changeable after setup finishes, until a civic vote is on L1.
+  // Where civic votes are counted (src/votingSetup.mjs). Unlike the chain id, this stays
+  // changeable after setup finishes, whenever no civic vote is going on.
+  const canRestart = () => typeof deps.requestRestart === 'function';
   router.get('/voting', requireSuperAdmin, (_req, res) => {
+    res.set('cache-control', 'no-store');
     res.json({ nfp: true, ...votingSetupStatus(deps) });
   });
 
@@ -383,37 +399,51 @@ export function setupRouter(deps) {
         method: 'PUT',
         path: '/api/setup/voting',
         area: 'setup',
-        action: 'voting mode saved',
-        after: { mode: saved.mode, network: saved.network || null },
+        action: saved.applied ? 'voting mode saved' : 'public network chosen',
+        after: { mode: saved.mode, network: saved.network },
       });
-      const restarting = typeof deps.requestRestart === 'function';
-      res.json({ nfp: true, saved: { mode: saved.mode, network: saved.network || null }, restarting, ...votingSetupStatus(deps) });
+      const restarting = saved.applied && canRestart();
+      res.json({ nfp: true, saved, restarting, ...votingSetupStatus(deps) });
       // The node and the l2 operator read these settings at start-up.
       if (restarting) deps.requestRestart();
     }),
   );
 
-  // Waiting for the shared contract's governor. The page polls this; once the node
-  // account is a clerk of a jurisdiction, its id is saved and the site restarts.
   router.get(
-    '/voting/approval',
+    '/voting/next',
+    requireSuperAdmin,
+    asyncHandler(async (_req, res) => {
+      res.set('cache-control', 'no-store');
+      res.json({ nfp: true, ...(await nextStatus(deps)) });
+    }),
+  );
+
+  router.post(
+    '/voting/next/start',
     requireSuperAdmin,
     asyncHandler(async (req, res) => {
-      res.set('cache-control', 'no-store');
-      const status = await approvalStatus(deps);
-      const restarting = Boolean(status.saved) && typeof deps.requestRestart === 'function';
-      if (status.saved) {
-        await appendSiteAudit(store, {
-          actor: req.user,
-          method: 'GET',
-          path: '/api/setup/voting/approval',
-          area: 'setup',
-          action: 'jurisdiction id saved from L1',
-          after: { jurisdictionId: status.jurisdictionId },
-        });
-      }
-      res.json({ nfp: true, ...status, restarting });
-      if (restarting) deps.requestRestart();
+      const { user } = req;
+      // It goes on when this request is over; nextStatus() says how.
+      const refused = await Promise.race([
+        startNext(deps, {
+          onDone: async (made) => {
+            await appendSiteAudit(store, { actor: user, method: 'POST', path: '/api/setup/voting/next/start', area: 'setup', action: 'own L2 started', after: made });
+            if (canRestart()) deps.requestRestart();
+          },
+        }).then(() => null, (err) => err),
+        new Promise((resolve) => setTimeout(resolve, 3_000, null)),
+      ]);
+      if (refused) throw refused;
+      res.status(202).json({ nfp: true, ...votingSetupStatus(deps) });
+    }),
+  );
+
+  router.delete(
+    '/voting/next',
+    requireSuperAdmin,
+    asyncHandler(async (_req, res) => {
+      forgetNext(deps);
+      res.json({ nfp: true, ...votingSetupStatus(deps) });
     }),
   );
 
@@ -533,7 +563,7 @@ export function setupRouter(deps) {
           });
         }
         if (mode === 'ceremony' && entropyInfo(config, store).ceremony.enabled !== true) {
-          throw new HttpError(409, 'say there is a ceremony (step 3) before pasting its output', {
+          throw new HttpError(409, 'say there is a ceremony (PUT /api/setup/ceremony) before saving its output', {
             code: 'SETUP_NO_CEREMONY',
           });
         }
@@ -547,40 +577,64 @@ export function setupRouter(deps) {
     }),
   );
 
+  // The site's name, contact, logo, main colour and first language, in one go. Afterwards each has
+  // its page in Site admin.
   router.put(
     '/site',
     requireSuperAdmin,
     asyncHandler(async (req, res) => {
       if (readSetup(store).completedAt) {
-        throw new HttpError(409, 'setup is finished; rename the product in Site admin > Layout', {
-          code: 'SETUP_COMPLETE',
-        });
+        throw new HttpError(409, 'setup is finished; change this in Site admin', { code: 'SETUP_COMPLETE' });
       }
-      const { layoutService } = deps;
+      const { layoutService, settings, files } = deps;
       if (!layoutService) throw new HttpError(503, 'layout service unavailable');
-      const raw = req.body?.productName;
-      if (typeof raw !== 'string') {
-        throw new HttpError(400, 'productName must be a string ("" = default)', { code: 'SETUP_BAD_NAME' });
-      }
-      let name = cleanBrandText(raw, BRAND_NAME_MAX);
-      if (raw.trim() && (!name || !isSafeBrandText(raw.trim(), BRAND_NAME_MAX))) {
-        throw new HttpError(400, `product name must be 1–${BRAND_NAME_MAX} plain characters`, { code: 'SETUP_BAD_NAME' });
-      }
-      // Same rule as Site admin > Layout: the env / built-in default is saved
-      // as "" (inherit), so a later BRAND_NAME change still applies.
-      if (name === brandDefaults().name) name = '';
+      const body = req.body || {};
+      const bad = (text, code = 'SETUP_BAD_SITE') => new HttpError(400, text, { code });
       const before = layoutService.saved();
-      if ((before.branding?.productName || '') !== name) {
-        await layoutService.save({ ...before, branding: { ...before.branding, productName: name } });
-        await appendSiteAudit(store, {
-          actor: req.user,
-          area: 'layout',
-          action: 'layout.update',
-          method: req.method,
-          path: req.originalUrl,
-          before: { productName: before.branding?.productName || null },
-          after: { productName: name || null },
-        });
+      const next = structuredClone(before);
+      if (body.productName !== undefined) {
+        const raw = body.productName;
+        if (typeof raw !== 'string') throw bad('productName must be a string ("" = default)', 'SETUP_BAD_NAME');
+        let name = cleanBrandText(raw, BRAND_NAME_MAX);
+        if (raw.trim() && (!name || !isSafeBrandText(raw.trim(), BRAND_NAME_MAX))) {
+          throw bad(`The name must be 1 to ${BRAND_NAME_MAX} plain characters.`, 'SETUP_BAD_NAME');
+        }
+        // Same rule as Site admin: the env / built-in default is saved as "" (inherit), so a
+        // later BRAND_NAME change still applies.
+        if (name === brandDefaults().name) name = '';
+        next.branding = { ...next.branding, productName: name };
+      }
+      if (body.logo !== undefined) {
+        const url = body.logo ? files?.url(String(body.logo)) : '';
+        if (body.logo && !url) throw bad('The logo is not there any more; choose it again.');
+        next.branding = { ...next.branding, logoUrl: url };
+      }
+      if (body.colour !== undefined) {
+        const colour = String(body.colour || '').trim();
+        if (colour && !/^#[0-9a-f]{6}$/i.test(colour)) throw bad('The colour must look like #1d4ed8.');
+        const light = { ...next.theme?.light };
+        if (colour) light.project = colour;
+        else delete light.project;
+        next.theme = { ...next.theme, light };
+      }
+      let contact = null;
+      if (body.contactEmail !== undefined) {
+        try {
+          contact = parseIdentityInput({ contactEmail: body.contactEmail });
+        } catch (err) {
+          throw bad(err.message, 'SETUP_BAD_IDENTITY');
+        }
+      }
+      if (body.language !== undefined && !settings?.view('DEFAULT_LANGUAGE').fixed) await settings.save('DEFAULT_LANGUAGE', body.language, req.user);
+      if (JSON.stringify(next) !== JSON.stringify(before)) {
+        await layoutService.save(next);
+        const seen = ({ branding, theme }) => ({ productName: branding?.productName || null, logoUrl: branding?.logoUrl || null, colour: theme?.light?.project || null });
+        await appendSiteAudit(store, { actor: req.user, area: 'layout', action: 'layout.update', method: req.method, path: req.originalUrl, before: seen(before), after: seen(next) });
+      }
+      if (contact && contact.contactEmail !== (store.data.siteIdentity?.contactEmail || '')) {
+        const was = { ...(store.data.siteIdentity || {}) };
+        store.data.siteIdentity = { ...was, ...contact };
+        await appendSiteAudit(store, { actor: req.user, method: req.method, path: req.originalUrl, area: 'setup', action: 'site identity saved', before: was, after: store.data.siteIdentity });
       }
       res.json(setupStatus(deps, req));
     }),
@@ -606,71 +660,34 @@ export function setupRouter(deps) {
   return router;
 }
 
-// The node pays L1 gas to publish, close and finalize civic votes; voters never pay.
-// One publish-to-finalize cycle is a handful of transactions, so warn below ~20 of them.
-const GAS_PER_CALL = 300_000n;
-const MIN_CALLS = 20n;
-
-export function rollupFundingLevel({ balanceWei, gasPriceWei }) {
-  const perCall = BigInt(gasPriceWei) * GAS_PER_CALL;
-  const balance = BigInt(balanceWei);
-  const level = balance === 0n || balance < perCall ? 'empty' : balance < perCall * MIN_CALLS ? 'low' : 'ok';
-  return { level, balanceWei: balance.toString(), gasPriceWei: BigInt(gasPriceWei).toString(), callsLeft: perCall > 0n ? Number(balance / perCall) : null };
-}
-
 async function rollupSetupStatus(deps) {
   const cfg = deps.config.rollup || {};
-  const client = deps.rollup?.client || null;
+  const rollup = deps.rollup || null;
+  const client = rollup?.client || null;
   const out = {
-    configured: Boolean(deps.rollup?.enabled),
+    configured: Boolean(rollup?.enabled),
     address: client?.address || cfg.address || null,
     chainId: client?.chainId ?? cfg.chainId ?? null,
-    jurisdictionId: cfg.jurisdictionId || null,
+    l2Id: client?.l2Id || null,
     nodeAccount: client?.account || null,
-    keySet: Boolean(String(cfg.privateKey || '').trim()),
-    l2Url: cfg.l2Url || null,
-    l2Reachable: null,
     funding: null,
+    l2: null,
     problems: [],
   };
-  if (!cfg.address) out.problems.push('ROLLUP_ADDRESS is not set');
-  if (!cfg.l1Rpc) out.problems.push('L1_RPC is not set');
-  if (!out.keySet) out.problems.push('ROLLUP_PRIVATE_KEY is not set: the node cannot publish or finalize civic votes');
-  if (!cfg.jurisdictionId) out.problems.push('ROLLUP_JURISDICTION_ID is not set');
-  if (!client) return out;
-  try {
-    const bal = await client.accountBalance();
-    if (bal) out.funding = rollupFundingLevel(bal);
-  } catch (err) {
-    out.problems.push(`L1 unreachable: ${err?.shortMessage || err?.message || 'error'}`);
+  if (!client) {
+    out.problems.push(cfg.address ? 'the rollup settings are not complete' : 'no rollup contract is chosen');
+    return out;
   }
+  if (!client.account) out.problems.push('this site has no Ethereum account of its own (ROLLUP_PRIVATE_KEY)');
+  if (client.version === 2 && !client.l2Id) out.problems.push('this site has no L2 on the contract yet');
   try {
-    if (typeof client.l2Health === 'function') {
-      const health = await client.l2Health();
-      const status = health?.status || 'unreachable';
-      const reason = typeof health?.reason === 'string' ? health.reason : null;
-      out.l2 = { status, reason };
-      out.l2Reachable = status === 'ok';
-      if (status === 'degraded') {
-        out.problems.push(`the L2 operator is degraded (${reason || 'degraded'})`);
-      } else if (status === 'starting') {
-        out.problems.push('the L2 operator is still starting');
-      } else if (status === 'standby') {
-        out.problems.push('the L2 operator is in standby');
-      } else if (status !== 'ok') {
-        out.problems.push('the L2 operator is unreachable at L2_URL');
-      }
-    } else {
-      out.l2Reachable = Boolean(await client.l2Status());
-    }
+    const funding = await rollup.funding();
+    if (funding) out.funding = { ...funding, accountWei: String(funding.accountWei ?? ''), operatorWei: String(funding.operatorWei ?? '') };
   } catch (err) {
-    out.l2Reachable = false;
-    if (err?.code === 'L2_DEGRADED') {
-      out.l2 = { status: 'degraded', reason: err.reason || 'degraded' };
-      out.problems.push(err.message);
-    } else {
-      out.problems.push('the L2 operator is unreachable at L2_URL');
-    }
+    out.problems.push(`Ethereum does not answer: ${err?.shortMessage || err?.message || 'error'}`);
   }
+  const health = await rollup.l2Health();
+  out.l2 = { status: health.status || 'unreachable', reason: typeof health.reason === 'string' ? health.reason : null };
+  if (out.l2.status !== 'ok') out.problems.push(`the L2 operator is not ready (${out.l2.reason || out.l2.status})`);
   return out;
 }

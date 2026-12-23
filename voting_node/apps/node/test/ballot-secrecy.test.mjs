@@ -152,8 +152,14 @@ describe('ballot secrecy regressions', () => {
         credentialId: 'cred',
         identityCommitment: '0xabc',
       }, { cookie: false });
-      assert.equal(vote.status, 400, JSON.stringify(vote.json));
-      assert.equal(vote.json.code, 'MOCK_PROOF_NOT_ALLOWED');
+      // `accept: true` stands in for nothing: the way in is a pass, and then a proven ballot.
+      assert.equal(vote.status, 403, JSON.stringify(vote.json));
+      assert.equal(vote.json.code, 'VOTE_PASS_REQUIRED');
+      const cast = { publicInputs: { nullifier: '1', electionId: id }, encryptedBallot: '0xab', proof: { accept: true } };
+      const unproven = await api('POST', `/api/elections/${id}/vote`, { ...cast, votePass: await created.votePass.mintForTest(id) }, { cookie: false });
+      assert.equal(unproven.status, 400, JSON.stringify(unproven.json));
+      assert.equal(unproven.json.code, 'PER_BALLOT_OPEN_DISABLED');
+      assert.equal(created.store.listVotes(id).length, 0);
     } finally {
       await new Promise((resolve) => server.close(resolve));
       await rm(tmp, { recursive: true, force: true });

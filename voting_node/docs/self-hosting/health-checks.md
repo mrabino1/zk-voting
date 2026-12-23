@@ -2,13 +2,21 @@
 
 **NOT FOR PROFIT** — civic public good. Not a commercial product.
 
+The images and all three Compose files have their own health checks, so there is normally nothing to set up. `docker compose ps` shows them.
+
 ## Endpoints
 
 | Service | URL | Healthy |
 | --- | --- | --- |
-| `node` | `GET http://127.0.0.1:3000/health` (also `/api/health`) | HTTP 200 and `"ok": true` |
-| `l2` | `GET http://127.0.0.1:8546/health` | HTTP 200. `"status": "ok"` once the rollup is ready. With `L2_ALLOW_DEGRADED=1`, a rollup that is not usable yet is still HTTP 200 with `"status": "degraded"` and a short `"reason"`, so this probe stays green while the operator retries. |
+| `node` | `GET /health` at the site's address, or `http://127.0.0.1:3000/health` on the server (also `/api/health`) | HTTP 200 and `"ok": true`. HTTP 503 when the database does not answer |
+| `l2` | `GET http://127.0.0.1:8546/health`, inside its container only: no port leads to it | HTTP 200. `"status": "ok"`, or `"standby"` while it waits. HTTP 503 with `"reason": "prover_unavailable"` when the program for proofs has stopped; the container then starts anew by itself |
 | `tailscale` (optional) | `GET http://127.0.0.1:9002/healthz` inside the sidecar | HTTP 200 once the node has a tailnet IP |
+
+```bash
+curl -fsS http://127.0.0.1:3000/health                           # the site, and how it sees the L2
+docker compose exec l2 curl -fsS http://127.0.0.1:8546/health    # the L2 itself
+curl -fsS http://127.0.0.1:3000/l2/v2/status                     # the L2, as everybody may ask it
+```
 
 ## What `/health` returns
 
@@ -17,22 +25,35 @@
   "ok": true,
   "ready": true,
   "mode": "active",
+  "db": { "backend": "postgres", "ok": true, "latencyMs": 3 },
   "acceptingWrites": true,
   "app": "zk-voting",
-  "chainId": 27427,
   "voteFqdn": "vote.example.org",
-  "chainConfigured": true,
+  "rollupConfigured": true,
+  "l2": { "status": "ok", "reason": null },
   "disclosure": { "...": "..." }
 }
 ```
 
-- `mode` is `active` for the process that holds the writer lease and `standby` for a second process waiting to take over during a rolling update. **Both are healthy.** A standby serves reads and answers writes with HTTP 503 and `Retry-After: 2`.
-- The response header `x-zk-voting-mode` carries the same value.
-- `l2` is the operator's state as the node sees it: `ok`, `degraded` (with `reason`), `starting`, `unreachable`, or `unconfigured`. The node's own `ok` flag follows the database, so a degraded operator does not fail this probe. Ballot and other rollup calls answer HTTP 503 with code `L2_DEGRADED` until the operator is ready. The operator's own `/health` is separate and, with `L2_ALLOW_DEGRADED` left off, the process exits instead of serving `degraded`.
+- `mode` is `active` for the process that holds the writer lease and `standby` for a second process waiting to take over during a rolling update. **Both are healthy.** A standby serves reads and answers writes with HTTP 503 and `Retry-After: 2`. The response header `x-zk-voting-mode` carries the same value.
+- `ok` follows the database only. A site whose L2 is away goes on with everything but civic votes: a ballot for one gets HTTP 502, and the voter's device sends it again for almost half a minute before it says so.
+- `l2` is the site's L2 as the site sees it, see below.
 
-## Built-in probes
+| `l2.status` | Means |
+| --- | --- |
+| `ok` | It works. |
+| `unconfigured` | No civic votes here: polls only, or nobody has chosen a network on `/setup` yet. The L2 itself says `standby` then. |
+| `standby` | It waits for the Ethereum server or the contract to answer, and tries again by itself every minute. |
+| `starting`, `degraded` | Only with `L2_ALLOW_DEGRADED=1`: it is up, but the contract cannot be used yet. `reason` says why. |
+| `unreachable` | It does not answer: `docker compose logs l2`. |
 
-The image and both Compose files already define health checks, so you normally do not need to configure anything:
+`/l2/v2/status` says more: `troubles` lists what does not work right now and is empty when all is well, and `prover` is `running` or `stopped`.
+
+**Around the end of a civic vote this matters most:** Ethereum takes its last ballots for a quarter of an hour, and what is not there by then is
+lost. If you watch your server with a tool of your own, let it call you at such a time. The site sends an urgent alert by itself
+([The end of a vote](../OPERATOR.md#the-end-of-a-vote)).
+
+## Built-in probe
 
 ```yaml
 healthcheck:
@@ -43,7 +64,7 @@ healthcheck:
   start_period: 25s
 ```
 
-The image also installs `curl` and `wget`, because some platforms (Coolify) run their own `curl ... || wget ...` probe inside the container.
+The images also have `curl` and `wget`, because some platforms (Coolify) run their own `curl ... || wget ...` probe inside the container.
 
 ## Rules for PaaS probes
 
@@ -53,4 +74,7 @@ The image also installs `curl` and `wget`, because some platforms (Coolify) run 
 
 ## Monitoring
 
-Point an uptime monitor at `https://vote.example.org/health`. Alert on non-200 responses or `"ok": false`. Watch disk space on the `postgres-data` and `l2-data` volumes, and the L1 balances of the node and operator accounts (`/setup` step 6, `GET /api/setup/rollup`).
+- Point an uptime monitor at `https://vote.example.org/health`. Alert on anything but HTTP 200. If you hold civic votes, alert as well when `l2.status` is not `ok`.
+- The site writes to its super admin by itself when it needs somebody: too little ETH, an Ethereum server or an L2 that does not answer, emails that fail, a vote that does not go on ([operator alerts](../OPERATOR.md#notifications-and-operator-alerts)). That needs a mail service.
+- Site admin > Civic votes: network shows how many more votes the site's ETH is enough for.
+- Watch the disk: the volumes, `voting_node/backups`, and older images (`docker system df`).

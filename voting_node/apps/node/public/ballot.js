@@ -3,13 +3,15 @@
  * Shared ballot / aspect helpers for the voter SPA (authoring lives in back-office).
  */
 
-export const QUESTION_TYPE_LABELS = {
-  YES_NO: "Yes / No",
-  SINGLE_CHOICE: "Single choice",
-  MULTI_CHOICE: "Multi choice",
-  MEASURE: "Measure",
-  ARTICLE: "Article",
-  RANKED: "Ranked choice",
+import { t } from "./i18n.js";
+
+const QUESTION_TYPE_KEYS = {
+  YES_NO: "ballot.yesNo",
+  SINGLE_CHOICE: "ballot.single",
+  MULTI_CHOICE: "ballot.multi",
+  MEASURE: "ballot.measure",
+  ARTICLE: "ballot.article",
+  RANKED: "ballot.ranked",
 };
 
 const TYPE_ALIASES = {
@@ -56,8 +58,8 @@ export function isMultiSelect(question) {
 }
 
 export function typeLabel(type) {
-  const t = canonicalQuestionType(type);
-  return QUESTION_TYPE_LABELS[t] || t;
+  const known = canonicalQuestionType(type);
+  return QUESTION_TYPE_KEYS[known] ? t(QUESTION_TYPE_KEYS[known]) : known;
 }
 
 export function normalizeQuestion(q, index = 0) {
@@ -83,7 +85,7 @@ export function normalizeQuestion(q, index = 0) {
   return {
     id: String(q?.id ?? q?.questionId ?? q?.aspectId ?? `q${index + 1}`),
     type,
-    prompt: q?.prompt || q?.title || q?.text || `Question ${index + 1}`,
+    prompt: q?.prompt || q?.title || q?.text || t("info.questionFallback", { n: index + 1 }),
     description: q?.description || q?.help || "",
     maxSelections,
     ballotMethod: q?.ballotMethod || (type === "RANKED" ? "ranked_choice" : "plurality"),
@@ -192,7 +194,7 @@ export function labeledTally(election) {
         prompt: q.prompt,
         tallied: false,
         tallyMethod: "irv",
-        note: stored?.note || "Ranked-choice / IRV was not computed for this question.",
+        note: stored?.note || t("ballot.irvNotComputed"),
         options: q.options.map((o) => ({ ...o, count: null })),
         undervotes: null,
       };

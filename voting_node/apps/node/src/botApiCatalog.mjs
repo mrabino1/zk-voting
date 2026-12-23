@@ -131,7 +131,7 @@ export const BOT_OPERATIONS = [
   R('/api/auth/mfa/status', {
     tag: 'Sign-in',
     apiKey: false,
-    summary: 'Whether email MFA is required and whether SES is configured.',
+    summary: 'Whether this sign-in still waits for a code by email, and whether one was sent.',
   }),
   V('POST', '/api/auth/mfa/email', {
     tag: 'Sign-in',
@@ -599,6 +599,10 @@ export const BOT_OPERATIONS = [
     tag: 'Rollup',
     summary: 'Where a ballot is: pending, committed or settled on L1 (batch number and transaction), or rejected.',
   }),
+  lookup('/api/elections/:id/rollup/receipts', {
+    tag: 'Rollup',
+    summary: 'The same, with the nullifier in the body so it does not end up in a web address or a log. Body: { nullifier }. This is what the site uses.',
+  }),
   O('POST', '/api/elections/:id/rollup/prepare', {
     tag: 'Rollup',
     auth: true,
@@ -1034,7 +1038,7 @@ export const BOT_OPERATIONS = [
   }),
   R('/api/explorer/rollup', {
     tag: 'Explorer',
-    summary: 'Rollup batches from the L2 operator: number, state root, operations, and the L1 commit and execute transactions. No live ballot count.',
+    summary: 'What the L2 operator has brought to Ethereum for civic votes: each batch with its time, how many ballots and requests it holds, its L1 transactions, and whether it is final. status.trustedSettlement true: the contract believes the operator and checks no proof. first: the same for the first contract, while this site has votes on it. No ballots, no names, no live ballot count.',
   }),
 
   R('/api/polls', {
@@ -1052,13 +1056,13 @@ export const BOT_OPERATIONS = [
     auth: true,
     apiKey: false,
     summary: `Create a draft token poll. ${OWN} The draft is not public until it is scheduled.`,
-    body: 'title, pollType, options, startTime, cutoffTime, weightSource, weighting, snapshotTime or snapshotBlock (erc20_votes), quorum, passThresholdBps, minBallotWeight, summary, body, tags, discussionUrl, jurisdictionId (optional label)',
+    body: 'title, pollType, options, startTime, cutoffTime, weightSource, holdFrom start or vote (balance_hold: tokens held since voting opened, or since the ballot), weighting, snapshotTime or snapshotBlock (erc20_votes), quorum, passThresholdBps, minBallotWeight, summary, body, tags, discussionUrl, jurisdictionId (optional label)',
   }),
   op('PATCH', '/api/polls/:id', 'officer', {
     tag: 'Polls',
     auth: true,
     apiKey: false,
-    summary: `Edit a draft, announced, or scheduled poll. ${OWN} An announced or scheduled poll gets a new pollParamsHash.`,
+    summary: `Edit a draft, announced, or scheduled poll. ${OWN} An announced or scheduled poll gets a new pollParamsHash. An announced snapshotTime cannot move (409 SNAPSHOT_ANNOUNCED).`,
     body: 'any create field',
   }),
   op('DELETE', '/api/polls/:id', 'officer', {
@@ -1115,7 +1119,7 @@ export const BOT_OPERATIONS = [
   }),
   R('/api/polls/:id/typed-data', {
     tag: 'Polls',
-    summary: 'EIP-712 typed data a holder signs, with its digest (what a Safe or other ERC-1271 wallet signs over). Query: address, choices (format 1) or answers as JSON (format 2: several questions, approval or weighted).',
+    summary: 'EIP-712 typed data a holder signs, with its digest (what a Safe or other ERC-1271 wallet signs over). The message shows the poll title and the chosen labels and covers pollParamsHash. Query: address, choices (format 1) or answers as JSON (format 2: several questions, approval or weighted).',
   }),
   lookup('/api/polls/:id/typed-data', {
     tag: 'Polls',
@@ -1127,7 +1131,7 @@ export const BOT_OPERATIONS = [
   }),
   V('POST', '/api/polls/proposals', {
     tag: 'Polls',
-    summary: 'POLL_PROPOSERS=holders or both: create and schedule a poll from a holder\'s signed proposal. The holder needs POLL_PROPOSAL_THRESHOLD at the latest finalized block. No account on this site is required.',
+    summary: 'POLL_PROPOSERS=holders or both: create and schedule a poll from a holder\'s signed proposal. The holder needs POLL_PROPOSAL_THRESHOLD at the latest finalized block. An erc20_votes proposal needs a snapshotTime in the future. No account on this site is required.',
   }),
   V('POST', '/api/polls/:id/ballots', {
     tag: 'Polls',
@@ -1722,14 +1726,17 @@ export function renderRepoLlmsTxt() {
     '## Product map',
     '',
     `- \`README.md\` — what ${brandName()} is for and how to run it`,
+    '- `setup.sh`, `update.sh` — install a site with Docker, and update it (`docs/self-hosting/docker-compose.md`)',
     '- `docs/ARCHITECTURE.md` — packages and interfaces',
     '- `docs/BOT_API.md` — every bot route',
     '- `docs/self-hosting/customizing.md` — landing page builder, custom CSS and header / footer HTML, and their API',
     '- `docs/IDENTITY.md` — person, emails, passkeys, vote PIN',
     '- `apps/node` — Express API and vanilla JS pages',
-    '- `../smart-contracts/` (repository root) — ZkVotingRollup, the one L1 contract',
-    '- `circuits/` — vote, tally, identity',
-    '- `l2/rollup/` — L2 operator that batches civic-vote ballots for ZkVotingRollup',
+    '- `../smart-contracts/` (repository root) — ZkVotingRollupV2, the one L1 contract on which every site has an L2 of its own; the first ZkVotingRollup, for older votes',
+    '- `l2/rollup/` — L2 operator: brings the ballots of civic votes to L1 in batches, with proofs',
+    '- `prover/` — circuits and prover for civic votes (Rust)',
+    '- `packages/ballot/` — what voters’ and guardians’ devices run',
+    '- `tools/auditor/` — checks a civic vote or a poll without believing the site (`docs/AUDITOR.md`)',
     '',
     'Ballot choice is never printed on a receipt or in an API response.',
     '',

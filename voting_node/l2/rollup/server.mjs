@@ -10,7 +10,7 @@
 //   GET  /v1/elections/:id/desert-proof         only once L1 is in desert mode
 //   GET  /v1/receipts/:electionId/:nullifier
 //   POST /v1/ballots                            { electionId, nullifier, ciphertexts, proof, eligibility }
-//                                               v2: { electionId, nullifier: [8 limbs], ciphertexts, proof }
+//   /v2/...                                     a v2 rollup, see v2/api.mjs
 //
 // createStandbyApi() is the opt-in standby mode (L2_STANDBY_WHEN_UNCONFIGURED): the rollup is
 // not usable yet, so /health answers 200 with status "standby" (the process is alive) and
@@ -22,10 +22,9 @@ import { redactL1RpcAuth } from '../l1RpcAuth.js';
 import { timingSafeEqual } from 'node:crypto';
 
 import { fromJSONSafe, toJSONSafe } from '../../apps/node/public/ballot-crypto.js';
+import { handleV2 } from './v2/api.mjs';
 
 const MAX_BODY = 256 * 1024;
-/** A v2 ballot carries its Plonky2 voter proof as hex, larger than a v1 ballot. */
-const MAX_BODY_V2 = 1024 * 1024;
 
 function send(res, status, body) {
   const text = JSON.stringify(toJSONSafe(body));
@@ -37,12 +36,12 @@ function send(res, status, body) {
   res.end(text);
 }
 
-async function readJson(req, limit = MAX_BODY) {
+async function readJson(req) {
   let size = 0;
   const chunks = [];
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > limit) throw Object.assign(new Error('body too large'), { status: 413 });
+    if (size > MAX_BODY) throw Object.assign(new Error('body too large'), { status: 413 });
     chunks.push(chunk);
   }
   try {
@@ -52,8 +51,15 @@ async function readJson(req, limit = MAX_BODY) {
   }
 }
 
+/**
+ * Without a token, ballots are taken only on this machine's own address and for the local
+ * test chain. Anywhere else an open endpoint lets anyone who can reach it fill the batches.
+ */
+export function openBallotsAllowed({ host, chainId }) {
+  return Number(chainId) === 31337 && ['127.0.0.1', '::1', 'localhost'].includes(String(host || '127.0.0.1'));
+}
+
 function bearerOk(req, token) {
-  if (!token) return true;
   const got = Buffer.from(String(req.headers.authorization || '').replace(/^Bearer\s+/i, ''));
   const want = Buffer.from(token);
   return got.length === want.length && timingSafeEqual(got, want);
@@ -66,12 +72,16 @@ function safeReason(reason) {
 
 /**
  * @param {import('./operator.mjs').Operator | null} operator
- * @param {{ ballotToken?: string, gate?: { health: () => object, operator: () => object | null } }} [opts]
- *        when `ballotToken` is set, POST /v1/ballots needs `Authorization: Bearer <token>`
- *        (the node submits on behalf of voters it has authenticated).
+ * @param {{ ballotToken?: string, openBallots?: () => boolean, gate?: { health: () => object, operator: () => object | null } }} [opts]
+ *        POST /v1/ballots needs `Authorization: Bearer <ballotToken>` (the node submits on
+ *        behalf of voters it has authenticated). Without a token it is refused, unless
+ *        `openBallots()` says this is a local test setup.
  *        `gate` serves /health before rollup init and answers other routes with 503 while degraded.
+ *        `older`: the operator of the first rollup next to one of the second, for the votes that
+ *        are still on it. It answers /v1. `waitsFor`: why it is alone; then /health says standby,
+ *        because new votes have to wait.
  */
-export function createApi(operator, { ballotToken, gate } = {}) {
+export function createApi(operator, { ballotToken, openBallots = () => false, gate, older = null, waitsFor = null } = {}) {
   const live = () => {
     if (!gate) return operator;
     const current = gate.operator();
@@ -86,25 +96,37 @@ export function createApi(operator, { ballotToken, gate } = {}) {
     return current;
   };
 
+  /** Whoever answers /v1. */
+  const first = () => older ?? live();
+
   return createServer(async (req, res) => {
     try {
       const url = new URL(req.url, 'http://l2');
       const parts = url.pathname.split('/').filter(Boolean);
 
       if (req.method === 'GET' && url.pathname === '/health') {
+        const current = gate ? gate.operator() : operator;
+        const status = current?.status() || {};
+        if (status.prover === 'stopped') return send(res, 503, { ok: false, status: 'degraded', reason: 'prover_unavailable' });
         if (gate) return send(res, 200, gate.health());
-        return send(res, 200, { ok: true, status: 'ok', ...operator.status() });
+        if (waitsFor) return send(res, 200, { status: 'standby', ready: false, reason: waitsFor });
+        return send(res, 200, { ok: true, status: 'ok', ...status });
       }
+      // A v2 rollup has its own API (v2/api.mjs).
+      const v2 = (gate ? gate.operator() : operator)?.version === 2;
+      if (parts[0] === 'v2' && waitsFor) return send(res, 503, { error: `the L2 operator is in standby: ${waitsFor}`, status: 'standby', reason: waitsFor });
+      if (parts[0] === 'v2' && (v2 || (gate && !gate.operator()))) return await handleV2(live(), req, res);
+      if (v2 && !older) return send(res, 404, { error: 'this L2 is on a v2 rollup: its API is /v2' });
       if (req.method === 'GET' && url.pathname === '/v1/status') {
-        return send(res, 200, live().status());
+        return send(res, 200, first().status());
       }
       if (req.method === 'GET' && url.pathname === '/v1/batches') {
         const limit = Math.min(Math.max(Number(url.searchParams.get('limit')) || 50, 1), 500);
-        const batches = live().batches.slice(-limit).reverse().map(({ included, ...b }) => b);
+        const batches = first().batches.slice(-limit).reverse().map(({ included, ...b }) => b);
         return send(res, 200, { batches });
       }
       if (req.method === 'GET' && parts[0] === 'v1' && parts[1] === 'elections' && parts[2]) {
-        const current = live();
+        const current = first();
         const id = Number(parts[2]);
         if (parts.length === 3) {
           const view = current.state.publicView(id);
@@ -120,16 +142,15 @@ export function createApi(operator, { ballotToken, gate } = {}) {
         }
       }
       if (req.method === 'GET' && parts[0] === 'v1' && parts[1] === 'receipts' && parts[3]) {
-        const r = live().receipt(Number(parts[2]), BigInt(parts[3]));
+        const r = first().receipt(Number(parts[2]), BigInt(parts[3]));
         return r ? send(res, 200, r) : send(res, 404, { error: 'no ballot under this nullifier' });
       }
       if (req.method === 'POST' && url.pathname === '/v1/ballots') {
-        if (!bearerOk(req, ballotToken)) return send(res, 401, { error: 'unauthorized' });
-        const current = live();
-        if (current.version === 2) {
-          // v2 (ZkVotingRollupV2): { electionId, nullifier: [8 limbs], ciphertexts, proof }, as is.
-          return send(res, 202, await current.submitBallot(await readJson(req, MAX_BODY_V2)));
+        if (!ballotToken && !openBallots()) {
+          return send(res, 503, { error: 'this operator has no L2_BALLOT_TOKEN, so it takes no ballots; set the same value for the node and the operator' });
         }
+        if (ballotToken && !bearerOk(req, ballotToken)) return send(res, 401, { error: 'unauthorized' });
+        const current = first();
         const body = fromJSONSafe(await readJson(req));
         const receipt = await current.submitBallot({
           electionId: Number(body.electionId),

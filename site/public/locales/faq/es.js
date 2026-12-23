@@ -40,7 +40,7 @@ export default {
       "lede": "Ejecute el nodo usted mismo. No despliegue un fondo, un puente ni una venta de tokens. Esas piezas no están en este software.",
       "start": {
         "q": "¿Cómo arranco un nodo?",
-        "a": "Desde una copia de trabajo, copie el archivo de entorno de ejemplo y luego arranque la pila. El nodo responde a una comprobación de salud. Este sitio web es solo la explicación. No es el nodo."
+        "a": "Descargue el código y ejecute un script. Le pide la dirección del sitio, crea las contraseñas, lo arranca todo con Docker y muestra un enlace. Lo demás se elige en el navegador. Este sitio web es solo la explicación. No es el nodo."
       },
       "platforms": {
         "q": "¿Qué plataformas?",
@@ -48,17 +48,17 @@ export default {
       },
       "not": {
         "q": "¿Qué no debo desplegar?",
-        "a": "No despliegue un fondo de préstamo, un puente para depósitos ni una venta de tokens. Este software no los incluye. Fije los contratos del nodo de ese grupo y no trate la demostración como una ceremonia terminada."
+        "a": "No despliegue un fondo de préstamo, un puente para depósitos ni una venta de tokens. Este software no los incluye. Tampoco ponga un contrato propio en una red pública: las votaciones cívicas de todos los grupos están pensadas para compartir uno solo, y la página de configuración lo conoce."
       }
     },
     "welcome": {
       "title": "Bienvenida",
       "nav": "Bienvenida",
       "lede": "Notas para votantes, autoridades y quienes deciden si alojan un nodo. Esto no es un protocolo de préstamo. No hay nada que depositar.",
-      "p1": "{brand} es una forma de código abierto y sin fines de lucro para que un grupo ejecute sus propias elecciones y encuestas. Una elección cívica es una persona, un voto, y la opción está diseñada para no publicarse. Por separado, quien opera puede abrir una señal consultiva en la red principal de Ethereum. Esa señal no es una elección cívica: el peso sale de un ERC-20 en un bloque finalizado, no hay inscripción, firmar es gratis y la opción sigue siendo pública.",
+      "p1": "{brand} es una forma de código abierto y sin fines de lucro para que un grupo organice sus propias elecciones y encuestas. Una votación cívica es una persona, un voto, y solo se abre su total. Por separado, quien aloja un nodo puede hacer una señal consultiva con token en la red principal de Ethereum. Esa señal no es una votación cívica: el peso sale de un ERC-20 en un bloque finalizado, no hay registro, firmar es gratis y lo que elige cada persona sigue siendo público.",
       "p2": "Estas páginas siguen la página de inicio. Explican en qué se diferencia una encuesta de una votación, qué es público, qué está diseñado para seguir en privado y cómo un grupo aloja su propio nodo. No prometen que un despliegue cumpla un estatuto electoral.",
       "disclaimerTitle": "Aviso",
-      "disclaimer": "Este sitio es información general. No es asesoría legal ni una certificación. {brand} está en desarrollo activo. Las pruebas usan un verificador simulado, y la ceremonia de configuración de confianza todavía no ocurre. No lo use hoy para una elección vinculante. Aprobar una votación nunca ejecuta nada por sí sola."
+      "disclaimer": "Este sitio es información general. No es asesoría legal ni una certificación. {brand} está en desarrollo activo, y nadie ajeno al proyecto lo ha auditado todavía. No lo use hoy para una elección vinculante. Que se apruebe algo en una votación nunca ejecuta nada por sí solo."
     },
     "quick-links": {
       "title": "Enlaces rápidos",
@@ -72,32 +72,32 @@ export default {
       "lede": "Definiciones breves. Coinciden con la página de inicio y dejan fuera lo que este proyecto no hace.",
       "note": "Las definiciones están simplificadas y pueden no ser una especificación completa.",
       "civic": {
-        "term": "Elección cívica",
-        "def": "Una persona, un voto, con inscripción y voto secreto."
+        "term": "Votación cívica",
+        "def": "Una persona, un voto, con registro y voto secreto."
       },
       "signal": {
         "term": "Señal con token",
-        "def": "Una encuesta consultiva ponderada por un ERC-20 en un bloque finalizado de Ethereum. No hay inscripción y la opción sigue siendo pública. No usa la L2 cívica."
+        "def": "Una encuesta consultiva ponderada por un ERC-20 en un bloque finalizado de Ethereum. No hay registro, y lo que elige cada persona sigue siendo público. No usa la L2 cívica."
       },
       "poll": {
         "term": "Encuesta",
-        "def": "Una contienda cívica que publica los recuentos por opción con un calendario horario diferido después de un umbral. La participación usa ese mismo calendario horario."
+        "def": "Una contienda cuyos votos cuenta el sitio. Publica los recuentos por opción y la participación hora a hora, con retraso, después de un umbral."
       },
       "vote": {
         "term": "Votación",
-        "def": "Una contienda cívica que mantiene las opciones selladas hasta el cierre. La participación se publica con un calendario horario diferido. No hay recuentos provisionales por opción."
+        "def": "Una votación cívica: una contienda que se cuenta en Ethereum. Nadie ve cómo va antes de que termine, y lo único que se abre es su total."
       },
       "roll": {
         "term": "Padrón",
-        "def": "El conjunto habilitado de una elección. Guarda compromisos de identidad, no nombres, direcciones de cartera ni números de documento."
+        "def": "Las personas que pueden votar en una elección, como números. No contiene nombres, direcciones de cartera ni números de documento."
       },
       "commitment": {
-        "term": "Compromiso de identidad",
-        "def": "El valor escrito en el padrón. No es una dirección de cartera ni un número de documento."
+        "term": "Entrada en el padrón",
+        "def": "Un número que el dispositivo del propio votante crea para una elección. No es una dirección de cartera ni un número de documento, y en otra elección la misma persona tiene otro."
       },
       "revote": {
-        "term": "Volver a votar",
-        "def": "El operador decide al crearla si se permite volver a votar, y esa opción no se puede cambiar después. Si se permite, cuenta la última boleta antes del cierre. Si no, se rechaza una segunda boleta."
+        "term": "Votar de nuevo",
+        "def": "No es posible en una votación cívica: cada persona tiene una boleta, y es definitiva. Una encuesta puede permitirlo, si el sitio lo eligió así antes del inicio. Entonces cuenta la última boleta."
       },
       "gate": {
         "term": "Umbral",
@@ -109,23 +109,23 @@ export default {
       },
       "receipt": {
         "term": "Recibo",
-        "def": "Evidencia de que una boleta fue aceptada. Son hashes, diseñados para no mostrar cómo votaste."
+        "def": "Muestra que una boleta fue aceptada. No muestra cómo votó usted."
       },
       "guardian": {
         "term": "Guardián",
-        "def": "Una de las partes k-of-n que pueden descifrar una votación solo en conjunto al cierre. El diseño no da al operador ninguna parte de la clave."
+        "def": "Alguien que tiene una parte de la clave de una votación cívica. Varios guardianes juntos abren el total cuando termina, y Ethereum no acepta nada más que un total con una prueba. El operador no tiene ninguna parte de la clave."
       },
       "l2": {
         "term": "L2 cívica",
-        "def": "Un secuenciador y un probador hechos a propósito que un grupo ejecuta para sus propias elecciones. Liquida lotes en Ethereum. No es una cadena de propósito general."
+        "def": "Lo que un grupo ejecuta para sus propias votaciones cívicas: un operador que recibe boletas cifradas, las suma y las lleva a Ethereum con una prueba. No es una cadena de propósito general."
       },
       "uuid": {
-        "term": "UUID de elección",
-        "def": "El identificador público de una elección, único dentro de esa L2. Ethereum identifica un lote por el hash del ID de la L2 y este UUID."
+        "term": "Probador",
+        "def": "El programa que demuestra que las boletas cifradas se sumaron correctamente. Funciona en el servidor del grupo o, para votaciones más grandes, en una máquina Linux aparte. Nunca ve cómo votó nadie."
       },
       "mock": {
-        "term": "Verificador simulado",
-        "def": "El sustituto que las pruebas usan en lugar de una comprobación real de la prueba. Con él, el rechazo de un votante que no está preaprobado aún no se exige."
+        "term": "Cadena de práctica",
+        "def": "Una pequeña cadena que viene con cada nodo, para hacer pruebas. Su contrato le cree al nodo, y las páginas lo dicen en cada votación de ese tipo."
       }
     },
     "general": {
@@ -134,11 +134,11 @@ export default {
       "lede": "Qué es el proyecto, qué cuesta y qué se niega a afirmar.",
       "what": {
         "q": "¿Qué es {brand}?",
-        "a": "Un sistema de votación de código abierto y sin fines de lucro que cualquier grupo puede ejecutar por sí mismo. Las pruebas de conocimiento cero están diseñadas para demostrar que solo votaron personas habilitadas, una vez cada una, y que el escrutinio publicado coincide con las boletas. Las pruebas usan por ahora un verificador simulado. Las opciones individuales están diseñadas para no publicarse."
+        "a": "Un sistema de votación de código abierto y sin fines de lucro que cualquier grupo puede ejecutar por sí mismo. Las pruebas de conocimiento cero muestran que solo han votado personas que están en el padrón, una vez cada una, y que el total es la suma de sus boletas. Lo que elige cada persona nunca se publica. Nadie ajeno al proyecto lo ha auditado todavía."
       },
       "features": {
         "q": "¿Cuáles son las funciones principales?",
-        "a": "El autoalojamiento, y una persona, un voto en una elección cívica. Una señal consultiva aparte que no es un voto secreto. Encuestas con recuentos por opción en un horario diferido después de un umbral, y votaciones que permanecen selladas hasta el cierre. Inscripción pública y códigos de inhabilitación. Recibos que son hashes. Una licencia AGPL, sin tarifa para quien vota y sin token de producto."
+        "a": "Autoalojamiento en el que todo se elige en el navegador, y una persona, un voto en una votación cívica que Ethereum comprueba. Encuestas que muestran cómo van hora a hora, después de un umbral. Aparte, una señal consultiva con token que no es un voto secreto. Motivos públicos cuando se rechaza a alguien. Recibos que no muestran cómo votó usted. Diez idiomas. Una licencia AGPL, ninguna tarifa para quien vota y ningún token de producto."
       },
       "who": {
         "q": "¿Para quién es?",
@@ -150,7 +150,7 @@ export default {
       },
       "audit": {
         "q": "¿Se ha auditado?",
-        "a": "No como sistema terminado. El código es público bajo AGPL-3.0-or-later. Las pruebas usan un verificador simulado, la primera ruta de prueba está en curso y la ceremonia de configuración de confianza todavía no ocurre. No hay un programa de pago de recompensas por fallos."
+        "a": "No. Nadie ajeno al proyecto lo ha auditado todavía. El código es público bajo AGPL-3.0-or-later. Hasta entonces, las votaciones cívicas funcionan solo en una cadena de práctica o en una red de pruebas. No hay un programa de pago de recompensas por fallos."
       },
       "down": {
         "q": "¿Qué pasa si este sitio web cae?",
@@ -158,7 +158,7 @@ export default {
       },
       "admin": {
         "q": "¿Alguien controla todas las elecciones?",
-        "a": "No. Cada grupo ejecuta su propio nodo y es dueño de su padrón. Las autoridades de ese nodo crean elecciones, congelan el padrón, registran inhabilitaciones y publican el escrutinio. Esos trabajos no son una puerta trasera que publique las opciones."
+        "a": "No. Cada grupo ejecuta su propio nodo y es dueño de su padrón. Las autoridades de ese nodo crean votaciones, aprueban a personas y anotan un motivo público cuando rechazan a alguien. Nada de eso es una puerta trasera que muestre lo que eligió la gente, y en una votación cívica ninguna de ellas puede cambiar el resultado."
       }
     },
     "elections": {
@@ -167,7 +167,7 @@ export default {
       "lede": "Una contienda con un padrón y una boleta. No un fondo de liquidez.",
       "what": {
         "q": "¿Qué es una elección aquí?",
-        "a": "Una contienda con un padrón, una boleta y un resultado publicado. Al crearla, el operador elige una encuesta o una votación, y si se permite volver a votar. Esa opción no se puede cambiar después."
+        "a": "Una contienda con un padrón, una boleta y un resultado publicado. Quien la crea elige entre una encuesta y una votación cívica. Una vez que la gente vota, ya nada de ella puede cambiar."
       },
       "many": {
         "q": "¿Un nodo puede ejecutar muchas elecciones?",
@@ -175,7 +175,7 @@ export default {
       },
       "id": {
         "q": "¿Cómo se identifica una elección?",
-        "a": "Por un UUID de elección, único dentro de esa L2. Los lotes liquidados en Ethereum se identifican por el hash del ID de la L2 y el UUID de la elección, así dos grupos no comparten un registro solo por reutilizar un nombre."
+        "a": "Por un número propio en el sitio. Una votación cívica tiene además un número en el contrato compartido, bajo el número de la L2 del grupo, así que dos grupos no comparten un registro solo por usar el mismo nombre."
       },
       "districts": {
         "q": "¿Los distritos pueden anidarse?",
@@ -183,24 +183,24 @@ export default {
       }
     },
     "registration": {
-      "title": "Inscripción",
-      "nav": "Inscripción",
+      "title": "Registro",
+      "nav": "Registro",
       "lede": "Unirse a un padrón. No se deposita nada y no se presta nada.",
       "join": {
-        "q": "¿Cómo se une alguien a una elección cívica?",
-        "a": "Se inscribe con una clave de acceso, una billetera, un correo o un documento. El padrón guarda un compromiso de identidad. Inscribirse en una elección no incorpora a la persona en cada contienda del nodo."
+        "q": "¿Cómo participa alguien en una votación cívica?",
+        "a": "Se registra con una passkey o con un código por correo; un sitio también puede ofrecer carteras de Ethereum. Una autoridad aprueba su solicitud. Registrarse para una elección no apunta a la persona a todas las contiendas del nodo."
       },
       "stored": {
         "q": "¿Qué se guarda en el padrón?",
-        "a": "Un compromiso de identidad. No un nombre, no una dirección de cartera y no un número de documento."
+        "a": "Un número que ha creado el dispositivo del propio votante para esta elección. No un nombre, ni una dirección de cartera, ni un número de documento."
       },
       "deposit": {
-        "q": "¿La inscripción es un depósito?",
+        "q": "¿El registro es un depósito?",
         "a": "No. No se bloquea, no se custodia ni se presta nada de valor. No hay garantía ni tramo de precio."
       },
       "token": {
         "q": "¿Un saldo de token me pone en el padrón?",
-        "a": "No en una elección cívica. Una señal con token es aparte: tener el ERC-20 elegido en un bloque finalizado es la credencial, no hay alta y la opción sigue siendo pública."
+        "a": "No en una votación cívica. Una señal con token es aparte: tener el ERC-20 elegido en un bloque finalizado es la credencial, no hay registro y lo que elige cada persona sigue siendo público."
       }
     },
     "ballots": {
@@ -209,28 +209,28 @@ export default {
       "lede": "Marcar una opción y demostrar que se le permitió marcarla.",
       "cast": {
         "q": "¿Cómo se emite una boleta?",
-        "a": "El votante marca una opción y envía una prueba diseñada para mostrar que está en el padrón congelado y no está inhabilitado. A quien vota no se le cobra ese envío."
+        "a": "El votante marca una opción. Su propio dispositivo sella la boleta, demuestra que es válida y que viene de alguien que está en el padrón, y la envía sin nombre. A quien vota no se le cobra nada por ello."
       },
       "change": {
         "q": "¿Puedo cambiar mi voto?",
-        "a": "Solo si el operador permitió volver a votar cuando se creó la elección. El operador decide al crearla si se permite volver a votar, y esa opción no se puede cambiar después. Si se permite, cuenta la última boleta antes del cierre. Si no, se rechaza una segunda boleta."
+        "a": "En una votación cívica, no: cada persona tiene una boleta, y es definitiva. Una encuesta puede permitirlo, si el sitio lo eligió así antes del inicio. Entonces cuenta la última boleta."
       },
       "proof": {
         "q": "¿Qué muestra la prueba?",
-        "a": "Que una persona habilitada votó, una vez, del modo que esa elección permite, y que la boleta está bien formada. Está diseñada para no mostrar qué opción se marcó. Con el verificador simulado en las pruebas, esta comprobación aún no se exige."
+        "a": "Que la boleta viene de alguien que está en el padrón y aún no ha votado, y que está bien formada. No muestra quién es ni qué opción se marcó. Ethereum no acepta nada sin ella."
       },
       "back": {
         "q": "¿Qué recibo de vuelta?",
-        "a": "Un recibo de hashes, diseñado para no mostrar cómo votaste. Cada boleta, incluida una repetición, recibe uno."
+        "a": "Un recibo que muestra que su boleta está ahí. No muestra cómo votó usted."
       }
     },
     "polls": {
       "title": "Encuestas",
       "nav": "Encuestas",
-      "lede": "Una contienda cívica que puede mostrar recuentos por opción en curso, con retraso, después de un umbral.",
+      "lede": "Una contienda cuyos votos cuenta el sitio y que puede mostrar cómo va hora a hora, después de un umbral.",
       "what": {
         "q": "¿Qué es una encuesta?",
-        "a": "Una contienda cívica que publica los recuentos por opción con un calendario horario diferido después de un umbral. La participación se publica con un calendario horario diferido tanto en una encuesta como en una votación."
+        "a": "Una contienda cuyos votos cuenta el sitio. Publica los recuentos por opción y la participación hora a hora, con retraso, después de un umbral. Se crea más rápido que una votación cívica, y su privacidad es más débil: el sitio podría abrir una boleta individual, aunque la boleta no dice de quién es."
       },
       "when": {
         "q": "¿Cuándo aparecen los recuentos por opción?",
@@ -242,28 +242,28 @@ export default {
       },
       "blocks": {
         "q": "¿Cambian los bloques horarios publicados?",
-        "a": "No. Los bloques horarios publicados están diseñados para quedarse tal como se publicaron. Si se permitió volver a votar, las boletas de sustitución aparecen solo en el escrutinio final."
+        "a": "No. Si se permite votar de nuevo, los cambios de boleta se ven solo en el recuento final."
       }
     },
     "votes": {
       "title": "Votaciones",
       "nav": "Votaciones",
-      "lede": "Una contienda cívica cuyas opciones permanecen selladas hasta el cierre.",
+      "lede": "Una votación cívica: se cuenta en Ethereum y queda sellada hasta que termina.",
       "what": {
         "q": "¿Qué es una votación?",
-        "a": "Una contienda cívica que mantiene las opciones selladas hasta el cierre. La participación se publica con un calendario horario diferido. No hay recuentos provisionales por opción."
+        "a": "Una votación cívica. Nadie ve cómo va antes de que termine, ni siquiera quien administra el sitio. Entonces solo se abre el total, y Ethereum verifica una prueba de él."
       },
       "read": {
-        "q": "¿Cuándo se pueden leer las opciones?",
-        "a": "Al cierre, y solo en conjunto. Las opciones se cifran con una clave pública publicada en la L2. La clave privada correspondiente se reparte entre los guardianes con el esquema de secreto compartido de Shamir, diseñado para que nadie por sí solo, ni siquiera el operador, pueda descifrar antes de tiempo. El diseño no da al operador ninguna parte de la clave."
+        "q": "¿Cuándo se puede leer lo que se votó?",
+        "a": "Al terminar, y solo el total. Cada guardián crea una parte de la clave en su propio navegador, y la clave completa nunca está en un solo lugar. Varios guardianes juntos abren el total. El operador no tiene ninguna parte de la clave. Con demasiado pocas boletas, el total queda cerrado para siempre."
       },
       "why": {
         "q": "¿Por qué elegir una votación en lugar de una encuesta?",
-        "a": "Cuando un recuento por opción en curso añadiría presión. Nada de lo que recibe un votante está diseñado para demostrar su opción a quien lo presione."
+        "a": "Cuando la decisión es importante, o cuando un recuento en curso añadiría presión. Nadie tiene que creer a quien administra el sitio: un recuento incorrecto no tiene prueba."
       },
       "rank": {
-        "q": "¿Una votación puede ser de voto rankeado?",
-        "a": "Sí, como opción activable. El voto rankeado también está disponible en las encuestas. En una votación sellada, los guardianes ven entonces cada clasificación, no la identidad."
+        "q": "¿Una votación puede ser por orden de preferencia?",
+        "a": "Una votación cívica, no: admite una sola respuesta por pregunta. El voto por orden de preferencia está disponible en las encuestas."
       }
     },
     "results": {
@@ -272,44 +272,44 @@ export default {
       "lede": "Qué se ve mientras una contienda está abierta y qué se publica después del cierre.",
       "open": {
         "q": "¿Qué se publica mientras una contienda está abierta?",
-        "a": "La participación se publica con un calendario horario diferido en ambos tipos. Una encuesta también publica los recuentos por opción con ese calendario cuando 100 votantes hayan emitido su primera boleta, o al llegar el fin programado, lo que ocurra primero. Una votación publica las opciones solo al cierre."
+        "a": "En una votación cívica, nada sobre cómo va. Cuántas boletas hay en Ethereum se puede leer allí. Una encuesta publica la participación hora a hora, y los recuentos por opción cuando 100 votantes hayan emitido su primera boleta o llegue el fin programado, lo que ocurra primero."
       },
       "deadline": {
-        "q": "¿Qué ocurre al cierre?",
-        "a": "No se aceptan más boletas. Un lote final va a Ethereum al cierre. Un plazo de impugnación, que debe ser mayor que cero, llega antes del escrutinio final."
+        "q": "¿Qué ocurre cuando termina?",
+        "a": "No se aceptan más boletas. El último lote de una votación cívica pasa a Ethereum. Después los guardianes abren sus partes y, en cuanto lo han hecho suficientes, Ethereum verifica una prueba del total. Una encuesta la cuenta el sitio."
       },
       "extra": {
-        "q": "¿Qué es el lote complementario?",
-        "a": "Tras el periodo de gracia, cualquiera puede publicar un lote final que falte y el lote complementario, antes del escrutinio final."
+        "q": "¿Qué pasa si desaparece un operador o un guardián?",
+        "a": "Cualquiera puede continuar en lugar de un operador, con lo que hay en Ethereum. Una votación necesita solo a algunos de sus guardianes, por ejemplo tres de cinco. Si acuden demasiado pocos, el resultado queda cerrado."
       },
       "execute": {
-        "q": "¿El escrutinio lleva a cabo la decisión?",
-        "a": "No. Aprobar una votación nunca ejecuta nada por sí sola. Los resultados se pueden verificar. Actuar sobre ellos queda en manos de la gente."
+        "q": "¿El recuento pone en práctica la decisión?",
+        "a": "No. Que se apruebe algo en una votación nunca ejecuta nada por sí solo. Los resultados se pueden comprobar. Actuar sobre ellos queda en manos de la gente."
       },
       "check": {
         "q": "¿Cómo puede comprobarlo alguien de fuera?",
-        "a": "Cualquiera puede comprobar que los totales publicados coinciden con las boletas aceptadas. Un auditor independiente está pensado para poder reconstruir un resultado publicado sin la base de datos privada del operador. Hasta que exista un verificador agregado real, el recuento se comprueba sumando textos cifrados en cadena."
+        "a": "En una votación cívica, Ethereum ha verificado una prueba de cada lote de boletas y del resultado. Cualquiera puede comprobar allí que es la votación que han firmado los guardianes, con un pequeño programa de código abierto y sin preguntar al sitio. El resultado de una encuesta viene con una prueba que comprueba el navegador."
       }
     },
     "privacy": {
       "title": "Privacidad",
       "nav": "Privacidad",
-      "lede": "La opción es el secreto. El proceso es la parte pública.",
+      "lede": "Lo secreto es qué elige cada persona. Lo público es el proceso.",
       "private": {
         "q": "¿Qué está diseñado para seguir en privado?",
-        "a": "La opción de una boleta cívica. Está diseñada para no ser nunca un campo legible en una transacción ni en una base de datos. Los recibos son hashes, diseñados para no mostrar cómo votaste."
+        "a": "Lo que ha elegido cada persona. La boleta se sella en el dispositivo del propio votante, y en una votación cívica nunca se abre una boleta individual. Tampoco se sabe quién ha emitido cada boleta. Los recibos no muestran cómo votó usted."
       },
       "public": {
         "q": "¿Qué es público?",
-        "a": "Los registros y los códigos de inhabilitación son públicos. La participación se publica con un calendario horario diferido en ambos tipos. Una encuesta también publica los recuentos por opción con ese calendario cuando 100 votantes hayan emitido su primera boleta, o al llegar el fin programado, lo que ocurra primero. El escrutinio final también es público."
+        "a": "Cuántas personas fueron aprobadas o rechazadas, y por qué. El padrón de una votación cívica, como números sin nombres. Las preguntas, los horarios y el resultado con su prueba. Una encuesta publica además la participación y los recuentos por opción hora a hora, después de un umbral."
       },
       "delay": {
         "q": "¿Por qué esperar para publicar la participación?",
-        "a": "Para que salir de un lugar de votación no pueda casarse con un movimiento en vivo. El retraso es el calendario horario. Los recuentos no llevan relleno."
+        "a": "Para que nadie pueda relacionar a una persona que sale de un lugar de votación con un número que sube en ese momento. El retraso es el calendario horario. Los recuentos no llevan relleno."
       },
       "signal": {
         "q": "¿Una señal con token es privada?",
-        "a": "No. En una señal con token la opción sigue siendo pública. El voto secreto es la elección cívica."
+        "a": "No. En una señal con token, lo que elige cada persona sigue siendo público. Para votar en secreto están las votaciones cívicas."
       }
     },
     "officers": {
@@ -322,11 +322,11 @@ export default {
       },
       "jobs": {
         "q": "¿Qué hacen las autoridades?",
-        "a": "Crean la elección y la boleta, congelan el padrón, aprueban la inscripción, registran una inhabilitación con un código de motivo público y publican el escrutinio después del cierre. Quien aloja también puede publicar sus propias páginas."
+        "a": "Crean la votación, invitan a los guardianes, aprueban a personas y anotan un motivo público cuando rechazan o quitan a alguien. Pueden cancelar una votación antes de que empiece. Quien aloja también puede publicar sus propias páginas."
       },
       "read": {
         "q": "¿Puede una autoridad leer cómo votó la gente?",
-        "a": "Ese no es el diseño. Las opciones de una votación se cifran con la clave de los guardianes, y el operador no tiene ninguna parte de la clave. Una encuesta publica agregados. Las autoridades no reciben un canal privado en vivo de las opciones."
+        "a": "En una votación cívica, no: las boletas se sellan con la clave de los guardianes, y el operador no tiene ninguna parte de ella. Solo varios guardianes junto con el operador podrían abrir boletas individuales, y estas no dicen de quién son. En una encuesta, la clave la tiene el sitio."
       }
     },
     "dq": {
@@ -334,33 +334,33 @@ export default {
       "nav": "Inhabilitación",
       "lede": "Inhabilitar a alguien es un cambio público y codificado. No es una marca silenciosa.",
       "why": {
-        "q": "¿Por qué se puede inhabilitar a una persona inscrita?",
-        "a": "Inscrito no es lo mismo que habilitado. Una autoridad puede inhabilitar a alguien con un código de motivo declarado, por ejemplo no tener la edad, no ser residente, un duplicado o una orden judicial. El código es público para que una depuración no pueda ocultarse."
+        "q": "¿Por qué se puede inhabilitar a una persona registrada?",
+        "a": "Registrarse no es lo mismo que poder votar. Una autoridad puede inhabilitar a alguien con un código de motivo declarado, por ejemplo no tener la edad, no ser residente, un duplicado o una orden judicial. El código es público para que una depuración no pueda ocultarse."
       },
       "evidence": {
         "q": "¿Adónde va la evidencia?",
-        "a": "La evidencia personal permanece fuera de la cadena. El registro público es el código de motivo y un hash de la evidencia, para que una revisión posterior pueda emparejar un archivo sellado con lo que se publicó."
+        "a": "La evidencia personal queda fuera de la cadena y fuera de las páginas públicas. El registro público es el código de motivo y un hash de la evidencia, para que una revisión posterior pueda cotejar un archivo sellado con lo que se anotó."
       },
       "barred": {
         "q": "¿Puede votar de todos modos una persona inhabilitada?",
-        "a": "No. El conjunto habilitado son las personas inscritas y no inhabilitadas en este momento. La prueba está diseñada para exigir la pertenencia a ese conjunto. Con el verificador simulado en las pruebas, esta comprobación aún no se exige."
+        "a": "No. Solo las personas que están en el padrón pueden crear una prueba válida, y Ethereum no acepta ninguna boleta sin ella. Un padrón es definitivo poco antes del inicio."
       }
     },
     "receipts": {
       "title": "Recibos",
       "nav": "Recibos",
-      "lede": "Prueba de que votó. No prueba de la opción que marcó.",
+      "lede": "Muestra que su boleta está ahí. No muestra la opción que marcó.",
       "what": {
         "q": "¿Qué hay en un recibo?",
-        "a": "Hashes que muestran que una boleta fue aceptada. Bastan para buscarla, no la opción que se marcó. Si una pantalla dice qué opción eligió, eso es un fallo."
+        "a": "Números que muestran que una boleta fue aceptada. Bastan para buscarla, pero no dicen qué opción se marcó. Si una pantalla dice qué opción eligió usted, eso es un fallo."
       },
       "check": {
         "q": "¿Cómo compruebo que se contó?",
-        "a": "En el nodo que ejecutó la elección, abra la página del recibo y pegue la prueba, o use el archivo que le dio el nodo. La comprobación responde si esa boleta fue aceptada. No muestra una candidatura."
+        "a": "En el nodo que organizó la votación, abra la página de recibos y pegue el recibo, o use el archivo que le dio el nodo. La página dice si esa boleta fue aceptada. No muestra cómo votó nadie."
       },
       "pressure": {
-        "q": "¿Alguien puede exigir mi recibo como prueba de mi opción?",
-        "a": "Un recibo está diseñado para no mostrar cómo votaste. No puede satisfacer a quien exige una prueba de la opción. Esa negativa es intencional."
+        "q": "¿Alguien puede exigir mi recibo como prueba de lo que elegí?",
+        "a": "Un recibo no muestra cómo votó usted, así que no puede satisfacer a quien exige una prueba de lo que eligió. Pero ningún software puede proteger a una persona a la que vigilan mientras vota, ni detener a quien quiera mostrar lo que sabe su propio dispositivo."
       }
     },
     "token": {
@@ -394,62 +394,62 @@ export default {
       },
       "help": {
         "q": "¿Pueden ayudar a un grupo a ponerse en marcha?",
-        "a": "Sí. El proyecto está disponible para contratar una implementación local. Use la dirección de correo del pie del sitio."
+        "a": "Sí. Puede contratar al proyecto para una implementación local. Use la dirección de correo del pie del sitio."
       }
     },
     "runs": {
       "title": "Dónde se ejecuta",
       "nav": "Dónde se ejecuta",
-      "lede": "Las boletas cívicas se liquidan en Ethereum. No hay un puente entre mercados de préstamo, porque no hay mercados de préstamo.",
+      "lede": "Las votaciones cívicas se cuentan en Ethereum. No hay un puente entre mercados de préstamo, porque no hay mercados de préstamo.",
       "land": {
         "q": "¿Dónde llegan las boletas cívicas?",
-        "a": "En la L2 cívica del grupo, un secuenciador y un probador hechos a propósito. Los lotes finales se liquidan en Ethereum para que el registro sobreviva a cualquier operador. La actividad diaria no es una cadena de propósito general y no hace de puente para depósitos."
+        "a": "A la L2 propia del grupo, que las lleva por lotes, cada uno con una prueba, a un contrato compartido en Ethereum. Así, el resultado sobrevive a cualquier operador. No es una cadena de propósito general ni un puente para depósitos."
       },
       "signal": {
         "q": "¿Dónde llegan las señales con token?",
         "a": "Solo en la red principal de Ethereum. Ese modo necesita un RPC de la red principal de Ethereum. No usa la L2 cívica."
       },
       "addresses": {
-        "q": "¿Hay una lista única de direcciones oficiales de contratos?",
-        "a": "Aquí no se publica un despliegue global único como tabla para copiar. Cada grupo fija los contratos que usa su propio nodo. El nodo de demostración sirve para probar el software, no para una elección de producción."
+        "q": "¿Dónde está el contrato?",
+        "a": "Un solo contrato servirá a todos. Todavía no está en la red principal de Ethereum, porque no ha sido auditado. Su dirección se publicará en esta página, en el README del repositorio y en una versión firmada. Compare al menos dos de estas fuentes antes de fiarse de una dirección."
       },
       "rebuild": {
-        "q": "¿Se pueden reconstruir los resultados si un nodo desaparece?",
-        "a": "Liquidar en Ethereum es lo que lo hace posible. Los resultados están diseñados para reconstruirse con los datos de la L2 o con el registro de L1. Una raíz no probada no publica nada y puede revertirse tras un plazo."
+        "q": "¿Qué pasa si desaparece un nodo?",
+        "a": "Los resultados que ya tiene Ethereum se quedan allí. Una votación en curso la puede continuar otra persona, con lo que hay en Ethereum; solo se pierden las boletas que aún no habían llegado allí. Las encuestas están en el servidor del propio grupo, así que este debería guardar copias de seguridad."
       }
     },
     "fits": {
       "title": "Cómo encaja",
       "nav": "Cómo encaja",
-      "lede": "Muchas L2 cívicas independientes. Un registro compartido en Ethereum.",
+      "lede": "Muchas L2 cívicas independientes. Un contrato compartido en Ethereum.",
       "picture": {
         "q": "¿Cuál es el panorama?",
-        "a": "Cualquiera puede ejecutar una L2 cívica, y no hay límite de cuántas existen. Cada L2 puede contener cualquier número de elecciones. Cada L2 liquida sus lotes de votos en Ethereum, identificados por el hash del ID de la L2 y el UUID de la elección."
+        "a": "Cualquiera puede ejecutar una L2 cívica, y no hay límite de cuántas existen. Cada L2 puede contener cualquier número de elecciones. Todas llevan sus lotes a un contrato compartido, en el que cada L2 tiene su propio número y ninguna puede tocar a otra."
       },
       "inside": {
         "q": "¿Qué ocurre dentro de una L2?",
-        "a": "Quienes votan en el borde votan gratis. Solo se acepta a votantes preaprobados. El secuenciador agrupa los votos. La L2 calcula la raíz de estado y el recuento. L1 consigna esa raíz cada hora y está diseñada para comprobar una prueba del cálculo después, en orden. Hasta que exista un verificador agregado real, el recuento se comprueba sumando textos cifrados en cadena."
+        "a": "Quien vota lo hace gratis, en su propio dispositivo. El operador reúne las boletas cifradas en lotes, las suma y demuestra que lo hizo correctamente. Ethereum verifica cada prueba y guarda las sumas cifradas. Al terminar, los guardianes abren solo el total, y Ethereum también lo comprueba."
       },
       "drawing": {
         "q": "¿Dónde está el diagrama?",
-        "a": "La página de inicio lo dibuja: una vista macro de muchas L2, una vista L2 de un equipo electoral y el recorrido que siguen una encuesta y una votación hasta el escrutinio final. Esas figuras son el diagrama del protocolo."
+        "a": "La página de inicio lo dibuja: una vista macro de muchas L2, una vista L2 de un equipo electoral y el recorrido de una boleta en una votación cívica."
       }
     },
     "roadmap": {
       "title": "Hoja de ruta",
       "nav": "Hoja de ruta",
-      "lede": "Qué es cierto en esta línea de desarrollo, y qué no empezará a hacer después un escrutinio.",
+      "lede": "Qué es cierto hoy, y qué no empezará a hacer más adelante un resultado.",
       "today": {
         "q": "¿Qué es cierto hoy?",
-        "a": "Puede leer este sitio y probar la demostración de votación. Las pruebas usan un verificador simulado. La ceremonia de configuración de confianza todavía no ocurre. No lo use hoy para una elección vinculante."
+        "a": "Puede instalar un nodo, configurarlo en el navegador y organizar con él encuestas y votaciones cívicas, en una cadena de práctica o en una red de pruebas. En una red de pruebas cada recuento puede llevar su prueba; la cadena de práctica cree al nodo. Nada ha sido auditado por terceros. No lo use hoy para una elección vinculante."
       },
       "proving": {
-        "q": "¿Cuál es la ruta de prueba?",
-        "a": "Una comprobación real de la prueba está en curso. Con el verificador simulado en las pruebas, el rechazo de un votante que no está preaprobado aún no se exige. No describa una demostración local como lista para una elección vinculante."
+        "q": "¿Qué hace falta antes de una elección vinculante?",
+        "a": "Una auditoría hecha por profesionales, primero de los circuitos, y después el contrato compartido en la red principal de Ethereum. Hasta entonces, un nodo no puede elegir la red principal para votaciones cívicas. No hace falta ninguna ceremonia de configuración de confianza: las pruebas prescinden de ella."
       },
       "never": {
         "q": "¿Qué no hará un resultado?",
-        "a": "No se ejecutará por sí solo. El escrutinio es evidencia. Actuar sobre él queda en manos de la gente. El proyecto tampoco añadirá un token de producto ni una tarifa para quien vota."
+        "a": "No se ejecutará por sí solo. El recuento es evidencia. Actuar sobre él queda en manos de la gente. El proyecto tampoco añadirá un token de producto ni una tarifa para quien vota."
       }
     },
     "builder": {
@@ -458,7 +458,7 @@ export default {
       "lede": "El repositorio es el kit de partida. Bifúrquelo y conserve la etiqueta de sin fines de lucro.",
       "repo": {
         "q": "¿Qué hay en el repositorio?",
-        "a": "El nodo, la L2 cívica, los contratos y los circuitos, juntos, bajo AGPL-3.0-or-later. Un grupo no debe depender de una compilación privada de un proveedor. Bifúrquelo y conserve la etiqueta de sin fines de lucro."
+        "a": "El nodo, el operador de la L2, el probador, los contratos y lo que se ejecuta en los dispositivos de los votantes, todo junto, bajo AGPL-3.0-or-later. Un grupo no debe depender de una compilación privada de un proveedor. Bifúrquelo y conserve la etiqueta de sin fines de lucro."
       },
       "read": {
         "q": "¿Qué debo leer primero?",

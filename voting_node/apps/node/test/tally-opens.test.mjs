@@ -119,6 +119,10 @@ async function establishGuardians(electionId, { guardians = 3, threshold = 2 } =
   for (const secret of secrets) {
     const deal = await createSealedDeal({ index: secret.index, threshold, roster });
     deals.push(deal);
+    const { proof: _proof, ...unproved } = deal;
+    const refused = await api('POST', `/api/elections/${electionId}/guardians/deals`, { jar: adminJar, body: unproved });
+    assert.equal(refused.status, 400, 'a deal must prove that its guardian knows their part of the key');
+    assert.equal(refused.json.code, 'BAD_DEAL_PROOF');
     const posted = await api('POST', `/api/elections/${electionId}/guardians/deals`, {
       jar: adminJar,
       body: deal,
@@ -385,7 +389,7 @@ describe('tally opens ballots (guardian threshold)', () => {
   test('GET /api/config advertises both tally schemes and an undecided aggregator', async () => {
     const { status, json } = await api('GET', '/api/config');
     assert.equal(status, 200);
-    assert.deepEqual(json.tally.schemes, ['sum_only', 'opens_ballots']);
+    assert.deepEqual(json.tally.schemes, ['sum_only', 'site_key', 'opens_ballots']);
     assert.equal(json.tally.production, false);
     assert.equal(json.tally.aggregation, 'undecided');
     assert.equal(json.tally.guardians, 'p256-feldman-dkg-v1');

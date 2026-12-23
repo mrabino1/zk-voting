@@ -4,19 +4,21 @@
  * until the person leaves this view. It is never written to storage.
  */
 
-const EXPIRATIONS = [
-  ["7d", "7 days"],
-  ["30d", "30 days"],
-  ["90d", "90 days"],
-  ["180d", "180 days"],
-  ["365d", "365 days"],
-  ["never", "Never"],
+import { t } from "./i18n.js";
+
+const expirations = () => [
+  ["7d", t("apiKeys.days7", "7 days")],
+  ["30d", t("apiKeys.days30", "30 days")],
+  ["90d", t("apiKeys.days90", "90 days")],
+  ["180d", t("apiKeys.days180", "180 days")],
+  ["365d", t("apiKeys.days365", "365 days")],
+  ["never", t("apiKeys.never", "No limit")],
 ];
 
-const LEVELS = [
-  ["read", "Read-only"],
-  ["voter", "Voter"],
-  ["officer", "Officer"],
+const levels = () => [
+  ["read", t("apiKeys.readOnly", "Read only")],
+  ["voter", t("chrome.navVoter")],
+  ["officer", t("apiKeys.officer", "Officer")],
 ];
 
 let revealed = null;
@@ -89,13 +91,13 @@ async function copyText(value) {
 }
 
 function statusLabel(row) {
-  if (row.revokedAt) return "Revoked";
-  if (row.expired || (row.expiresAt && Date.parse(row.expiresAt) <= Date.now())) return "Expired";
-  return "Active";
+  if (row.revokedAt) return t("apiKeys.revoked", "Withdrawn");
+  if (row.expired || (row.expiresAt && Date.parse(row.expiresAt) <= Date.now())) return t("delegates.statusExpired");
+  return t("apiKeys.active", "Active");
 }
 
 function whenLabel(row) {
-  if (row.expiresIn === "never" || !row.expiresAt) return "Never";
+  if (row.expiresIn === "never" || !row.expiresAt) return t("apiKeys.never", "No limit");
   return `${row.expiresIn} · ${row.expiresAt.slice(0, 10)}`;
 }
 
@@ -113,11 +115,11 @@ export function renderApiKeysSection(h, { api, keys, onRefresh }) {
     if (!revealed?.secret) return;
     const ok = await copyText(revealed.secret);
     ui.copied = ok;
-    copyStatus.textContent = ok ? "Copied" : "Select the key and copy it manually.";
+    copyStatus.textContent = ok ? t("common.copied") : t("apiKeys.copyByHand", "Mark the key and copy it yourself.");
     const button = document.getElementById("api-key-copy");
     if (button) {
       button.replaceChildren(ok ? checkIcon() : copyIcon());
-      button.setAttribute("aria-label", ok ? "API key copied" : "Copy API key");
+      button.setAttribute("aria-label", ok ? t("apiKeys.copied", "The key is copied") : t("apiKeys.copy", "Copy the key"));
     }
   }
 
@@ -126,11 +128,11 @@ export function renderApiKeysSection(h, { api, keys, onRefresh }) {
       ? h(
           "div",
           { class: "notice notice-warn", role: "status" },
-          h("p", { text: "This API key is shown once. It cannot be displayed again. Copy it now." }),
+          h("p", { text: t("apiKeys.shownOnce", "You see this key only now. Copy it and keep it in a safe place.") }),
           h(
             "div",
             { class: "secret-row" },
-            h("label", { class: "visually-hidden", for: "api-key-secret", text: "API key" }),
+            h("label", { class: "visually-hidden", for: "api-key-secret", text: t("apiKeys.key", "API key") }),
             h("input", {
               id: "api-key-secret",
               type: "text",
@@ -145,8 +147,8 @@ export function renderApiKeysSection(h, { api, keys, onRefresh }) {
                 id: "api-key-copy",
                 class: "btn btn-secondary icon-btn",
                 type: "button",
-                title: "Copy API key",
-                "aria-label": "Copy API key",
+                title: t("apiKeys.copy", "Copy the key"),
+                "aria-label": t("apiKeys.copy", "Copy the key"),
                 onClick: () => {
                   onCopy();
                 },
@@ -160,7 +162,7 @@ export function renderApiKeysSection(h, { api, keys, onRefresh }) {
             {
               class: "btn btn-secondary",
               type: "button",
-              text: "I have saved this key",
+              text: t("apiKeys.saved", "I have it"),
               onClick: () => {
                 revealed = null;
                 onRefresh();
@@ -188,7 +190,7 @@ export function renderApiKeysSection(h, { api, keys, onRefresh }) {
       form.name.value = "";
       await onRefresh();
     } catch (err) {
-      ui.error = err.message || "Could not create the API key.";
+      ui.error = err.message || t("apiKeys.notCreated", "The key could not be made.");
       formError();
     } finally {
       ui.busy = false;
@@ -197,7 +199,7 @@ export function renderApiKeysSection(h, { api, keys, onRefresh }) {
 
   async function onRevoke(row) {
     if (ui.busy) return;
-    if (!window.confirm(`Revoke “${row.name}”? This cannot be undone.`)) return;
+    if (!window.confirm(t("apiKeys.revokeConfirm", "Withdraw “{name}”? Programs that use it stop working, and it cannot be taken back.", { name: row.name }))) return;
     ui.busy = true;
     ui.error = "";
     formError();
@@ -205,7 +207,7 @@ export function renderApiKeysSection(h, { api, keys, onRefresh }) {
       await api(`/api/me/api-keys/${encodeURIComponent(row.id)}`, { method: "DELETE" });
       await onRefresh();
     } catch (err) {
-      ui.error = err.message || "Could not revoke the API key.";
+      ui.error = err.message || t("apiKeys.notRevoked", "The key could not be withdrawn.");
       formError();
     } finally {
       ui.busy = false;
@@ -215,15 +217,15 @@ export function renderApiKeysSection(h, { api, keys, onRefresh }) {
   return h(
     "section",
     { "aria-labelledby": "api-keys-heading" },
-    h("h2", { id: "api-keys-heading", text: "API keys" }),
+    h("h2", { id: "api-keys-heading", text: t("apiKeys.title", "API keys") }),
     h("p", {
-      text: "Create a key for an external bot. Read-only, voter, and officer keys can exist together. Each key expires in 7, 30, 90, 180, or 365 days, or never. The default is 30 days. Creating a key emails you. If you did not create it, contact support as soon as possible.",
+      text: t("apiKeys.help", "With a key, a program of yours can use this site for you. Choose what it may do and how long. You get an email about every new key; if one is not from you, withdraw it at once and tell whoever runs this site."),
     }),
     h("p", {
       class: "field-hint",
-      text: "The full key is shown once here and is not included in the email. After you leave this notice, it cannot be shown again. Revoke a key you do not recognize.",
+      text: t("apiKeys.helpOnce", "The key itself is shown only once, and is not in the email."),
     }),
-    h("p", {}, h("a", { href: "/api", text: "Bot API documentation" })),
+    h("p", {}, h("a", { href: "/api", text: t("apiKeys.docs", "What programs can do here") })),
     reveal,
     errorNode,
     h(
@@ -232,32 +234,32 @@ export function renderApiKeysSection(h, { api, keys, onRefresh }) {
       h(
         "label",
         { class: "field", for: "api-key-name" },
-        "Name",
+        t("admin.name"),
         h("input", { id: "api-key-name", name: "name", type: "text", maxlength: "80", required: "required", autocomplete: "off" })
       ),
       h(
         "label",
         { class: "field", for: "api-key-level" },
-        "Authorization",
+        t("apiKeys.authorization", "What it may do"),
         h(
           "select",
           { id: "api-key-level", name: "level" },
-          ...LEVELS.map(([value, label]) => h("option", { value, text: label }))
+          ...levels().map(([value, label]) => h("option", { value, text: label }))
         )
       ),
       h(
         "label",
         { class: "field", for: "api-key-expiry" },
-        "Expiration",
+        t("apiKeys.expiration", "How long it works"),
         h(
           "select",
           { id: "api-key-expiry", name: "expiresIn" },
-          ...EXPIRATIONS.map(([value, label]) =>
+          ...expirations().map(([value, label]) =>
             h("option", { value, text: label, ...(value === "30d" ? { selected: "selected" } : {}) })
           )
         )
       ),
-      h("button", { class: "btn", type: "submit", text: "Create API key" })
+      h("button", { class: "btn", type: "submit", text: t("apiKeys.create", "Make a key") })
     ),
     rows.length
       ? h(
@@ -272,12 +274,12 @@ export function renderApiKeysSection(h, { api, keys, onRefresh }) {
               h(
                 "tr",
                 {},
-                h("th", { scope: "col", text: "Name" }),
-                h("th", { scope: "col", text: "Prefix" }),
-                h("th", { scope: "col", text: "Authorization" }),
-                h("th", { scope: "col", text: "Expiration" }),
-                h("th", { scope: "col", text: "Status" }),
-                h("th", { scope: "col", text: "Revoke" })
+                h("th", { scope: "col", text: t("admin.name") }),
+                h("th", { scope: "col", text: t("apiKeys.prefix", "Starts with") }),
+                h("th", { scope: "col", text: t("apiKeys.authorization", "What it may do") }),
+                h("th", { scope: "col", text: t("apiKeys.expiration", "How long it works") }),
+                h("th", { scope: "col", text: t("explorer.status") }),
+                h("th", { scope: "col", text: t("admin.revoke") })
               )
             ),
             h(
@@ -296,11 +298,11 @@ export function renderApiKeysSection(h, { api, keys, onRefresh }) {
                     "td",
                     {},
                     row.revokedAt
-                      ? "Revoked"
+                      ? t("apiKeys.revoked", "Withdrawn")
                       : h("button", {
                           class: "btn btn-danger",
                           type: "button",
-                          text: "Revoke",
+                          text: t("admin.revoke"),
                           onClick: () => onRevoke(row),
                         })
                   )
@@ -309,6 +311,6 @@ export function renderApiKeysSection(h, { api, keys, onRefresh }) {
             )
           )
         )
-      : h("p", { class: "field-hint", text: "No API keys yet." })
+      : h("p", { class: "field-hint", text: t("apiKeys.none", "No keys yet.") })
   );
 }

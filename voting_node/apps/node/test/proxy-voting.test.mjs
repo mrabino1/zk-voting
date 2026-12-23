@@ -397,8 +397,8 @@ describe('proxy voting over HTTP', () => {
 
   test('a civic vote settled on the rollup refuses proxy voting', async () => {
     // A node with the rollup connected refuses it on a civic vote at creation.
-    const saved = created.rollup.client;
-    created.rollup.client = {};
+    const saved = created.rollup.first.client;
+    created.rollup.first.client = {};
     try {
       const res = await makeElection({ electionType: 'vote', proxyVoting: { enabled: true } });
       assert.equal(res.status, 409);
@@ -407,7 +407,7 @@ describe('proxy voting over HTTP', () => {
       // A poll on the same node may still use it.
       assert.equal((await makeElection({ proxyVoting: { enabled: true } })).status, 201);
     } finally {
-      created.rollup.client = saved;
+      created.rollup.first.client = saved;
     }
 
     // A civic vote drafted while the rollup was off cannot be published to it, nor take a proxy pass there.

@@ -37,6 +37,7 @@ export function proposalParams(fields) {
     quorum: fields.quorum.trim() ? { mode: "bps_of_supply", value: String(percentToBps(fields.quorum)) } : null,
   };
   if (fields.weightSource === "erc20_votes" && fields.snapshot) out.snapshotTime = toUnix(fields.snapshot);
+  if (fields.weightSource !== "erc20_votes" && fields.holdFrom) out.holdFrom = fields.holdFrom;
   if (type === "multi") {
     const questions = parseQuestionsText(fields.questions);
     out.pollType = questions.length === 1 ? questions[0].pollType : "multi";
@@ -114,12 +115,25 @@ export async function renderPollPropose(main, ctx) {
   );
   const snapshotField = field("pp-snapshot", t("pollAdmin.snapshotTime"), input("pp-snapshot", { type: "datetime-local" }), t("pollAdmin.snapshotTimeHint"));
 
+  const holdField = field(
+    "pp-holdfrom",
+    t("pollAdmin.holdFrom"),
+    h(
+      "select",
+      { id: "pp-holdfrom" },
+      h("option", { value: "start", text: t("pollAdmin.holdFromStart") }),
+      h("option", { value: "vote", text: t("pollAdmin.holdFromVote") })
+    ),
+    t("pollAdmin.holdFromHint")
+  );
+
   function syncType() {
     const type = typeSelect.value;
     optionsField.hidden = type === "multi";
     maxField.hidden = type !== "approval";
     questionsField.hidden = type !== "multi";
     snapshotField.hidden = weightSelect.value !== "erc20_votes";
+    holdField.hidden = weightSelect.value === "erc20_votes";
   }
 
   const form = h(
@@ -135,6 +149,7 @@ export async function renderPollPropose(main, ctx) {
     questionsField,
     field("pp-weight", t("pollAdmin.credential"), weightSelect),
     snapshotField,
+    holdField,
     field("pp-start", t("pollAdmin.start"), input("pp-start", { type: "datetime-local", value: isoLocal(startDefault) })),
     field("pp-cutoff", t("pollAdmin.cutoff"), input("pp-cutoff", { type: "datetime-local", value: isoLocal(cutoffDefault) })),
     field("pp-quorum", t("polls.proposeQuorum"), input("pp-quorum", { inputmode: "decimal" })),
@@ -162,6 +177,7 @@ export async function renderPollPropose(main, ctx) {
         maxSelections: value("pp-maxsel"),
         questions: value("pp-questions"),
         weightSource: weightSelect.value,
+        holdFrom: value("pp-holdfrom"),
         snapshot: value("pp-snapshot"),
         start: value("pp-start"),
         cutoff: value("pp-cutoff"),
@@ -193,7 +209,7 @@ export async function renderPollPropose(main, ctx) {
     h(
       "section",
       { class: "page" },
-      h("nav", { class: "crumbs", "aria-label": "Breadcrumb" }, h("a", { href: "/polls", "data-nav": "", text: t("polls.back") })),
+      h("nav", { class: "crumbs", "aria-label": t("polls.trail", "Where you are") }, h("a", { href: "/polls", "data-nav": "", text: t("polls.back") })),
       h("h1", { text: t("polls.proposeTitle") }),
       h("p", { class: "lede", text: t("polls.proposeLede") }),
       contestPanel(
@@ -205,6 +221,7 @@ export async function renderPollPropose(main, ctx) {
           h("li", { text: `${t("polls.proposeThreshold")}: ${thresholdText(rules)} (${rules.weight === "votes" ? t("pollAdmin.credentialVotes") : t("pollAdmin.credentialHold")})` }),
           h("li", { text: t("polls.proposeTiming", { delay: hours(rules.minDelaySeconds), min: hours(rules.minDurationSeconds), max: hours(rules.maxDurationSeconds) }) }),
           h("li", { text: t("polls.proposeLimit", { n: String(rules.maxActivePerProposer) }) }),
+          rules.maxActive ? h("li", { text: t("polls.proposeSiteLimit", { n: String(rules.maxActive) }) }) : null,
           h("li", { text: t("polls.proposeModeration") })
         )
       ),

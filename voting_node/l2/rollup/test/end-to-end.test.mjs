@@ -45,7 +45,7 @@ test('an election runs end to end and only its sum is decrypted', { skip, timeou
       cutoffTime: BigInt(now + 3 * 3600),
       // Two questions: options 0..2, then options 3..4.
       questionSizes: [3, 2],
-      minBallots: 3,
+      minBallots: 5,
       registrar: l1.account,
       officer: l1.account,
       guardians: guardians.map((g) => g.id.key),
@@ -82,8 +82,9 @@ test('an election runs end to end and only its sum is decrypted', { skip, timeou
   const questionSizes = [3, 2];
   const choices = [[0, 0], [2, 1], [2, 0], [1, 0], [2, 1]];
   const cast = async (i, picks) => {
-    const ballot = bc.encryptBallot({ ctx, electionId, jointKey, questionSizes, choices: picks });
-    return op.submitBallot({ electionId, nullifier: bc.nullifierOf(voters[i].secret, electionId), ...ballot });
+    const nullifier = bc.nullifierOf(voters[i].secret, electionId);
+    const ballot = bc.encryptBallot({ ctx, electionId, nullifier, jointKey, questionSizes, choices: picks });
+    return op.submitBallot({ electionId, nullifier, ...ballot });
   };
   for (const [i, picks] of choices.entries()) await cast(i, picks);
   const b2 = await op.tick();
@@ -95,23 +96,24 @@ test('an election runs end to end and only its sum is decrypted', { skip, timeou
 
   // Malformed ballots are refused before they reach a batch: two options set in the first
   // question, and none in the second.
-  const encrypt = (picks) => bc.encryptBallot({ ctx, electionId, jointKey, questionSizes, choices: picks });
+  const nullifier = bc.nullifierOf(voters[5].secret, electionId);
+  const encrypt = (picks) => bc.encryptBallot({ ctx, electionId, nullifier, jointKey, questionSizes, choices: picks });
   const two = encrypt([0, 0]);
   two.ciphertexts[1] = encrypt([1, 0]).ciphertexts[1];
   const skipped = encrypt([0, 0]);
   skipped.ciphertexts[3] = encrypt([0, 1]).ciphertexts[3];
   for (const bad of [two, skipped]) {
     await assert.rejects(
-      op.submitBallot({ electionId, nullifier: bc.nullifierOf(voters[5].secret, electionId), ...bad }),
+      op.submitBallot({ electionId, nullifier, ...bad }),
       /ballot proof does not verify/,
     );
   }
   // A proof made for a one-question layout of the same five options does not verify either.
-  const flat = bc.encryptBallot({ ctx, electionId, jointKey, optionCount: 5, choice: 4 });
-  await assert.rejects(
-    op.submitBallot({ electionId, nullifier: bc.nullifierOf(voters[5].secret, electionId), ...flat }),
-    /ballot proof does not verify/,
-  );
+  const flat = bc.encryptBallot({ ctx, electionId, nullifier, jointKey, optionCount: 5, choice: 4 });
+  await assert.rejects(op.submitBallot({ electionId, nullifier, ...flat }), /ballot proof does not verify/);
+  // Voter 1's ballot, copied by the operator or a neighbour and cast under another nullifier.
+  const copied = bc.encryptBallot({ ctx, electionId, nullifier: bc.nullifierOf(voters[1].secret, electionId), jointKey, questionSizes, choices: [2, 1] });
+  await assert.rejects(op.submitBallot({ electionId, nullifier, ...copied }), /ballot proof does not verify/);
 
   // The desert-mode proof format verifies against the deployed DesertVerifier.
   const proof = op.state.desertProof(electionId);

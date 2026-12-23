@@ -5,10 +5,12 @@
 
 import { createHmac, randomUUID } from 'node:crypto';
 
+import { bodyName } from './bodies.mjs';
 import { sanitizeText } from './cms.mjs';
 import { electionState } from './electionState.mjs';
 import { HttpError } from './http.mjs';
 import { emailHint, userEmail } from './identity.mjs';
+import { localeOf, renderMail, whenFor } from './mails/index.mjs';
 import {
   buildDeterministicPdf,
   pdfAllowsModify,
@@ -17,6 +19,7 @@ import {
 } from './pdf.mjs';
 import { encodeQr, isQrAlphanumeric } from './qr.mjs';
 import { isoUtc, pdfCreatedDay } from './receipts.mjs';
+import { tell } from './notify.mjs';
 import { buildResults } from './results.mjs';
 import { sha256Hex } from './terms.mjs';
 
@@ -150,18 +153,10 @@ export function outcomePdfIntegrity(secret, fields) {
   return createHmac('sha256', String(secret || '')).update(canonical).digest('hex');
 }
 
-function htmlEscape(value) {
-  return String(value || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
 function jurisdictionName(store, election) {
   if (!election?.jurisdictionId) return null;
   const row = store?.getJurisdiction?.(election.jurisdictionId);
-  return row?.name || election.jurisdictionId;
+  return bodyName(row) || election.jurisdictionId;
 }
 
 export function officialOutcomeFacts(election, deps = {}, now) {
@@ -415,41 +410,18 @@ export function resolveVoterForOutcomeSubscribe(store, { identityCommitment, use
   return resolved;
 }
 
-export function outcomeEmailBodies({ electionTitle, facts, pdfSha256, integrity, verifyPageUrl, reportId }) {
-  const subject = `Official outcome: ${facts.electionTitle || electionTitle || 'election'}`;
-  const text = [
-    'NOT FOR PROFIT — civic public good. Not a commercial product.',
-    '',
-    'Voting has ended. Attached is the locked official outcome PDF for this contest. It lists how many people voted for each option, when voting started, and when it ended.',
-    '',
-    `Election: ${facts.electionTitle || '—'}`,
-    `Started (UTC): ${facts.startTimeIso || '—'}`,
-    `Ended (UTC): ${facts.cutoffTimeIso || '—'}`,
-    `Ballots accepted: ${facts.acceptedBallots ?? '—'}`,
-    pdfSha256 ? `PDF SHA-256: ${pdfSha256}` : null,
-    integrity ? `Integrity (HMAC-SHA256): ${integrity}` : null,
-    '',
-    `Drop the PDF at ${verifyPageUrl || OUTCOME_VERIFY_PATH} to confirm it is authentic. A modified file will not match.`,
-    reportId ? `Report id: ${reportId}` : null,
-    '',
-    'You were subscribed because you voted in this contest (unsubscribe from My desk if you no longer want these reports).',
-  ]
-    .filter((line) => line != null)
-    .join('\n');
-  const html = `<!DOCTYPE html>
-<html lang="en"><body style="font-family:ui-sans-serif,system-ui,sans-serif;line-height:1.5;color:#111">
-<p class="nfp" style="font-weight:700;letter-spacing:0.04em">NOT FOR PROFIT</p>
-<p>Voting has ended. The attached PDF is the <strong>official outcome report</strong> for this contest. It is encrypted and locked against modification.</p>
-<p>Election: ${htmlEscape(facts.electionTitle || '—')}<br/>
-Started (UTC): ${htmlEscape(facts.startTimeIso || '—')}<br/>
-Ended (UTC): ${htmlEscape(facts.cutoffTimeIso || '—')}<br/>
-Ballots accepted: ${htmlEscape(facts.acceptedBallots ?? '—')}</p>
-${pdfSha256 ? `<p>PDF SHA-256: <code style="word-break:break-all">${htmlEscape(pdfSha256)}</code></p>` : ''}
-<p>Drop the file at <code>${htmlEscape(verifyPageUrl || OUTCOME_VERIFY_PATH)}</code> to confirm it is authentic.</p>
-<p style="color:#444">Civic public good. Not a commercial product.</p>
-</body></html>`;
-  return { subject, text, html };
-}
+export const outcomeEmailBodies = ({ electionTitle, facts, pdfSha256, integrity, verifyPageUrl, reportId, locale }) =>
+  renderMail('outcome', {
+    locale,
+    vars: {
+      election: facts.electionTitle || electionTitle || '',
+      opened: whenFor(locale, Date.parse(facts.startTimeIso) / 1000),
+      closed: whenFor(locale, Date.parse(facts.cutoffTimeIso) / 1000),
+      ballots: facts.acceptedBallots ?? '',
+      url: verifyPageUrl || OUTCOME_VERIFY_PATH,
+    },
+    blocks: { fingerprints: [['SHA-256 of the PDF', pdfSha256], ['Seal (HMAC-SHA256)', integrity], ['Report', reportId]] },
+  });
 
 async function issueCanonicalPdf(deps, election, now) {
   const existing = deps.store.getOutcomeReportForElection(election.id);
@@ -500,6 +472,7 @@ async function deliverToSubscriber(deps, { row, artifact, facts, user, election 
     integrity: row.integrity,
     verifyPageUrl,
     reportId: row.id,
+    locale: localeOf(user, deps.config),
   });
   let emailed = false;
   if (to) {
@@ -529,13 +502,7 @@ async function deliverToSubscriber(deps, { row, artifact, facts, user, election 
     emailHint: to ? emailHint(to) : null,
     emailed,
   });
-  await deps.store.addNotification({
-    userId: user.id,
-    type: 'outcome_report',
-    title: 'Official outcome report',
-    body: `Voting ended for ${election.title}. The locked official PDF is ready to verify at ${OUTCOME_VERIFY_PATH}.`,
-    electionId: election.id,
-  });
+  await tell(deps.store, { userId: user.id, type: 'outcome_report', key: 'officialResult', vars: { title: election.title }, electionId: election.id, link: `/elections/${encodeURIComponent(election.id)}/results` });
   return { emailed, toHint: to ? emailHint(to) : null };
 }
 

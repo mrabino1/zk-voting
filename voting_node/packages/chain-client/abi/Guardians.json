@@ -182,6 +182,11 @@
   },
   {
     "type": "error",
+    "name": "AlreadyAsked",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "AlreadyCommitted",
     "inputs": []
   },
@@ -258,6 +263,11 @@
   {
     "type": "error",
     "name": "TooEarly",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "TooLate",
     "inputs": []
   }
 ]

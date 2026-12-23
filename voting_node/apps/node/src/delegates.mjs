@@ -29,7 +29,7 @@ import {
 } from 'viem';
 
 import { HttpError } from './http.mjs';
-import { mapLimit } from './polls.mjs';
+import { mapLimit } from './mapLimit.mjs';
 import { isSuperAdmin } from './roles.mjs';
 import { appendSiteAudit } from './siteAudit.mjs';
 import { DELEGATION_TYPES, ZERO_ADDRESS } from './tokenSource.mjs';
@@ -54,6 +54,10 @@ const RECHECK_SECONDS = 15;
 const RECHECK_BATCH = 50;
 const MAX_PROFILES = 10_000;
 const MAX_PENDING = 20_000;
+/** Profiles whose power is read one by one when the token's logs are not available. */
+const POWER_READS_MAX = 50;
+/** A contract wallet's signature can be long, not unbounded. */
+const SIGNATURE_MAX_CHARS = 2 + 2 * 8192;
 /** secp256k1 n / 2. delegateBySig (OpenZeppelin ECDSA) refuses a higher s. */
 const HALF_N = 0x7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0n;
 
@@ -213,7 +217,8 @@ function hashesOf(typed) {
 
 /** Ordinary signature first, then ERC-1271 on the address (the castBallot pattern). */
 async function signatureKind(source, address, typed, sig) {
-  if (!String(sig || '').startsWith('0x')) fail(400, 'signature required', 'BAD_SIGNATURE');
+  if (!/^0x(?:[0-9a-fA-F]{2})*$/.test(String(sig || ''))) fail(400, 'signature required', 'BAD_SIGNATURE');
+  if (String(sig).length > SIGNATURE_MAX_CHARS) fail(400, 'signature is too long', 'BAD_SIGNATURE');
   try {
     if (await verifyTypedData({ address, ...typed, signature: sig })) return 'eoa';
   } catch {
@@ -400,31 +405,35 @@ export function presentProfile(profile, { admin = false } = {}) {
 
 /* ---------- voting power and delegator counts ---------- */
 
-const DELEGATOR_TTL_SECONDS = 300;
 const DELEGATOR_WAIT_MS = 1500;
+/** After a failed read, visitors do not start another one for this long. */
+const DELEGATOR_RETRY_SECONDS = 300;
 
 /**
- * Delegators per delegate from the DelegateChanged logs (the same replay the
- * erc20_votes snapshot uses), cached per finalized block for five minutes.
- * The list waits a moment for it and otherwise answers without counts.
+ * Every delegate's power and number of delegators at the newest finalized block, replayed
+ * from the token's logs like the erc20_votes snapshot. Read again when that block moves on
+ * (about every six minutes on mainnet; only the new blocks are read). The list waits a
+ * moment for it and otherwise shows the last answer: { block, map: address -> row }.
  */
-async function delegatorCounts(deps, source, token, finalized) {
+async function delegateTotals(deps, source, token, finalized) {
   const cache = cacheFor(deps);
-  const t = now(deps);
   const entry = cache.delegators;
-  const fresh = entry?.map && (entry.block === String(finalized.number) || t - entry.at < DELEGATOR_TTL_SECONDS);
-  if (fresh) return entry.map;
+  const last = entry?.map ? { block: entry.block, map: entry.map } : null;
+  if (last && String(entry.block.number) === String(finalized.number)) return last;
   if (!entry?.running) {
+    if (entry?.failedAt != null && Math.abs(now(deps) - entry.failedAt) < DELEGATOR_RETRY_SECONDS) return last;
     const startBlock = deps.config.votingTokenStartBlock || '0';
-    const running = (async () => {
-      const rows = await source.delegatorCountsAt(token, finalized.number, startBlock);
-      const map = new Map(rows.map((row) => [row.address.toLowerCase(), Number(row.delegators || 0)]));
-      cache.delegators = { block: String(finalized.number), at: now(deps), map, running: null };
-      return map;
-    })().catch(() => {
-      if (cache.delegators) cache.delegators.running = null;
-      return null;
-    });
+    const running = source
+      .delegatorCountsAt(token, finalized.number, startBlock)
+      .then((rows) => {
+        const map = new Map(rows.map((row) => [row.address.toLowerCase(), row]));
+        cache.delegators = { block: finalized, map, running: null, failedAt: null };
+        return { block: finalized, map };
+      })
+      .catch(() => {
+        cache.delegators = { ...(cache.delegators || {}), running: null, failedAt: now(deps) };
+        return null;
+      });
     cache.delegators = { ...(entry || {}), running };
   }
   const waited = await Promise.race([
@@ -434,7 +443,7 @@ async function delegatorCounts(deps, source, token, finalized) {
       timer.unref?.();
     }),
   ]);
-  return waited || entry?.map || null;
+  return waited || last;
 }
 
 async function powerAt(source, token, address, finalized) {
@@ -451,15 +460,17 @@ async function tokenMeta(deps, source, token) {
   const poll = deps.store.listPolls().find((row) => row.token === token && row.decimals != null);
   if (poll) return { symbol: poll.tokenSymbol || null, decimals: Number(poll.decimals) };
   const cache = cacheFor(deps);
-  if (cache.meta?.token === token) return cache.meta.value;
+  if (cache.meta?.token === token && (cache.meta.value.decimals != null || Math.abs(now(deps) - cache.meta.at) < 60)) {
+    return cache.meta.value;
+  }
   let value = { symbol: null, decimals: null };
   try {
     const info = await source.probeToken(token);
     value = { symbol: String(info.symbol), decimals: Number(info.decimals) };
-    cache.meta = { token, value };
   } catch {
-    /* shown as base units */
+    /* shown as base units; asked again in a minute */
   }
+  cache.meta = { token, value, at: now(deps) };
   return value;
 }
 
@@ -486,28 +497,37 @@ export async function listDelegates(deps, viewer = null, { hidden } = {}) {
   if (includeHidden) rows = hidden === 'only' ? rows.filter((p) => p.hidden) : rows;
   else rows = rows.filter((p) => !p.hidden);
   let finalized = null;
-  let counts = null;
+  let totals = null;
   let source = null;
   try {
     source = sourceOf(deps, chainId);
     finalized = await source.finalizedBlock();
-    if (finalized) counts = await delegatorCounts(deps, source, token, finalized);
+    if (finalized) totals = await delegateTotals(deps, source, token, finalized);
   } catch {
     finalized = null;
   }
   const meta = source ? await tokenMeta(deps, source, token) : { symbol: null, decimals: null };
   const pending = pendingCounts(deps);
-  const delegates = await mapLimit(rows, 4, async (profile) => ({
-    ...presentProfile(profile, { admin }),
-    votingPower: source ? await powerAt(source, token, profile.address, finalized) : null,
-    delegators: counts ? counts.get(profile.address.toLowerCase()) || 0 : null,
-    pendingDelegations: pending.get(profile.address.toLowerCase()) || 0,
-  }));
+  // One replay answers for everyone. Without it, only the first profiles are read one by one:
+  // a page view must not cost a request per profile.
+  const delegates = await mapLimit(rows, 4, async (profile, i) => {
+    const key = profile.address.toLowerCase();
+    const row = totals?.map.get(key);
+    let votingPower = null;
+    if (totals) votingPower = String(row?.weight ?? '0');
+    else if (source && i < POWER_READS_MAX) votingPower = await powerAt(source, token, profile.address, finalized);
+    return {
+      ...presentProfile(profile, { admin }),
+      votingPower,
+      delegators: totals ? Number(row?.delegators || 0) : null,
+      pendingDelegations: pending.get(key) || 0,
+    };
+  });
   delegates.sort((a, b) => {
     const pa = BigInt(a.votingPower ?? 0);
     const pb = BigInt(b.votingPower ?? 0);
     if (pa !== pb) return pa > pb ? -1 : 1;
-    return String(a.name || '').localeCompare(String(b.name || ''));
+    return String(a.name || '').localeCompare(String(b.name || ''), 'en');
   });
   return {
     nfp: true,
@@ -515,8 +535,8 @@ export async function listDelegates(deps, viewer = null, { hidden } = {}) {
     token,
     chainId,
     ...meta,
-    block: blockView(finalized),
-    delegatorCounts: counts ? 'ready' : 'unavailable',
+    block: blockView(totals ? totals.block : finalized),
+    delegatorCounts: totals ? 'ready' : 'unavailable',
     pendingTotal: [...pending.values()].reduce((a, b) => a + b, 0),
     delegates,
   };
@@ -537,8 +557,8 @@ export async function getDelegate(deps, address, viewer = null) {
     finalized = await source.finalizedBlock();
     votingPower = await powerAt(source, token, delegate, finalized);
     if (finalized) {
-      const counts = await delegatorCounts(deps, source, token, finalized);
-      if (counts) delegators = counts.get(delegate.toLowerCase()) || 0;
+      const totals = await delegateTotals(deps, source, token, finalized);
+      if (totals) delegators = Number(totals.map.get(delegate.toLowerCase())?.delegators || 0);
     }
   } catch {
     finalized = null;
@@ -563,9 +583,19 @@ export async function getDelegate(deps, address, viewer = null) {
 
 const DOMAIN_TTL_SECONDS = 3600;
 
+const DOMAIN_WITHOUT_VERSION = keccak256(
+  stringToHex('EIP712Domain(string name,uint256 chainId,address verifyingContract)'),
+);
+
+function domainHash(domain) {
+  return hashDomain({ domain, types: { EIP712Domain: getTypesForEIP712Domain({ domain }) } });
+}
+
 /**
- * The token's own EIP-712 domain: ERC-5267 eip712Domain() when the token has it,
- * else name(), version "1", the chain id and the token address (OpenZeppelin default).
+ * The token's own EIP-712 domain: ERC-5267 eip712Domain() when the token has it. Else built
+ * from name(), the chain id and the token address, with version "1" (OpenZeppelin) or without
+ * one (COMP, UNI), whichever the token's DOMAIN_SEPARATOR or DOMAIN_TYPEHASH confirms. A wrong
+ * guess would give a signature that looks fine here and fails on chain.
  */
 export async function tokenDelegationDomain(deps, source, token, chainId) {
   const cache = cacheFor(deps);
@@ -594,7 +624,16 @@ export async function tokenDelegationDomain(deps, source, token, chainId) {
       if (err instanceof HttpError && err.status >= 500) throw err;
       fail(400, 'token has no name() for its EIP-712 domain', 'TOKEN_UNSUPPORTED');
     }
+    const older = { name: String(name), chainId: Number(chainId), verifyingContract: token };
     value = { name: String(name), version: '1', chainId: Number(chainId), verifyingContract: token };
+    const hints = typeof source.domainHints === 'function' ? await source.domainHints(token) : null;
+    if (hints?.separator) {
+      const match = [value, older].find((d) => domainHash(d) === String(hints.separator).toLowerCase());
+      if (!match) fail(400, 'this token signs delegations in a way this site does not know', 'TOKEN_UNSUPPORTED');
+      value = match;
+    } else if (String(hints?.typehash || '').toLowerCase() === DOMAIN_WITHOUT_VERSION) {
+      value = older;
+    }
   }
   cache.domain = { token, at: t, value };
   return value;
@@ -678,7 +717,12 @@ export function splitDelegationSignature(raw) {
   return { v: vv, r: parts.r, s: parts.s };
 }
 
+/**
+ * Only a pending signature is shown. One the holder replaced would still work on chain until
+ * its nonce is used, so handing it out would let anyone undo the newer choice.
+ */
 function presentDelegation(row) {
+  const live = row.status === 'pending';
   return {
     id: row.id,
     holder: row.holder,
@@ -687,9 +731,9 @@ function presentDelegation(row) {
     chainId: row.chainId,
     nonce: row.nonce,
     expiry: row.expiry,
-    v: row.v,
-    r: row.r,
-    s: row.s,
+    v: live ? row.v : null,
+    r: live ? row.r : null,
+    s: live ? row.s : null,
     digest: row.digest,
     status: row.status,
     createdAt: row.createdAt,
@@ -743,7 +787,7 @@ export async function submitDelegation(deps, body = {}) {
   // only one of them can ever run on chain.
   const superseded = all
     .filter((row) => row.status === 'pending' && row.holder.toLowerCase() === holder.toLowerCase() && row.nonce === nonce)
-    .map((row) => ({ ...row, status: 'superseded', statusAt: at }));
+    .map((row) => ({ ...row, status: 'superseded', statusAt: at, v: null, r: null, s: null }));
   const row = {
     id: randomUUID(),
     holder,

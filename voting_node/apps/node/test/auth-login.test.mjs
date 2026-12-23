@@ -150,7 +150,7 @@ describe('passkey and Ethereum wallet login (returning users)', () => {
     assert.equal(json.auth.smartCardLogin, true);
     assert.equal(json.auth.civicIdLogin, true);
     assert.equal(json.auth.requireEmailMfa, false);
-    assert.equal(json.auth.emailMfaVendor, 'ses');
+    assert.equal(json.auth.emailMfaVendor, null);
     assert.equal(json.auth.allowDevLogin, true);
   });
 

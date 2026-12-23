@@ -47,9 +47,9 @@ test('only a vote published on the rollup takes the rollup path', () => {
 test('the choice is the option position; blank, unknown or several options are refused', () => {
   assert.deepEqual(rollupChoices([{ questionId: 'q', optionId: 'b' }], context), [1]);
   assert.deepEqual(rollupChoices([{ questionId: 'q', optionIds: ['c'] }], context), [2]);
-  assert.throws(() => rollupChoices([{ questionId: 'q' }], context), /Choose an option/);
+  assert.throws(() => rollupChoices([{ questionId: 'q' }], context), /Choose an answer first/);
   assert.throws(() => rollupChoices([{ questionId: 'q', optionId: 'z' }], context), /not on this ballot/);
-  assert.throws(() => rollupChoices([{ questionId: 'q', optionIds: ['a', 'b'] }], context), /exactly one/);
+  assert.throws(() => rollupChoices([{ questionId: 'q', optionIds: ['a', 'b'] }], context), /Choose one answer/);
   assert.throws(() => rollupChoices([], context), /Answer every question/);
 });
 
@@ -58,8 +58,8 @@ test('several questions: one choice each, matched by question id, none skipped',
   assert.deepEqual(rollupChoices([{ optionId: 'a' }, { optionId: 'y' }], two), [0, 0], 'by position without ids');
   assert.throws(() => rollupChoices([{ questionId: 'q', optionId: 'a' }], two), /Answer every question/);
   assert.throws(() => rollupChoices([{ questionId: 'q', optionId: 'a' }, { questionId: 'p' }], two), /question 2/);
-  assert.throws(() => rollupChoices([{ questionId: 'q', optionId: 'a' }, { questionId: 'p', optionId: 'a' }], two), /not on this ballot for question 2/);
-  assert.throws(() => rollupChoices([{ optionId: 'a' }, { optionId: 'y' }], { ...two, questionSizes: [2, 3] }), /disagree/);
+  assert.throws(() => rollupChoices([{ questionId: 'q', optionId: 'a' }, { questionId: 'p', optionId: 'a' }], two), /not on this ballot, in question 2/);
+  assert.throws(() => rollupChoices([{ optionId: 'a' }, { optionId: 'y' }], { ...two, questionSizes: [2, 3] }), /not the ones on Ethereum/);
 });
 
 test('ballot shape rules: 1–4 choose-one questions, 2+ options each, at most 8 options', () => {
@@ -85,6 +85,7 @@ test('the encrypted ballot verifies as the operator checks it, and carries no ch
   const ok = bc.verifyBallot({
     ctx: bc.contextOf({ chainId: 31337, rollup }),
     electionId: 7,
+    nullifier: 987654321n,
     jointKey: bc.mulBase(12345n),
     questionSizes: [3],
     ciphertexts: parsed.ciphertexts,
@@ -94,7 +95,7 @@ test('the encrypted ballot verifies as the operator checks it, and carries no ch
   assert.deepEqual(Object.keys(body).sort(), ['ciphertexts', 'nullifier', 'proof']);
   // Bound to the election: the same ballot does not verify for another one.
   assert.equal(
-    bc.verifyBallot({ ctx: bc.contextOf({ chainId: 31337, rollup }), electionId: 8, jointKey: bc.mulBase(12345n), questionSizes: [3], ciphertexts: parsed.ciphertexts, proof: parsed.proof }),
+    bc.verifyBallot({ ctx: bc.contextOf({ chainId: 31337, rollup }), electionId: 8, nullifier: 987654321n, jointKey: bc.mulBase(12345n), questionSizes: [3], ciphertexts: parsed.ciphertexts, proof: parsed.proof }),
     false,
   );
 });
@@ -102,7 +103,7 @@ test('the encrypted ballot verifies as the operator checks it, and carries no ch
 test('a two-question ballot verifies with its layout and not as one flat question', () => {
   const body = encryptRollupBallot({ context: two, choices: [1, 0], nullifier: '5' });
   const parsed = bc.fromJSONSafe(body);
-  const args = { ctx: bc.contextOf({ chainId: 31337, rollup }), electionId: 7, jointKey: bc.mulBase(12345n), ciphertexts: parsed.ciphertexts, proof: parsed.proof };
+  const args = { ctx: bc.contextOf({ chainId: 31337, rollup }), electionId: 7, nullifier: 5n, jointKey: bc.mulBase(12345n), ciphertexts: parsed.ciphertexts, proof: parsed.proof };
   assert.equal(parsed.ciphertexts.length, 5);
   assert.equal(bc.verifyBallot({ ...args, questionSizes: [3, 2] }), true);
   assert.equal(bc.verifyBallot({ ...args, questionSizes: [2, 3] }), false);
@@ -111,22 +112,24 @@ test('a two-question ballot verifies with its layout and not as one flat questio
 
 test('ballot context and receipts come from the node routes', async () => {
   const seen = [];
-  const api = async (url) => {
+  const api = async (url, options) => {
     seen.push(url);
     if (url.endsWith('/ballot-context')) return context;
+    // The nullifier next to a session, or in a logged URL, would say whose ballot it is.
+    assert.deepEqual(options, { method: 'POST', body: { nullifier: '5' }, credentials: 'omit' });
     const err = new Error('no ballot under this nullifier');
     err.status = 404;
     throw err;
   };
   assert.equal((await loadBallotContext(api, 'e-1')).electionId, 7);
   assert.equal(await fetchRollupReceipt(api, 'e-1', '5'), null);
-  assert.deepEqual(seen, ['/api/elections/e-1/rollup/ballot-context', '/api/elections/e-1/rollup/receipts/5']);
-  await assert.rejects(loadBallotContext(async () => ({ ...context, status: 'closed' }), 'e-1'), /closed on L1/);
+  assert.deepEqual(seen, ['/api/elections/e-1/rollup/ballot-context', '/api/elections/e-1/rollup/receipts']);
+  await assert.rejects(loadBallotContext(async () => ({ ...context, status: 'closed' }), 'e-1'), /takes no ballots now/);
 });
 
 test('receipt text follows the operator status and never names a choice', () => {
-  assert.match(describeRollupReceipt({ status: 'pending' }), /next batch/);
+  assert.match(describeRollupReceipt({ status: 'pending' }), /has arrived/);
   assert.match(describeRollupReceipt({ status: 'committed', batchNumber: 3, l1Tx: `0x${'ab'.repeat(32)}` }), /batch 3/);
-  assert.match(describeRollupReceipt({ status: 'settled', batchNumber: 3 }), /Settled on L1/);
-  assert.match(describeRollupReceipt({ status: 'rejected', reason: 'closed' }), /not counted/);
+  assert.match(describeRollupReceipt({ status: 'settled', batchNumber: 3 }), /^Your ballot counts\./);
+  assert.match(describeRollupReceipt({ status: 'rejected', reason: 'closed' }), /refused: closed\. It does not count/);
 });

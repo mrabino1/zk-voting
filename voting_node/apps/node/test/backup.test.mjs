@@ -18,6 +18,7 @@ import { createDecryptStream, createEncryptStream } from '../src/backup/crypto.m
 import { backupEntries } from '../src/backup/collect.mjs';
 import { readTar, tarStream } from '../src/backup/tar.mjs';
 import { extractBackup, restoreBackup, restoreDatabase, safeEntryName } from '../src/backup/restore.mjs';
+import { main as restoreScript } from '../scripts/restore-backup.mjs';
 
 const pgMode = Boolean(process.env.TEST_DATABASE_URL);
 const FAST = { N: 2 ** 10, r: 8, p: 1 };
@@ -278,6 +279,8 @@ describe('backup of the Postgres store', { skip: pgUrl ? false : 'TEST_DATABASE_
         "INSERT INTO zkv_rows (ns, collection, key, pos, doc) VALUES ('store', 'users', '0', 0, $1), ('store', 'users', '1', 1, $2)",
         [JSON.stringify({ handle: 'a', note: 'quote \' and unicode ✓' }), JSON.stringify({ handle: 'b', credentials: [] })],
       );
+      // A document that is JSON's null: every site has some.
+      await admin.query("INSERT INTO zkv_rows (ns, collection, key, pos, doc) VALUES ('store', 'outcomeReportTemplate', '', 0, 'null')");
       await admin.query("INSERT INTO zkv_secrets (name, value) VALUES ('receipt-pdf', 's3cret')");
       const before = await snapshot();
 
@@ -291,13 +294,13 @@ describe('backup of the Postgres store', { skip: pgUrl ? false : 'TEST_DATABASE_
         const chunks = [];
         return { write: (b) => chunks.push(b), end: () => writeFile(path.join(dir, name), Buffer.concat(chunks)) };
       });
-      assert.equal(summary.tables.zkv_rows, 2);
+      assert.equal(summary.tables.zkv_rows, 3);
 
       await assert.rejects(restoreDatabase(dir, config), { code: 'NOT_EMPTY' });
       await drop();
       await closePools();
       const restored = await restoreDatabase(dir, config);
-      assert.equal(restored.rows.zkv_rows, 2);
+      assert.equal(restored.rows.zkv_rows, 3);
       assert.deepEqual(await snapshot(), before);
       assert.equal((await admin.query("SELECT value FROM zkv_secrets WHERE name = 'receipt-pdf'")).rows[0].value, 's3cret');
       // --force replaces what is there.
@@ -309,6 +312,71 @@ describe('backup of the Postgres store', { skip: pgUrl ? false : 'TEST_DATABASE_
     } finally {
       await admin.end();
       await closePools();
+    }
+  });
+
+  test('the script puts a whole site back, from what the container knows', async () => {
+    const admin = new pg.Client({ connectionString: pgUrl });
+    await admin.connect();
+    const drop = async () => {
+      const { rows } = await admin.query("SELECT tablename FROM pg_tables WHERE schemaname = current_schema() AND tablename LIKE 'zkv\\_%'");
+      for (const r of rows) await admin.query(`DROP TABLE "${r.tablename}" CASCADE`);
+    };
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'zkv-pgsite-'));
+    const file = path.join(dir, 'site.zkvbackup');
+    const passphrase = path.join(dir, 'passphrase');
+    const open = async () => {
+      const created = await createApp({ dataDir: path.join(dir, 'data'), installDir: path.join(dir, 'install'), allowDevLogin: true, adminHandle: 'admin', quiet: true, port: 0 });
+      const listening = await new Promise((resolve) => {
+        const s = created.app.listen(0, '127.0.0.1', () => resolve(s));
+      });
+      base = `http://127.0.0.1:${listening.address().port}`;
+      return { store: created.store, close: () => new Promise((resolve) => listening.close(resolve)) };
+    };
+    try {
+      await drop();
+      await closePools();
+      await mkdir(path.join(dir, 'install'), { recursive: true });
+      const site = await open();
+      const made = await api('POST', '/api/site-admin/backup', { jar: await login('admin'), body: { passphrase: PASS } });
+      assert.equal(made.status, 200);
+      await writeFile(file, made.bytes);
+      await writeFile(passphrase, `${PASS}\n`);
+      await site.close();
+      await drop();
+      await closePools();
+      await rm(path.join(dir, 'data'), { recursive: true, force: true });
+
+      const at = new URL(pgUrl);
+      const container = {
+        DATA_DIR: path.join(dir, 'data'),
+        POSTGRES_USER: decodeURIComponent(at.username),
+        POSTGRES_PASSWORD: decodeURIComponent(at.password),
+        POSTGRES_DB: at.pathname.slice(1),
+        POSTGRES_HOST: at.hostname,
+        POSTGRES_PORT: at.port || '5432',
+      };
+      const said = [];
+      const { log, error } = console;
+      console.log = (line) => said.push(line);
+      console.error = () => {};
+      try {
+        await assert.rejects(restoreScript(['--restore', '--passphrase-file', passphrase, file], { DATA_DIR: container.DATA_DIR }), { code: 'NO_DATABASE' });
+        assert.equal(await restoreScript(['--restore', '--passphrase-file', passphrase, file], container), 0);
+      } finally {
+        Object.assign(console, { log, error });
+      }
+      assert.match(said.join('\n'), /Database: .*zkv_rows \d+/);
+      await closePools();
+      const again = await open();
+      assert.ok(again.store.data.users.some((u) => u.handle === 'admin'), 'the people are there');
+      assert.ok(again.store.data.siteAudit.some((e) => e.reason === 'backup.export'));
+      await again.close();
+    } finally {
+      await drop();
+      await admin.end();
+      await closePools();
+      await rm(dir, { recursive: true, force: true });
     }
   });
 });

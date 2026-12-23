@@ -104,3 +104,6 @@ Thumbs.db
 # --- Optional local compose overrides (host-specific) ---
 docker-compose.override.yml
 compose.override.yml
+
+# Made by ./update.sh: keys and voters
+backups/

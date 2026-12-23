@@ -2,10 +2,11 @@
 
 **NOT FOR PROFIT**: civic public good, not a commercial product.
 
-Status: **proposal for the repository owner to review and apply in `smart-contracts/`.** No
-`.sol` file was changed. The off-chain pieces that a fork's installer needs (shared settings,
-network registry, guided `/setup`) are built so they can adopt this without another redesign;
-see [Off-chain changes](#off-chain-changes).
+Status: **built, 2026-12-23, as `ZkVotingRollupV2`** ([ROLLUP-V2](./ROLLUP-V2.md)). `registerL2` starts an L2
+without anybody's permission; queue, batches, roles and deadlines are its own. This is the original
+proposal, kept for its reasons; where they differ, ROLLUP-V2 is right. The largest difference: there
+is no desert mode any more, not even for one L2. Off chain it is done as well: `/setup` starts an L2
+for every site ([Off-chain changes](#off-chain-changes) was the plan for that).
 
 Related: [`smart-contracts/docs/ROLLUP.md`](../../smart-contracts/docs/ROLLUP.md) (the current
 design), [`L2-REGISTRY-AND-ELECTION-KEYS.md`](./L2-REGISTRY-AND-ELECTION-KEYS.md) (an earlier
@@ -160,7 +161,7 @@ Already in this PR (they work today, with the current single-L2 contract):
 
 When this proposal lands, in order:
 
-1. `networks.json`: set `joinPolicy: "permissionless"` and the new contract address per network.
+1. `networks.json`: ~~set `joinPolicy: "permissionless"`~~ (done) and the new contract address per network.
 2. `/setup` step 6 gains one button, **Register this site's L2**: the node key calls
    `registerL2(l2Uuid, salt)` (both generated and kept in `voting.json`), waits for the receipt,
    and stores `l2Id`. Then **Create your jurisdiction** calls `createJurisdiction(l2Id, …)` with
@@ -208,3 +209,20 @@ None needed: no `ZkVotingRollup` is deployed on a public network yet (root `READ
    two-step, so a fork can rotate a compromised or lost key before it holds funds.
 5. Per-L2 gas: today the node and operator each need ETH. Should `registerL2` let the admin name
    a separate payer for batches, so one funded account can serve several of its own L2s?
+
+## Added by the review of 2026-12-23
+
+The [whole-repository review](../../voting_node/docs/audit/whole-repo/2026-12-23-WholeRepo-Audit-ClaudeCode.md) supports this
+design and found three things it does not cover yet. Each lets one participant stop an L2, or
+leaves nobody able to react, so they belong in the same contract change:
+
+1. **Every queued request must be provable, one way or the other** (C-02, R-01, R-04, R-05). An L2
+   on its own queue can still be frozen by one of its own voters or clerks if a request can be
+   neither applied nor rejected. Check joint keys on L1, cap rolls, and give each request a
+   provable rejection.
+2. **A way to replace a broken verifier** (C-04). "Verifier fixed at construction" and "no governor
+   at all" together mean that a break like BN254's leaves every L2 with a contract that accepts
+   forged results, forever. A change that anyone can see coming for 30 days or more, during which
+   every L2 can finish or leave, and that nobody can shorten, keeps both promises.
+3. **A deadline that grows with the queue** (R-05). Three days are enough for a few thousand
+   requests, not for a county's roll.

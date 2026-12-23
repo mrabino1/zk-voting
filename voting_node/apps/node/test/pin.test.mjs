@@ -347,7 +347,7 @@ describe('vote PIN HTTP', () => {
     assert.equal(forgot.status, 200, forgot.json?.error);
     assert.equal(forgot.json.mfaRequired, true);
     assert.equal(forgot.json.pinReset, true);
-    assert.match(mailer.lastOtp().message.subject, /PIN reset/i);
+    assert.match(mailer.lastOtp().message.subject, /new vote PIN/i);
 
     const otp = await api('POST', '/api/auth/mfa/verify', {
       body: { code: lastCode() },

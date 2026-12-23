@@ -4,11 +4,11 @@ export default {
   "faq": {
     "meta": {
       "title": "Mga tanong · {brand}",
-      "description": "Mga tanong tungkol sa {brand}: pribadong balota, palatanungan at botohan, sariling pagpapatakbo, at ang hindi ginagawa ng proyektong ito. Walang dapat ideposito."
+      "description": "Mga tanong tungkol sa {brand}: pribadong balota, mga poll at botohan, sariling pagpapatakbo, at ang hindi ginagawa ng proyektong ito. Walang dapat ideposito."
     },
     "navLabel": "Mga seksyon ng tanong",
     "menu": "Mga seksyon",
-    "homeLink": "Tahanan",
+    "homeLink": "Home",
     "onThisPage": "Sa pahinang ito",
     "pager": {
       "prev": "Nakaraan",
@@ -21,15 +21,15 @@ export default {
     },
     "links": {
       "resources": "Mga sanggunian",
-      "home": "Tahanan",
+      "home": "Home",
       "faq": "Mga tanong na ito",
-      "poll": "Palatanungan at botohan",
+      "poll": "Poll o botohan",
       "vision": "Tanaw",
       "host": "Sariling pagpapatakbo",
       "forum": "Forum ng komunidad",
       "demo": "Demo ng pagboto",
-      "github": "Pinagmulang kodigo",
-      "email": "Sulat",
+      "github": "Source code",
+      "email": "Email",
       "docs": "Mga gabay sa node"
     },
     "deploy": {
@@ -40,7 +40,7 @@ export default {
       "lede": "Patakbuhin ninyo ang node. Huwag maglunsad ng pondo, tulay, o bentahan ng token. Wala ang mga pirasong iyon sa software na ito.",
       "start": {
         "q": "Paano ako magsisimula ng node?",
-        "a": "Mula sa isang kopyang nakuha, kopyahin ang halimbawang talaksan ng kapaligiran, saka simulan ang buong hanay. Sumasagot ang node sa pagsusuri ng kalusugan. Paliwanag lamang ang website na ito. Hindi ito ang node."
+        "a": "Kunin ang code at patakbuhin ang isang script. Tatanungin nito ang address ng site, gagawa ito ng mga password, sisimulan ang lahat gamit ang Docker, at magpapakita ng link. Sa browser mo pipiliin ang iba pa. Paliwanag lang ang website na ito. Hindi ito ang node."
       },
       "platforms": {
         "q": "Aling mga plataporma?",
@@ -48,17 +48,17 @@ export default {
       },
       "not": {
         "q": "Ano ang hindi ko dapat ilunsad?",
-        "a": "Huwag maglunsad ng pondo ng pautang, tulay para sa deposito, o bentahan ng token. Hindi kasama ang mga iyon sa software na ito. I-pin ang mga kontrata para sa node ng grupong iyon, at huwag ituring ang demo na tapos na seremonya."
+        "a": "Huwag maglunsad ng pondo ng pautang, tulay para sa deposito, o bentahan ng token. Wala ang mga iyon sa software na ito. Huwag ding maglagay ng sarili mong kontrata sa isang pampublikong network: iisang kontrata ang nilalayong paghatian ng mga sibikong botohan ng lahat ng grupo, at alam na iyon ng pahina ng setup."
       }
     },
     "welcome": {
       "title": "Pagbati",
       "nav": "Pagbati",
       "lede": "Mga tala para sa mga botante, opisyal, at taong nagpapasiya kung magpapatakbo ng node. Hindi ito protokol ng pautang. Walang dapat ideposito.",
-      "p1": "Ang {brand} ay isang paraang hindi para kumita at bukas na kodigo upang magpatakbo ang isang grupo ng sarili nitong halalan at palatanungan. Ang halalang sibiko ay isang tao, isang boto, at idinisenyo ang pinili para hindi mailathala. Hiwalay, maaaring magpatakbo ang host ng payong senyas ng token sa Ethereum mainnet. Hindi halalang sibiko ang senyas na iyon: ang timbang ay galing sa ERC-20 sa isang finalized na block, walang pagpaparehistro, libre ang pagpirma, at pampubliko ang pinili.",
-      "p2": "Sumusunod ang mga pahinang ito sa pahina ng tahanan. Ipinapaliwanag ng mga ito kung paano naiiba ang palatanungan sa botohan, ano ang pampubliko, ano ang idinisenyo para manatiling pribado, at paano nagpapatakbo ang isang grupo ng sarili nitong node. Hindi mga ito pangako na ang isang paglulunsad ay tumutugon sa batas ng halalan.",
+      "p1": "Ang {brand} ay isang paraang hindi para sa tubo at open source para makapagdaos ang isang grupo ng sarili nitong halalan at poll. Sa sibikong botohan, isang tao, isang boto, at kabuuan lang nito ang binubuksan. Hiwalay rito, maaaring magpatakbo ang host ng senyas ng token na pampayo sa Ethereum mainnet. Hindi halalang sibiko ang senyas na iyon: galing ang timbang sa ERC-20 sa isang finalized na block, walang pagpaparehistro, libre ang pagpirma, at nananatiling pampubliko ang pinili.",
+      "p2": "Sumusunod ang mga pahinang ito sa home page. Ipinapaliwanag ng mga ito kung paano naiiba ang poll sa botohan, ano ang pampubliko, ano ang idinisenyo para manatiling pribado, at paano nagpapatakbo ang isang grupo ng sarili nitong node. Hindi mga ito pangako na ang isang paglulunsad ay tumutugon sa batas ng halalan.",
       "disclaimerTitle": "Pagtatatuwa",
-      "disclaimer": "Pangkalahatang impormasyon ang site na ito. Hindi ito payong legal at hindi ito sertipikasyon. Aktibong binubuo ang {brand}. Gumagamit ng kunwang tagapagpatunay ang mga pagsubok, at hindi pa nangyayari ang seremonya ng pinagkakatiwalaang setup. Huwag itong gamitin ngayon para sa may-bisang halalan. Ang pagkapasa ng botohan ay hindi kailanman awtomatikong nagsasagawa ng anuman."
+      "disclaimer": "Pangkalahatang impormasyon ang site na ito. Hindi ito payong legal at hindi ito sertipikasyon. Aktibo pang ginagawa ang {brand}, at wala pang sinuman sa labas ng proyekto ang nag-audit nito. Huwag itong gamitin ngayon para sa halalang may bisa. Ang pagkapasa ng botohan ay hindi kailanman awtomatikong nagsasagawa ng anuman."
     },
     "quick-links": {
       "title": "Mabilis na ugnay",
@@ -77,55 +77,55 @@ export default {
       },
       "signal": {
         "term": "Senyas ng token",
-        "def": "Payong palatanungan na tinitimbang ng ERC-20 sa isang finalized na block ng Ethereum. Walang pagpaparehistro, at pampubliko ang pinili. Hindi nito ginagamit ang sibikong L2."
+        "def": "Isang poll na pampayo na tinitimbang ng ERC-20 sa isang finalized na block ng Ethereum. Walang pagpaparehistro, at pampubliko ang pinili. Hindi nito ginagamit ang sibikong L2."
       },
       "poll": {
-        "term": "Palatanungan",
-        "def": "Sibikong paligsahan na naglalathala ng bilang bawat pagpipilian sa naantalang oras-oras na iskedyul pagkatapos ng tarangkahan. Ginagamit ng turnout ang parehong oras-oras na iskedyul."
+        "term": "Poll",
+        "def": "Isang paligsahang ang site ang nagbibilang. Inilalathala nito kada oras ang bilang ng bawat pagpipilian at ng mga bumoto, nang may antala, kapag naabot na ang itinakdang bilang."
       },
       "vote": {
         "term": "Botohan",
-        "def": "Sibikong paligsahan na nananatiling selyado ang mga pinili hanggang sa deadline. Inilalathala ang turnout sa naantalang oras-oras na iskedyul. Walang pansamantalang bilang bawat pagpipilian."
+        "def": "Isang sibikong botohan: paligsahang sa Ethereum binibilang. Walang nakakakita ng lagay ng bilang bago ito matapos, at ang kabuuan lang nito ang binubuksan kailanman."
       },
       "roll": {
-        "term": "Talaan",
-        "def": "Ang karapat-dapat na pangkat para sa isang halalan. Nag-iimbak ito ng mga pangako ng pagkakakilanlan, hindi ng mga pangalan, address ng wallet, o numero ng dokumento."
+        "term": "Listahan",
+        "def": "Ang mga maaaring bumoto sa isang halalan, bilang mga numero. Walang pangalan, wallet address, o numero ng dokumento rito."
       },
       "commitment": {
-        "term": "Pangako ng pagkakakilanlan",
-        "def": "Ang halagang nakasulat sa talaan. Hindi ito address ng wallet at hindi numero ng dokumento."
+        "term": "Entry sa listahan",
+        "def": "Isang numerong ginagawa ng sariling device ng botante para sa isang halalan. Hindi ito wallet address at hindi numero ng dokumento, at iba ang numero ng parehong tao sa ibang halalan."
       },
       "revote": {
-        "term": "Muling pagboto",
-        "def": "Pinagpapasyahan ng operator sa paggawa kung pinapayagan ang muling pagboto, at hindi na mababago ang setting na iyon pagkatapos. Kung pinapayagan, ang huling balota bago ang deadline ang bibilangin. Kung hindi, tatanggihan ang ikalawang balota."
+        "term": "Pagboto ulit",
+        "def": "Hindi posible sa sibikong botohan: may isang balota ang bawat tao, at pinal ito. Maaari itong payagan ng poll, kung pinili iyon ng site bago magsimula. Kung gayon, ang huling balota ang binibilang."
       },
       "gate": {
-        "term": "Tarangkahan",
-        "def": "Sa palatanungan, nakatago ang mga bilang ng pagpipilian hanggang makaboto ang 100 botante ng kanilang unang balota, o dumating ang nakatakdang pagtatapos, alinman ang mauna."
+        "term": "Itinakdang bilang",
+        "def": "Sa poll, nakatago ang mga bilang ng pagpipilian hanggang makaboto ang 100 botante ng kanilang unang balota, o dumating ang nakatakdang pagtatapos, alinman ang mauna."
       },
       "block": {
         "term": "Oras-oras na block",
-        "def": "Nailathalang hiwa ng bilang bawat pagpipilian ng isang palatanungan. Ang oras na may kulang sa 10 balota ay isinasama pasulong hanggang may hindi bababa sa 10 ang isang block. Dinisenyo ang nailathalang block para manatili gaya noong unang nailathala."
+        "def": "Nailathalang hiwa ng bilang bawat pagpipilian ng isang poll. Ang oras na may kulang sa 10 balota ay isinasama pasulong hanggang may hindi bababa sa 10 ang isang block. Dinisenyo ang nailathalang block para manatili gaya noong unang nailathala."
       },
       "receipt": {
         "term": "Resibo",
-        "def": "Katibayan na tinanggap ang isang balota. Mga hash ito, dinisenyo para hindi ipakita kung paano kayo bumoto."
+        "def": "Ipinapakita nitong tinanggap ang isang balota. Hindi nito ipinapakita kung paano ka bumoto."
       },
       "guardian": {
-        "term": "Tagapag-ingat",
-        "def": "Isa sa mga panig na k-of-n na makakapag-decrypt ng botohan bilang kabuuan lamang sa deadline. Walang key share para sa operator sa disenyo."
+        "term": "Tagapangalaga",
+        "def": "Isang taong may hawak ng bahagi ng susi ng sibikong botohan. Ilang tagapangalaga ang magkakasamang nagbubukas ng kabuuan nito pagkatapos ng botohan, at kabuuang may patunay lang ang tinatanggap ng Ethereum. Walang bahagi ng susi ang operator."
       },
       "l2": {
         "term": "Sibikong L2",
-        "def": "Tagaayos at tagapagpatunay na ginawa para sa isang layunin, pinapatakbo ng isang grupo para sa sariling halalan. Isinasaayos nito ang mga bungkos sa Ethereum. Hindi ito chain na pangkalahatang gamit."
+        "def": "Ang pinapatakbo ng isang grupo para sa sarili nitong mga sibikong botohan: isang operator na tumatanggap ng mga naka-encrypt na balota, pinagsasama-sama ang mga ito, at dinadala sa Ethereum nang may patunay. Hindi ito chain na pangkalahatan ang gamit."
       },
       "uuid": {
-        "term": "UUID ng halalan",
-        "def": "Ang pampublikong id ng isang halalan, natatangi sa loob ng L2 na iyon. Ang susi ng isang bungkos sa Ethereum ay hash(L2 ID, election UUID)."
+        "term": "Tagapagpatunay",
+        "def": "Ang program na nagpapatunay na tama ang pagsasama-sama ng mga naka-encrypt na balota. Tumatakbo ito sa server ng grupo, o sa hiwalay na makinang Linux para sa mas malalaking botohan. Hindi nito kailanman nakikita kung paano bumoto ang sinuman."
       },
       "mock": {
-        "term": "Kunwang tagapagpatunay",
-        "def": "Ang pamalit na ginagamit sa mga pagsubok para sa tunay na pagsusuri ng patunay. Dahil dito, hindi pa ipinapatupad ang pagtanggi sa botanteng hindi pa paaprubahan."
+        "term": "Network na pang-ensayo",
+        "def": "Isang maliit na network na kasama ng bawat node, para sa pagsubok. Naniniwala sa node ang kontrata nito, at sinasabi iyon ng mga pahina sa bawat ganoong botohan."
       }
     },
     "general": {
@@ -134,40 +134,40 @@ export default {
       "lede": "Kung ano ang proyekto, magkano ang gastos, at ano ang tinatanggihan nitong angkinin.",
       "what": {
         "q": "Ano ang {brand}?",
-        "a": "Isang sistemang pagboto na hindi para kumita at bukas na kodigo, na kayang patakbuhin ng alinmang grupo. Dinisenyo ang mga zero-knowledge proof para ipakitang mga karapat-dapat lang ang bumoto, tig-iisang beses, at tugma ang inilathalang bilang sa mga balota. Gumagamit ngayon ang mga pagsubok ng kunwang tagapagpatunay. Dinisenyo ang mga indibidwal na pinili para hindi mailathala."
+        "a": "Isang open source na sistema ng pagboto na hindi para sa tubo, at kayang patakbuhin ng alinmang grupo. Ipinapakita ng mga zero-knowledge proof na mga nasa listahan lang ang bumoto, tig-iisang beses, at na ang kabuuan ay suma ng mga balota nila. Hindi kailanman inilalathala ang pinili ng bawat tao. Wala pang sinuman sa labas ng proyekto ang nag-audit nito."
       },
       "features": {
         "q": "Ano ang mga pangunahing katangian?",
-        "a": "Sariling pagpapatakbo, at isang tao, isang boto sa halalang sibiko. Hiwalay na payong senyas ng token na hindi lihim na balota. Mga palatanungan na may naantalang oras-oras na bilang ng pagpipilian pagkatapos ng tarangkahan, at mga botohang nananatiling selyado hanggang deadline. Pampublikong pagpaparehistro at mga kodigo ng diskwalipikasyon. Mga resibong hash. Lisensiyang AGPL, walang bayad sa mga botante, at walang token ng produkto."
+        "a": "Sariling pagpapatakbo kung saan sa browser pinipili ang lahat, at isang tao, isang boto sa sibikong botohang sinusuri ng Ethereum. Mga poll na nagpapakita ng lagay ng bilang kada oras, kapag naabot na ang itinakdang bilang. Hiwalay na senyas ng token na pampayo, na hindi lihim na balota. Pampublikong dahilan para sa sinumang tinanggihan. Mga resibong hindi nagpapakita kung paano ka bumoto. Sampung wika. Lisensiyang AGPL, walang bayad sa mga botante, at walang token ng produkto."
       },
       "who": {
         "q": "Para kanino ito?",
-        "a": "Alinmang lupon na nangangailangan ng talaan, balota, at resultang masusuri ng mga tao: mga lungsod, county, unyon, kooperatiba, lupon, paaralan, klub, at tagamasid."
+        "a": "Alinmang lupon na nangangailangan ng listahan, balota, at resultang masusuri ng mga tao: mga lungsod, county, unyon, kooperatiba, lupon, paaralan, klub, at tagamasid."
       },
       "fees": {
         "q": "Ano ang mga bayad?",
-        "a": "Hindi sisingilin ang mga botante. Walang deposito, walang bayad sa pagsisimula, at walang tubo. Binabayaran ng host ang sarili nitong mga server. Sa sibikong L2, ang Ethereum key ng operator na may pinakamaliit na pondo ang nagbabayad para isumite ang mga bungkos. Sa senyas ng token, libre ang pagpirma ng balota. Ang pagdelega ng token na iyon ang transaksyong may gas."
+        "a": "Hindi sisingilin ang mga botante. Walang deposito, walang bayad sa pagsisimula, at walang tubo. Binabayaran ng host ang sarili nitong mga server. Sa sibikong L2, ang Ethereum key ng operator na may pinakamaliit na pondo ang nagbabayad para isumite ang mga batch. Sa senyas ng token, libre ang pagpirma ng balota. Ang pag-delegate ng token na iyon ang transaksyong may network fee."
       },
       "audit": {
-        "q": "Nasuri na ba ito?",
-        "a": "Hindi bilang tapos na sistema. Pampubliko ang kodigo sa ilalim ng AGPL-3.0-or-later. Gumagamit ng kunwang tagapagpatunay ang mga pagsubok, kasalukuyan ang unang landas ng patunay, at hindi pa nangyayari ang seremonya ng pinagkakatiwalaang setup. Walang bayad na programa ng bug bounty."
+        "q": "Na-audit na ba ito?",
+        "a": "Hindi pa. Wala pang sinuman sa labas ng proyekto ang nag-audit nito. Pampubliko ang code sa ilalim ng AGPL-3.0-or-later. Hanggang doon, sa network na pang-ensayo o pang-test lang tumatakbo ang mga sibikong botohan. Walang programang nagbabayad sa mga nakakahanap ng bug."
       },
       "down": {
         "q": "Paano kung bumagsak ang website na ito?",
-        "a": "Paliwanag lamang ng proyekto ang website na ito. Ang halalan ng isang grupo ay tumatakbo sa node na pinapatakbo ng grupong iyon. Bukas na kodigo ang software, kaya maaaring maghain ng ibang tao ng parehong mga pahina mula sa repositoryo. Maaari ring manatili ang node sa pribadong network."
+        "a": "Paliwanag lamang ng proyekto ang website na ito. Ang halalan ng isang grupo ay tumatakbo sa node na pinapatakbo ng grupong iyon. Open source ang software, kaya maaaring maghain ang iba ng parehong mga pahina mula sa repositoryo. Maaari ring manatili ang node sa pribadong network."
       },
       "admin": {
         "q": "May kumokontrol ba sa bawat halalan?",
-        "a": "Wala. Pinapatakbo ng bawat grupo ang sariling node at pag-aari nito ang talaan. Gumagawa ng halalan ang mga opisyal sa node na iyon, ini-freeze ang talaan, itinatala ang mga diskwalipikasyon, at inilalathala ang bilang. Hindi mga trabahong iyon ang likurang pintuan na naglalathala ng mga pinili."
+        "a": "Wala. Bawat grupo ang nagpapatakbo ng sarili nitong node at may-ari ng listahan nito. Ang mga opisyal sa node na iyon ang gumagawa ng mga botohan, nag-aapruba ng mga tao, at nagtatala ng pampublikong dahilan kapag may tinatanggihan. Wala sa mga iyon ang lihim na daan para makita ang mga pinili, at sa sibikong botohan, wala sa kanila ang makapagbabago ng resulta."
       }
     },
     "elections": {
       "title": "Mga halalan",
       "nav": "Mga halalan",
-      "lede": "Isang paligsahang may talaan at balota. Hindi pondo ng likwididad.",
+      "lede": "Isang paligsahang may listahan at balota. Hindi pondo ng likwididad.",
       "what": {
         "q": "Ano ang halalan dito?",
-        "a": "Isang paligsahang may talaan, balota, at inilathalang resulta. Sa paggawa, pinipili ng operator kung palatanungan o botohan, at kung pinapayagan ang muling pagboto. Hindi na mababago ang setting na iyon pagkatapos."
+        "a": "Isang paligsahang may listahan, balota, at nailathalang resulta. Pumipili ang gumagawa nito ng poll o sibikong botohan. Kapag bumoboto na ang mga tao, wala nang mababago rito."
       },
       "many": {
         "q": "Maaari bang magpatakbo ang isang node ng maraming halalan?",
@@ -175,62 +175,62 @@ export default {
       },
       "id": {
         "q": "Paano nakikilala ang isang halalan?",
-        "a": "Sa pamamagitan ng UUID ng halalan, na natatangi sa loob ng L2 na iyon. Ang mga bungkos na isinasaayos sa Ethereum ay may susing hash(L2 ID, election UUID), kaya hindi magkapareho ng tala ang dalawang grupo dahil lang inulit ang isang pangalan."
+        "a": "Sa sarili nitong numero sa site. May numero rin ang sibikong botohan sa pinaghahatiang kontrata, sa ilalim ng numero ng L2 ng grupo, kaya hindi nagiging iisa ang tala ng dalawang grupo dahil lang pareho ang ginamit na pangalan."
       },
       "districts": {
         "q": "Maaari bang magkapatong ang mga distrito?",
-        "a": "Oo. Maaaring magpatakbo ang isang lungsod, county, o distrito ng mga halalan at reperendum na may magkapatong na distrito, panukala, at artikulo. Nasa talaan ng grupo ang kayariang iyon. Hindi ito hiwalay na chain."
+        "a": "Oo. Maaaring magpatakbo ang isang lungsod, county, o distrito ng mga halalan at reperendum na may magkapatong na distrito, panukala, at artikulo. Nasa listahan ng grupo ang kayariang iyon. Hindi ito hiwalay na chain."
       }
     },
     "registration": {
       "title": "Pagpaparehistro",
       "nav": "Pagpaparehistro",
-      "lede": "Pagsali sa isang talaan. Walang idinedeposito at walang ipinapautang.",
+      "lede": "Pagsali sa isang listahan. Walang idinedeposito at walang ipinapautang.",
       "join": {
         "q": "Paano sumasali ang isang tao sa halalang sibiko?",
-        "a": "Nagpaparehistro sila gamit ang passkey, wallet, email, o ID. Nag-iimbak ang talaan ng pangako ng pagkakakilanlan. Ang pagpaparehistro para sa isang halalan ay hindi nagpapatala sa isang tao sa bawat paligsahan sa node."
+        "a": "Nagpaparehistro siya gamit ang passkey o code sa email; maaari ring mag-alok ang site ng mga Ethereum wallet. Isang opisyal ang nag-aapruba sa kanya. Ang pagpaparehistro sa isang halalan ay hindi pagsali sa bawat paligsahan sa node."
       },
       "stored": {
-        "q": "Ano ang nakaimbak sa talaan?",
-        "a": "Isang pangako ng pagkakakilanlan. Hindi pangalan, hindi address ng wallet, at hindi numero ng dokumento."
+        "q": "Ano ang nakaimbak sa listahan?",
+        "a": "Isang numerong ginawa ng sariling device ng botante para sa halalang ito. Hindi pangalan, hindi wallet address, at hindi numero ng dokumento."
       },
       "deposit": {
         "q": "Deposito ba ang pagpaparehistro?",
         "a": "Hindi. Walang bagay na may halaga ang kinakandado, ipinagkakatiwala, o ipinapautang. Walang kolateral at walang balde ng presyo."
       },
       "token": {
-        "q": "Inilalagay ba ako ng balanse ng token sa talaan?",
+        "q": "Inilalagay ba ako ng balanse ng token sa listahan?",
         "a": "Hindi para sa halalang sibiko. Hiwalay ang senyas ng token: ang paghawak sa piniling ERC-20 sa isang finalized na block ang kredensyal, walang sign-up, at pampubliko ang pinili."
       }
     },
     "ballots": {
       "title": "Mga balota",
       "nav": "Mga balota",
-      "lede": "Pagmamarka ng pinili at pagpapatunay na pinayagan kayong markahan ito.",
+      "lede": "Pagmamarka ng pinili at pagpapatunay na pinayagan kang markahan ito.",
       "cast": {
         "q": "Paano inihuhulog ang balota?",
-        "a": "Minamarkahan ng botante ang isang pinili at nagsusumite ng patunay na dinisenyo para ipakitang nasa naka-freeze na talaan sila at hindi diskwalipikado. Hindi sisingilin ang mga botante para sa pagsusumiteng iyon."
+        "a": "Minamarkahan ng botante ang pinili niya. Isinasara ng sarili niyang device ang balota, pinatutunayang wasto ito at galing sa taong nasa listahan, at ipinapadala ito nang walang pangalan. Walang sinisingil sa mga botante para rito."
       },
       "change": {
         "q": "Maaari ko bang baguhin ang boto ko?",
-        "a": "Kung pinayagan lang ng operator ang muling pagboto noong ginawa ang halalan. Pinagpapasyahan ng operator sa paggawa kung pinapayagan ang muling pagboto, at hindi na mababago ang setting na iyon pagkatapos. Kung pinapayagan, ang huling balota bago ang deadline ang bibilangin. Kung hindi, tatanggihan ang ikalawang balota."
+        "a": "Hindi sa sibikong botohan: may isang balota ang bawat tao, at pinal ito. Maaari itong payagan ng poll, kung pinili iyon ng site bago magsimula. Kung gayon, ang huling balota ang binibilang."
       },
       "proof": {
         "q": "Ano ang ipinapakita ng patunay?",
-        "a": "Na bumoto ang isang karapat-dapat na tao, nang isang beses, sa paraang pinapayagan ng halalang iyon, at na wasto ang anyo ng balota. Dinisenyo ito para hindi ipakita kung aling opsyon ang minarkahan. Sa kunwang tagapagpatunay sa mga pagsubok, hindi pa ipinapatupad ang pagsusuring ito."
+        "a": "Na galing ang balota sa taong nasa listahan at hindi pa bumoboto, at na maayos ang pagkakabuo nito. Hindi nito ipinapakita kung sino iyon, o kung aling opsyon ang minarkahan. Walang tinatanggap ang Ethereum kung wala ito."
       },
       "back": {
         "q": "Ano ang ibinabalik sa akin?",
-        "a": "Isang resibo ng mga hash, dinisenyo para hindi ipakita kung paano kayo bumoto. Bawat balota, kasama ang muling pagboto, ay may isa."
+        "a": "Isang resibong nagpapakita na naroon ang balota mo. Hindi nito ipinapakita kung paano ka bumoto."
       }
     },
     "polls": {
-      "title": "Mga palatanungan",
-      "nav": "Mga palatanungan",
-      "lede": "Sibikong paligsahan na maaaring magpakita ng tumatakbong bilang ng pagpipilian, nang may antala, pagkatapos ng tarangkahan.",
+      "title": "Mga poll",
+      "nav": "Mga poll",
+      "lede": "Isang paligsahang ang site ang nagbibilang, at maaaring magpakita ng lagay ng bilang kada oras, kapag naabot na ang itinakdang bilang.",
       "what": {
-        "q": "Ano ang palatanungan?",
-        "a": "Sibikong paligsahan na naglalathala ng bilang bawat pagpipilian sa naantalang oras-oras na iskedyul pagkatapos ng tarangkahan. Inilalathala ang turnout sa naantalang oras-oras na iskedyul para sa palatanungan at sa botohan."
+        "q": "Ano ang poll?",
+        "a": "Isang paligsahang ang site ang nagbibilang. Inilalathala nito kada oras ang bilang ng bawat pagpipilian at ng mga bumoto, nang may antala, kapag naabot na ang itinakdang bilang. Mas mabilis itong gawin kaysa sa sibikong botohan, at mas mahina ang pagkapribado nito: kayang buksan ng site ang isang balota, bagaman hindi sinasabi ng balota kung kanino ito."
       },
       "when": {
         "q": "Kailan lumalabas ang mga bilang ng pagpipilian?",
@@ -242,28 +242,28 @@ export default {
       },
       "blocks": {
         "q": "Nagbabago ba ang mga nailathalang oras-oras na block?",
-        "a": "Hindi. Dinisenyo ang mga nailathalang oras-oras na block para manatili gaya noong unang nailathala. Kung pinayagan ang muling pagboto, sa huling bilang lang lalabas ang mga kapalit na balota."
+        "a": "Hindi. Kung pinapayagan ang pagboto ulit, sa pinal na bilang lang makikita ang mga pinalitang balota."
       }
     },
     "votes": {
       "title": "Mga botohan",
       "nav": "Mga botohan",
-      "lede": "Sibikong paligsahan na nananatiling selyado ang mga pinili hanggang sa deadline.",
+      "lede": "Isang sibikong botohan: sa Ethereum binibilang, at sarado hanggang matapos.",
       "what": {
         "q": "Ano ang botohan?",
-        "a": "Sibikong paligsahan na nananatiling selyado ang mga pinili hanggang sa deadline. Inilalathala ang turnout sa naantalang oras-oras na iskedyul. Walang pansamantalang bilang bawat pagpipilian."
+        "a": "Isang sibikong botohan. Walang nakakakita ng lagay ng bilang bago ito matapos, kahit ang nagpapatakbo ng site. Pagkatapos, ang kabuuan lang ang binubuksan, at sinusuri ng Ethereum ang patunay nito."
       },
       "read": {
         "q": "Kailan mababasa ang mga pinili?",
-        "a": "Sa deadline, at bilang kabuuan lamang. Naka-encrypt ang mga pinili sa isang public key na nakapost sa L2. Hinahati sa mga guardian ang katugmang private key gamit ang Shamir secret sharing, dinisenyo para walang iisang partido, kasama ang operator, ang makapag-decrypt nang maaga. Walang key share para sa operator sa disenyo."
+        "a": "Pagkatapos ng botohan, at ang kabuuan lang. Gumagawa ang bawat tagapangalaga ng isang bahagi ng susi sa sarili niyang browser, at kailanman, wala sa iisang lugar ang buong susi. Ilang tagapangalaga ang magkakasamang nagbubukas ng kabuuan. Walang bahagi ng susi ang operator. Kung masyadong kaunti ang mga balota, mananatiling sarado nang tuluyan ang kabuuan."
       },
       "why": {
-        "q": "Bakit piliin ang botohan sa halip na palatanungan?",
-        "a": "Kapag dadagdag sa presyon ang tumatakbong bilang ng pagpipilian. Dinisenyo para walang anumang ibinibigay sa botante ang makapagpapatunay ng pinili niya sa sinumang namimilit."
+        "q": "Bakit piliin ang botohan sa halip na poll?",
+        "a": "Kapag mahalaga ang pasiya, o kapag makadaragdag ng panggigipit ang tumatakbong bilang. Walang kailangang maniwala sa nagpapatakbo ng site: walang patunay ang maling bilang."
       },
       "rank": {
-        "q": "Maaari bang ranggong pagpili ang botohan?",
-        "a": "Oo, kung pipiliin. May ranggong pagpili din sa mga palatanungan. Sa selyadong botohan, makikita ng mga tagapag-ingat ang bawat ranggo, hindi ang pagkakakilanlan."
+        "q": "Maaari bang pagsunod-sunurin ang mga pinili sa botohan?",
+        "a": "Hindi sa sibikong botohan: isang sagot lang ang tinatanggap nito sa bawat tanong. Sa mga poll maaaring pagsunod-sunurin ang mga pinili."
       }
     },
     "results": {
@@ -272,15 +272,15 @@ export default {
       "lede": "Ang nakikita habang bukas ang paligsahan, at ang inilalathala pagkatapos ng deadline.",
       "open": {
         "q": "Ano ang inilalathala habang bukas ang paligsahan?",
-        "a": "Inilalathala ang turnout sa naantalang oras-oras na iskedyul para sa dalawang uri. Naglalathala rin ang palatanungan ng bilang bawat pagpipilian sa iskedyul na iyon kapag nakaboto na ang 100 botante ng kanilang unang balota, o pagdating ng nakatakdang pagtatapos, alinman ang mauna. Inilalathala lang ng botohan ang mga pinili sa deadline."
+        "a": "Sa sibikong botohan, wala tungkol sa lagay ng bilang. Mababasa sa Ethereum kung ilang balota ang naroon. Inilalathala ng poll kada oras kung ilan na ang bumoto, at ang bilang ng bawat pagpipilian kapag nakaboto na ang 100 botante ng kanilang unang balota, o sa nakatakdang pagtatapos, alinman ang mauna."
       },
       "deadline": {
-        "q": "Ano ang nangyayari sa deadline?",
-        "a": "Wala nang tinatanggap na balota. Isang huling bungkos ang papunta sa Ethereum sa deadline. May palugit ng pagtutol, na dapat mas mahaba sa sero, bago ang huling bilang."
+        "q": "Ano ang mangyayari pagkatapos ng botohan?",
+        "a": "Wala nang tinatanggap na balota. Ipinapadala sa Ethereum ang huling batch ng sibikong botohan. Pagkatapos, binubuksan ng mga tagapangalaga ang mga bahagi nila, at kapag sapat na ang nakagawa nito, sinusuri ng Ethereum ang patunay ng kabuuan. Ang site ang nagbibilang ng poll."
       },
       "extra": {
-        "q": "Ano ang karagdagang bungkos?",
-        "a": "Pagkatapos ng palugit ng biyaya, maaaring maglathala ang sinuman ng nawawalang huling bungkos at ng karagdagang bungkos, bago ang huling bilang."
+        "q": "Paano kung mawala ang isang operator o tagapangalaga?",
+        "a": "Maaaring magpatuloy ang sinuman bilang kapalit ng operator, gamit ang nasa Ethereum. Ilan lang sa mga tagapangalaga nito ang kailangan ng isang botohan, halimbawa tatlo sa lima. Kung masyadong kaunti sa kanila ang dumating, mananatiling sarado ang resulta."
       },
       "execute": {
         "q": "Isinasagawa ba ng bilang ang pasiya?",
@@ -288,7 +288,7 @@ export default {
       },
       "check": {
         "q": "Paano makasusuri ang tagalabas?",
-        "a": "Kahit sino ay makasusuri kung tugma ang inilathalang kabuuan sa mga tinanggap na balota. Dinisenyo para kayang buuin muli ng isang independiyenteng auditor ang nailathalang resulta nang wala ang pribadong database ng operator. Hanggang may totoong pinagsama-samang tagasuri, sinusuri ang bilang sa pamamagitan ng pagsasama ng mga ciphertext sa chain."
+        "a": "Sa sibikong botohan, nasuri na ng Ethereum ang patunay ng bawat batch ng balota at ng resulta. Masusuri roon ng sinuman na ito nga ang botohang pinirmahan ng mga tagapangalaga, gamit ang isang maliit na open source na program at nang hindi nagtatanong sa site. May kasamang patunay ang resulta ng poll na sinusuri ng browser."
       }
     },
     "privacy": {
@@ -297,70 +297,70 @@ export default {
       "lede": "Ang pinili ang lihim. Ang proseso ang pampublikong bahagi.",
       "private": {
         "q": "Ano ang idinisenyo para manatiling pribado?",
-        "a": "Ang opsyon sa isang sibikong balota. Dinisenyo ito para hindi kailanman maging nababasang field sa isang transaksyon o database. Mga hash ang resibo, dinisenyo para hindi ipakita kung paano kayo bumoto."
+        "a": "Kung ano ang pinili ng isang tao. Isinasara ang balota sa sariling device ng botante, at sa sibikong botohan, walang binubuksang kahit isang balota kailanman. Hindi rin nalalaman kung sino ang naghulog ng aling balota. Hindi ipinapakita ng mga resibo kung paano ka bumoto."
       },
       "public": {
         "q": "Ano ang pampubliko?",
-        "a": "Pampubliko ang mga rehistro at disqualification code. Inilalathala ang turnout sa naantalang oras-oras na iskedyul para sa dalawang uri. Naglalathala rin ang palatanungan ng bilang bawat pagpipilian sa iskedyul na iyon kapag nakaboto na ang 100 botante ng kanilang unang balota, o pagdating ng nakatakdang pagtatapos, alinman ang mauna. Pampubliko rin ang huling bilang."
+        "a": "Kung ilan ang inaprubahan o tinanggihan, at kung bakit. Ang listahan ng sibikong botohan, bilang mga numero nang walang pangalan. Ang mga tanong, ang mga oras, at ang resulta kasama ang patunay nito. Inilalathala rin ng poll kada oras kung ilan na ang bumoto at ang bilang ng bawat pagpipilian, kapag naabot na ang itinakdang bilang."
       },
       "delay": {
         "q": "Bakit maghintay bago ilathala ang turnout?",
-        "a": "Para hindi maitugma ang pag-alis sa lugar ng botohan sa isang buhay na tik. Ang antala ay ang oras-oras na iskedyul. Walang padding ang mga bilang."
+        "a": "Para walang makapag-ugnay ng taong umaalis sa lugar ng botohan sa numerong tumataas sa sandaling iyon. Ang oras-oras na iskedyul ang antala. Walang idinadagdag na pampadami sa mga bilang."
       },
       "signal": {
         "q": "Pribado ba ang senyas ng token?",
-        "a": "Hindi. Sa senyas ng token, pampubliko ang pinili. Ang mga lihim na balota ang halalang sibiko."
+        "a": "Hindi. Sa senyas ng token, pampubliko ang pinili. Nasa halalang sibiko ang mga lihim na balota."
       }
     },
     "officers": {
       "title": "Mga opisyal",
       "nav": "Mga opisyal",
-      "lede": "Pag-aari ng grupong nagpapatakbo ng node ang talaan. May mga trabaho ang mga opisyal, hindi isang pangunahing susi.",
+      "lede": "Pag-aari ng grupong nagpapatakbo ng node ang listahan. May mga trabaho ang mga opisyal, hindi isang pangunahing susi.",
       "who": {
         "q": "Sino ang nagpapatakbo ng node?",
-        "a": "Ang grupong nagpapatakbo nito. Pag-aari nila ang node, ang talaan, at ang rekord. Hindi kailangan ng account ng vendor para magsimula, at walang pagkakakulong sa vendor."
+        "a": "Ang grupong nagpapatakbo nito. Pag-aari nila ang node, ang listahan, at ang mga tala. Hindi kailangan ng account ng vendor para magsimula, at walang pagkakakulong sa vendor."
       },
       "jobs": {
         "q": "Ano ang ginagawa ng mga opisyal?",
-        "a": "Ginagawa nila ang halalan at ang balota, ini-freeze ang talaan, inaprubahan ang pagpaparehistro, itinatala ang diskwalipikasyon na may pampublikong kodigo ng dahilan, at inilalathala ang bilang pagkatapos ng deadline. Maaari ring maglathala ang host ng sarili nitong mga pahina."
+        "a": "Gumagawa sila ng botohan, nag-iimbita ng mga tagapangalaga, nag-aapruba ng mga tao, at nagtatala ng pampublikong dahilan kapag may tinatanggihan o inaalis. Maaari nilang kanselahin ang botohan bago ito magsimula. Maaari ring maglathala ang host ng sarili nitong mga pahina."
       },
       "read": {
         "q": "Mababasa ba ng opisyal kung paano bumoto ang mga tao?",
-        "a": "Hindi iyon ang disenyo. Naka-encrypt ang mga pinili ng botohan sa susi ng mga tagapag-ingat, at walang key share ang operator. Naglalathala ng mga kabuuan ang palatanungan. Hindi nakakakuha ang mga opisyal ng pribadong buhay na daloy ng mga pinili."
+        "a": "Hindi sa sibikong botohan: isinasara ang mga balota gamit ang susi ng mga tagapangalaga, at walang bahagi nito ang operator. Ilang tagapangalaga lang na kasama ang operator ang makapagbubukas ng isa-isang balota, at hindi sinasabi ng mga ito kung kanino ang mga ito. Sa poll, hawak ng site ang susi."
       }
     },
     "dq": {
       "title": "Diskwalipikasyon",
       "nav": "Diskwalipikasyon",
-      "lede": "Ang pagbabawal sa isang tao ay hayagan at may kodigong pagbabago. Hindi ito tahimik na bandila.",
+      "lede": "Pampublikong pagbabagong may code ang pagbabawal sa isang tao. Hindi ito tahimik na marka.",
       "why": {
         "q": "Bakit maaaring pagbawalan ang isang rehistradong tao?",
-        "a": "Hindi pareho ang rehistrado at ang karapat-dapat. Maaaring pagbawalan ng opisyal ang isang tao dahil sa nakasaad na kodigo ng dahilan, halimbawa hindi sapat ang edad, hindi residente, doblado, o utos ng hukuman. Pampubliko ang kodigo para hindi makapagtago ang isang paglilinis ng talaan."
+        "a": "Hindi pareho ang rehistrado at ang karapat-dapat. Maaaring pagbawalan ng opisyal ang isang tao dahil sa nakasaad na code ng dahilan, halimbawa hindi sapat ang edad, hindi residente, doble, o utos ng hukuman. Pampubliko ang code para hindi maitago ang maramihang pagtanggal sa listahan."
       },
       "evidence": {
         "q": "Saan napupunta ang ebidensiya?",
-        "a": "Nanatili sa labas ng chain ang personal na ebidensiya. Ang pampublikong tala ay ang kodigo ng dahilan at isang hash ng ebidensiya, upang maitugma ng susunod na pagsusuri ang isang selyadong talaksan sa nailathala."
+        "a": "Hindi inilalagay sa chain at sa mga pampublikong pahina ang personal na ebidensiya. Ang code ng dahilan at isang digital na fingerprint ng ebidensiya ang nasa pampublikong talaan, para maitugma ng susunod na pagsusuri ang isang selyadong file sa naitala."
       },
       "barred": {
         "q": "Maaari pa bang bumoto ang pinagbawalan?",
-        "a": "Hindi. Ang karapat-dapat na pangkat ay ang mga rehistrado at hindi kasalukuyang diskwalipikado. Dinisenyo ang patunay para hingin ang pagiging kasapi sa pangkat na iyon. Sa kunwang tagapagpatunay sa mga pagsubok, hindi pa ipinapatupad ang pagsusuring ito."
+        "a": "Hindi. Mga nasa listahan lang ang makagagawa ng wastong patunay, at walang balotang tinatanggap ang Ethereum kung wala nito. Nagiging pinal ang listahan ilang sandali bago magsimula ang botohan."
       }
     },
     "receipts": {
       "title": "Mga resibo",
       "nav": "Mga resibo",
-      "lede": "Katibayan na bumoto kayo. Hindi katibayan ng opsyong minarkahan ninyo.",
+      "lede": "Ipinapakita nito na naroon ang balota mo. Hindi nito ipinapakita ang pinili mo.",
       "what": {
         "q": "Ano ang nasa resibo?",
-        "a": "Mga hash na nagpapakitang tinanggap ang isang balota. Sapat para hanapin ito, hindi ang opsyong minarkahan. Kung may screen na nagsasabi kung aling opsyon ang pinili ninyo, iyon ay depekto."
+        "a": "Mga numerong nagpapakita na tinanggap ang isang balota. Sapat para hanapin ito, pero hindi ang opsyong minarkahan. Kung may screen na nagsasabi kung aling opsyon ang pinili mo, bug iyon."
       },
       "check": {
         "q": "Paano ko susuriin na nabilang ito?",
-        "a": "Sa node na nagpatakbo ng halalan, buksan ang pahina ng resibo at idikit ang patunay, o gamitin ang talaksang ibinigay ng node. Sinasagot ng pagsusuri kung tinanggap ang balotang iyon. Hindi ito nagpapakita ng kandidato."
+        "a": "Sa node na nagdaos ng botohan, buksan ang pahina ng resibo at i-paste ang resibo, o gamitin ang file na ibinigay sa iyo ng node. Sinasabi ng pahina kung tinanggap ang balotang iyon. Hindi nito ipinapakita kung paano bumoto ang sinuman."
       },
       "pressure": {
         "q": "Maaari bang hingin ng isang tao ang resibo ko bilang patunay ng pinili ko?",
-        "a": "Dinisenyo ang resibo para hindi ipakita kung paano kayo bumoto. Hindi nito masisiyahan ang humihingi ng patunay ng isang pinili. Sinadya ang pagtangging iyon."
+        "a": "Hindi ipinapakita ng resibo kung paano ka bumoto, kaya hindi nito mapagbibigyan ang humihingi ng patunay ng pinili. Pero walang software ang makapagpoprotekta sa taong binabantayan habang bumoboto, o makapipigil sa taong gustong ipakita ang alam ng sarili niyang device."
       }
     },
     "token": {
@@ -373,7 +373,7 @@ export default {
       },
       "signal": {
         "q": "Ano nga ba ang senyas ng token?",
-        "a": "Isang opsyonal na payong mode sa Ethereum mainnet. Pumipili ang host ng umiiral nang ERC-20. Ang timbang ay galing sa token na iyon sa isang finalized na block. Doon binabasa ang ipinagkatiwalang kapangyarihang bumoto. Hindi ito lihim na balota, hindi nito ginagamit ang sibikong talaan, at walang isinasagawa ang resulta."
+        "a": "Isang opsyonal na mode na pampayo sa Ethereum mainnet. Pumipili ang host ng umiiral nang ERC-20. Ang timbang ay galing sa token na iyon sa isang finalized na block. Doon binabasa ang na-delegate na kapangyarihang bumoto. Hindi ito lihim na balota, hindi nito ginagamit ang sibikong listahan, at walang isinasagawa ang resulta."
       },
       "markets": {
         "q": "May mga programa ba ng insentibo o pondo ng likwididad?",
@@ -390,62 +390,62 @@ export default {
       },
       "grants": {
         "q": "May programa ba ng grant?",
-        "a": "Walang grant na token at walang botohan ng pondo. Ang ambag ay karaniwang uri ng bukas na kodigo: basahin ang kodigo, maghain ng isyu, o magpadala ng patch."
+        "a": "Walang grant na token at walang botohan ng pondo. Ang ambag ay karaniwang uri ng open source: basahin ang code, maghain ng isyu, o magpadala ng patch."
       },
       "help": {
         "q": "Matutulungan ba ninyo ang isang grupo na maging live?",
-        "a": "Oo. Available ang proyekto para sa kontrata ng lokal na pagpapatupad. Gamitin ang adres ng sulat sa paanan ng site."
+        "a": "Oo. Available ang proyekto para sa kontrata ng lokal na pagpapatupad. Gamitin ang email address sa ibaba ng site."
       }
     },
     "runs": {
       "title": "Saan ito tumatakbo",
       "nav": "Saan ito tumatakbo",
-      "lede": "Isinasaayos ang mga sibikong balota sa Ethereum. Walang tulay sa pagitan ng mga pamilihan ng pautang, dahil walang mga pamilihan ng pautang.",
+      "lede": "Binibilang sa Ethereum ang mga sibikong botohan. Walang tulay sa pagitan ng mga pamilihan ng pautang, dahil walang mga pamilihan ng pautang.",
       "land": {
         "q": "Saan dumarating ang mga sibikong balota?",
-        "a": "Sa sibikong L2 ng grupo, isang tagaayos at tagapagpatunay na ginawa para sa isang layunin. Isinasaayos ang mga huling bungkos sa Ethereum upang lumampas ang tala sa alinmang iisang operator. Hindi chain na pangkalahatang gamit ang araw-araw na gawain, at hindi nito tinutulayan ang mga deposito."
+        "a": "Sa sariling L2 ng grupo, na nagdadala ng mga ito sa iisang pinaghahatiang kontrata sa Ethereum nang naka-batch, bawat isa may patunay. Kaya nananatili ang resulta kahit mawala ang sinumang operator. Hindi ito chain na pangkalahatan ang gamit, at hindi ito tulay ng mga deposito."
       },
       "signal": {
         "q": "Saan dumarating ang mga senyas ng token?",
         "a": "Sa Ethereum mainnet lamang. Kailangan ng mode na iyon ng RPC ng Ethereum mainnet. Hindi nito ginagamit ang sibikong L2."
       },
       "addresses": {
-        "q": "May isang listahan ba ng opisyal na address ng kontrata?",
-        "a": "Walang iisang pandaigdigang paglulunsad na inilathala rito bilang tablang kokopyahin. Ipinipin ng bawat grupo ang mga kontratang ginagamit ng sarili nitong node. Ang demo node ay para subukan ang software, hindi para sa produksiyong halalan."
+        "q": "Nasaan ang kontrata?",
+        "a": "Iisang kontrata ang gagamitin ng lahat. Wala pa ito sa Ethereum mainnet, dahil hindi pa ito naa-audit. Ilalathala ang address nito sa pahinang ito, sa README ng repositoryo at sa isang pinirmahang release. Paghambingin ang kahit dalawa sa mga ito bago ka maniwala sa isang address."
       },
       "rebuild": {
-        "q": "Maaari bang buuin muli ang mga resulta kung mawala ang node?",
-        "a": "Ang pagsasaayos sa Ethereum ang gumagawa nitong posible. Dinisenyo ang mga resulta para mabuo muli mula sa datos ng L2 o mula sa tala ng L1. Walang inilalathala ang hindi napatunayang ugat, at maaari itong ibalik pagkatapos ng palugit."
+        "q": "Paano kung mawala ang isang node?",
+        "a": "Nananatili sa Ethereum ang mga resultang naroon. Maaaring ipagpatuloy ng iba ang botohang tumatakbo pa, gamit ang nasa Ethereum; ang mga balota lang na hindi pa nakarating doon ang mawawala. Nasa sariling server ng grupo ang mga poll, kaya dapat itong magtabi ng mga backup."
       }
     },
     "fits": {
       "title": "Paano ito umaangkop",
       "nav": "Paano ito umaangkop",
-      "lede": "Maraming malayang sibikong L2. Isang pinaghahatiang tala sa Ethereum.",
+      "lede": "Maraming malayang sibikong L2. Isang pinaghahatiang kontrata sa Ethereum.",
       "picture": {
         "q": "Ano ang malawak na larawan?",
-        "a": "Maaaring magpatakbo ang sinuman ng sibikong L2, at walang takda kung ilan. Maaaring maglaman ang bawat L2 ng anumang bilang ng halalan. Isinasaayos ng bawat L2 ang mga bungkos ng botohan sa Ethereum, na may susing hash(L2 ID, election UUID)."
+        "a": "Maaaring magpatakbo ang sinuman ng sibikong L2, at walang takda kung ilan. Maaaring maglaman ang bawat L2 ng anumang bilang ng halalan. Dinadala ng lahat ang mga batch nila sa iisang pinaghahatiang kontrata, kung saan may sariling numero ang bawat L2 at walang makagagalaw sa iba."
       },
       "inside": {
         "q": "Ano ang nangyayari sa loob ng isang L2?",
-        "a": "Bumoto nang libre ang mga botante sa gilid. Tinatanggap lamang ang paaprubahang botante. Binubuklod ng tagaayos ang mga boto. Kinakalkula ng L2 ang ugat ng estado at ang bilang. Itinatala ng L1 ang ugat na iyon kada oras, at idinisenyo itong suriin ang patunay ng kalkulasyon mamaya, ayon sa pagkakasunod. Hanggang may totoong pinagsama-samang tagasuri, sinusuri ang bilang sa pamamagitan ng pagsasama ng mga ciphertext sa chain."
+        "a": "Libreng bumoboto ang mga botante, sa sarili nilang device. Inilalagay ng operator ang mga naka-encrypt na balota sa mga batch, pinagsasama-sama ang mga ito, at pinatutunayang tama ang pagkakagawa nito. Sinusuri ng Ethereum ang bawat patunay at itinatabi ang mga naka-encrypt na suma. Pagkatapos ng botohan, ang kabuuan lang ang binubuksan ng mga tagapangalaga, at sinusuri rin iyon ng Ethereum."
       },
       "drawing": {
         "q": "Nasaan ang diagram?",
-        "a": "Iginuguhit ito ng tahanan: malawak na tanaw ng maraming L2, tanaw ng L2 ng isang pangkat ng halalan, at ang landas ng palatanungan at botohan tungo sa huling bilang. Ang mga pigurang iyon ang diagram ng protokol."
+        "a": "Nakaguhit ito sa home page: malawak na tanaw ng maraming L2, tanaw ng L2 ng isang pangkat ng halalan, at ang dinaraanan ng balota sa sibikong botohan."
       }
     },
     "roadmap": {
       "title": "Landas ng pagbuo",
       "nav": "Landas ng pagbuo",
-      "lede": "Ang totoo sa linyang ito ng pagbuo, at ang hindi sisimulang gawin ng bilang sa hinaharap.",
+      "lede": "Kung ano ang totoo ngayon, at kung ano ang hindi sisimulang gawin ng resulta sa hinaharap.",
       "today": {
         "q": "Ano ang totoo ngayon?",
-        "a": "Mababasa ninyo ang site na ito at masusubukan ang demo ng pagboto. Gumagamit ng kunwang tagapagpatunay ang mga pagsubok. Hindi pa nangyayari ang seremonya ng pinagkakatiwalaang setup. Huwag itong gamitin ngayon para sa may-bisang halalan."
+        "a": "Maaari kang mag-install ng node, i-set up ito sa browser, at magdaos gamit nito ng mga poll at sibikong botohan, sa network na pang-ensayo o pang-test. Sa pang-test na network, maaaring may patunay ang bawat bilang; naniniwala naman sa node ang network na pang-ensayo. Wala pang na-audit ng iba. Huwag itong gamitin ngayon para sa halalang may bisa."
       },
       "proving": {
-        "q": "Ano ang landas ng patunay?",
-        "a": "Kasalukuyan ang tunay na pagsusuri ng patunay. Sa kunwang tagapagpatunay sa mga pagsubok, hindi pa ipinapatupad ang pagtanggi sa botanteng hindi pa paaprubahan. Huwag ilarawan ang lokal na demo bilang handa para sa may-bisang halalan."
+        "q": "Ano ang mauuna bago ang halalang may bisa?",
+        "a": "Isang audit ng mga propesyonal, uunahin ang mga circuit ng patunay, at saka ang pinaghahatiang kontrata sa Ethereum mainnet. Hanggang doon, hindi mapipili ng isang node ang mainnet para sa mga sibikong botohan. Hindi kailangan ng seremonya ng trusted setup: gumagana ang mga patunay nang wala ito."
       },
       "never": {
         "q": "Ano ang hindi gagawin ng resulta?",
@@ -455,10 +455,10 @@ export default {
     "builder": {
       "title": "Kagamitan ng tagabuo",
       "nav": "Kagamitan ng tagabuo",
-      "lede": "Ang repositoryo ang panimulang kagamitan. I-fork ito, at panatilihin ang tatak na hindi para kumita.",
+      "lede": "Ang repositoryo ang panimulang kagamitan. I-fork ito, at panatilihin ang tatak na hindi para sa tubo.",
       "repo": {
         "q": "Ano ang nasa repositoryo?",
-        "a": "Ang node, ang sibikong L2, ang mga kontrata, at ang mga circuit, magkakasama, sa ilalim ng AGPL-3.0-or-later. Hindi dapat umasa ang isang grupo sa pribadong build ng vendor. I-fork ito at panatilihin ang tatak na hindi para kumita."
+        "a": "Ang node, ang operator ng L2, ang tagapagpatunay, ang mga kontrata, at ang tumatakbo sa device ng mga botante, nang magkakasama, sa ilalim ng AGPL-3.0-or-later. Hindi nilalayong umasa ang isang grupo sa pribadong build ng isang vendor. I-fork ito at panatilihin ang tatak na hindi para sa tubo."
       },
       "read": {
         "q": "Ano ang una kong babasahin?",
@@ -466,7 +466,7 @@ export default {
       },
       "agpl": {
         "q": "Ano ang hinihingi ng AGPL sa isang host?",
-        "a": "Kung pinapatakbo ninyo ang binagong node bilang serbisyo sa network, ibigay ang katugmang pinagmulan sa mga taong gumagamit ng serbisyong iyon."
+        "a": "Kung pinapatakbo ninyo ang binagong node bilang serbisyo sa network, ibigay ang katugmang source code sa mga taong gumagamit ng serbisyong iyon."
       }
     }
   }

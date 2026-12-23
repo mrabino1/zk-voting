@@ -5,8 +5,9 @@
  */
 
 import { electionTypeNameOf } from "./election-type-ui.js";
+import { t } from "./i18n.js";
 
-const POLL_PHASES = ["Registration", "Voting", "Counting", "Results"];
+const pollPhases = () => [t("civicOffice.part.registration"), t("civicOffice.part.voting"), t("pollAdmin.state.TALLYING"), t("vote.results")];
 
 /**
  * Phase index (0 Registration … 3 Results) from a civic vote's L1 status, which is the record
@@ -36,17 +37,17 @@ export function contestPhases(election, { l1 = null, now } = {}) {
   const state = Number(election?.state);
   const idx = fromL1 ?? (state >= 4 ? 3 : state === 3 ? 2 : state === 2 ? 1 : 0);
   if (civic && !onL1) {
-    return [{ label: "Draft", state: "current" }, ...POLL_PHASES.map((label) => ({ label, state: "todo" }))];
+    return [{ label: t("contest.care.draft", "Draft"), state: "current" }, ...pollPhases().map((label) => ({ label, state: "todo" }))];
   }
-  const phases = POLL_PHASES.map((label, i) => ({ label, state: i < idx ? "done" : i === idx ? "current" : "todo" }));
-  return civic ? [{ label: "Draft", state: "done" }, ...phases] : phases;
+  const phases = pollPhases().map((label, i) => ({ label, state: i < idx ? "done" : i === idx ? "current" : "todo" }));
+  return civic ? [{ label: t("contest.care.draft", "Draft"), state: "done" }, ...phases] : phases;
 }
 
 /** `tabs: true` draws the strip as a page-level tab row (ballot, results) instead of pills. */
 export function contestPhaseStrip(h, election, { tabs = false, l1 = null } = {}) {
   return h(
     "ol",
-    { class: tabs ? "phase-steps phase-tabs" : "phase-steps", "aria-label": "Stage" },
+    { class: tabs ? "phase-steps phase-tabs" : "phase-steps", "aria-label": t("polls.stage") },
     ...contestPhases(election, { l1 }).map((p) =>
       h("li", { class: `phase-step is-${p.state}`, ...(p.state === "current" ? { "aria-current": "step" } : {}), text: p.label })
     )
@@ -95,6 +96,13 @@ export function contestGrid(h, cards, attrs = {}) {
     if (card.nodeType === 1 && !card.getAttribute("role")) card.setAttribute("role", "listitem");
   }
   return h("div", { class: "contest-grid", role: "list", ...rest }, ...items);
+}
+
+/** A vote on a test network decides nothing, and everybody who opens it is told so first. */
+export function practiceNotice(h, election) {
+  return election?.practice
+    ? h("p", { class: "notice notice-warn", id: "practice-vote", text: t("vote.care.practice", "This is a practice vote. It is counted on a network for tests, so it is good for trying things out, but it decides nothing.") })
+    : null;
 }
 
 export function contestFacts(h, rows) {
@@ -190,12 +198,18 @@ export function shortContestId(id) {
 
 /** Civic elections and token polls share this card. Count copy stays with the caller. */
 export function contestPlace(election) {
-  const raw = String(election?.jurisdiction || "").trim();
+  const raw = String(election?.jurisdictionName || election?.jurisdiction || "").trim();
   const id = String(election?.jurisdictionId || "").trim();
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-/i;
   if (raw && !uuid.test(raw)) return raw;
   if (id && !uuid.test(id)) return id;
-  return electionTypeNameOf(election) === "vote" ? "Civic vote" : "Poll";
+  return electionTypeNameOf(election) === "vote" ? t("civicOffice.title") : t("results.typePoll");
+}
+
+/** "3 (2 of them open the total): League of Voters, County Court, …" */
+export function guardiansText({ total, needed, names = [] }) {
+  const count = t("results.anyOpen", "{total} ({needed} of them open the total)", { total, needed: needed ?? "?" });
+  return names.length ? `${count}: ${names.join(", ")}` : count;
 }
 
 export function civicContestCard(h, election, { formatTime, state, typeLabel, href, actions, foot, sealedText, roll }) {
@@ -210,18 +224,19 @@ export function civicContestCard(h, election, { formatTime, state, typeLabel, hr
     tags: [
       state ? { text: state.label, accent: Number(election.state) === 2 } : null,
       typeLabel ? { text: typeLabel } : null,
-      { text: "One person, one vote" },
+      { text: t("contest.oneVote", "One person, one vote") },
+      election.practice ? { text: t("contest.care.practice", "Practice") } : null,
     ].filter(Boolean),
     facts: [
-      { label: "Opens", value: formatTime(election.startTime) },
-      { label: "Closes", value: formatTime(election.cutoffTime) },
-      sealedText ? { label: "Results", value: sealedText } : null,
-      roll ? { label: "Roll", value: roll } : null,
+      { label: t("polls.opens"), value: formatTime(election.startTime) },
+      { label: t("polls.closes"), value: formatTime(election.cutoffTime) },
+      sealedText ? { label: t("vote.results"), value: sealedText } : null,
+      roll ? { label: t("contest.roll", "Roll"), value: roll } : null,
       election.questionCount || election.questions?.length
-        ? { label: "Questions", value: String(election.questionCount || election.questions.length) }
+        ? { label: t("explorer.questions"), value: String(election.questionCount || election.questions.length) }
         : null,
     ],
-    meter: pct == null ? null : { label: `${pct}% of the voting window`, pct },
+    meter: pct == null ? null : { label: t("polls.windowMeter", { pct }), pct },
     foot,
     actions,
   });

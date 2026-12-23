@@ -3,6 +3,7 @@
 // Identity links (passkey user ↔ commitment) live in a
 // separate collection from ballots and are never copied onto a vote record.
 
+import { isEntry } from '../../../packages/ballot/ballot.js';
 import { LEGACY_DEFAULT_NAMES, brandName } from './branding.mjs';
 import { randomBytes, randomInt, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -39,6 +40,7 @@ import {
   mintShortCode,
   parseLocalElectionId,
 } from './electionIds.mjs';
+import { FIRST_BODY_NAME, bodyName } from './bodies.mjs';
 import { DEMO_JURISDICTION_ID, canonicalJurisdictionId } from './recordIds.mjs';
 import { HttpError } from './http.mjs';
 import { migratePasskeyCoseAlgs, PASSKEY_SCHEMA_VERSION, stampCredentialAlg } from './passkeyAlgorithms.mjs';
@@ -74,12 +76,14 @@ import {
   cancelledError,
   listEntryForUser,
   normalizeCancelReason,
+  rollIsFinal,
   RECOVERY_REASON_CODE,
   recoveryEvidenceHash,
   rollCloseTime,
   rollStage,
 } from './civicRoll.mjs';
 import { newRankingId } from './rankedTally.mjs';
+import { tell } from './notify.mjs';
 import {
   defaultSite,
   normalizeKind,
@@ -94,6 +98,10 @@ import {
   GUARDIAN_SCHEME,
   GUARDIAN_WARNING,
   TALLY_SCHEME_OPENS_BALLOTS,
+  SITE_KEY_NOTICE,
+  SITE_KEY_SCHEME,
+  TALLY_SCHEME_L1,
+  TALLY_SCHEME_SITE_KEY,
   TALLY_SCHEME_SUM_ONLY,
   normalizeTallyScheme,
 } from './tallyCrypto.mjs';
@@ -322,6 +330,16 @@ export function scrubBallotLinkage(data) {
   for (const v of data.votes || []) {
     if (v && typeof v === 'object' && v.acceptedAt != null) v.acceptedAt = hour(v.acceptedAt);
   }
+  // Older builds kept the second each civic ballot was cast, in arrival order.
+  for (const e of data.elections || []) {
+    const receipts = e?.rollup?.receipts;
+    if (!plainObject(receipts) || !Object.values(receipts).some((r) => r?.at != null)) continue;
+    e.rollup.receipts = Object.fromEntries(
+      Object.entries(receipts)
+        .map(([nullifier, { at, ...rest }]) => [nullifier, rest])
+        .sort(([a], [b]) => (a < b ? -1 : 1)),
+    );
+  }
   // Older builds subscribed the voter at the moment of the ballot; those rows'
   // timestamps were a per-user vote clock. Keep the choice, drop the clock.
   const day = (iso) => {
@@ -490,6 +508,8 @@ export function publicExclusion(election) {
 }
 
 
+const rollFinal = () => new HttpError(409, 'the roll of this vote is final on L1: it cannot change any more', { code: 'ROLL_FINAL' });
+
 export class Store {
   constructor(filePath, data) {
     this.filePath = filePath;
@@ -500,7 +520,8 @@ export class Store {
     this.pg = null;
   }
 
-  static async open(config) {
+  /** `onLoaded(store)`: the data is there, and nothing has been worked out from it yet. */
+  static async open(config, { onLoaded = null } = {}) {
     await fs.mkdir(config.dataDir, { recursive: true });
     const filePath = path.join(config.dataDir, 'zk-voting.json');
     let data;
@@ -536,7 +557,10 @@ export class Store {
     }
     store.writerActive = config.writerActive !== false;
     if (typeof config.nowFn === 'function') store.nowFn = config.nowFn;
+    onLoaded?.(store);
     store.allowRevote = config.allowRevote === true;
+    // Tests and the local dev chain only: counts typed in by an operator (`sum_only`).
+    store.mockProofs = config.allowMockProofs === true;
     store.lease = config.writerLeaseHandle || null;
     store.resultsMinVotes = Number(config.resultsMinVotes) || 0;
     store.disclosureIntervalSeconds = Number(config.disclosureIntervalSeconds) || 0;
@@ -567,6 +591,7 @@ export class Store {
     store.data.meta.version = Math.max(Number(store.data.meta.version || 0), PASSKEY_SCHEMA_VERSION);
     if (store.writerActive) {
       if (store.pg) await store.pg.claimWriter();
+      store.lease?.advancePast(store.data.meta.writerEpoch);
       await store.persist();
       if (imported) {
         await recordImport(config, filePath, {
@@ -612,6 +637,7 @@ export class Store {
     const data = normalizeLoadedData(parsed);
     for (const user of data.users || []) ensurePersonFields(user);
     this.data = data;
+    this.lease?.advancePast(data.meta?.writerEpoch);
     this.ensureJurisdictionIds();
     this.rebuildAllEligibility();
   }
@@ -673,7 +699,7 @@ export class Store {
     if (this.data.jurisdictions.length === 0) {
       this.data.jurisdictions.push({
         id: DEMO_JURISDICTION_ID,
-        name: 'Demo jurisdiction',
+        name: FIRST_BODY_NAME,
         metadataURI: '',
         officers: [],
         createdAt: new Date().toISOString(),
@@ -866,6 +892,10 @@ export class Store {
   createUser({ handle, role = 'voter', email = null }) {
     const trimmed = String(handle || '').trim();
     if (!trimmed) throw new HttpError(400, 'handle required');
+    // Looks like a wallet address, or hides characters: it would pass for someone else.
+    if (/^0x[0-9a-f]{40}$/i.test(trimmed) || /[\p{Cc}\p{Cf}]/u.test(trimmed) || trimmed.length > 128) {
+      throw new HttpError(400, 'choose another handle', { code: 'HANDLE_NOT_ALLOWED' });
+    }
     if (!isRole(role)) throw new HttpError(400, 'invalid role');
     if (this.getUserByHandle(trimmed)) throw new HttpError(409, 'handle taken');
     const user = ensurePersonFields({
@@ -1351,21 +1381,23 @@ export class Store {
     if (address) {
       const byEth = this.findUserByEthAddress(address);
       if (byEth) return byEth;
-      const byHandle = this.getUserByHandle(address);
-      if (byHandle) return byHandle;
     }
     return null;
   }
 
+  /**
+   * Whether an officer grant is this person's. A grant bound to an account is that account's
+   * alone. Otherwise it matches by handle, or by an Ethereum address the person has proved is
+   * theirs. A handle is text anyone may pick, so it is never compared with an address.
+   */
   officerMatchesUser(grant, user) {
     if (!grant || !user) return false;
-    if (grant.userId && grant.userId === user.id) return true;
+    if (grant.userId) return grant.userId === user.id;
     const grantHandle = String(grant.handle || '').trim().toLowerCase();
     const userHandle = String(user.handle || '').trim().toLowerCase();
     if (grantHandle && grantHandle === userHandle) return true;
     const grantAddr = String(grant.address || '').trim();
     if (!grantAddr) return false;
-    if (grantAddr.toLowerCase() === userHandle) return true;
     if (sameEthAddress(user.activeEthAddress, grantAddr)) return true;
     return (user.ethAccounts || []).some((a) => sameEthAddress(a.address, grantAddr));
   }
@@ -1398,7 +1430,7 @@ export class Store {
         if (this.officerMatchesUser(grant, user)) {
           out.push({
             jurisdictionId: jurisdiction.id,
-            jurisdictionName: jurisdiction.name,
+            jurisdictionName: bodyName(jurisdiction),
             role: grant.role,
             grantedAt: grant.grantedAt || null,
             address: grant.address || '',
@@ -1524,15 +1556,35 @@ export class Store {
     const dq = disqualificationTree(params.treeDepth, []);
     let tallyScheme;
     try {
-      tallyScheme = normalizeTallyScheme(params.tallyScheme, { opensBallots: params.opensBallots });
+      tallyScheme = normalizeTallyScheme(params.tallyScheme, {
+        opensBallots: params.opensBallots,
+        fallback: this.mockProofs ? TALLY_SCHEME_SUM_ONLY : TALLY_SCHEME_SITE_KEY,
+      });
     } catch (err) {
       throw new HttpError(400, err.message);
     }
+    if (tallyScheme === TALLY_SCHEME_SUM_ONLY && !this.mockProofs) {
+      throw new HttpError(
+        400,
+        'sum_only does not count ballots: an operator types the result in. Use site_key, or opens_ballots with guardians.',
+        { code: 'TALLY_SCHEME_UNVERIFIABLE' },
+      );
+    }
+    // A civic vote on a node with the rollup is counted on L1; it needs no tally key here.
+    if (params.settlesOnL1 && !this.mockProofs) tallyScheme = TALLY_SCHEME_L1;
+    const siteHeld = tallyScheme === TALLY_SCHEME_SITE_KEY;
     let tallyPubKey = params.tallyPubKey || null;
     let tallyPubKeyX = params.tallyPubKeyX || null;
     let tallyPubKeyY = params.tallyPubKeyY || null;
     let tallyCeremony = null;
-    if (tallyScheme === TALLY_SCHEME_OPENS_BALLOTS) {
+    if (siteHeld) {
+      tallyCeremony = this._siteCeremony(id);
+      tallyPubKey = null;
+      tallyPubKeyX = null;
+      tallyPubKeyY = null;
+      // Counted exactly like a guardian poll.
+      tallyScheme = TALLY_SCHEME_OPENS_BALLOTS;
+    } else if (tallyScheme === TALLY_SCHEME_OPENS_BALLOTS) {
       if (params.aggregation && params.aggregation !== AGGREGATION_UNDECIDED) {
         throw new HttpError(
           400,
@@ -1604,6 +1656,8 @@ export class Store {
       lateUpdateAllowed: Boolean(params.lateUpdateAllowed),
       sealedRankedChoice: params.sealedRankedChoice === true,
       proxyVoting: params.proxyVoting || null,
+      // The site closes the roll at the start, and counts when the time for objections is over (office.mjs).
+      runsItself: params.runsItself === true,
       tallyScheme,
       tallyPubKey,
       tallyPubKeyX,
@@ -1649,6 +1703,9 @@ export class Store {
       throw new HttpError(409, 'published to L1: the ballot, options and times are locked', {
         code: 'BALLOT_LOCKED',
       });
+    }
+    if (election.rollup?.plan) {
+      throw new HttpError(409, 'the guardians are signing this ballot; stop that first to change it', { code: 'BALLOT_LOCKED' });
     }
     if (title != null) {
       const trimmed = String(title).trim();
@@ -1739,6 +1796,19 @@ export class Store {
     );
   }
 
+  /**
+   * What stands on the roll for one person. In a vote on ZkVotingRollupV2 that is an entry which
+   * their device made for this vote alone (packages/ballot): nobody can tell from two rolls that
+   * the same person is on both.
+   */
+  _rollKey(election, identityCommitment) {
+    const key = toBytes32(identityCommitment);
+    if (election.rollup?.version === 2 && !isEntry(key)) {
+      throw new HttpError(400, 'this is not an entry for the roll of this vote; load the page again', { code: 'BAD_ENTRY' });
+    }
+    return key;
+  }
+
   async registerCommitment(electionId, identityCommitment, { userId, persist = true } = {}) {
     this.refuseIfStandby();
     const election = this.requireElection(electionId);
@@ -1747,7 +1817,7 @@ export class Store {
     }
     if (election.tally) throw new HttpError(409, 'election already tallied');
     assertRollOpenOnL1(election, this.nowSeconds());
-    const key = toBytes32(identityCommitment);
+    const key = this._rollKey(election, identityCommitment);
     if (this.isRegistered(electionId, key)) {
       throw new HttpError(409, 'already registered', { code: 'DUPLICATE_COMMITMENT' });
     }
@@ -2350,6 +2420,7 @@ export class Store {
         code: 'ROLL_FROZEN',
       });
     }
+    if (rollIsFinal(election, this.nowSeconds())) throw rollFinal();
     if (!isValidReasonCode(reasonCode)) {
       throw new HttpError(400, 'invalid reasonCode');
     }
@@ -2378,6 +2449,7 @@ export class Store {
     if (election.rollFrozen && !election.lateUpdateAllowed) {
       throw new HttpError(409, 'roll frozen; late revoke not allowed', { code: 'ROLL_FROZEN' });
     }
+    if (rollIsFinal(election, this.nowSeconds())) throw rollFinal();
     const key = toBytes32(identityCommitment);
     const rec = this.data.disqualifications.find(
       (d) =>
@@ -2497,6 +2569,8 @@ export class Store {
       electionId: String(vote.electionId),
       relayer: vote.relayer || 'node',
       acceptedAt,
+      // SHA-256 of a secret only the voter's browser holds; see recast.mjs. Never public.
+      ...(vote.recastTag ? { recastTag: vote.recastTag } : {}),
     };
     // Each collection gets its own random insert position, so array order (and
     // the zkv_rows `pos` column) is not arrival order and the three rows of
@@ -2514,6 +2588,7 @@ export class Store {
         pdfSha256,
         pdfProtected: true,
         pdfIntegrity: vote.pdfIntegrity ? String(vote.pdfIntegrity) : null,
+        ...(vote.pdfName ? { pdfName: String(vote.pdfName) } : {}),
       });
     }
     if (envelope) {
@@ -2591,7 +2666,8 @@ export class Store {
    * hash, accept hour, and block ciphertext stay as first stored.
    * acceptedBallots stays a unique-nullifier count.
    * The presented pass must already be in the unlinked spent set. This
-   * stores nothing that ties that pass to this nullifier.
+   * stores nothing that ties that pass to this nullifier. relayVote has already
+   * checked the recast secret, which is what shows the ballot is the sender's.
    */
   async replaceVote(vote, envelope) {
     this.refuseIfStandby();
@@ -2609,6 +2685,7 @@ export class Store {
     const electionId = String(existing.electionId);
     const nullifier = existing.nullifier;
     if (!existing.publishedBallotHash) existing.publishedBallotHash = existing.ballotHash;
+    if (vote.recastTag) existing.recastTag = vote.recastTag;
     const sameBallot = (row) =>
       row && String(row.electionId) === electionId && toBytes32(row.nullifier) === toBytes32(nullifier);
     let env = null;
@@ -2662,6 +2739,7 @@ export class Store {
         pdfSha256,
         pdfProtected: true,
         pdfIntegrity: vote.pdfIntegrity ? String(vote.pdfIntegrity) : null,
+        ...(vote.pdfName ? { pdfName: String(vote.pdfName) } : {}),
       });
     }
     await this.persist();
@@ -2719,6 +2797,28 @@ export class Store {
     await this.persist();
   }
 
+  /** Give a pass back: the operator refused the ballot it was spent on. */
+  async unspendVotePass(electionId, passHash) {
+    const key = String(electionId);
+    const hash = String(passHash).toLowerCase();
+    this.data.votePassSpent[key] = (this.data.votePassSpent[key] || []).filter((item) => item !== hash);
+    await this.persist();
+  }
+
+  /**
+   * Put the election's vote-pass key fingerprint on its public record, once. Returns the
+   * published fingerprint, which the caller compares with the key it is about to serve.
+   */
+  async publishVotePassKeyHash(electionId, keyHash) {
+    const election = this.requireElection(electionId);
+    if (!election.votePassKeyHash) {
+      this.refuseIfStandby();
+      election.votePassKeyHash = String(keyHash);
+      await this.persist();
+    }
+    return election.votePassKeyHash;
+  }
+
   /** Whether this poll-book key (see votePass.issueKey) already took a pass in the election. */
   votePassIssued(electionId, issueKey) {
     const list = this.data.votePassIssued?.[String(electionId)];
@@ -2726,24 +2826,25 @@ export class Store {
   }
 
   /**
-   * Record that a voter took a vote pass, so a restart cannot issue a second one.
-   * The check and the write happen before any await, so concurrent requests
-   * cannot both pass. The entry is rolled back when the save fails.
+   * Record that a voter took a vote pass, so a restart cannot issue a second one. `retryKey`
+   * marks the request that took it, which may be answered again. The check and the write
+   * happen before any await, so concurrent requests cannot both pass. The entries are rolled
+   * back when the save fails.
    */
-  async recordVotePassIssue(electionId, issueKey) {
-    const hash = String(issueKey || '').toLowerCase();
-    if (!/^[0-9a-f]{64}$/.test(hash)) throw new Error('vote pass issue key must be a sha256 hex digest');
+  async recordVotePassIssue(electionId, issueKey, retryKey) {
+    const hashes = [issueKey, retryKey].map((h) => String(h || '').toLowerCase());
+    if (!hashes.every((h) => /^[0-9a-f]{64}$/.test(h))) throw new Error('vote pass issue keys must be sha256 hex digests');
     const key = String(electionId);
     if (!plainObject(this.data.votePassIssued)) this.data.votePassIssued = {};
     const list = Array.isArray(this.data.votePassIssued[key]) ? this.data.votePassIssued[key] : [];
-    if (list.includes(hash)) return false;
-    list.push(hash);
+    if (list.includes(hashes[0])) return false;
+    list.push(...hashes);
     list.sort();
     this.data.votePassIssued[key] = list;
     try {
       await this.persist();
     } catch (err) {
-      this.data.votePassIssued[key] = (this.data.votePassIssued[key] || []).filter((item) => item !== hash);
+      this.data.votePassIssued[key] = (this.data.votePassIssued[key] || []).filter((item) => !hashes.includes(item));
       throw err;
     }
     return true;
@@ -2928,7 +3029,7 @@ export class Store {
     if (election.tally) throw new HttpError(409, 'election already tallied');
     assertRollOpenOnL1(election, this.nowSeconds());
     if (!userId) throw new HttpError(400, 'userId required');
-    const key = toBytes32(identityCommitment);
+    const key = this._rollKey(election, identityCommitment);
     if (this.isRegistered(election.id, key)) {
       throw new HttpError(409, 'already registered', { code: 'DUPLICATE_COMMITMENT' });
     }
@@ -3032,7 +3133,7 @@ export class Store {
     assertRollOpenOnL1(election, this.nowSeconds());
     const link = this.findLink(election.id, userId);
     if (!link) throw new HttpError(409, 'you are not on this roll yet; request registration instead', { code: 'NOT_ON_ROLL' });
-    const key = toBytes32(identityCommitment);
+    const key = this._rollKey(election, identityCommitment);
     if (key === link.identityCommitment) {
       throw new HttpError(409, 'this is the identity already on the roll; create a new passkey first', { code: 'SAME_COMMITMENT' });
     }
@@ -3144,6 +3245,9 @@ export class Store {
       if (target.rollFrozen) throw new HttpError(409, 'roll is frozen', { code: 'ROLL_FROZEN' });
       assertRollOpenOnL1(target, this.nowSeconds());
     }
+    // On ZkVotingRollupV2 only a person's own device can make what stands on the roll, anew for
+    // each vote. So those people are approved in advance, and confirm on the vote's page.
+    const inAdvance = target.rollup?.version === 2;
     const skipped = { noConsent: 0, disqualified: 0, already: 0, pendingRequest: 0 };
     const plan = [];
     for (const link of this.data.identityLinks) {
@@ -3170,7 +3274,12 @@ export class Store {
       plan.push({ userId: user.id, identityCommitment: link.identityCommitment, basis });
     }
     const added = [];
-    if (!dryRun) {
+    if (!dryRun && inAdvance) {
+      const known = plan.filter((p) => !listEntryForUser(target, this.getUser(p.userId)));
+      await this.saveEligibilityList(target.id, known.map((p) => ({ kind: 'user', value: p.userId })), { by });
+      for (const row of plan) await this._askToRegister(target, row.userId);
+      await this.persist();
+    } else if (!dryRun) {
       for (const row of plan) {
         const r = await this.registerCommitment(target.id, row.identityCommitment, { userId: row.userId, persist: false });
         added.push({ ...row, leafIndex: r.leafIndex });
@@ -3183,6 +3292,7 @@ export class Store {
       election: target,
       source,
       dryRun,
+      inAdvance,
       planned: plan.length,
       byBasis: {
         optIn: plan.filter((p) => p.basis === 'opt_in').length,
@@ -3191,6 +3301,43 @@ export class Store {
       skipped,
       added,
     };
+  }
+
+  /** Tells somebody who is approved already that only their own device is missing. */
+  _askToRegister(election, userId) {
+    return tell(this, {
+      userId,
+      type: 'register_again',
+      key: 'confirmAgain',
+      vars: { title: election.title },
+      electionId: election.id,
+      link: `/register?election=${encodeURIComponent(election.id)}`,
+      persist: false,
+    });
+  }
+
+  /**
+   * Takes the people who are registered for this vote off its roll and approves them in advance
+   * instead: for a vote that moves to ZkVotingRollupV2, where every device makes a new entry.
+   * Returns how many there are.
+   */
+  async askToRegisterAgain(electionId) {
+    const election = this.requireElection(electionId);
+    const here = (row) => String(row.electionId) === String(election.id);
+    const people = this.data.identityLinks
+      .filter((l) => here(l) && !isSoftDeleted(l) && !this.isDisqualified(election.id, l.identityCommitment))
+      .map((l) => l.userId);
+    const waiting = this.data.registrationRequests.filter((r) => here(r) && !isSoftDeleted(r) && r.status === 'pending').map((r) => r.userId);
+    this.data.registrations = this.data.registrations.filter((r) => !here(r));
+    this.data.identityLinks = this.data.identityLinks.filter((l) => !here(l));
+    this.data.registrationRequests = this.data.registrationRequests.filter((r) => !(here(r) && r.status === 'pending'));
+    election.participantCount = 0;
+    this.rebuildDisqualificationTree(election);
+    this.rebuildEligibleTree(election);
+    if (people.length) await this.saveEligibilityList(election.id, [...new Set(people)].map((value) => ({ kind: 'user', value })), { by: 'move to the new rollup' });
+    for (const userId of new Set([...people, ...waiting])) await this._askToRegister(election, userId);
+    await this.persist();
+    return new Set([...people, ...waiting]).size;
   }
 
   async setRollCarryOver(userId, on) {
@@ -3209,6 +3356,9 @@ export class Store {
   async cancelElection(id, { reason, by = null } = {}) {
     const election = this.requireElection(id);
     if (election.cancelled) throw new HttpError(409, 'already cancelled', { code: 'ALREADY_CANCELLED' });
+    if (election.rollup?.version === 2 && election.rollup.electionId && this.nowSeconds() >= Number(election.startTime)) {
+      throw new HttpError(409, 'this vote has started on L1: nobody can call it off any more', { code: 'STARTED_ON_L1' });
+    }
     if (election.tally) throw new HttpError(409, 'election already tallied', { code: 'TALLIED' });
     if (this.nowSeconds() >= Number(election.cutoffTime)) {
       throw new HttpError(409, 'voting has already ended; the result stands', { code: 'VOTING_ENDED' });
@@ -3364,18 +3514,61 @@ export class Store {
     const index = Number(deal.index);
     const member = (ceremony.roster || []).find((g) => g.index === index);
     if (!member) throw new HttpError(400, 'unknown guardian index', { code: 'UNKNOWN_GUARDIAN' });
-    if ((bucket.deals || []).some((row) => row.index === index)) {
+    const earlier = (bucket.deals || []).find((row) => row.index === index);
+    // A deal from before deals carried a proof has to be made again.
+    if (earlier && (earlier.proof || ceremony.status === 'ready')) {
       throw new HttpError(409, 'guardian already dealt', { code: 'DUPLICATE_DEAL' });
     }
     member.commitments = deal.commitments;
+    member.dealProof = deal.proof;
+    bucket.deals = (bucket.deals || []).filter((row) => row !== earlier);
     bucket.deals.push({
       index,
       guardianId: member.guardianId,
       commitments: deal.commitments,
+      proof: deal.proof,
       encryptedShares: deal.encryptedShares,
     });
     await this.persist();
     return bucket.deals;
+  }
+
+  /** One guardian, this node (src/siteTally.mjs). The caller makes the key next. */
+  _siteCeremony(id) {
+    this.data.tallyGuardians ||= [];
+    this.data.tallyGuardians.push({ electionId: String(id), scheme: SITE_KEY_SCHEME, deals: [], partials: [], createdAt: new Date().toISOString() });
+    return {
+      scheme: SITE_KEY_SCHEME,
+      siteHeld: true,
+      threshold: 1,
+      guardians: 1,
+      aggregation: 'homomorphic',
+      production: false,
+      status: 'awaiting_key',
+      warning: SITE_KEY_NOTICE,
+      publicKey: null,
+      publicKeyX: null,
+      publicKeyY: null,
+      verificationKeys: null,
+      roster: [],
+    };
+  }
+
+  /**
+   * Polls from before December 2026 have no key: nobody could count them, and an operator typed the
+   * result in. Those in which nobody has voted yet become like new ones; the caller makes the key.
+   */
+  adoptPollsWithoutKey() {
+    if (this.mockProofs) return [];
+    const open = this.data.elections.filter(
+      (e) => !isSoftDeleted(e) && e.tallyScheme === TALLY_SCHEME_SUM_ONLY && !e.tallyCeremony && !e.rollup && !e.tally && !e.cancelled && Number(e.electionType) !== 1 && Number(e.cutoffTime) > this.nowSeconds(),
+    );
+    return open.filter((e) => {
+      if (this.listEnvelopes(e.id).length || this.data.votes.some((v) => String(v.electionId) === String(e.id))) return false;
+      e.tallyCeremony = this._siteCeremony(e.id);
+      e.tallyScheme = TALLY_SCHEME_OPENS_BALLOTS;
+      return true;
+    });
   }
 
   async markCeremonyReady(electionId, { publicKey, publicKeyX, publicKeyY, verificationKeys }) {
@@ -3453,6 +3646,8 @@ export class Store {
       election.tally.questions = extras.questions;
     }
     if (extras.ranked && typeof extras.ranked === 'object') election.tally.ranked = { ...extras.ranked };
+    // The opened sum and its decryption proofs (public): see tallyProof.mjs.
+    if (extras.proof) election.tally.proof = extras.proof;
     await this.persist();
     return election;
   }
@@ -3575,7 +3770,8 @@ export class Store {
       electionId: electionId ? String(electionId) : null,
       read: false,
       createdAt: new Date().toISOString(),
-      ...(key ? { key: String(key), vars: vars || {}, category: category || null, link: link || null } : {}),
+      ...(key ? { key: String(key), vars: vars || {}, category: category || null } : {}),
+      ...(key || link ? { link: link || null } : {}),
     };
     this.data.notifications.push(n);
     // Email per the person's notification settings (src/notify.mjs). Never blocks the notice.

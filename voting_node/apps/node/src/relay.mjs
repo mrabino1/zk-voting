@@ -12,12 +12,16 @@ import { keccak256, toHex } from 'viem';
 
 import proofHelpers from '@zk-voting/proof-helpers';
 
+import { brandName } from './branding.mjs';
 import { HttpError, sanitizeVoteBody, stripBallotPii } from './http.mjs';
 import { isUnsafeObjectKey } from './safeKeys.mjs';
 import { localElectionIdOf, electionMatchesRef } from './electionIds.mjs';
 import { toBytes32, ZERO } from './merkle.mjs';
 import { electionState } from './electionState.mjs';
 import { isAggregateEnvelope, parseAggregateEnvelope } from './aggregateBallot.mjs';
+import { isProvenEnvelope } from '../public/aggregate-ballot.js';
+import { pollBallotProblem } from '../public/poll-ballot.js';
+import { isRecastTag, recastTagMatches } from './recast.mjs';
 import { assertVoteProof } from './voteProof.mjs';
 import { nextPublishAt } from './disclosure.mjs';
 import { electionDisclosurePolicy, publicVoteRecord } from './store.mjs';
@@ -86,8 +90,9 @@ export const SNARK_SCALAR_FIELD =
 
 /**
  * Ballot hash bound as vote public input 3.
- * An AG envelope contributes the 32-byte Poseidon tag (the contracts bind that
- * tag, not keccak of the whole blob). A canonical EG ballot is the ordered-vector
+ * An AP envelope (public/poll-ballot.js) is hashed whole, so the hash on a receipt pins the
+ * ciphertexts that are counted. An AG envelope contributes the 32-byte Poseidon tag (the
+ * contracts bind that tag, not keccak of the whole blob). A canonical EG ballot is the ordered-vector
  * Poseidon digest. Every other ciphertext stays `uint256(keccak256(ciphertext)) % r`.
  */
 export function hashBallot(encryptedBallot) {
@@ -101,14 +106,15 @@ export function hashBallot(encryptedBallot) {
   return toHex(h % SNARK_SCALAR_FIELD, { size: 32 });
 }
 
-export function parseVoteBody(body, electionOrId, roots = {}) {
+export function parseVoteBody(body, electionOrId, roots = {}, { passGated = false } = {}) {
   const election = typeof electionOrId === 'object' && electionOrId ? electionOrId : null;
   const electionId = election ? String(election.id) : String(electionOrId);
   if (!body || typeof body !== 'object') {
     throw new HttpError(400, 'JSON body required');
   }
   body = sanitizeVoteBody(body);
-  const proof = body.proof;
+  // A ballot cast with a vote pass needs no eligibility proof: the pass is that proof.
+  const proof = body.proof ?? (passGated ? {} : null);
   if (proof == null) throw new HttpError(400, 'proof required');
   const encryptedBallot = body.encryptedBallot;
   if (encryptedBallot == null || encryptedBallot === '') {
@@ -173,6 +179,8 @@ export function parseVoteBody(body, electionOrId, roots = {}) {
   }
   if (ballotHash == null || ballotHash === '') {
     ballotHash = hashBallot(encryptedBallot);
+  } else if (isProvenEnvelope(encryptedBallot) && !sameBytes32(ballotHash, hashBallot(encryptedBallot))) {
+    throw new HttpError(400, 'ballotHash is not the hash of this ballot', { code: 'BALLOT_HASH_MISMATCH' });
   }
   return {
     proof: stripBallotPii(proof),
@@ -267,8 +275,13 @@ export async function sealedRankingFromBody(election, body) {
 
 export async function relayVote({ store, explorer, electionId, body, now, intervalSeconds, config, spentPassHash = null }) {
   const election = store.requireElection(electionId);
+  const mock = config?.allowMockProofs === true;
+  if (!spentPassHash && !mock) {
+    // The pass is what shows "on the roll, and has not voted". Without it there is no gate.
+    throw new HttpError(403, 'a vote pass is required', { code: 'VOTE_PASS_REQUIRED' });
+  }
   const envelope = sanitizeVoteBody(body);
-  const parsed = parseVoteBody(envelope, election);
+  const parsed = parseVoteBody(envelope, election, {}, { passGated: Boolean(spentPassHash) });
   const questions = election.questions || [];
   const answers = answersFromVoteBody(envelope, parsed.encryptedBallot);
   if (answers && !(config || {}).allowPlaintextBallots) {
@@ -320,8 +333,27 @@ export async function relayVote({ store, explorer, electionId, body, now, interv
   if (already && !replacing) {
     throw new HttpError(409, 'nullifier already used', { code: 'NULLIFIER_USED' });
   }
+  if (replacing && !recastTagMatches(already.recastTag, envelope.recastSecret)) {
+    // Nullifiers are public: without this, any voter could overwrite anyone's ballot.
+    throw new HttpError(403, 'only the browser that cast this ballot can replace it', { code: 'NOT_YOUR_BALLOT' });
+  }
 
-  await assertVoteProof({ proof: parsed.proof, publicSignals: publicInputs, config });
+  if (isProvenEnvelope(parsed.encryptedBallot)) {
+    const problem = pollBallotProblem({
+      encryptedBallot: parsed.encryptedBallot,
+      jointPublicKey: election.tallyPubKey,
+      electionId: String(election.id),
+      nullifier: toBytes32(parsed.nullifier),
+      questions,
+    });
+    if (problem) throw new HttpError(400, `ballot refused: ${problem}`, { code: 'BALLOT_INVALID' });
+  } else if (!mock) {
+    throw new HttpError(400, 'the ballot carries no validity proof; reload the page and cast it again', {
+      code: 'BALLOT_PROOF_REQUIRED',
+    });
+  }
+  // Without a pass (mock mode only) the ballot stands on the circuit proof, real or mock.
+  if (!spentPassHash) await assertVoteProof({ proof: parsed.proof, publicSignals: publicInputs, config });
 
   const holder = mintHolderToken();
   // No userOpHash: the passkey wallet's hash is bound to the smart-account
@@ -352,6 +384,8 @@ export async function relayVote({ store, explorer, electionId, body, now, interv
     spentPassHash,
     pdfSha256: artifact.pdfSha256,
     pdfIntegrity: artifact.integrity,
+    pdfName: brandName(),
+    recastTag: isRecastTag(envelope.recastTag) ? envelope.recastTag.toLowerCase() : null,
   };
   const storedEnvelope = { encryptedBallot: parsed.encryptedBallot, ...(sealedRanking || {}) };
   const vote = replacing

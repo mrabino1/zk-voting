@@ -2,12 +2,16 @@
 
 **NOT FOR PROFIT**: civic public good, not a commercial product. License: AGPL-3.0-or-later.
 
+> **Not needed any more.** This was made for the trusted setup of the project's first circuits (Groth16), which was retired in
+> December 2026 ([advisory](../docs/audit/2026-12-06-bn254-advisory.md)). A zk-voting site no longer asks for an entropy string:
+> ballots, keys and vote passes draw their own randomness.
+
 Entropy for zk-voting setup ceremonies, in two parts:
 
 | Part | Folder | What it is |
 | --- | --- | --- |
 | Library + CLI | [`src/`](./src), [`bin/`](./bin) | Collects randomness (keyboard timing, mouse/touch movement, `crypto.getRandomValues`, timer jitter, optional typed text), mixes it with a SHA-256 accumulator, and gives a portable **entropy string** plus a transcript and its hash. No dependencies; runs in browsers and Node ≥ 20. |
-| Ceremony web app | [`ceremony/`](./ceremony) | A small deployable site where many people add entropy. Contributions are chained `H(prev ‖ contribution)`; the public transcript holds hashes and timestamps only. When the admin closes it, it publishes the output string that a zk-voting demo admin pastes at first-run setup. See [`ceremony/README.md`](./ceremony/README.md). |
+| Ceremony web app | [`ceremony/`](./ceremony) | A small deployable site where many people add entropy. Contributions are chained `H(prev ‖ contribution)`; the public transcript holds hashes and timestamps only. When the admin closes it, it publishes the output string. See [`ceremony/README.md`](./ceremony/README.md). |
 
 ## Entropy string
 

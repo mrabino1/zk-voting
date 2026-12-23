@@ -3,12 +3,16 @@
 // addresses. Never reads clerk identity files or choice plaintext.
 
 import { brandName } from './branding.mjs';
+import { publicRoots } from './civicRoll.mjs';
 import { electionState, presentElection } from './electionState.mjs';
 import { sealedResultsBody } from './electionType.mjs';
-import { electionDisclosurePolicy, publicVoteRecord } from './store.mjs';
+import { electionDisclosurePolicy, publicExclusion, publicVoteRecord } from './store.mjs';
 
 export const AUDITOR_SCHEMA = 'zk-voting.auditor.v1';
 export const POLL_AUDITOR_SCHEMA = 'zk-voting.auditor.poll.v1';
+
+/** The contract that a vote is on: a site can have votes on the first rollup and on the second. */
+export const rollupOf = (deps, election) => (deps.rollup?.of ? deps.rollup.of(election) : deps.rollup)?.client ?? null;
 
 /**
  * Build a JSON bundle an independent verifier can check without the Node
@@ -37,13 +41,14 @@ export function buildAuditorPack(election, deps) {
     resultsSealed: sealed,
     ...(seal || {}),
     rollup: {
-      address: deps.rollup?.client?.address || null,
-      chainId: deps.rollup?.client?.chainId || null,
+      address: rollupOf(deps, election)?.address || null,
+      chainId: rollupOf(deps, election)?.chainId || null,
+      ...(rollupOf(deps, election)?.l2Id ? { l2Id: rollupOf(deps, election).l2Id } : {}),
       electionId: election.rollup?.electionId != null ? String(election.rollup.electionId) : null,
     },
     roots: {
-      eligibleRoot: election.eligibleRoot,
-      disqualificationRoot: election.disqualificationRoot,
+      eligibleRoot: publicRoots(election).eligibleRoot,
+      disqualificationRoot: publicRoots(election).disqualificationRoot,
       ballotSpecHash: election.ballotSpecHash,
     },
     window: {
@@ -55,11 +60,16 @@ export function buildAuditorPack(election, deps) {
     publicAcceptedBallots: disclosedCount,
     acceptedBallots: sealed ? disclosedCount : tallied ? election.acceptedBallots : dto.acceptedBallots,
     disclosedBallots: disclosed,
+    questions: dto.questions,
+    tallyPubKey: dto.tallyPubKey,
+    votePassKeyHash: dto.votePassKeyHash,
+    excluded: sealed ? null : publicExclusion(election),
     tally: sealed ? null : dto.tally,
     disclosure: dto.disclosure,
     coercion: {
       policy: 'one-ballot-per-nullifier',
       receiptsProveChoice: false,
+      allowRevote: deps.config?.allowRevote === true,
       note: deps.config?.allowRevote
         ? 'One ballot per nullifier. A later ballot before the deadline updates the final tally only. Published blocks keep the original ballot. acceptedBallots does not increase. A receipt lists hashes only and cannot prove which option was marked. The inbox still accepts a nullifier once, so the node does not submit the replacement again. This is not MACI.'
         : 'One ballot per nullifier. A second ballot is rejected until the inbox can store the latest ballot. A receipt lists hashes only and cannot prove which option was marked. This is not MACI.',

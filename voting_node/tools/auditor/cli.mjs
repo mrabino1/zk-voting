@@ -8,6 +8,7 @@ import path from 'node:path';
 import { exportFromNode, exportPollFromNode } from './export.mjs';
 import { auditRollupElection } from './rollup.mjs';
 import { verifyAuditorBundle, AUDITOR_SCHEMA } from './verify.mjs';
+import { auditVote, report } from './vote.mjs';
 import { verifyPollBundle, POLL_AUDITOR_SCHEMA } from './verifyPoll.mjs';
 
 function usage() {
@@ -15,7 +16,11 @@ function usage() {
 
 Verify a public election without the Node private database.
 
-Civic votes (ZkVotingRollup on L1; needs only an Ethereum RPC):
+Civic votes (needs an Ethereum server that you trust; URL is any page of that vote):
+  node tools/auditor/cli.mjs verify-vote URL --rpc URL [--contract 0x…] [--json]
+  Exit code 0 in order, 2 not in order, 3 in order but only practice, 1 it could not be checked.
+
+Civic votes on the first contract, from before December 2026 (ZkVotingRollup):
   node tools/auditor/cli.mjs verify-rollup --rpc URL --rollup 0x… --election N [--from-block B]
 
 Polls (public packs from a Node, or a saved file):
@@ -28,7 +33,9 @@ ERC-20 token polls:
   node tools/auditor/cli.mjs export-node --base http://127.0.0.1:3000 --poll <id> [--out poll-pack.json]
   node tools/auditor/cli.mjs verify-node --base http://127.0.0.1:3000 --poll <id> [--rpc URL]
   node tools/auditor/cli.mjs verify --file poll-pack.json [--rpc URL]
-  Exit code 0 verified, 2 failed, 3 pending disclosure (some ballots are not public yet).
+  Without --rpc the answer is at most "consistent": the token weights are what the Node says.
+  With --rpc they are read from Ethereum again, and the answer can be "verified".
+  Exit code 0 verified or consistent, 2 failed, 3 pending disclosure (some ballots are not public yet).
 
 Schema: ${AUDITOR_SCHEMA}
 `;
@@ -49,6 +56,8 @@ function printResult(result, bundle) {
     errors: result.errors,
     checks: result.checks,
     summary: result.summary,
+    ...(result.notChecked?.length ? { notChecked: result.notChecked } : {}),
+    ...(result.notes?.length ? { notes: result.notes } : {}),
     ...(result.pendingDisclosure ? { pendingDisclosure: result.pendingDisclosure } : {}),
     ...(result.contractSignatures?.length ? { contractSignatures: result.contractSignatures } : {}),
     electionId: bundle?.electionId,
@@ -175,6 +184,22 @@ async function main(argv) {
       return 0;
     }
     return printResult(verifyAuditorBundle(bundle), bundle);
+  }
+
+  if (cmd === 'verify-vote') {
+    const rpc = arg('--rpc', argv) || process.env.L1_RPC;
+    const page = argv[1];
+    if (!rpc || !page || page.startsWith('--')) {
+      process.stderr.write('verify-vote requires the address of a page of the vote, and --rpc URL (or L1_RPC)\n');
+      return 1;
+    }
+    const result = await auditVote({ page, rpc, contract: arg('--contract', argv, '') }).catch((err) => {
+      process.stderr.write(`This vote could not be checked. ${err.message}\n`);
+    });
+    if (!result) return 1;
+    process.stdout.write(argv.includes('--json') ? `${JSON.stringify(result, null, 2)}\n` : report(result));
+    if (!result.ok) return 2;
+    return result.practice ? 3 : 0;
   }
 
   if (cmd === 'verify-rollup') {

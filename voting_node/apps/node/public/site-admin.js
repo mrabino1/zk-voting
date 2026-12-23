@@ -5,7 +5,16 @@
 
 import { applyLayout, fetchLayout, renderSlot } from '/plugin-runtime.js';
 import { brandName } from '/brand.js';
+import { identityForm, siteSetupSteps } from '/setup-site.js';
 import { renderCustomizeView, renderLandingView } from '/site-admin-landing.js';
+import { renderProofsView } from '/site-proofs.js';
+import { fileField, renderFilesView, uploadFont, uploadIcon, uploadPicture } from '/site-files.js';
+import { todoList } from '/site-overview.js';
+import { renderSettingsView } from '/site-settings.js';
+import { renderTermsView } from '/site-terms.js';
+import { renderMailsView, renderTextsView } from '/site-texts.js';
+import { roleWords } from '/audience.js';
+import { present } from '/nodes.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const view = $('#sa-view');
@@ -19,7 +28,8 @@ function h(tag, props = {}, ...kids) {
     if (v == null || v === false) continue;
     if (k === 'class') n.className = v;
     else if (k === 'text') n.textContent = v;
-    else if (k.startsWith('on') && typeof v === 'function') n.addEventListener(k.slice(2), v);
+    else if (k.startsWith('on') && typeof v === 'function') n.addEventListener(k.slice(2).toLowerCase(), v);
+    else if (k === 'value' && n.localName === 'textarea') n.value = v;
     else if (v === true) n.setAttribute(k, '');
     else n.setAttribute(k, String(v));
   }
@@ -67,6 +77,82 @@ function confirmDialog(title, bodyNodes, okLabel = 'Confirm') {
     dlg.showModal();
   });
 }
+
+// ------------------------------------------------- overview, settings, steps of /setup
+function versionText(v) {
+  const day = v?.date ? ` of ${new Date(`${v.date}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}` : '';
+  return `Version ${v?.number || 'unknown'}${day}${v?.commit ? ` (${v.commit.slice(0, 7)})` : ''}. To update: ./update.sh on the server, or Redeploy in Coolify.`;
+}
+
+async function renderOverview() {
+  titleEl.textContent = 'Overview';
+  const data = await call('GET', '/api/site-admin/overview');
+  const open = data.todo.filter((t) => t.ok === false).length;
+  view.replaceChildren(...present(
+    h(
+      'section',
+      { class: 'sa-card' },
+      h('h2', { text: open ? 'Still to do' : 'All set' }),
+      open ? null : h('p', { text: 'Nothing is missing. You can hold votes and polls.' }),
+      todoList(h, data),
+      h('div', { class: 'sa-actions' }, h('a', { class: 'btn btn-primary', href: '/office/new', text: 'New vote' }), h('a', { class: 'btn btn-secondary', href: '/office', text: 'All votes and polls' }), h('a', { class: 'btn btn-secondary', href: '/public', text: 'See the site' })),
+    ),
+    data.alerts
+      ? h('section', { class: 'sa-card' }, h('h2', { text: 'Something needs attention' }), h('p', {}, `${data.alerts} open alert${data.alerts === 1 ? '' : 's'}. `, h('a', { href: '/admin', text: 'Look at them' })))
+      : null,
+    h('p', { class: 'sa-hint', text: versionText(data.version) }),
+  ));
+}
+
+function renderSettings() {
+  titleEl.textContent = 'Settings';
+  return renderSettingsView({ h, view, call, say, isOwner: isOwner(), signInAgain });
+}
+
+function renderWords(title, render) {
+  titleEl.textContent = title;
+  return render({ h, view, call, say, confirmDialog, signInAgain, token: () => me?.csrfToken || '' });
+}
+
+const isOwner = () => me?.user?.role === 'platform_super_admin';
+
+/** Some changes need a sign-in of the last few minutes. */
+function signInAgain() {
+  say('For this change, sign in again: whoever finds this browser open should not be able to make it.', true);
+  statusEl.append(' ', h('a', { href: `/signin?next=${encodeURIComponent(location.pathname + location.search)}`, text: 'Sign in' }));
+}
+
+/** A step of the first-run setup, as a page of its own (setup-site.js, setup-voting.js). */
+async function renderStep(title, step) {
+  titleEl.textContent = title;
+  const root = h('div');
+  view.replaceChildren(root);
+  const state = { status: await call('GET', '/api/setup'), busy: false, info: '', error: '' };
+  const api = (path, { method = 'GET', body } = {}) => call(method, path, body);
+  const paint = () => {
+    if (!root.isConnected) return;
+    const open = [...root.querySelectorAll('details')].map((d) => d.open);
+    root.replaceChildren(step(ctx) || '');
+    root.querySelectorAll('details').forEach((d, i) => open[i] && (d.open = true));
+    say(state.error || state.info, Boolean(state.error));
+  };
+  const run = async (fn) => {
+    if (state.busy) return;
+    Object.assign(state, { busy: true, error: '', info: '' });
+    paint();
+    try {
+      await fn();
+    } catch (err) {
+      state.error = err.message;
+    }
+    state.busy = false;
+    paint();
+  };
+  const ctx = { h, state, isSuper: isOwner, run, api, paint, refresh: paint, stepBadge: () => null };
+  paint();
+}
+
+const card = (node) => h('section', { class: 'sa-card' }, node);
 
 // ---------------------------------------------------------------- roles
 async function renderRoles() {
@@ -162,8 +248,25 @@ async function renderRoles() {
 }
 
 // --------------------------------------------------------------- layout
+/** The theme's values in plain words; the technical name is shown when somebody points at it. */
+const THEME_NAMES = {
+  canvas: 'Page background',
+  card: 'Background of panels',
+  fg: 'Text',
+  muted: 'Quiet text',
+  border: 'Lines',
+  project: 'Main colour (buttons, links)',
+  'project-text': 'Text on the main colour',
+  org: 'Second colour',
+  focus: 'Frame around what the keyboard is on',
+  radius: 'Rounding of buttons and fields',
+  'radius-card': 'Rounding of panels',
+  'font-sans': 'Font by name',
+  measure: 'Width of the text',
+};
+
 async function renderLayout() {
-  titleEl.textContent = 'Layout & appearance';
+  titleEl.textContent = 'Name, colours, menu';
   const data = await call('GET', '/api/site-admin/layout');
   const draft = structuredClone(data.saved);
   const { schema } = data;
@@ -190,6 +293,87 @@ async function renderLayout() {
   };
   productName.addEventListener('input', syncShortPlaceholder);
   syncShortPlaceholder();
+  // Uploaded files: shown and used as soon as they are chosen; saved with the rest.
+  const assets = (draft.assets ??= { icons: {}, share: '', fonts: {} });
+  const urls = new Map((data.files || []).map((f) => [f.sha, f]));
+  const pictures = h('div');
+  const upEnv = { h, call, say };
+  const after = (text) => {
+    paintPictures();
+    say(`${text} Press \u201cSave\u201d to use it.`);
+  };
+  function paintPictures() {
+    const shown = (sha) => urls.get(sha)?.url || (sha ? `/files/${sha}.png` : null);
+    const font = (slot, label, hint) =>
+      fileField(upEnv, {
+        id: `sa-font-${slot}`,
+        label,
+        hint,
+        accept: '.woff2,.woff,font/woff2,font/woff',
+        now: null,
+        text: assets.fonts[slot] ? urls.get(assets.fonts[slot])?.name || 'your font' : '',
+        onFile: async (file) => {
+          const up = await uploadFont(upEnv, file);
+          urls.set(up.sha, up);
+          assets.fonts = { ...assets.fonts, [slot]: up.sha };
+          after('The font is uploaded.');
+        },
+        onRemove: () => {
+          delete assets.fonts[slot];
+          after('The font is taken out.');
+        },
+      });
+    pictures.replaceChildren(
+      fileField(upEnv, {
+        id: 'sa-logo-file',
+        label: 'Logo in the header',
+        hint: 'It is shown 32 points high. SVG, PNG or JPEG.',
+        now: logoUrl.value.trim() || null,
+        onFile: async (file) => {
+          logoUrl.value = (await uploadPicture(upEnv, file, { max: 512 })).url;
+          after('The logo is uploaded.');
+        },
+        onRemove: () => {
+          logoUrl.value = '';
+          after('The logo is taken out.');
+        },
+      }),
+      fileField(upEnv, {
+        id: 'sa-icon-file',
+        label: 'Icon',
+        hint: 'For the browser tab and the home screen of a phone. A square picture, best 512 by 512 points.',
+        now: shown(assets.icons[192]),
+        onFile: async (file) => {
+          assets.icons = await uploadIcon(upEnv, file);
+          after('The icon is uploaded.');
+        },
+        onRemove: () => {
+          assets.icons = {};
+          after('The icon is taken out.');
+        },
+      }),
+      fileField(upEnv, {
+        id: 'sa-share-file',
+        label: 'Picture for links',
+        hint: 'What messengers and social networks show for a link to this site. Best 1200 by 630 points.',
+        now: shown(assets.share),
+        onFile: async (file) => {
+          const up = await uploadPicture(upEnv, file, { max: 1200 });
+          urls.set(up.sha, up);
+          assets.share = up.sha;
+          after('The picture is uploaded.');
+        },
+        onRemove: () => {
+          assets.share = '';
+          after('The picture is taken out.');
+        },
+      }),
+      font('text', 'Font for texts', 'A WOFF2 file that you may use on a website. Without it, the built-in font.'),
+      font('bold', 'The same font in bold', 'Not needed for a variable font, which has every weight in one file.'),
+      font('heading', 'Font for headings', 'Without it, headings use the font for texts.'),
+    );
+  }
+  paintPictures();
   const branding = h(
     'section',
     { class: 'sa-card', 'aria-labelledby': 'sa-brand-h' },
@@ -197,7 +381,7 @@ async function renderLayout() {
     h('div', { class: 'sa-field' }, h('label', { for: 'sa-product-name', text: 'Product name' }), productName),
     h('div', { class: 'sa-field' }, h('label', { for: 'sa-short-name', text: 'Short name' }), shortName),
     h('div', { class: 'sa-field' }, h('label', { for: 'sa-tagline', text: 'Tagline' }), tagline),
-    h('div', { class: 'sa-field' }, h('label', { for: 'sa-logo-url', text: 'Header logo' }), logoUrl),
+    h('div', { class: 'sa-field' }, h('label', { for: 'sa-logo-url', text: 'Address of the logo (filled in when you upload one below)' }), logoUrl),
     h('p', {
       id: 'sa-product-hint',
       class: 'sa-hint',
@@ -205,6 +389,10 @@ async function renderLayout() {
         ? `Leave a field empty to use the default (“${defaults.name}”, logo ${defaults.logoUrl || '/brand-mark.svg'}). The name appears in page titles, headers, emails and PDFs. The logo is a site path (/logo.svg) or an https URL.`
         : `Only a super admin or admin can rename the product (now “${data.effective?.branding?.productName || defaults.name}”).`,
     }),
+    canBrand ? pictures : null,
+    data.nameFromEnv
+      ? h('p', { class: 'sa-warn', role: 'note', text: `Visitors see “${data.nameFromEnv}”: CLIENT_BRAND_NAME is set in this server's environment and wins over the name here. Remove it there to use this one.` })
+      : '',
   );
 
   // Nav items
@@ -301,12 +489,16 @@ async function renderLayout() {
   const themeInputs = [];
   const themeGrid = (mode) =>
     h('fieldset', { class: 'sa-card' },
-      h('legend', { text: mode === 'light' ? 'Light theme tokens' : 'Dark theme tokens' }),
+      h('legend', { text: mode === 'light' ? 'Colours and shapes' : 'Other colours at night (for visitors whose device is set to dark)' }),
       h('div', { class: 'sa-grid' }, schema.themeTokens.map((t) => {
         const idAttr = `sa-theme-${mode}-${t.id}`;
         const input = h('input', { type: 'text', id: idAttr, value: draft.theme?.[mode]?.[t.id] || '', placeholder: t.kind === 'color' ? '#1d4ed8' : t.kind === 'length' ? '0.5rem' : 'system-ui, sans-serif' });
         themeInputs.push([mode, t.id, input]);
-        return h('div', { class: 'sa-field' }, h('label', { for: idAttr }, h('span', { class: 'sa-code', text: `--${t.id}` }), ` (${t.kind})`), input);
+        const name = THEME_NAMES[t.id] || t.id;
+        // Empty means: as the site comes. The picker writes into the text field.
+        const pick = t.kind === 'color' ? h('input', { type: 'color', 'aria-label': `${name}, pick a colour`, value: /^#[0-9a-f]{6}$/i.test(input.value) ? input.value : '#888888', oninput: () => { input.value = pick.value; } }) : null;
+        if (pick) input.addEventListener('change', () => { if (/^#[0-9a-f]{6}$/i.test(input.value)) pick.value = input.value; });
+        return h('div', { class: 'sa-field' }, h('label', { for: idAttr, title: `--${t.id}` }, name), pick ? h('div', { class: 'sa-row' }, pick, input) : input);
       })),
     );
   const warnings = (data.warnings || []).length
@@ -327,6 +519,7 @@ async function renderLayout() {
     out.nav.items = out.nav.items.map((it, i) => ({ ...it, order: i + 1 }));
     out.theme = { light: {}, dark: {} };
     for (const [mode, id, input] of themeInputs) if (input.value.trim()) out.theme[mode][id] = input.value.trim();
+    out.assets = assets;
     out.branding = {
       productName: productName.value.trim(),
       shortName: shortName.value.trim(),
@@ -338,7 +531,7 @@ async function renderLayout() {
   const actions = h(
     'div',
     { class: 'sa-actions' },
-    h('button', { type: 'button', class: 'btn btn-primary', text: 'Save layout', onclick: async () => {
+    h('button', { type: 'button', class: 'btn btn-primary', text: 'Save', onclick: async () => {
       try {
         await call('PUT', '/api/site-admin/layout', { layout: collect() });
         say('Layout saved.');
@@ -460,6 +653,9 @@ async function renderPlugins() {
       ));
     }
     if (p.error) statusCell.push(h('p', { class: 'sa-hint', text: p.error }));
+    if (p.disabledReason === 'files_changed') {
+      statusCell.push(h('p', { class: 'sa-hint', text: 'Turned off because its files changed. Check what is new, then enable it again.' }));
+    }
     return h(
       'tr',
       {},
@@ -676,7 +872,7 @@ async function renderBackup() {
     if (pass.value !== again.value) return say('The two passphrases are different.', true);
     if (keys.checked && !ack.checked) return say('Tick the box to confirm you understand what the install keys allow.', true);
     button.disabled = true;
-    say('Making the backup. Large ceremony files can take a few minutes…');
+    say('Making the backup. Large files can take a few minutes…');
     try {
       const res = await fetch('/api/site-admin/backup', {
         method: 'POST',
@@ -705,15 +901,15 @@ async function renderBackup() {
       button.disabled = false;
     }
   });
-  view.replaceChildren(
-    h('p', { text: 'Download one encrypted file with everything this node needs to start again: its database, the ceremony files and uploads in its data folder, and the voting settings chosen on /setup.' }),
+  view.replaceChildren(...present(
+    h('p', { text: 'Download one encrypted file with everything this node needs to start again: its database, the uploads and other files in its data folder, and the voting settings chosen on /setup.' }),
     h('p', { class: 'sa-hint', text: `Database: ${info.backend === 'postgres' ? 'Postgres' : 'JSON file in the data folder'}. The file is encrypted with your passphrase (AES-256-GCM); nobody can recover it if the passphrase is lost. At most ${info.limit.count} backups per hour. Every download is written to the audit log.` }),
     h('p', { class: 'sa-hint', text: 'Not included: the L2 operator state (it can be rebuilt from the blockchain) and settings kept only in environment variables. To restore, see the Backups guide at /docs/backups.' }),
     info.installDir
       ? h('p', { class: 'sa-warn', text: 'The install keys are the private keys of this node’s and its operator’s blockchain accounts and the L2 ballot token. Leave them out unless you have no other copy.' })
       : null,
     form,
-  );
+  ));
 }
 
 // ---------------------------------------------------------- plugin page
@@ -733,6 +929,16 @@ async function renderPluginPage(name, page) {
   if (!ok) host.append(h('p', { text: 'The plugin did not render this page.' }));
 }
 
+/** Plugins with a `site-admin.dashboard` slot, on the first screen of Site admin. */
+async function renderDashboardPlugins() {
+  const data = await fetchLayout();
+  for (const plugin of data?.plugins || []) {
+    if (!(plugin.slots || []).includes('site-admin.dashboard')) continue;
+    const host = h('section', { class: 'sa-card', 'data-plugin': plugin.name });
+    if (await renderSlot(plugin, 'site-admin.dashboard', host, data.layout, { user: me.user.handle })) view.prepend(host);
+  }
+}
+
 // --------------------------------------------------------------- landing page builder
 /** What the landing editors (site-admin-landing.js) get from this page. */
 function landingEnv() {
@@ -741,6 +947,18 @@ function landingEnv() {
 
 // --------------------------------------------------------------- router
 const VIEWS = {
+  overview: { cap: 'manage_settings', render: renderOverview },
+  settings: { cap: 'manage_settings', render: renderSettings },
+  // For the super admin alone, like /setup.
+  identity: { cap: 'manage_settings', owner: true, render: () => renderStep('Who runs this site', (ctx) => card(identityForm(ctx.h, ctx))) },
+  network: { cap: 'manage_settings', owner: true, render: () => renderStep('Civic votes', siteSetupSteps.votes) },
+  proofs: { cap: 'manage_settings', owner: true, render: () => renderWords('Civic votes: proofs', renderProofsView) },
+  token: { cap: 'manage_settings', owner: true, render: () => renderStep('Token polls', siteSetupSteps.tokens) },
+  email: { cap: 'manage_settings', owner: true, render: () => renderStep('Mail service', siteSetupSteps.mail) },
+  texts: { cap: 'edit_texts', render: () => renderWords('Texts', renderTextsView) },
+  mails: { cap: 'edit_texts', render: () => renderWords('Emails', renderMailsView) },
+  terms: { cap: 'edit_terms', render: () => renderWords('Terms of Use', renderTermsView) },
+  files: { cap: 'edit_layout', render: () => renderWords('Pictures and files', renderFilesView) },
   roles: { cap: 'access_site_admin', render: renderRoles },
   layout: { cap: 'edit_layout', render: renderLayout },
   landing: { cap: 'edit_layout', render: () => renderLandingView(landingEnv()) },
@@ -749,6 +967,8 @@ const VIEWS = {
   audit: { cap: 'view_audit', render: renderAudit },
   backup: { cap: 'export_backup', render: renderBackup },
 };
+
+const allowed = (v) => can(v.cap) && (!v.owner || isOwner());
 
 function formatUpdateInterval(ms) {
   const minutes = Math.max(1, Math.round(ms / 60000));
@@ -785,12 +1005,17 @@ async function refreshMe() {
   const nav = $('#sa-nav');
   for (const li of [...nav.querySelectorAll('li[data-plugin-menu]')]) li.remove();
   for (const a of nav.querySelectorAll('a[data-view]')) {
-    a.closest('li').hidden = !can(VIEWS[a.dataset.view].cap);
+    a.closest('li').hidden = !allowed(VIEWS[a.dataset.view]);
+  }
+  for (const ul of nav.querySelectorAll('ul')) {
+    const none = [...ul.children].every((li) => li.hidden);
+    ul.hidden = none;
+    if (ul.previousElementSibling?.localName === 'h2') ul.previousElementSibling.hidden = none;
   }
   for (const m of me.menu || []) {
-    nav.append(h('li', { 'data-plugin-menu': m.plugin }, h('a', { href: `/site-admin/plugin/${m.plugin}/${m.page}`, text: m.label })));
+    $('#sa-nav-system').append(h('li', { 'data-plugin-menu': m.plugin }, h('a', { href: `/site-admin/plugin/${m.plugin}/${m.page}`, text: m.label })));
   }
-  $('#sa-session').textContent = `${me.user.handle} · ${me.user.role}`;
+  $('#sa-session').textContent = [me.user.handle, roleWords(me.user.role)].filter(Boolean).join(' · ');
 }
 
 async function route() {
@@ -802,16 +1027,17 @@ async function route() {
   }
   try {
     if (parts[0] === 'plugin' && parts[1] && parts[2]) return await renderPluginPage(parts[1], parts[2]);
-    let name = parts[0] || 'roles';
-    if (!VIEWS[name]) name = 'roles';
-    if (!can(VIEWS[name].cap)) {
-      const first = Object.entries(VIEWS).find(([, v]) => can(v.cap));
+    let name = parts[0] || 'overview';
+    if (!VIEWS[name]) name = 'overview';
+    if (!allowed(VIEWS[name])) {
+      const first = Object.entries(VIEWS).find(([, v]) => allowed(v));
       if (!first) throw new Error('no access');
       name = first[0];
       history.replaceState(null, '', `/site-admin/${name}`);
       return route();
     }
     await VIEWS[name].render();
+    if (!parts.length) await renderDashboardPlugins();
   } catch (err) {
     say(err.message, true);
   }
@@ -841,8 +1067,8 @@ window.addEventListener('popstate', () => route());
   applyLayout({ nav: false, regions: false }).catch(() => {});
   if (!can('access_site_admin')) {
     titleEl.textContent = 'Site admin';
-    for (const li of document.querySelectorAll('#sa-nav li')) li.hidden = true;
-    view.replaceChildren(h('p', { text: `Signed in as ${me.user.handle} (${me.user.role}). Site admin needs a role with site-admin access. Ask a super admin.` }));
+    $('#sa-nav').hidden = true;
+    view.replaceChildren(h('p', { text: `Signed in as ${me.user.handle}. Site admin needs a role with site-admin access. Ask a super admin.` }));
     return;
   }
   await route();

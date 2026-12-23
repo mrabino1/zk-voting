@@ -137,55 +137,87 @@ async function connectWallet(h, pickerMount, session) {
   return connectWithPicker(h, pickerMount, session);
 }
 
-function rankList(h, poll, order, redraw) {
+/**
+ * Ranking: the options you accept, best first. Nothing is ranked for you, because the order
+ * of the list is not your order, and leaving an option out is a choice too.
+ */
+function rankPicker(h, poll, order, redraw) {
+  const left = (poll.options || []).map((o) => o.id).filter((id) => id !== "abstain" && !order.includes(id));
   function move(from, to) {
     if (to < 0 || to >= order.length || from === to) return;
     const [row] = order.splice(from, 1);
     order.splice(to, 0, row);
     redraw();
   }
+  const button = (key, label, attrs) =>
+    h("button", { type: "button", class: "btn btn-secondary rank-btn", text: t(key), "aria-label": `${t(key)}: ${label}`, ...attrs });
   return h(
-    "ol",
-    { class: "rank-list" },
-    ...order.map((id, index) =>
-      h(
-        "li",
-        {
-          class: "rank-row",
-          draggable: "true",
-          onDragstart: (ev) => {
-            ev.dataTransfer.setData("text/plain", String(index));
-            ev.dataTransfer.effectAllowed = "move";
-          },
-          onDragover: (ev) => ev.preventDefault(),
-          onDrop: (ev) => {
-            ev.preventDefault();
-            const from = Number(ev.dataTransfer.getData("text/plain"));
-            if (Number.isInteger(from)) move(from, index);
-          },
-        },
-        h("span", { class: "rank-handle", "aria-hidden": "true", text: "⋮⋮" }),
-        h("span", { class: "rank-label", text: `${index + 1}. ${optionLabel(poll, id)}` }),
-        h(
-          "span",
-          { class: "rank-move" },
-          h("button", {
-            type: "button",
-            class: "btn btn-secondary rank-btn",
-            text: t("polls.up"),
-            disabled: index === 0,
-            onClick: () => move(index, index - 1),
-          }),
-          h("button", {
-            type: "button",
-            class: "btn btn-secondary rank-btn",
-            text: t("polls.down"),
-            disabled: index === order.length - 1,
-            onClick: () => move(index, index + 1),
-          })
+    "div",
+    { class: "poll-rank", "data-testid": "poll-rank" },
+    order.length
+      ? h(
+          "ol",
+          { class: "rank-list" },
+          ...order.map((id, index) =>
+            h(
+              "li",
+              {
+                class: "rank-row",
+                draggable: "true",
+                onDragstart: (ev) => {
+                  ev.dataTransfer.setData("text/plain", String(index));
+                  ev.dataTransfer.effectAllowed = "move";
+                },
+                onDragover: (ev) => ev.preventDefault(),
+                onDrop: (ev) => {
+                  ev.preventDefault();
+                  const from = Number(ev.dataTransfer.getData("text/plain"));
+                  if (Number.isInteger(from)) move(from, index);
+                },
+              },
+              h("span", { class: "rank-handle", "aria-hidden": "true", text: "⋮⋮" }),
+              h("span", { class: "rank-label", text: `${index + 1}. ${optionLabel(poll, id)}` }),
+              h(
+                "span",
+                { class: "rank-move" },
+                button("polls.up", optionLabel(poll, id), { disabled: index === 0, onClick: () => move(index, index - 1) }),
+                button("polls.down", optionLabel(poll, id), { disabled: index === order.length - 1, onClick: () => move(index, index + 1) }),
+                button("polls.rankRemove", optionLabel(poll, id), {
+                  onClick: () => {
+                    order.splice(index, 1);
+                    redraw();
+                  },
+                })
+              )
+            )
+          )
         )
-      )
-    )
+      : h("p", { class: "field-hint", text: t("polls.rankNone") }),
+    left.length ? h("p", { class: "field-hint", text: t("polls.rankLeft") }) : null,
+    left.length
+      ? h(
+          "ul",
+          { class: "unranked-list" },
+          ...left.map((id) =>
+            h(
+              "li",
+              { class: "rank-row unranked" },
+              h("span", { class: "rank-label", text: optionLabel(poll, id) }),
+              h(
+                "span",
+                { class: "rank-move" },
+                button("polls.rankAdd", optionLabel(poll, id), {
+                  "data-rank-add": id,
+                  onClick: () => {
+                    order.push(id);
+                    redraw();
+                  },
+                })
+              )
+            )
+          )
+        )
+      : null
   );
 }
 
@@ -231,7 +263,8 @@ function lookupPanel(h, ctx, poll) {
               `/api/polls/${encodeURIComponent(poll.id)}/weight?address=${encodeURIComponent(input.value.trim())}`
             );
             const lines = [data.voted ? t("polls.voted") : t("polls.notVoted")];
-            if (data.currentBalance != null) lines.push(`${t("polls.yourWeight")}: ${weightWithUnits(data.currentBalance, poll)}`);
+            const held = data.heldSinceStart ?? data.currentBalance;
+            if (held != null) lines.push(`${t("polls.yourWeight")}: ${weightWithUnits(held, poll)}`);
             if (data.countedWeight != null && data.weighting === "quadratic") {
               lines.push(`${t("polls.countedWeight")}: ${data.countedWeight}`);
             }
@@ -274,10 +307,25 @@ function pollFacts(ctx, poll) {
   ];
 }
 
+/** What a poll does now, in a word. */
+function stateWord(state) {
+  const words = {
+    DRAFT: () => t("polls.stateDraft", "Draft"),
+    ANNOUNCED: () => t("polls.tabScheduled"),
+    SCHEDULED: () => t("polls.tabScheduled"),
+    OPEN: () => t("polls.tabOpen"),
+    CLOSED: () => t("polls.tabClosed"),
+    TALLYING: () => t("polls.stateTallying", "Being counted"),
+    TALLIED: () => t("polls.tabTallied"),
+    CANCELLED: () => t("polls.stateCancelled"),
+  };
+  return words[state]?.() ?? "";
+}
+
 function pollTags(poll) {
   const seen = new Set();
   const tags = [
-    { text: poll.state || "", accent: poll.state === "OPEN" || poll.state === "TALLIED" },
+    { text: stateWord(poll.state), accent: poll.state === "OPEN" || poll.state === "TALLIED" },
     { text: weightingLabel(poll), accent: true },
     { text: ruleLabel(poll) },
     poll.tokenSymbol ? { text: poll.tokenSymbol } : null,
@@ -307,15 +355,15 @@ function nonAbstainTotal(counts) {
 function resultFoot(poll, result) {
   if (poll.state === "CANCELLED") return t("polls.stateCancelled");
   if (!result && poll.state === "ANNOUNCED") return t("polls.stateAnnounced");
-  if (!result) return poll.state || "";
+  if (!result) return stateWord(poll.state);
   const winner = result.winner;
   if (result.outcome === "WINNER" && winner) {
     const quadratic = (result.weighting || poll.weighting) === "quadratic";
-    const weight = quadratic
-      ? `${countedLabel(result.counts?.[winner], { weighting: "quadratic" })} counted${
-          result.grossCounts ? ` (${weightLabel(result.grossCounts[winner], poll)} gross)` : ""
-        }`
-      : weightLabel(result.counts?.[winner], poll);
+    const counted = countedLabel(result.counts?.[winner], { ...poll, weighting: quadratic ? "quadratic" : "gross" });
+    const weight =
+      quadratic && result.grossCounts
+        ? t("polls.countedAndGross", "{counted} after the square root, {gross} before", { counted, gross: weightLabel(result.grossCounts[winner], poll) })
+        : counted;
     return t("polls.winningLine", { option: optionLabel(poll, winner), weight });
   }
   if (result.outcome === "NO_MAJORITY") {
@@ -324,7 +372,21 @@ function resultFoot(poll, result) {
   }
   if (result.outcome === "TIE" || (result.flags || []).includes("TIE")) return t("polls.tieLine");
   if ((result.flags || []).includes("QUORUM_NOT_MET") || result.outcome === "QUORUM_NOT_MET") return t("polls.quorumMiss");
-  return result.outcome || poll.state || "";
+  return outcomeWord(result.outcome);
+}
+
+/** How a poll ended, in a word or two. */
+function outcomeWord(outcome) {
+  const words = {
+    WINNER: () => t("polls.decided", "Decided"),
+    DECIDED: () => t("polls.decided", "Decided"),
+    TIE: () => t("polls.tie"),
+    NO_MAJORITY: () => t("polls.noMajorityLine"),
+    NO_BALLOTS: () => t("polls.noBallots"),
+    QUORUM_NOT_MET: () => t("polls.quorumMiss"),
+    THRESHOLD_NOT_MET: () => t("polls.thresholdMiss"),
+  };
+  return words[outcome]?.() ?? "—";
 }
 
 function matchesTab(poll, tab) {
@@ -424,6 +486,10 @@ export async function renderPollsIndex(main, ctx) {
   paint();
 }
 
+function holdCopy(poll) {
+  return poll?.holdFrom === "start" ? t("polls.holdStart") : t("polls.hold");
+}
+
 function countCopy(poll) {
   if (poll.pollType === "ranked_irv") return `${poll.weighting === "quadratic" ? t("polls.countQuadraticBody") : t("polls.countGrossBody")} ${t("polls.countIrvBody")}`;
   return poll.weighting === "quadratic" ? t("polls.countQuadraticBody") : t("polls.countGrossBody");
@@ -443,14 +509,15 @@ function storyPanel(h, ctx, poll) {
     h("p", { text: poll.pollType === "ranked_irv" ? t("polls.howRanked") : t("polls.howSingle") }),
     h("h3", { text: t("polls.countLabel") }),
     h("p", { text: countCopy(poll) }),
+    poll.weighting === "quadratic" ? h("p", { class: "notice", "data-testid": "poll-quadratic", text: t("polls.quadraticWarn") }) : null,
     h("h3", { text: t("polls.outcomeHeading") }),
     h("p", { text: poll.pollType === "ranked_irv" ? t("polls.outcomeIrvBody") : t("polls.outcomeBody") }),
     poll.discussionUrl
       ? h("p", {}, h("a", { href: poll.discussionUrl, target: "_blank", rel: "noopener noreferrer", text: t("polls.discussion") }))
       : null,
-    h("p", { class: "notice", text: votesMode(poll) ? t("polls.snapshotInactive") : t("polls.hold") }),
+    h("p", { class: "notice", text: votesMode(poll) ? t("polls.snapshotInactive") : holdCopy(poll) }),
     votesMode(poll) ? h("p", { class: "notice", "data-testid": "poll-zk", text: t("polls.zkNote") }) : null,
-    h("p", { class: "notice", text: poll.custodyNote || t("polls.custody") }),
+    h("p", { class: "notice", text: t("polls.custody") }),
     h("p", { class: "notice", "data-testid": "poll-privacy", text: t("polls.privacy") })
   );
 }
@@ -520,7 +587,7 @@ function flagBadges(h, result) {
   if (flags.includes("NO_MAJORITY") || result.outcome === "NO_MAJORITY") badges.push(t("polls.noMajorityLine"));
   if (flags.includes("TIE") || result.outcome === "TIE") badges.push(t("polls.tie"));
   if (result.outcome === "NO_BALLOTS") badges.push(t("polls.noBallots"));
-  if (!badges.length && result.outcome) badges.push(result.outcome);
+  if (!badges.length && result.outcome) badges.push(outcomeWord(result.outcome));
   return h(
     "p",
     { class: "cluster" },
@@ -560,7 +627,7 @@ function questionResult(h, poll, qr, participation) {
     h("p", { class: "field-hint", text: questionTypeLabel(q) }),
     flagBadges(h, qr),
     contestFacts(h, [
-      { label: t("polls.outcome"), value: qr.outcome || "—" },
+      { label: t("polls.outcome"), value: outcomeWord(qr.outcome) },
       { label: t("polls.winner"), value: qr.winner ? optionLabel(view, qr.winner) : "—" },
     ]),
     countBars(h, view, qr.counts, qr.grossCounts, q.pollType === "approval" ? participation : null)
@@ -572,7 +639,7 @@ function resultPanel(h, ctx, poll, result) {
     return contestPanel(
       h,
       t("polls.resultsLink"),
-      h("p", { class: "notice", "data-testid": "poll-unofficial", text: result?.note || t("polls.unofficial") }),
+      h("p", { class: "notice", "data-testid": "poll-unofficial", text: t("polls.unofficial") }),
       h("p", {}, h("a", { href: `/polls/${encodeURIComponent(poll.id)}/results`, "data-nav": "", text: t("polls.resultsLink") }))
     );
   }
@@ -584,7 +651,7 @@ function resultPanel(h, ctx, poll, result) {
     flagBadges(h, result),
     h("p", { class: "contest-foot", text: resultFoot(poll, result) }),
     contestFacts(h, [
-      { label: t("polls.outcome"), value: result.outcome || "—" },
+      { label: t("polls.outcome"), value: outcomeWord(result.outcome) },
       { label: t("polls.winner"), value: result.winner ? optionLabel(poll, result.winner) : "—" },
       { label: t("polls.participation"), value: weightWithUnits(result.participation, poll) },
       { label: t("polls.turnout"), value: turnout },
@@ -612,9 +679,9 @@ function questionBlock(h, poll, q, redraw) {
   const real = q.options.filter((o) => o.id !== "abstain");
   const state = {
     abstain: false,
-    single: q.pollType === "plurality" ? real[0]?.id || null : null,
+    single: null,
     picked: new Set(),
-    order: real.map((o) => o.id),
+    order: [],
     shares: Object.fromEntries(real.map((o) => [o.id, 0])),
   };
   const mount = h("div", { class: "poll-question-body" });
@@ -623,7 +690,7 @@ function questionBlock(h, poll, q, redraw) {
   function body() {
     if (state.abstain) return [h("p", { class: "field-hint", text: t("polls.abstainQuestion") })];
     if (q.pollType === "ranked_irv") {
-      return [h("p", { text: t("polls.rankHintQuestion") }), rankList(h, view, state.order, paint)];
+      return [h("p", { text: t("polls.rankHintQuestion") }), rankPicker(h, view, state.order, paint)];
     }
     if (q.pollType === "weighted") {
       return [
@@ -689,7 +756,10 @@ function questionBlock(h, poll, q, redraw) {
 
   function answer() {
     if (state.abstain) return { questionId: q.id, choices: ["abstain"] };
-    if (q.pollType === "ranked_irv") return { questionId: q.id, choices: [...state.order] };
+    if (q.pollType === "ranked_irv") {
+      if (!state.order.length) throw new Error(t("polls.answerMissing", { question: q.prompt }));
+      return { questionId: q.id, choices: [...state.order] };
+    }
     if (q.pollType === "weighted") {
       const rows = real.filter((o) => state.shares[o.id] > 0);
       if (!rows.length) throw new Error(t("polls.answerMissing", { question: q.prompt }));
@@ -727,9 +797,13 @@ function questionBlock(h, poll, q, redraw) {
 }
 
 function votePanel(h, ctx, poll) {
-  const order = (poll.options || []).map((o) => o.id);
   const blocks = isFormat2(poll) ? poll.questions.map((q) => questionBlock(h, poll, q)) : null;
-  let selected = poll.pollType === "plurality" ? order.find((id) => id !== "abstain") || order[0] : null;
+  // A ranked poll of the first format is one question, so it uses the same block.
+  const ranked =
+    !blocks && poll.pollType === "ranked_irv"
+      ? questionBlock(h, poll, { id: "q1", prompt: poll.title, pollType: "ranked_irv", options: poll.options || [] })
+      : null;
+  let selected = null;
   let address = "";
   const session = {};
   const picker = h("div", { "data-testid": "poll-wallet-picker-mount" });
@@ -747,8 +821,8 @@ function votePanel(h, ctx, poll) {
       ballotMount.replaceChildren(...blocks.map((b) => b.el));
       return;
     }
-    if (poll.pollType === "ranked_irv") {
-      ballotMount.replaceChildren(h("p", { text: t("polls.rankHint") }), rankList(h, poll, order, paintBallot));
+    if (ranked) {
+      ballotMount.replaceChildren(ranked.el);
       return;
     }
     ballotMount.replaceChildren(
@@ -785,7 +859,7 @@ function votePanel(h, ctx, poll) {
       const data = await ctx.api(
         `/api/polls/${encodeURIComponent(poll.id)}/weight?address=${encodeURIComponent(address)}`
       );
-      const gross = votesMode(poll) ? data.votingPower : data.currentBalance;
+      const gross = votesMode(poll) ? data.votingPower : data.heldSinceStart ?? data.currentBalance;
       const counted = data.countedWeight;
       const parts = [];
       if (gross != null) parts.push(`${t("polls.yourWeight")}: ${weightWithUnits(gross, poll)}`);
@@ -801,8 +875,9 @@ function votePanel(h, ctx, poll) {
 
   function choices() {
     if (blocks) return blocks.map((b) => b.answer());
-    if (poll.pollType === "ranked_irv") return [...order];
-    return selected ? [selected] : [];
+    if (ranked) return ranked.answer().choices;
+    if (!selected) throw new Error(t("polls.answerMissing", { question: poll.title }));
+    return [selected];
   }
 
   /** Typed data for either format: a flat choice list, or one answer per question. */
@@ -847,7 +922,7 @@ function votePanel(h, ctx, poll) {
       ? h("p", {
           class: "notice",
           "data-testid": "poll-hold",
-          text: votesMode(poll) ? t("polls.snapshotLine", { block: String(poll.snapshotBlock ?? "—") }) : t("polls.hold"),
+          text: votesMode(poll) ? t("polls.snapshotLine", { block: String(poll.snapshotBlock ?? "—") }) : holdCopy(poll),
         })
       : lifecycleNotice(h, ctx, poll) ||
         h("p", {
@@ -856,7 +931,7 @@ function votePanel(h, ctx, poll) {
           text: poll.state === "TALLIED" ? t("polls.closedVote") : t("polls.unofficial"),
         }),
     poll.state === "OPEN"
-      ? h("p", { class: "notice", "data-testid": "poll-custody", text: poll.custodyNote || t("polls.custody") })
+      ? h("p", { class: "notice", "data-testid": "poll-custody", text: t("polls.custody") })
       : null,
     poll.state === "OPEN"
       ? h("p", {
@@ -907,6 +982,9 @@ function votePanel(h, ctx, poll) {
     poll.state === "OPEN" ? wrapper.el : null,
     poll.state === "OPEN" ? weightLine : null,
     ballotMount,
+    poll.state === "OPEN" && Number(poll.signatureFormat) === 3
+      ? h("p", { class: "field-hint", "data-testid": "poll-sign-check", text: t("polls.signCheck") })
+      : null,
     poll.state === "OPEN"
       ? h("button", {
       type: "button",
@@ -917,9 +995,8 @@ function votePanel(h, ctx, poll) {
       onClick: async () => {
         status.replaceChildren(h("p", { text: t("common.loading") }));
         try {
-          if (!address) address = await connectWallet(h, picker, session);
           const picked = choices();
-          if (!picked.length) throw new Error(t("polls.sign"));
+          if (!address) address = await connectWallet(h, picker, session);
           const typed = await typedFor(address, picked);
           const sig = await signWithWallet(h, session, poll, typed.typedData, status);
           const selection = blocks ? { answers: picked } : { choices: picked };
@@ -952,7 +1029,7 @@ function detailShell(h, ctx, poll, extra) {
     banner(h),
     h(
       "nav",
-      { class: "crumbs", "aria-label": "Breadcrumb" },
+      { class: "crumbs", "aria-label": t("polls.trail", "Where you are") },
       h("a", { href: "/polls", "data-nav": "", text: t("polls.back") }),
       h("span", { "aria-hidden": "true", text: " / " }),
       h("span", { text: poll.title })

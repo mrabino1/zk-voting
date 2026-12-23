@@ -1,6 +1,10 @@
 // NOT FOR PROFIT — civic public good, not a commercial product.
 // Phase-2 Groth16 trusted-setup ceremony, run from the Node UI.
 //
+// RETIRED in December 2026: BN254, the curve of these proofs, counts as broken, and no vote that is
+// counted uses them. Kept so that an old transcript can be read and checked. create(), saveInput()
+// and the first open() refuse unless CEREMONY_ALLOW_NEW=1 (tests).
+//
 // One ceremony per circuit. Phase 1 is a public powers-of-tau file with a
 // pinned hash (see ptau.mjs). Participants contribute one at a time, in the
 // browser, from the current tip. The server checks every upload with
@@ -218,7 +222,18 @@ export function createCeremonyService({ config, store, now = () => Date.now(), e
   const queues = new Map();
   const eth = ethRpc || config.ceremonyEthRpc || createEthRpc({ urls: config.ceremonyEthRpcUrls || [] });
   const minBlocksAhead = Math.max(1, Number(config.ceremonyBeaconMinBlocksAhead) || DEFAULT_MIN_BLOCKS_AHEAD);
+  const allowNew = config.ceremonyAllowNew === true;
   const userByHandle = lookupUser || ((h) => (typeof store.getUserByHandle === 'function' ? store.getUserByHandle(h) : null));
+
+  /** Retired: no vote that is counted uses such a proof, and its curve (BN254) counts as broken. */
+  function refuseNew() {
+    if (allowNew) return;
+    throw new HttpError(
+      410,
+      'This ceremony was retired in December 2026: no vote that is counted uses such a proof. A new one cannot be started. Old ones can still be read and checked.',
+      { code: 'CEREMONY_RETIRED' },
+    );
+  }
 
   async function readEth(fn) {
     try {
@@ -379,6 +394,7 @@ export function createCeremonyService({ config, store, now = () => Date.now(), e
   }
 
   async function saveInput(name, req, actor) {
+    refuseNew();
     store.refuseIfStandby();
     const clean = String(name || '');
     if (!INPUT_NAME_RE.test(clean)) {
@@ -502,6 +518,7 @@ export function createCeremonyService({ config, store, now = () => Date.now(), e
   }
 
   async function create(body, user) {
+    refuseNew();
     store.refuseIfStandby();
     const circuitName = String(body?.circuitName || '').trim();
     if (!CIRCUIT_NAME_RE.test(circuitName)) {
@@ -644,6 +661,7 @@ export function createCeremonyService({ config, store, now = () => Date.now(), e
   async function open(id, user) {
     store.refuseIfStandby();
     const c = find(id);
+    if (c.status === 'draft') refuseNew();
     if (c.status !== 'draft' && c.status !== 'closed') throw conflict(`cannot open a ${c.status} ceremony`);
     if (c.beacon.applied) throw conflict('the beacon was already applied');
     c.status = 'open';
@@ -1113,7 +1131,8 @@ export function createCeremonyService({ config, store, now = () => Date.now(), e
       '// SPDX-License-Identifier: GPL-3.0',
       '// ---------------------------------------------------------------------------',
       `// zk-voting phase-2 ceremony output — circuit "${c.circuitName}", ceremony ${c.id}.`,
-      '// REVIEW BEFORE USE. Exported by the coordinator UI for a human to check.',
+      '// DO NOT DEPLOY. The curve of these proofs, BN254, counts as broken since December 2026.',
+      '// Exported by the coordinator UI for a human to check.',
       '// Not deployed and not copied into smart-contracts/ by any tool.',
       '// Verify the transcript first: docs/ceremony-web.md#how-to-verify.',
       '// ---------------------------------------------------------------------------',
@@ -1147,7 +1166,7 @@ export function createCeremonyService({ config, store, now = () => Date.now(), e
       exportedAt: iso(),
       trusted: false,
       review: 'pending-human-review',
-      note: 'Artifacts for a human to review. No tool deploys them or writes them into smart-contracts/.',
+      note: 'Do not deploy: BN254 counts as broken since December 2026. No tool deploys these files or writes them into smart-contracts/.',
       files,
     };
     await fsp.writeFile(path.join(out, 'export.json'), `${JSON.stringify(manifest, null, 2)}\n`);
@@ -1194,8 +1213,8 @@ export function createCeremonyService({ config, store, now = () => Date.now(), e
       auditHead: auditChain.ok ? auditChain.headHash : null,
       auditEntries: (c.audit || []).length,
       security:
-        'Secure if at least one participant was honest and destroyed their entropy (toxic waste). ' +
-        'The beacon only rules out a last-contributor bias; it adds no secrecy.',
+        'Do not rely on these keys: their curve, BN254, counts as broken since December 2026, so proofs made with them can be forged. ' +
+        'This transcript shows only that every contribution is there, in order, and unchanged.',
       beaconCheck:
         'beacon.applied.blockHash must equal the hash of Ethereum mainnet block beacon.applied.blockNumber ' +
         '(any explorer or node: eth_getBlockByNumber). beacon.applied.value is that hash without 0x.',
@@ -1287,6 +1306,7 @@ export function createCeremonyService({ config, store, now = () => Date.now(), e
   }
 
   return {
+    allowNew,
     rootDir,
     inputDir,
     maxZkeyBytes,

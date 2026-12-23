@@ -3,9 +3,10 @@
 // The node only reads. It does not delegate and it does not submit to the L2.
 
 import { HttpError } from './http.mjs';
-import { SNAPSHOT_DEPTH, SNAPSHOT_SCHEME, buildSnapshotTree, fieldToHex } from './snapshotTree.mjs';
+import { SNAPSHOT_DEPTH, SNAPSHOT_SCHEME, fieldToHex, prepareSnapshotTree } from './snapshotTree.mjs';
 
-export async function buildVoteSnapshot(source, token, { snapshotBlock, startBlock }) {
+/** `minWeight`: the poll's minimum ballot weight. Who has less could not vote and is left out. */
+export async function buildVoteSnapshot(source, token, { snapshotBlock, startBlock, minWeight = 1n }) {
   let mode;
   try {
     mode = await source.clockMode(token);
@@ -17,10 +18,10 @@ export async function buildVoteSnapshot(source, token, { snapshotBlock, startBlo
     throw new HttpError(400, 'token checkpoints must use Ethereum block numbers', { code: 'TOKEN_UNSUPPORTED' });
   }
   const block = await source.getBlock(snapshotBlock);
-  const rows = await source.votingPowerAt(token, snapshotBlock, startBlock);
+  const rows = await source.votingPowerAt(token, snapshotBlock, startBlock, { minWeight });
   let tree;
   try {
-    tree = buildSnapshotTree(rows);
+    tree = await prepareSnapshotTree(rows);
   } catch (err) {
     throw new HttpError(400, err.message, { code: err.code || 'SNAPSHOT_TOO_LARGE' });
   }

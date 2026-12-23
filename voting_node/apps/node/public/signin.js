@@ -1,15 +1,18 @@
 /**
  * NOT FOR PROFIT — ZK-Voting is a civic public good. Not a commercial product.
  * Sign in: email, Ethereum (signature), smart-card reader, driver’s license /
- * passport, passkey. Every path completes with email MFA (AWS SES).
+ * passport, passkey. Where the site sends email, every path completes with a code (MFA).
  */
 
-import "./i18n.js";
+import { LOCALE_EVENT, t } from "./i18n.js";
+import { roleWords } from "./audience.js";
+import { errorText, noAnswer, serverError } from "./errors.js";
 import { fetchWithStandbyRetry } from "./standby-retry.js";
 import {
   loginPasskey,
   hasWebAuthn,
   prepareAssertionCeremony,
+  wasCancelled,
   webAuthnErrorMessage,
   webAuthnUnavailableMessage,
 } from "./passkey-wallet.js";
@@ -43,7 +46,7 @@ export async function fetchJson(path, options = {}) {
       options.body == null || typeof options.body === "string"
         ? options.body
         : JSON.stringify(options.body),
-  });
+  }).catch((err) => Promise.reject(noAnswer(err)));
   const text = await res.text();
   let data = null;
   if (text) {
@@ -53,12 +56,7 @@ export async function fetchJson(path, options = {}) {
       data = { raw: text };
     }
   }
-  if (!res.ok) {
-    const err = new Error(data?.error || data?.message || res.statusText || "Request failed");
-    err.status = res.status;
-    err.data = data;
-    throw err;
-  }
+  if (!res.ok) throw serverError(res.status, data);
   return data;
 }
 
@@ -107,10 +105,10 @@ function el(tag, attrs = {}, ...children) {
 
 function panelOptions(root) {
   return {
-    heading: root.getAttribute("data-heading") || "Sign in",
+    heading: root.getAttribute("data-heading") || t("signin.heading"),
     lede:
       root.getAttribute("data-lede") ||
-      "Sign in with any bound email or passkey, a bound Ethereum wallet, a smart-card reader, or a driver’s license / passport. MFA codes go to your primary email by default (AWS SES). Signing in with a specific email sends the code to that inbox.",
+      t("signin.lede", "Use the way that you registered with. If this site sends email, you also get a code."),
     devHandle: root.getAttribute("data-dev-handle") || "",
     devRole: root.getAttribute("data-dev-role") || "",
     compact: root.getAttribute("data-compact") === "true",
@@ -165,11 +163,11 @@ export function passkeyLoginControl({
   preparing = false,
   failed = false,
 } = {}) {
-  if (busy) return { disabled: true, label: "Waiting for passkey…" };
+  if (busy) return { disabled: true, label: t("signin.waitingPasskey") };
   if (!webAuthn || (!ready && !failed)) {
-    return { disabled: true, label: preparing ? "Preparing passkey…" : "Sign in with passkey" };
+    return { disabled: true, label: preparing ? t("passkey.preparing", "Preparing passkey…") : t("signin.passkey") };
   }
-  return { disabled: false, label: "Sign in with passkey" };
+  return { disabled: false, label: t("signin.passkey") };
 }
 
 function syncPasskeyLoginButton(state) {
@@ -231,7 +229,7 @@ async function prefetchPasskeyLogin(state, { force = false, statusEl } = {}) {
   } finally {
     if (loginPrep.inflight === key) loginPrep.inflight = null;
   }
-  if (failed && statusEl && !loginPrep.error) setStatus(statusEl, "err", "That did not work.");
+  if (failed && statusEl && !loginPrep.error) setStatus(statusEl, "err", t("passkey.failed", "That did not work."));
   syncPasskeyLoginButton(state);
 }
 
@@ -271,9 +269,7 @@ function renderSignedIn(state) {
     { class: "sign-in-signed" },
     el("p", {
       class: "session-line",
-      text: `${user.handle} · ${user.role}${
-        user.activeEthAddress ? ` · ${user.activeEthAddress.slice(0, 10)}…` : ""
-      }`,
+      text: [user.handle, roleWords(user.role), user.activeEthAddress && `${user.activeEthAddress.slice(0, 10)}…`].filter(Boolean).join(" · "),
     }),
     el(
       "div",
@@ -281,7 +277,7 @@ function renderSignedIn(state) {
       el("button", {
         class: "btn btn-secondary",
         type: "button",
-        text: "Sign out",
+        text: t("signin.signOut"),
         onClick: async (event) => {
           const btn = event.currentTarget;
           btn.disabled = true;
@@ -307,11 +303,11 @@ function renderMfa(state, statusEl) {
       class: "field-hint",
       text: needsEmail
         ? mfa.pinReset
-          ? "Enter the email that will receive your vote PIN reset code (AWS SES)."
-          : "This person has no email on file yet. Enter the address that will receive the sign-in code (AWS SES)."
+          ? t("signin.pinEmail", "Which email address shall the code for a new vote PIN go to?")
+          : t("signin.noEmail", "There is no email address on your account yet. Which one shall the code go to?")
         : mfa.pinReset
-          ? `Enter the 6-digit code sent to ${mfa.emailHint || "your email"} to set a new vote PIN.`
-          : `Enter the 6-digit code sent to ${mfa.emailHint || "your email"} (primary unless you signed in with a specific address).`,
+          ? t("signin.enterPinCode", "Enter the 6 digits that we sent to {email}. Then you can set a new vote PIN.", { email: mfa.emailHint || t("signin.yourEmail", "your email") })
+          : t("signin.enterCodePrimary", "Enter the 6 digits that we sent to {email}.", { email: mfa.emailHint || t("signin.yourEmail", "your email") }),
     }),
     needsEmail
       ? el(
@@ -331,7 +327,7 @@ function renderMfa(state, statusEl) {
           el(
             "div",
             { class: "field" },
-            el("label", { class: "field-label", for: "signin-mfa-email", text: "Email" }),
+            el("label", { class: "field-label", for: "signin-mfa-email", text: t("guardian.office.guardianEmail") }),
             el("input", {
               id: "signin-mfa-email",
               name: "email",
@@ -343,7 +339,7 @@ function renderMfa(state, statusEl) {
           el(
             "div",
             { class: "actions" },
-            el("button", { class: "btn", type: "submit", text: "Send code" })
+            el("button", { class: "btn", type: "submit", text: t("signin.sendCode", "Send code") })
           )
         )
       : el(
@@ -365,7 +361,7 @@ function renderMfa(state, statusEl) {
           el(
             "div",
             { class: "field" },
-            el("label", { class: "field-label", for: "signin-otp", text: "One-time code" }),
+            el("label", { class: "field-label", for: "signin-otp", text: t("signin.oneTimeCode", "One-time code") }),
             el("input", {
               id: "signin-otp",
               name: "code",
@@ -380,11 +376,11 @@ function renderMfa(state, statusEl) {
           el(
             "div",
             { class: "sign-in-actions" },
-            el("button", { class: "btn", type: "submit", text: "Verify code" }),
+            el("button", { class: "btn", type: "submit", text: t("signin.verifyCode", "Check the code") }),
             el("button", {
               class: "btn btn-secondary",
               type: "button",
-              text: "Resend code",
+              text: t("signin.resendCode", "Send the code again"),
               onClick: () =>
                 runAction(state, statusEl, "mfa-resend", async () => {
                   const result = await resendMfaCode(fetchJson);
@@ -395,7 +391,7 @@ function renderMfa(state, statusEl) {
             el("button", {
               class: "btn btn-secondary",
               type: "button",
-              text: "Start over",
+              text: t("signin.startOver", "Start over"),
               onClick: () => {
                 state.mfa = null;
                 state.repaint();
@@ -409,7 +405,11 @@ function renderMfa(state, statusEl) {
 function renderForm(state, opts, statusEl) {
   const webauthn = hasWebAuthn();
   const busy = Boolean(state.busy);
-  const tab = state.tab || "email";
+  // Only what the site offers and what can work on it (src/signInWays.mjs).
+  const auth = state.config?.auth || {};
+  const ways = ["passkey", auth.emailLogin !== false && "email", auth.web3Login !== false && "web3", auth.smartCardLogin && "smart_card", auth.civicIdLogin !== false && "civic_id"].filter(Boolean);
+  const tab = ways.includes(state.tab) ? state.tab : ways[0];
+  state.tab = tab;
   if (tab === "passkey" && webauthn && !busy) prefetchPasskeyLogin(state, { statusEl });
   const prepKey = loginPrepKey(state.handle);
   const passkeyControl = passkeyLoginControl({
@@ -419,13 +419,14 @@ function renderForm(state, opts, statusEl) {
     preparing: loginPrep.inflight === prepKey,
     failed: Boolean(loginPrep.error && loginPrep.failedKey === prepKey),
   });
-  const tabs = [
-    { id: "email", label: "Email" },
-    { id: "web3", label: "Ethereum" },
-    { id: "smart_card", label: "Smart card" },
-    { id: "civic_id", label: "License / passport" },
-    { id: "passkey", label: "Passkey" },
-  ];
+  const label = {
+    passkey: () => t("register.flow.passkeyTitle"),
+    email: () => t("guardian.office.guardianEmail"),
+    web3: () => t("signin.tabEthereum", "Ethereum"),
+    smart_card: () => t("identity.smartCard", "Smart card"),
+    civic_id: () => t("identity.licenseOrPassport", "Licence or passport"),
+  };
+  const tabs = ways.map((id) => ({ id, label: label[id]() }));
   return el(
     "div",
     { class: "sign-in-form" },
@@ -433,9 +434,9 @@ function renderForm(state, opts, statusEl) {
       class: "field-hint",
       text: opts.lede,
     }),
-    el(
+    tabs.length > 1 && el(
       "div",
-      { class: "method-tabs", role: "tablist", "aria-label": "How you sign in" },
+      { class: "method-tabs", role: "tablist", "aria-label": t("signin.how", "How you sign in") },
       ...tabs.map((item) =>
         el("button", {
           type: "button",
@@ -466,7 +467,7 @@ function renderForm(state, opts, statusEl) {
             el(
               "div",
               { class: "field" },
-              el("label", { class: "field-label", for: "signin-email", text: "Email (any bound address)" }),
+              el("label", { class: "field-label", for: "signin-email", text: t("signin.emailAny", "Your email address") }),
               el("input", {
                 id: "signin-email",
                 name: "email",
@@ -483,17 +484,17 @@ function renderForm(state, opts, statusEl) {
                 type: "submit",
                 "data-signin": "email",
                 disabled: busy,
-                text: state.busy === "email" ? "Sending code…" : "Email me a sign-in code",
+                text: state.busy === "email" ? t("signin.sendingCode", "Sending code…") : t("signin.emailMe", "Send me a code"),
               })
             )
           ),
           el(
             "details",
             { class: "sign-in-handle" },
-            el("summary", { text: "Forgot vote PIN" }),
+            el("summary", { text: t("signin.forgotPin", "Forgot your vote PIN?") }),
             el("p", {
               class: "field-hint",
-              text: "Same process as a password reset: we email a one-time code, then you set a new PIN on the phone keypad. Keyboard typing of the PIN is disabled.",
+              text: t("signin.forgotPinHelp", "You get a code by email, and with it you set a new PIN."),
             }),
             el(
               "form",
@@ -510,7 +511,7 @@ function renderForm(state, opts, statusEl) {
               el(
                 "div",
                 { class: "field" },
-                el("label", { class: "field-label", for: "signin-forgot-pin-email", text: "Email" }),
+                el("label", { class: "field-label", for: "signin-forgot-pin-email", text: t("guardian.office.guardianEmail") }),
                 el("input", {
                   id: "signin-forgot-pin-email",
                   name: "email",
@@ -526,7 +527,7 @@ function renderForm(state, opts, statusEl) {
                   class: "btn btn-secondary",
                   type: "submit",
                   disabled: busy,
-                  text: state.busy === "pin-forgot" ? "Sending code…" : "Email me a PIN reset code",
+                  text: state.busy === "pin-forgot" ? t("signin.sendingCode", "Sending code…") : t("signin.emailPinCode", "Send me a code for a new PIN"),
                 })
               )
             )
@@ -542,7 +543,7 @@ function renderForm(state, opts, statusEl) {
             type: "button",
             "data-signin": "wallet",
             disabled: busy,
-            text: state.busy === "wallet" ? "Waiting for wallet…" : "Sign in with Ethereum",
+            text: state.busy === "wallet" ? t("signin.waitingWallet") : t("signin.ethereum"),
             onClick: () => runAction(state, statusEl, "wallet", () => signInWithEthereum(state)),
           })
         )
@@ -563,7 +564,7 @@ function renderForm(state, opts, statusEl) {
           },
           el("p", {
             class: "field-hint",
-            text: "Present a PIV, CAC, or national eID at the reader. This Node hashes a certificate fingerprint; live X.509 path verification is clerk-attested.",
+            text: t("signin.cardHelp", "Put your card into the reader. This is for test sites: the card is not really checked."),
           }),
           el(
             "div",
@@ -571,7 +572,7 @@ function renderForm(state, opts, statusEl) {
             el("label", {
               class: "field-label",
               for: "signin-card-fp",
-              text: "Certificate fingerprint or PEM",
+              text: t("register.fingerprint"),
             }),
             el("input", {
               id: "signin-card-fp",
@@ -579,7 +580,7 @@ function renderForm(state, opts, statusEl) {
               type: "text",
               spellcheck: "false",
               required: true,
-              placeholder: "0x… or paste PEM",
+              placeholder: t("register.fingerprintPlaceholder"),
             })
           ),
           el(
@@ -590,12 +591,12 @@ function renderForm(state, opts, statusEl) {
               type: "submit",
               "data-signin": "smart-card",
               disabled: busy,
-              text: "Read card and sign in",
+              text: t("signin.readCard", "Read card and sign in"),
             }),
             el("button", {
               class: "btn btn-secondary",
               type: "button",
-              text: "Detect reader",
+              text: t("signin.detectReader", "Detect reader"),
               onClick: () =>
                 runAction(state, statusEl, "card-detect", async () => {
                   const info = await presentSmartCard();
@@ -628,17 +629,17 @@ function renderForm(state, opts, statusEl) {
           },
           el("p", {
             class: "field-hint",
-            text: "Use the driver’s license or passport already bound to your person. The Node hashes the number and does not store it. This is not court-ready commercial IDV.",
+            text: t("signin.documentHelp", "For people whose licence or passport the election office has checked. The code goes to the email address on your account."),
           }),
           el(
             "div",
             { class: "field" },
-            el("label", { class: "field-label", for: "signin-civic-kind", text: "Document" }),
+            el("label", { class: "field-label", for: "signin-civic-kind", text: t("identity.document", "Document") }),
             el(
               "select",
               { id: "signin-civic-kind", name: "kind", required: true },
-              el("option", { value: "drivers_license", text: "Driver’s license" }),
-              el("option", { value: "passport", text: "Passport" })
+              el("option", { value: "drivers_license", text: t("identity.license", "Driver’s licence") }),
+              el("option", { value: "passport", text: t("identity.passport", "Passport") })
             )
           ),
           el(
@@ -647,7 +648,7 @@ function renderForm(state, opts, statusEl) {
             el("label", {
               class: "field-label",
               for: "signin-civic-issuer",
-              text: "Issuing jurisdiction (for example US-CA or US)",
+              text: t("signin.issuer", "Issued by (for example US-CA or US)"),
             }),
             el("input", {
               id: "signin-civic-issuer",
@@ -663,7 +664,7 @@ function renderForm(state, opts, statusEl) {
             el("label", {
               class: "field-label",
               for: "signin-civic-number",
-              text: "Document number",
+              text: t("identity.documentNumber", "Document number"),
             }),
             el("input", {
               id: "signin-civic-number",
@@ -681,7 +682,7 @@ function renderForm(state, opts, statusEl) {
               type: "submit",
               "data-signin": "civic-id",
               disabled: busy,
-              text: "Continue to email code",
+              text: t("signin.continueToCode", "Send me the code"),
             })
           )
         )
@@ -738,12 +739,12 @@ function renderForm(state, opts, statusEl) {
           el(
             "details",
             { class: "sign-in-handle" },
-            el("summary", { text: "Use a handle (optional)" }),
+            el("summary", { text: t("signin.handleOptional") }),
             el("p", {
               class: "field-hint",
-              text: "Username-less passkey login is the default. Enter a handle only if your authenticator cannot discover the passkey on its own.",
+              text: t("signin.handleHint", "Only needed when your device does not find your passkey by itself."),
             }),
-            el("label", { class: "field-label", for: "signin-handle", text: "Handle" }),
+            el("label", { class: "field-label", for: "signin-handle", text: t("signin.handle") }),
             el("input", {
               id: "signin-handle",
               name: "handle",
@@ -770,10 +771,10 @@ function renderForm(state, opts, statusEl) {
       ? el(
           "details",
           { class: "sign-in-dev" },
-          el("summary", { text: "Dev sign-in (local / tests only)" }),
+          el("summary", { text: t("signin.devSummary") }),
           el("p", {
             class: "field-hint",
-            text: "ALLOW_DEV_LOGIN is on for this host. It skips email MFA. Do not use this as the primary path on a live desk.",
+            text: t("signin.devWarning", "ALLOW_DEV_LOGIN is on: anybody can sign in here as anybody. That is for a developer’s own machine only."),
           }),
           el(
             "form",
@@ -790,7 +791,7 @@ function renderForm(state, opts, statusEl) {
             el(
               "div",
               { class: "field" },
-              el("label", { class: "field-label", for: "signin-dev-handle", text: "Handle" }),
+              el("label", { class: "field-label", for: "signin-dev-handle", text: t("signin.handle") }),
               el("input", {
                 id: "signin-dev-handle",
                 name: "handle",
@@ -801,7 +802,7 @@ function renderForm(state, opts, statusEl) {
             el(
               "div",
               { class: "actions" },
-              el("button", { class: "btn btn-secondary", type: "submit", text: "Dev sign-in" })
+              el("button", { class: "btn btn-secondary", type: "submit", text: t("signin.devSubmit") })
             )
           )
         )
@@ -821,30 +822,29 @@ async function runAction(state, statusEl, kind, fn) {
       setStatus(
         statusEl,
         "ok",
-        result.message ||
-          (result.needsEmail
-            ? "Enter the email that will receive your sign-in code."
-            : result.pinReset
-              ? `Check ${result.emailHint || "your email"} for a vote PIN reset code.`
-              : `Check ${result.emailHint || "your email"} for a 6-digit code.`)
+        result.needsEmail
+          ? t("signin.whichEmail", "Which email address shall the code go to?")
+          : result.pinReset
+            ? t("signin.checkForPinCode", "We have sent a code for a new vote PIN to {email}.", { email: result.emailHint || t("signin.yourEmail", "your email") })
+            : t("signin.checkForCode", "We have sent a code to {email}.", { email: result.emailHint || t("signin.yourEmail", "your email") })
       );
       return;
     }
-    const who = result?.user?.handle || "signed in";
+    const who = result?.user?.handle || t("signin.someone", "signed in");
     setStatus(
       statusEl,
       "ok",
-      result?.pinResetGranted ? `Signed in as ${who}. Set a new vote PIN on Identify yourself.` : `Signed in as ${who}.`
+      result?.pinResetGranted ? t("signin.signedInNewPin", "Signed in as {handle}. Now set a new vote PIN.", { handle: who }) : t("signin.signedInAs", { handle: who })
     );
   } catch (err) {
     const message =
-      kind === "passkey" ? webAuthnErrorMessage(err) : /cancel|not allowed|abort/i.test(err.message || "")
-        ? "Sign-in was cancelled."
-        : err.message || "Sign-in failed.";
+      kind === "passkey" ? webAuthnErrorMessage(err) : wasCancelled(err)
+        ? t("signin.cancelled")
+        : errorText(err, t("signin.failed"));
     setStatus(statusEl, "err", message);
   } finally {
     state.busy = false;
-    await state.reload();
+    await state.reload({ keepStatus: true });
   }
 }
 
@@ -859,7 +859,8 @@ export function mountSignInPanel(root, extra = {}) {
     identity: extra.identity || null,
     allowDevLogin: Boolean(extra.allowDevLogin),
     handle: "",
-    tab: "email",
+    tab: null,
+    config: null,
     mfa: extra.mfa || null,
     busy: false,
     repaint() {},
@@ -885,13 +886,15 @@ export function mountSignInPanel(root, extra = {}) {
   }
   state.repaint = paint;
 
-  state.reload = async () => {
+  /** `keepStatus`: what was said last still stands, such as why somebody is not signed in. */
+  state.reload = async ({ keepStatus = false } = {}) => {
     const next = await loadAuthState();
     state.user = next.user;
     state.identity = next.identity;
+    state.config = next.config;
     state.allowDevLogin = next.allowDevLogin;
     if (next.user) state.mfa = null;
-    if (!next.user && !state.mfa) setStatus(statusEl, "", "");
+    if (!next.user && !state.mfa && !keepStatus) setStatus(statusEl, "", "");
     paint();
     return next;
   };
@@ -914,11 +917,11 @@ export function mountSessionChrome(root) {
     const user = state.user;
     if (user) {
       root.replaceChildren(
-        el("span", { class: "session-chip", text: `${user.handle} · ${user.role}` }),
+        el("span", { class: "session-chip", text: [user.handle, roleWords(user.role)].filter(Boolean).join(" · ") }),
         el("button", {
           class: "btn btn-secondary session-chrome-btn",
           type: "button",
-          text: "Sign out",
+          text: t("signin.signOut"),
           onClick: async (event) => {
             event.currentTarget.disabled = true;
             try {
@@ -936,7 +939,7 @@ export function mountSessionChrome(root) {
         class: "btn btn-secondary session-chrome-btn",
         href: "/signin",
         "data-nav": "",
-        text: "Sign in",
+        text: t("signin.signIn"),
       })
     );
   }
@@ -949,6 +952,7 @@ export function mountSessionChrome(root) {
   }
 
   window.addEventListener(SESSION_EVENT, reload);
+  window.addEventListener(LOCALE_EVENT, paint);
   reload();
   return { reload };
 }

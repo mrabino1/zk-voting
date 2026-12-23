@@ -338,16 +338,20 @@ export function createProxyService({ store, explorer, config }) {
   /**
    * Checks for POST /vote-pass with onBehalfOf. Returns the grantor's user id and roll
    * commitment. Called again right before the pass is recorded (see beginUse).
+   * `isRetry(grantorUserId)` says whether this repeats the request that took the pass.
    */
-  function prepareOnBehalf(election, proxyUser, appointmentId) {
+  function prepareOnBehalf(election, proxyUser, appointmentId, { isRetry = () => false } = {}) {
     requireEnabled(election);
     const row = get(election.id, appointmentId);
     if (row.proxyUserId !== proxyUser?.id) throw new HttpError(403, 'you are not this member’s proxy', { code: 'PROXY_NOT_YOURS' });
-    if (row.status === 'used') throw new HttpError(409, 'you already took this member’s vote pass', { code: 'VOTE_PASS_ALREADY_ISSUED' });
-    if (row.status !== 'accepted') throw new HttpError(409, `appointment is ${row.status}`, { code: 'PROXY_NOT_ACTIVE' });
+    const retry = row.status === 'used' && isRetry(row.grantorUserId);
+    if (row.status === 'used' && !retry) {
+      throw new HttpError(409, 'you already took this member’s vote pass', { code: 'VOTE_PASS_ALREADY_ISSUED' });
+    }
+    if (row.status !== 'accepted' && !retry) throw new HttpError(409, `appointment is ${row.status}`, { code: 'PROXY_NOT_ACTIVE' });
     eligibleMember(election, proxyUser.id, 'proxy');
     const grantorLink = eligibleMember(election, row.grantorUserId, 'grantor');
-    if (passTaken(election, row.grantorUserId)) {
+    if (!retry && passTaken(election, row.grantorUserId)) {
       throw new HttpError(409, 'the member already took their own vote pass', { code: 'VOTE_PASS_ALREADY_ISSUED' });
     }
     return { row, grantorUserId: row.grantorUserId, grantorCommitment: grantorLink.identityCommitment };

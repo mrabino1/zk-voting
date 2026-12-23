@@ -15,6 +15,8 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
+import { platformEnv } from '../src/platformEnv.mjs';
+
 /** `[{ electionId, nullifier, commitment }]` from the node's elections. */
 export function receiptsFromElections(elections) {
   const out = [];
@@ -29,7 +31,7 @@ export function receiptsFromElections(elections) {
 }
 
 export async function loadElections(env = process.env) {
-  const databaseUrl = String(env.DATABASE_URL || '').trim();
+  const databaseUrl = String(platformEnv(env).env.DATABASE_URL || '').trim();
   if (databaseUrl) {
     const { closePools, getPool } = await import('../src/db.mjs');
     try {

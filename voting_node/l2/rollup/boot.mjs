@@ -7,7 +7,7 @@
 import { createRequire } from 'node:module';
 
 import { redactL1RpcAuth, scrubL1RpcAuthError } from '../l1RpcAuth.js';
-import { createApi } from './server.mjs';
+import { createApi, openBallotsAllowed } from './server.mjs';
 
 // l1.mjs (viem) and operator.mjs load on first use, after the server listens. A module
 // that fails to load is then an init failure (degraded or fail-fast with its reason),
@@ -18,7 +18,7 @@ const loadOperator = () => import('./operator.mjs');
 const require = createRequire(import.meta.url);
 const { assertKeyAllowedOnChain, mockSettlementAllowed, readDeployment, rollupVersionOf } = require('../../packages/chain-client/index.js');
 
-const SECRET_ENV = ['OPERATOR_PRIVATE_KEY', 'ROLLUP_PRIVATE_KEY', 'DEPLOYER_PRIVATE_KEY', 'L2_BALLOT_TOKEN', 'L1_RPC_AUTH_TOKEN', 'L1_PRIVATE_SUBMIT_RPC'];
+const SECRET_ENV = ['OPERATOR_PRIVATE_KEY', 'ROLLUP_PRIVATE_KEY', 'DEPLOYER_PRIVATE_KEY', 'L2_BALLOT_TOKEN', 'L1_RPC_AUTH_TOKEN'];
 
 /** Empty, false, 0, and off keep today's fail-fast start. 1, true, yes, and on stay up. */
 export function allowDegraded(env = process.env) {
@@ -88,8 +88,8 @@ export function normalizeFailure(err) {
   if (/chain id|L1_CHAIN_ID/i.test(message)) return { reason: 'l1_chain_id', message };
   if (/ZK_VOTING_ALLOW_MOCK_PROOFS/i.test(message)) return { reason: 'mock_proofs_refused', message };
   if (/L1 genesis root/i.test(message)) return { reason: 'genesis_mismatch', message };
-  if (/L1_SUBMIT_MODE|L1_PRIVATE_SUBMIT_RPC/i.test(message)) return { reason: 'submit_mode', message };
-  if (/prover binary not found|prover exited|prover state/i.test(message)) return { reason: 'prover_unavailable', message };
+  if (/ROLLUP_L2_ID|there is no L2/i.test(message)) return { reason: 'l2_id', message };
+  if (/prover binary not found|prover exited/i.test(message)) return { reason: 'prover_unavailable', message };
   return { reason: 'rollup_init_failed', message };
 }
 
@@ -126,9 +126,17 @@ export async function initOperator(env, deps) {
   if (!env.ROLLUP_ADDRESS) throw fail('ROLLUP_ADDRESS is required', 'missing_rollup_address');
   if (!usableAddress(env.ROLLUP_ADDRESS)) throw fail('ROLLUP_ADDRESS is not a usable address', 'unusable_rollup_address');
 
-  if (!String(env.OPERATOR_PRIVATE_KEY || '').trim()) throw fail('OPERATOR_PRIVATE_KEY is required', 'missing_operator_key');
-  const privateKey = usableKey(env.OPERATOR_PRIVATE_KEY);
-  if (!privateKey) throw fail('OPERATOR_PRIVATE_KEY is not a usable private key', 'unusable_operator_key');
+  let rollupVersion;
+  try {
+    rollupVersion = rollupVersionOf(env, deployment);
+  } catch (err) {
+    throw fail(err.message, 'rollup_version');
+  }
+  // A v2 operator without a key watches: it follows L1 and answers questions.
+  const watches = rollupVersion === 2 && !String(env.OPERATOR_PRIVATE_KEY || '').trim();
+  if (!watches && !String(env.OPERATOR_PRIVATE_KEY || '').trim()) throw fail('OPERATOR_PRIVATE_KEY is required', 'missing_operator_key');
+  const privateKey = watches ? null : usableKey(env.OPERATOR_PRIVATE_KEY);
+  if (!watches && !privateKey) throw fail('OPERATOR_PRIVATE_KEY is not a usable private key', 'unusable_operator_key');
 
   const configured = String(env.L1_CHAIN_ID || '').trim();
   let chainId;
@@ -164,12 +172,6 @@ export async function initOperator(env, deps) {
     throw fail('ZK_VOTING_ALLOW_MOCK_PROOFS is only for the local chain (31337) and trusted testnets (Sepolia 11155111, Hoodi 560048)', 'mock_proofs_refused');
   }
 
-  let rollupVersion;
-  try {
-    rollupVersion = rollupVersionOf(env, deployment);
-  } catch (err) {
-    throw fail(err.message, 'rollup_version');
-  }
   if (rollupVersion === 2) {
     // v2: ZkVotingRollupV2 settled with the Rust prover service (v2/start.mjs).
     try {
@@ -304,6 +306,7 @@ export async function startOperator(opts = {}) {
   const deps = { ...defaultDeps(env, log), ...opts.deps };
   const allow = allowDegraded(env);
   const runtime = {
+    chainId: null,
     mode: 'starting',
     reason: null,
     operator: null,
@@ -318,6 +321,7 @@ export async function startOperator(opts = {}) {
   const port = opts.port ?? Number(env.L2_RPC_PORT || 8546);
   const server = createApi(null, {
     ballotToken: env.L2_BALLOT_TOKEN,
+    openBallots: () => openBallotsAllowed({ host, chainId: runtime.chainId }),
     gate: {
       health: () => healthBody(runtime),
       operator: () => (runtime.mode === 'ready' ? runtime.operator : null),
@@ -394,6 +398,7 @@ export async function startOperator(opts = {}) {
         if (runtime.stopped) return;
         runtime.operator = ready.operator;
         runtime.l1 = ready.l1;
+        runtime.chainId = ready.chainId;
         runtime.mode = 'ready';
         runtime.reason = null;
         log.info(`L2 operator for ${ready.l1?.address || env.ROLLUP_ADDRESS} ready`);

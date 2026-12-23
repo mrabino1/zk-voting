@@ -741,6 +741,15 @@ textarea {
   font-size: 1.18rem;
   margin: 0 0 0.35rem;
 }
+/* Browsers put a legend on the upper edge of its box. The question belongs inside the card. */
+.question legend {
+  float: left;
+  width: 100%;
+  padding: 0;
+}
+.question legend + * {
+  clear: both;
+}
 
 .choice-list {
   display: grid;
@@ -1525,14 +1534,15 @@ a.session-chrome-btn:hover {
   min-height: 3rem;
   font-size: 1.25rem;
   font-weight: 700;
-  border: 2px solid var(--ink, #13294b);
-  background: var(--paper, #fff);
+  color: var(--ink);
+  border: 2px solid var(--ink);
+  background: var(--paper);
   border-radius: 0.4rem;
   cursor: pointer;
 }
 
 .pin-key:hover:not(:disabled) {
-  background: var(--wash, #eef2f7);
+  background: var(--card-hover);
 }
 
 .pin-key:disabled {
@@ -1748,6 +1758,7 @@ a.session-chrome-btn:hover {
 .office-hub a[aria-current="page"] {
   border-color: var(--navy);
   background: var(--info-bg);
+  color: var(--ink);
 }
 
 .hub-cards h2 {
@@ -2248,11 +2259,17 @@ code {
   body {
     display: grid;
     grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
     grid-template-areas:
       "banner banner"
+      "sidebar strip"
       "sidebar main"
       "footer footer";
+  }
+
+  /* Banners and the custom header HTML (site-theme.js); an empty row when there are none. */
+  .page-strip {
+    grid-area: strip;
   }
 
   .skip-link,
@@ -2879,6 +2896,11 @@ tbody tr:hover > td {
   font-size: 0.9375rem;
 }
 
+/* A box has its own space at the top. */
+.app-shell .site-main .panel > :is(h2, h3):first-child {
+  margin-top: 0;
+}
+
 .app-shell .site-main > section > p,
 .app-shell .field-hint {
   color: var(--muted);
@@ -3203,10 +3225,11 @@ html[data-client-host="1"] .site-footer {
 @media (min-width: 960px) {
   body.app-shell {
     grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
-    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    grid-template-rows: auto auto auto minmax(0, 1fr) auto;
     grid-template-areas:
       "banner banner"
       "topbar topbar"
+      "sidebar strip"
       "sidebar main"
       "sidebar footer";
   }
@@ -3673,6 +3696,28 @@ html[data-client-host="1"] .site-footer {
   white-space: pre-wrap;
 }
 
+.poll-question {
+  margin: 0.75rem 0;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: 0.6rem;
+}
+
+/* Same rows as the civic ranking, without its number column. */
+.poll-rank .rank-row,
+.app-shell .poll-rank .rank-row {
+  grid-template-columns: auto 1fr auto;
+}
+
+.poll-rank .rank-row.unranked,
+.app-shell .poll-rank .rank-row.unranked {
+  grid-template-columns: 1fr auto;
+}
+
+.poll-rank .rank-btn {
+  border: 1px solid var(--border);
+}
+
 .poll-options {
   border: 0;
   margin: 0.5rem 0;
@@ -3853,6 +3898,17 @@ html[data-client-host="1"] .site-footer {
 
 /* First-run setup (/setup) — dark dashboard steps. */
 .setup-page { max-width: 46rem; }
+.setup-progress { display: flex; flex-wrap: wrap; gap: 0.4rem; list-style: none; margin: 0 0 1.25rem; padding: 0; }
+.setup-progress button { min-height: 2.75rem; padding: 0.35rem 0.8rem; border: 1px solid var(--border); border-radius: 999px; background: var(--card); color: var(--ink); font: inherit; cursor: pointer; }
+.setup-progress button[aria-current="step"] { border-color: var(--project); box-shadow: inset 0 0 0 1px var(--project); font-weight: 700; }
+.setup-progress button:disabled { color: var(--muted); cursor: default; }
+.setup-nav { display: flex; justify-content: space-between; gap: 0.75rem; margin-top: 1rem; }
+.todo-list { list-style: none; margin: 0 0 1rem; padding: 0; }
+.todo { display: flex; gap: 0.6rem; padding: 0.6rem 0; border-top: 1px solid var(--border); }
+.todo:first-child { border-top: 0; }
+.todo-mark { flex: none; width: 1.5rem; height: 1.5rem; border: 1px solid var(--border); border-radius: 50%; text-align: center; line-height: 1.4rem; font-weight: 700; color: var(--muted); }
+.todo.is-done .todo-mark { color: var(--ok); border-color: var(--ok); background: var(--ok-bg); }
+.todo.is-open .todo-mark { color: var(--warn); border-color: var(--warn); }
 .setup-steps { gap: 1rem; }
 .setup-step h2 { display: flex; align-items: center; gap: 0.6rem; }
 .setup-step.is-done { border-color: var(--border); }
@@ -3873,23 +3929,6 @@ html[data-client-host="1"] .site-footer {
 .setup-page .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .setup-page .muted { color: var(--muted); font-weight: 500; }
 .setup-page fieldset.choice-list { border: 0; padding: 0; margin: 0; }
-.setup-page .entropy-pad {
-  display: grid;
-  place-items: center;
-  min-height: 8rem;
-  padding: 1rem;
-  border: 2px dashed var(--border);
-  border-radius: var(--radius-card);
-  background: var(--sunken);
-  color: var(--muted);
-  text-align: center;
-  touch-action: none;
-  user-select: none;
-}
-.setup-page .entropy-pad:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; border-style: solid; }
-.setup-page .entropy-meter { display: flex; align-items: center; gap: 0.5rem; }
-.setup-page .entropy-meter progress { width: min(100%, 24rem); height: 0.75rem; accent-color: var(--project); }
-.setup-page textarea#setup-entropy-paste { display: block; width: 100%; box-sizing: border-box; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
 
 /* First-run setup steps 5–6: long hex values (L2_ID, operator) wrap on phones. */
 .setup-step dl.status-dl {
@@ -4172,9 +4211,13 @@ html[data-client-host="1"] .site-footer {
 .desk-advanced > summary {
   cursor: pointer;
   font-weight: 600;
-  min-height: 44px;
-  display: flex;
-  align-items: center;
+  padding: 0.7rem 0;
+}
+
+.desk-advanced > summary > h2 {
+  display: inline;
+  margin: 0;
+  font-size: 1.15rem;
 }
 
 #vote-pin:focus,
@@ -4320,6 +4363,14 @@ html[data-client-host="1"] .site-footer {
   max-width: var(--measure, 72rem);
   margin-inline: auto;
 }
+/* In line with the page below it (.site-main). */
+.page-strip > .custom-header {
+  max-width: var(--page);
+  padding-inline: 1rem;
+}
+html[data-nav="top"] .page-strip > .custom-header {
+  max-width: 72rem;
+}
 .custom-header img,
 .custom-footer img {
   max-width: 100%;
@@ -4328,4 +4379,20 @@ html[data-client-host="1"] .site-footer {
 .site-mode-banner {
   max-width: var(--measure, 72rem);
   margin: 0.5rem auto;
+}
+
+/* While a voter's device makes the ballot. */
+.device-progress progress {
+  width: min(100%, 32rem);
+  height: 0.75rem;
+}
+
+/* Registration: what most people do not need is folded away. */
+.register-more > summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 1.1rem;
+}
+.register-more[open] > summary {
+  margin-bottom: 1rem;
 }

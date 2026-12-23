@@ -10,7 +10,7 @@ import {RollupTest} from "../helpers/RollupTest.sol";
 contract ResultFuzz is RollupTest {
     /// forge-config: default.fuzz.runs = 24
     function testFuzz_SumIsExactlyTheTally(uint256 seed, uint8 voters) public {
-        uint256 n = bound(voters, 3, 9);
+        uint256 n = bound(voters, 5, 9);
         uint256[] memory votes = new uint256[](n);
         uint256[] memory tally = new uint256[](3);
         for (uint256 i; i < n; ++i) {

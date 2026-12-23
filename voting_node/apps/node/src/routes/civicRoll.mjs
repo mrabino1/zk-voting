@@ -7,24 +7,38 @@
 import { Router } from 'express';
 
 import { requireAuth, requireElectionRole } from '../auth.mjs';
-import { brandName } from '../branding.mjs';
 import {
   createRecoveryCodes,
   invitationEmail,
   parseEligibilityList,
   publicEligibilitySummary,
+  publicRollChange,
   RECOVERY_REASON_CODE,
   recoveryCodeEmail,
   registeredNotice,
+  rollCloseTime,
+  normalizeCancelReason,
 } from '../civicRoll.mjs';
 import { presentElection } from '../electionState.mjs';
 import { ELECTION_TYPE_VOTE, electionTypeOf } from '../electionType.mjs';
 import { asyncHandler, HttpError } from '../http.mjs';
 import { emailHint, userEmail } from '../identity.mjs';
+import { localeOf } from '../mails/index.mjs';
+import { tell } from '../notify.mjs';
 import { uuidParam } from '../recordIds.mjs';
 
 const isCivicVote = (election) => electionTypeOf(election) === ELECTION_TYPE_VOTE;
 const MAX_BULK = 5000;
+
+/**
+ * What the public record says of a registration. On ZkVotingRollupV2 the roll goes to L1 at
+ * once, in an order that says nothing; when each entry was made does not belong in public.
+ */
+export const registerEvent = (election, { identityCommitment, leafIndex }) => ({
+  electionId: String(election.id),
+  ...(election.rollup?.version === 2 ? {} : { identityCommitment }),
+  leafIndex,
+});
 
 /**
  * After a request is approved (one by one, in bulk or by an eligibility list): public
@@ -36,25 +50,24 @@ export async function announceApproval({ store, explorer }, result, how = 'offic
   if (result.recovery) {
     await explorer.append('disqualify', {
       electionId: String(election.id),
-      identityCommitment: result.previousCommitment,
+      ...publicRollChange(election, result.previousCommitment),
       reasonCode: RECOVERY_REASON_CODE,
-      eligibleRoot: election.eligibleRoot,
-      disqualificationRoot: election.disqualificationRoot,
       eligibleCount: election.eligibleCount,
     });
   }
-  await explorer.append('register', {
-    electionId: String(election.id),
-    identityCommitment: result.identityCommitment,
-    leafIndex: result.leafIndex,
-  });
-  const notice = registeredNotice(election, { how: result.recovery ? 'recovery' : how, isCivicVote: isCivicVote(election) });
-  await store.addNotification({
+  await explorer.append('register', registerEvent(election, result));
+  await tell(store, {
     userId: result.request?.userId || result.userId,
     type: result.recovery ? 'recovery_approved' : 'registered',
-    ...notice,
+    ...registeredNotice(election, { how: result.recovery ? 'recovery' : how }),
     electionId: election.id,
   });
+}
+
+/** Somebody was not admitted. What the office has written goes along. */
+export function tellDenied(store, election, request) {
+  const reason = String(request.denyReason || '').trim();
+  return tell(store, { userId: request.userId, type: 'registration_denied', key: reason ? 'notAdmittedBecause' : 'notAdmitted', vars: { title: election.title, reason }, electionId: election.id });
 }
 
 export function civicRollRouter(deps) {
@@ -64,7 +77,6 @@ export function civicRollRouter(deps) {
   router.param('id', uuidParam('id'));
   const officers = [requireAuth, requireElectionRole(store, 'clerk', 'registrar')];
   const clerk = [requireAuth, requireElectionRole(store, 'clerk')];
-  const product = () => brandName();
   const origin = () => String(config?.publicBaseUrl || '').trim().replace(/\/+$/, '');
   const reviewerOf = (req, how) => ({ id: req.user.id, handle: `${req.user.handle}${how ? ` (${how})` : ''}` });
 
@@ -158,10 +170,10 @@ export function civicRollRouter(deps) {
       for (const e of todo) {
         try {
           const mail = invitationEmail({
-            product: product(),
             electionTitle: election.title,
             registerUrl,
-            closesAt: election.rollup?.electionId ? Number(election.startTime) : null,
+            closesAt: rollCloseTime(election),
+            locale: config.defaultLanguage,
           });
           await mailer.send({ to: e.value, ...mail, meta: { purpose: 'roll-invitation', electionId: String(election.id) } });
           e.invitedAt = new Date().toISOString();
@@ -198,11 +210,13 @@ export function civicRollRouter(deps) {
         ok: true,
         nfp: true,
         dryRun,
+        // Approved in advance: these people confirm on the vote's page with their own device.
+        inAdvance: result.inAdvance,
         sourceElectionId: String(result.source.id),
         planned: result.planned,
         byBasis: result.byBasis,
         skipped: result.skipped,
-        added: result.added.length,
+        added: result.inAdvance && !dryRun ? result.planned : result.added.length,
       });
     }),
   );
@@ -241,13 +255,7 @@ export function civicRollRouter(deps) {
         }
         try {
           const out = await store.denyRegistrationRequest(election.id, r.id, { reviewer: reviewerOf(req, 'bulk'), reason: body.reason });
-          await store.addNotification({
-            userId: out.request.userId,
-            type: 'registration_denied',
-            title: 'Registration not approved',
-            body: `A civil officer declined your registration for ${election.title}. You may bind another credential and request again.`,
-            electionId: election.id,
-          });
+          await tellDenied(store, election, out.request);
           results.push({ id: r.id, ok: true });
         } catch (err) {
           results.push({ id: r.id, ok: false, code: err.extra?.code || 'ERROR', error: err.message });
@@ -281,7 +289,7 @@ export function civicRollRouter(deps) {
       const code = codes.issue(req.user.id, election.id);
       await mailer.send({
         to: email,
-        ...recoveryCodeEmail({ code, product: product(), electionTitle: election.title }),
+        ...recoveryCodeEmail({ code, electionTitle: election.title, locale: localeOf(req.user, config) }),
         meta: { purpose: 'roll-recovery', code },
       });
       res.json({ ok: true, nfp: true, sentTo: emailHint(email) });
@@ -303,13 +311,7 @@ export function civicRollRouter(deps) {
         identityCommitment,
         note,
       });
-      await store.addNotification({
-        userId: req.user.id,
-        type: 'recovery_pending',
-        title: 'Lost-device request sent',
-        body: `A registrar or clerk must approve before your new passkey replaces the old one on the roll for ${election.title}. Until then the old one stays on the roll.`,
-        electionId: election.id,
-      });
+      await tell(store, { userId: req.user.id, type: 'recovery_pending', key: 'newDeviceAsked', vars: { title: election.title }, electionId: election.id });
       res.status(202).json({
         ok: true,
         nfp: true,
@@ -335,8 +337,11 @@ export function civicRollRouter(deps) {
     '/elections/:id/cancel',
     ...clerk,
     asyncHandler(async (req, res) => {
+      const reason = normalizeCancelReason(req.body?.reason);
+      // On L1 first: if that fails, the vote goes on, and nobody has been told otherwise.
+      if (req.election.rollup?.version === 2) await deps.rollup?.callOff(req.election.id);
       const { election, recipients } = await store.cancelElection(req.election.id, {
-        reason: req.body?.reason,
+        reason,
         by: req.user.handle,
       });
       await explorer.append('election_cancelled', {
@@ -345,13 +350,7 @@ export function civicRollRouter(deps) {
         onL1: Boolean(election.rollup?.electionId),
       });
       for (const userId of recipients) {
-        await store.addNotification({
-          userId,
-          type: 'election_cancelled',
-          title: 'Election cancelled',
-          body: `${election.title} was cancelled by the election office. Reason: ${election.cancelled.reason}`,
-          electionId: election.id,
-        });
+        await tell(store, { userId, type: 'election_cancelled', key: 'calledOff', vars: { title: election.title, reason: election.cancelled.reason }, electionId: election.id });
       }
       res.json({ ok: true, nfp: true, notified: recipients.length, election: presentElection(election, deps) });
     }),

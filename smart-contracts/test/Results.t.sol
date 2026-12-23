@@ -139,6 +139,50 @@ contract ResultsTest is RollupTest {
         rollup.postDecryptionShares(id, 1, shares);
     }
 
+    /// D = s · c1 + T with a T of order 2 passes the proof whenever the challenge is even, and
+    /// would spoil every combination that it is in.
+    function test_AShareWithAPartOfSmallOrderIsRejected() public {
+        uint32 id = runElection(_votes());
+        uint256[4][] memory acc = rollup.accumulator(id);
+        Guardians.Share[] memory shares = decryptionShares(id, 2);
+        shares[1] = _withSmallOrder(id, 1, [acc[1][0], acc[1][1]]);
+        vm.expectRevert(Guardians.BadShares.selector);
+        rollup.postDecryptionShares(id, 2, shares);
+    }
+
+    /// @dev Guardian 2's share for option `o` plus the point of order 2, with a proof that fits.
+    function _withSmallOrder(uint32 id, uint256 o, uint256[2] memory c1)
+        internal
+        view
+        returns (Guardians.Share memory sh)
+    {
+        uint256 s = secretShare(id, 2);
+        (sh.dX, sh.dY) = BabyJub.mul(c1[0], c1[1], s);
+        (sh.dX, sh.dY) = BabyJub.add(sh.dX, sh.dY, 0, BabyJub.P - 1);
+        for (uint256 t;; ++t) {
+            uint256 w = uint256(keccak256(abi.encode(o, t))) % ORDER;
+            (sh.aX, sh.aY) = BabyJub.mulBase(w);
+            (sh.bX, sh.bY) = BabyJub.mul(c1[0], c1[1], w);
+            uint256 e = _challenge(id, o, c1, sh);
+            if (e % 2 != 0) continue;
+            sh.z = addmod(w, mulmod(e, s, ORDER), ORDER);
+            return sh;
+        }
+    }
+
+    function _challenge(uint32 id, uint256 o, uint256[2] memory c1, Guardians.Share memory sh)
+        internal
+        view
+        returns (uint256)
+    {
+        uint256[2] memory pk;
+        (pk[0], pk[1]) = rollup.guardianPublicShare(id, 2);
+        bytes memory head =
+            abi.encode(Guardians.DECRYPT_DOMAIN, block.chainid, address(rollup), id, o, uint8(2), pk, c1);
+        bytes memory rest = abi.encode([sh.dX, sh.dY], [sh.aX, sh.aY], [sh.bX, sh.bY]);
+        return uint256(keccak256(bytes.concat(head, rest))) % ORDER;
+    }
+
     function test_SharesCannotBeReplayedForAnotherGuardian() public {
         uint32 id = runElection(_votes());
         Guardians.Share[] memory shares = decryptionShares(id, 1);
@@ -163,9 +207,8 @@ contract ResultsTest is RollupTest {
         rollup.postDecryptionShares(id, 0, shares);
     }
 
-    function test_ZeroTurnoutElectionWithFloorOneIsWithheld() public {
+    function test_ZeroTurnoutElectionIsWithheld() public {
         IZkVotingRollup.ElectionConfig memory c = defaultConfig();
-        c.minBallots = 1;
         vm.recordLogs();
         uint32 id = createElection(c);
         commitAllGuardians(id);
@@ -202,18 +245,19 @@ contract ResultsTest is RollupTest {
         (v[0], v[1]) = (a, b);
     }
 
-    /// @dev Four voters, one choice per question (global option indexes).
+    /// @dev Five voters, one choice per question (global option indexes).
     function _twoQuestionBallots() internal pure returns (uint256[][] memory b) {
-        b = new uint256[][](4);
+        b = new uint256[][](5);
         b[0] = _pair(0, 3);
         b[1] = _pair(2, 4);
         b[2] = _pair(2, 3);
         b[3] = _pair(1, 3);
+        b[4] = _pair(1, 4);
     }
 
     function _twoQuestionCounts() internal pure returns (uint256[] memory c) {
         c = new uint256[](5);
-        (c[0], c[1], c[2], c[3], c[4]) = (1, 1, 2, 3, 1);
+        (c[0], c[1], c[2], c[3], c[4]) = (1, 2, 2, 3, 2);
     }
 
     function test_ElectionCommitsItsQuestionLayout() public {
@@ -239,7 +283,7 @@ contract ResultsTest is RollupTest {
 
     function test_MultiQuestionElectionFinalizesEachQuestion() public {
         uint32 id = runElection(_twoQuestions(), _twoQuestionBallots());
-        assertEq(info(id).ballotCount, 4);
+        assertEq(info(id).ballotCount, 5);
         assertEq(rollup.accumulator(id).length, 5);
         postShares(id, 2);
         postShares(id, 3);
@@ -253,14 +297,14 @@ contract ResultsTest is RollupTest {
         uint32 id = runElection(_twoQuestions(), _twoQuestionBallots());
         postShares(id, 1);
         postShares(id, 2);
-        // Eight votes in all (two per ballot), but five in question 1 and three in question 2.
+        // Ten votes in all (two per ballot), but six in question 1 and four in question 2.
         uint256[] memory wrong = new uint256[](5);
-        (wrong[0], wrong[1], wrong[2], wrong[3], wrong[4]) = (2, 1, 2, 2, 1);
+        (wrong[0], wrong[1], wrong[2], wrong[3], wrong[4]) = (2, 2, 2, 2, 2);
         vm.expectRevert(IZkVotingRollup.CountMismatch.selector);
         rollup.finalizeResult(id, wrong, _subset(1, 2));
         // One count short in the last question.
         wrong = _twoQuestionCounts();
-        wrong[4] = 0;
+        wrong[4] = 1;
         vm.expectRevert(IZkVotingRollup.CountMismatch.selector);
         rollup.finalizeResult(id, wrong, _subset(1, 2));
         // The flat vector must cover every option of every question.
@@ -278,7 +322,7 @@ contract ResultsTest is RollupTest {
         postShares(id, 1);
         postShares(id, 2);
         uint256[] memory truth = new uint256[](5);
-        (truth[0], truth[1], truth[2], truth[3], truth[4]) = (2, 1, 2, 2, 1);
+        (truth[0], truth[1], truth[2], truth[3], truth[4]) = (2, 2, 2, 2, 2);
         vm.expectRevert(IZkVotingRollup.CountMismatch.selector);
         rollup.finalizeResult(id, truth, _subset(1, 2));
     }

@@ -21,6 +21,8 @@ import {
   parseEligibilityList,
   registeredNotice,
   rollClosed,
+  publicRollChange,
+  publicRoots,
   rollStage,
   syncedToL1,
   voterIdHash,
@@ -48,14 +50,29 @@ describe('civic roll rules (pure)', () => {
     assert.equal(rollStage({ election: onL1, pending: {}, now: 2500 }), 'too_late');
     assert.equal(rollStage({ election: onL1, now: 2500 }), 'closed');
     assert.equal(rollStage({ election: { startTime: 2000 }, link: { identityCommitment: '0x06' }, now: 2500 }), 'approved');
+    // The site's own roll of such a vote is in the order of admission: nothing of it may be public.
+    const roots = { eligibleRoot: '0x01', disqualificationRoot: '0x02', frozenEligibleRoot: '0x01', frozenDisqualificationRoot: '0x02' };
+    assert.deepEqual(publicRoots(roots), roots);
+    assert.deepEqual(Object.values(publicRoots({ ...roots, rollup: { version: 2 } })), [null, null, null, null]);
+    assert.deepEqual(publicRollChange({ ...roots, rollup: { version: 2 } }, '0x05'), {});
+    assert.equal(publicRollChange(roots, '0x05').identityCommitment, '0x05');
+    // On ZkVotingRollupV2 registration ends before voting starts. Meanwhile the roll goes to L1, and nothing is wrong.
+    const v2 = { startTime: 2000, rollup: { version: 2, plan: '{}', electionId: 4, rollLead: 300, synced: { commitments: ['5'] } } };
+    assert.equal(rollStage({ election: v2, link: { identityCommitment: '0x06' }, now: 1699 }), 'waiting_l1');
+    assert.equal(rollStage({ election: v2, link: { identityCommitment: '0x06' }, now: 1800 }), 'waiting_l1');
+    assert.equal(rollStage({ election: v2, link: { identityCommitment: '0x05' }, now: 1800 }), 'on_l1');
+    assert.equal(rollStage({ election: v2, link: { identityCommitment: '0x06' }, now: 2000 }), 'too_late');
+    assert.equal(rollStage({ election: v2, pending: {}, now: 1699 }), 'pending');
+    assert.equal(rollStage({ election: v2, pending: {}, now: 1800 }), 'not_admitted');
+    assert.match(rollStageText({ rollStage: 'not_admitted' }), /closed before the election office had approved/);
     assert.equal(rollClosed({ startTime: 2000 }, 2500), false, 'a node roll closes only at freeze');
     assert.equal(syncedToL1(onL1, '0x05'), true);
   });
 
-  test('a civic vote is never announced as just "registered"', () => {
-    const n = registeredNotice({ title: 'Parks', startTime: 2_000_000_000 }, { isCivicVote: true });
-    assert.match(n.title, /waiting to be sent to L1/);
-    assert.equal(registeredNotice({ title: 'Poll' }).title, 'You are registered');
+  test('somebody who is admitted reads what they may do, when, and where', () => {
+    const n = registeredNotice({ id: 'e1', title: 'Parks', startTime: 2_000_000_000 });
+    assert.deepEqual(n, { key: 'registered', vars: { title: 'Parks', start: '2033-05-18 03:33 UTC' }, link: '/vote/e1' });
+    assert.equal(registeredNotice({ id: 'e1', title: 'Parks' }, { how: 'recovery' }).key, 'newDevice');
   });
 
   test('a civic vote defaults to a start in the future, on the hour', () => {
@@ -68,17 +85,18 @@ describe('civic roll rules (pure)', () => {
 
   test('voter copy: stages, errors, re-cast and the office warning are localized', () => {
     resetLocaleForTests('en');
-    assert.match(rollStageText({ rollStage: 'waiting_l1', rollClosesAt: 10 }, { formatTime: () => 'T' }), /Waiting to be sent.*\(T\)/);
-    assert.match(rollStageText({ rollStage: 'too_late' }), /Too late/);
-    assert.match(rollErrorText({ data: { code: 'ROLL_CLOSED' }, message: 'x' }), /registration closed/);
+    assert.match(rollStageText({ rollStage: 'waiting_l1', rollClosesAt: 10 }, { formatTime: () => 'T' }), /You are admitted\. .*\(T\).* goes to Ethereum by itself/);
+    assert.match(rollStageText({ rollStage: 'too_late' }), /Ask the election office/);
+    assert.match(rollStageText({ rollStage: 'waiting_l1', rollClosesAt: 10 }, { formatTime: () => 'T', election: { rollupVersion: 2 } }), /registration has closed \(T\)/);
+    assert.match(rollErrorText({ data: { code: 'ROLL_CLOSED' }, message: 'x' }), /registration for this vote is closed/);
     assert.equal(rollErrorText({ message: 'plain' }), 'plain');
     assert.equal(canRecast({ rollup: true, status: 'rejected' }), true);
     assert.equal(canRecast({ rollup: true, status: 'pending' }), false);
-    assert.match(describeRollupReceipt({ status: 'rejected', reason: 'bad proof' }), /cast your ballot again/);
+    assert.match(describeRollupReceipt({ status: 'rejected', reason: 'bad proof' }), /refused: bad proof\. It does not count\. You can vote again/);
     assert.equal(rollWarningText({ roll: { warn: false, closed: false } }), '');
     assert.match(rollWarningText({ roll: { warn: true, closesAt: 10, unsynced: 2, pendingRequests: 1 } }), /2 approved voters are not on L1/);
     resetLocaleForTests('es');
-    assert.match(t('civicRoll.stage.on_l1'), /padrón en L1/);
+    assert.match(t('civicRoll.stage.on_l1'), /padrón/);
     resetLocaleForTests('en');
   });
 });
@@ -204,7 +222,8 @@ describe('civic roll over HTTP', () => {
     let me = (await api('GET', `/api/elections/${id}`, { as: 'early-voter' })).json.me;
     assert.equal(me.rollStage, 'waiting_l1');
     const notice = created.store.listNotifications(early.id)[0];
-    assert.match(notice.title, /waiting to be sent to L1/);
+    assert.match(notice.title, /^You may vote: /);
+    assert.match(notice.body, /Voting opens \d{4}-/);
     created.store.requireElection(id).rollup.synced.commitments.push(String(BigInt(commit(0x50))));
     me = (await api('GET', `/api/elections/${id}`, { as: 'early-voter' })).json.me;
     assert.equal(me.rollStage, 'on_l1');
@@ -236,17 +255,17 @@ describe('civic roll over HTTP', () => {
     assert.equal(summary.unsynced, 1);
     assert.equal(summary.warn, true);
 
-    const saved = created.rollup.client;
+    const saved = created.rollup.first.client;
     const elections = created.store.listElections().filter((x) => x.rollup?.electionId && String(x.id) !== String(id));
     for (const other of elections) other.rollup.electionId = null;
-    created.rollup.client = {
+    created.rollup.first.client = {
       election: async () => ({ status: 'scheduled', startTime: e.startTime, cutoffTime: e.cutoffTime }),
       now: async () => e.startTime + 1,
     };
     try {
       await created.rollup.tick();
     } finally {
-      created.rollup.client = saved;
+      created.rollup.first.client = saved;
       for (const other of elections) other.rollup.electionId = 7;
     }
     assert.equal(created.store.requireElection(id).rollFrozen, true);
@@ -438,8 +457,8 @@ describe('civic roll over HTTP', () => {
     e.startTime = now() - 1;
     let status = 'pending';
     const submitted = [];
-    const saved = created.rollup.client;
-    created.rollup.client = {
+    const saved = created.rollup.first.client;
+    created.rollup.first.client = {
       chainId: 31337,
       address: '0x00000000000000000000000000000000000000aa',
       submitBallot: async (b) => {
@@ -459,7 +478,7 @@ describe('civic roll over HTTP', () => {
       assert.equal(issued.status, 201, issued.text);
       const pass = await unblindVotePass(key.json, id, pending, issued.json.blindSignature);
       const ctx = bc.contextOf({ chainId: 31337, rollup: '0x00000000000000000000000000000000000000aa' });
-      const ballot = () => bc.toJSONSafe({ nullifier: 777n, ...bc.encryptBallot({ ctx, electionId: 7, jointKey: bc.mulBase(5n), optionCount: 2, choice: 1 }) });
+      const ballot = () => bc.toJSONSafe({ nullifier: 777n, ...bc.encryptBallot({ ctx, electionId: 7, nullifier: 777n, jointKey: bc.mulBase(5n), optionCount: 2, choice: 1 }) });
       const secret = 'ab'.repeat(32);
       const recastTag = createHash('sha256').update(Buffer.from(secret, 'hex')).digest('hex');
       const first = await api('POST', `/api/elections/${id}/vote`, { body: { ...ballot(), votePass: pass, recastTag } });
@@ -477,7 +496,7 @@ describe('civic roll over HTTP', () => {
       assert.equal(again.status, 201, again.text);
       assert.equal(submitted.length, 2);
     } finally {
-      created.rollup.client = saved;
+      created.rollup.first.client = saved;
     }
   });
 });

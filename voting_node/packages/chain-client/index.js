@@ -11,7 +11,7 @@
 
 const ROLLUP_ABI = require("./abi/ZkVotingRollup.json");
 const GUARDIANS_ABI = require("./abi/Guardians.json");
-/** ZkVotingRollupV2 (docs/proposals/ROLLUP-V2.md): Goldilocks state, FRI batch proofs. */
+/** ZkVotingRollupV2 (docs/proposals/ROLLUP-V2.md): one contract for many L2s, FRI proofs. */
 const ROLLUP_V2_ABI = require("./abi/ZkVotingRollupV2.json");
 
 /** IZkVotingRollup.Status, in enum order. */
@@ -102,6 +102,63 @@ const LOCAL_CHAIN_ID = 31337;
  */
 const TRUSTED_SETTLEMENT_CHAIN_IDS = Object.freeze([LOCAL_CHAIN_ID, 11155111, 560048]);
 
+/**
+ * Whether a ZkVotingRollup (v1) is from before December 2026. A site that is updated keeps the
+ * contract it has, so everything has to go on working with it. Two things differ there: the batch
+ * commitment leaves out the chain and the contract's address, and two calls do not name the
+ * recipient of a disputed share (OLDER_ROLLUP_ABI).
+ * @param {(functionName: string) => Promise<unknown>} read reads from the contract, with ROLLUP_ABI
+ */
+async function isOlderRollup(read) {
+  try {
+    await read("MIN_BALLOTS");
+    return false;
+  } catch (err) {
+    if (/returned no data|reverted/i.test(String(err?.message))) return true;
+    throw err;
+  }
+}
+
+const OLDER_ROLLUP_ABI = Object.freeze([
+  {
+    type: "function",
+    name: "revealShare",
+    stateMutability: "nonpayable",
+    inputs: [
+      { name: "electionId", type: "uint32" },
+      { name: "dealer", type: "uint8" },
+      { name: "share", type: "uint256" },
+    ],
+    outputs: [],
+  },
+  {
+    type: "function",
+    name: "expireShareDispute",
+    stateMutability: "nonpayable",
+    inputs: [
+      { name: "electionId", type: "uint32" },
+      { name: "dealer", type: "uint8" },
+    ],
+    outputs: [],
+  },
+]);
+
+/**
+ * The built-in test chain (31337) makes a block only when somebody sends a transaction. In between
+ * time stands still there, and no vote would ever start or end. Whoever runs votes calls this now
+ * and then with the times (in seconds) that they wait for: it makes a block when one of them has
+ * come since the last block, and otherwise one a minute. On other chains it does nothing.
+ * @param {{ getBlock: Function, request: Function }} client a viem public client
+ * @returns {Promise<boolean>} whether it has made one
+ */
+async function keepTime(client, { chainId, times, now = Date.now() / 1000 }) {
+  if (Number(chainId) !== LOCAL_CHAIN_ID || !times.length) return false;
+  const last = Number((await client.getBlock({ blockTag: "latest" })).timestamp);
+  if (now - last < 60 && !times.some((t) => last < Number(t) && Number(t) <= now)) return false;
+  await client.request({ method: "evm_mine", params: [] });
+  return true;
+}
+
 function mockSettlementAllowed(chainId) {
   return TRUSTED_SETTLEMENT_CHAIN_IDS.includes(Number(chainId));
 }
@@ -126,7 +183,7 @@ const ROLLUP_VERSIONS = Object.freeze([1, 2]);
  * (`deployments/local.json`, `deployments/<chainId>.json`). A record without
  * `rollupVersion` is a v1 deployment.
  * @returns {null | { rollup: string, chainId: number, rollupVersion: number, trustedSettlement: boolean,
- *   deployBlock: number|null, jurisdictionId: string|null, operator: string|null, clerk: string|null }}
+ *   deployBlock: number|null, l2Id: number|null, jurisdictionId: string|null, operator: string|null, clerk: string|null }}
  */
 function readDeployment(file) {
   if (!file) return null;
@@ -151,6 +208,8 @@ function readDeployment(file) {
     rollupVersion,
     trustedSettlement: raw.trustedSettlement === true,
     deployBlock: raw.deployBlock != null && Number.isSafeInteger(Number(raw.deployBlock)) ? Number(raw.deployBlock) : null,
+    // v2: which L2 of the contract the record is about.
+    l2Id: Number.isSafeInteger(Number(raw.l2Id)) && Number(raw.l2Id) > 0 ? Number(raw.l2Id) : null,
     jurisdictionId: raw.jurisdictionId || null,
     operator: raw.operator || null,
     clerk: raw.clerk || null,
@@ -181,6 +240,9 @@ module.exports = {
   ROLLUP_V2_ABI,
   ROLLUP_VERSIONS,
   rollupVersionOf,
+  OLDER_ROLLUP_ABI,
+  isOlderRollup,
+  keepTime,
   GUARDIANS_ABI,
   ERRORS_ABI,
   ELECTION_STATUS,

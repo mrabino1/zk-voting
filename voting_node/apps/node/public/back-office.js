@@ -1106,6 +1106,14 @@
     $("link-explorer").href = "/explorer#/election/" + encodeURIComponent(id);
   }
 
+  /** The open panel of a vote on ZkVotingRollupV2 (civic-office.js). */
+  let civicOffice = null;
+  const civicRequest = (path, options) =>
+    request(path, options).catch((err) => {
+      err.message = errText(err);
+      throw err;
+    });
+
   /** electionId -> "civic" | "poll", from the last election list. Picks the tally tools. */
   const electionKinds = new Map();
 
@@ -1117,7 +1125,9 @@
   async function showTallyMode() {
     const id = $("t-election").value;
     const kind = id ? electionKinds.get(String(id)) || "poll" : null;
-    $("tally-civic").hidden = kind !== "civic";
+    const onDevice = kind === "civic" && Number(electionRows.get(String(id))?.rollupVersion) === 2;
+    $("tally-civic").hidden = kind !== "civic" || onDevice;
+    $("tally-civic-v2").hidden = !onDevice;
     $("tally-poll").hidden = kind !== "poll";
     $("tally-none").hidden = Boolean(kind);
     $("t-election-kind").textContent =
@@ -1126,7 +1136,16 @@
         : kind === "poll"
           ? "Poll: counted on this Node."
           : "";
-    if (kind === "civic") await loadRollup();
+    if (civicOffice) civicOffice.stop();
+    civicOffice = null;
+    if (onDevice) {
+      const { mountCivicOffice } = await import("./civic-office.js");
+      const host = document.createElement("div");
+      host.className = "stack";
+      $("tally-civic-v2").replaceChildren(host);
+      civicOffice = mountCivicOffice(host, { request: civicRequest, id, election: electionRows.get(String(id)), onChange: () => renderOverview() });
+      await civicOffice.ready;
+    } else if (kind === "civic") await loadRollup();
     else if (kind === "poll") await loadTallyElection(id);
   }
 
@@ -1160,10 +1179,11 @@
       return;
     }
     const now = Math.floor(Date.now() / 1000);
+    const { overviewStep } = await import("./civic-office.js");
     const items = await Promise.all(
       rows.map(async (row) => {
         const view = isCivicVoteRow(row) ? await rollupViewFor(row) : null;
-        return { row, view, next: helper.nextStep(row, view, now) };
+        return { row, view, next: view && view.version === 2 ? overviewStep(view, row, now) : helper.nextStep(row, view, now) };
       })
     );
     const rank = { urgent: 0, action: 1, wait: 2, done: 3 };
@@ -1544,7 +1564,7 @@
       treeDepth: Number($("e-depth").value),
       questions,
       jurisdictionId: $("e-jurisdiction").value,
-      tallyScheme: $("e-tally-scheme") ? $("e-tally-scheme").value : "sum_only",
+      tallyScheme: $("e-tally-scheme") ? $("e-tally-scheme").value : "site_key",
       ballotMethod: $("e-method") ? $("e-method").value || "plurality" : "plurality",
       electionType: selectedElectionType(),
     };
@@ -1839,7 +1859,7 @@
       const source = pick(data, ["tally.source", "election.tally.source"]);
       let msg = "Tally posted. Each plurality question is counted on its own options.";
       if (source === "opens_ballots") {
-        msg = "Tally posted from guardian partial decryptions (Feldman t-of-n, NON-PRODUCTION). Aggregation is undecided.";
+        msg = "Tally posted. The total was opened from the encrypted ballots, and its proof is on the results page (NON-PRODUCTION).";
       }
       const winner = pick(data, ["election.tally.questions.0.winnerLabel"]) || pick(data, ["election.tally.questions.0.winner"]);
       const method = pick(data, ["election.tally.ballotMethod"]);
@@ -1898,6 +1918,14 @@
       host.innerHTML = '<p class="field-hint">This election has no published questions.</p>';
       return;
     }
+    // Counted from the encrypted ballots: there is nothing to type in, and the node would refuse it.
+    const counted = Boolean(election.tallyCeremony);
+    $("t-counts").value = "";
+    $("t-counts").closest(".field").hidden = counted;
+    if (counted) {
+      host.innerHTML = '<p class="field-hint">The counts come from the encrypted ballots. There is nothing to type in.</p>';
+      return;
+    }
     host.innerHTML = questions
       .map((q, i) => {
         if (isRankedType(q.type)) {
@@ -1929,7 +1957,11 @@
     const host = $("guardian-status");
     if (!host) return;
     if (!ceremony) {
-      host.textContent = "This election has no guardian ceremony (sum_only).";
+      host.textContent = "This election has no guardian ceremony.";
+      return;
+    }
+    if (ceremony.siteHeld) {
+      host.textContent = "This site holds the key of this poll. There are no guardians to enroll.";
       return;
     }
     const roster = ceremony.roster || [];
@@ -2515,7 +2547,7 @@
 // this static copy if the module itself fails. The acknowledgment checkbox stays
 // disabled until non-empty disclosure text is on screen.
 const SEALED_RANKED_DISCLOSURE_STATIC_EN = // keep in sync with locales/en.js (test enforces)
-  "Ranked choice on a sealed vote: until a verified shuffle exists, guardians can see each individual ranking (not who cast it). Whoever opens the rankings can also match each ranking to its encrypted ballot on chain (not to the voter's identity). The instant-runoff result is recomputable from the published rankings but is not ZK-proven. Coercion risk: a voter who keeps their ballot randomness can show a coercer which on-chain ballot is theirs and point to their ranking in the published set, and a distinctive ranking pattern can identify a ballot too.";
+  "Order of choices in a sealed vote: the people who open the result see each order that was handed in, without names, and which closed ballot it belongs to. Everybody can count again from the published orders, but no proof shows that they were opened rightly. Somebody who wants to force or buy a vote could ask for an unusual order and look for it in the list. A voter who keeps the secret data of their ballot can also show somebody else which order is theirs.";
 async function fillSealedRankedDisclosure(doc, load) {
   const slot = doc.getElementById("e-sealed-ranked-disclosure-text");
   const ack = doc.getElementById("e-sealed-ranked-ack");

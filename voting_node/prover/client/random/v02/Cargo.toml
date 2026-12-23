@@ -1,0 +1,14 @@
+[package]
+name = "getrandom"
+version = "0.2.99"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+description = "NOT FOR PROFIT. See ../lib.rs."
+publish = false
+
+[lib]
+path = "../lib.rs"
+
+[features]
+std = []
+js = []

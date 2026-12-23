@@ -145,7 +145,7 @@ function render(tr, id) {
       "section",
       { class: "panel", "aria-labelledby": "sum-h" },
       el("h2", { id: "sum-h" }, tr.circuit?.label || tr.circuit?.name || id),
-      el("p", {}, statusPill(tr.status), " ", el("span", { class: "pill pill-warn" }, tr.trusted ? "Trusted" : "Pending human review")),
+      el("p", {}, statusPill(tr.status), " ", el("span", { class: "pill pill-warn" }, "Not to be used")),
       dl([
         ["Ceremony", el("code", { class: "mono" }, tr.ceremonyId)],
         ["Circuit", tr.circuit?.name || "—"],
@@ -246,7 +246,7 @@ function render(tr, id) {
           "section",
           { class: "panel", "aria-labelledby": "exp-h" },
           el("h2", { id: "exp-h" }, "Exported artifacts"),
-          el("p", { class: "notice notice-warn" }, "Not deployed and not trusted until a human has reviewed them. The Solidity verifier is not copied into smart-contracts/."),
+          el("p", { class: "notice notice-warn" }, "Do not use these keys: proofs made with them can be forged. Nothing here is deployed."),
           el(
             "ul",
             { class: "link-rows" },

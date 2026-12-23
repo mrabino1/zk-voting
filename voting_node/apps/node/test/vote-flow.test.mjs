@@ -14,14 +14,14 @@ const poll = { id: 'e2' };
 describe('vote flow helpers', () => {
   test('ballotPath names the civic, poll and sample paths', () => {
     assert.equal(ballotPath(civic, 'live').kind, 'civic');
-    assert.match(ballotPath(civic, 'live').body, /final sum/);
+    assert.match(ballotPath(civic, 'live').body, /only the total/);
     assert.equal(ballotPath(poll, 'live').kind, 'poll');
-    assert.match(ballotPath(poll, 'live').body, /weaker/);
+    assert.match(ballotPath(poll, 'live').body, /not as secret as a civic vote/);
     assert.equal(ballotPath(civic, 'sample').kind, 'sample');
     // A civic vote not yet on L1 is not described as a poll.
     const draft = ballotPath({ id: 'e3', electionTypeName: 'vote' }, 'live');
     assert.equal(draft.kind, 'civic-draft');
-    assert.match(draft.title, /not on Ethereum yet/);
+    assert.match(draft.title, /not open yet/);
   });
 
   test('voteSteps marks done, current and todo', () => {
@@ -104,16 +104,16 @@ describe('ballot page', () => {
       publicRecord: null,
     });
     const text = texts(tree).join('\n');
-    assert.match(text, /Civic vote, settled on Ethereum/);
+    assert.match(text, /Civic vote, counted on Ethereum/);
     const steps = find(tree, (n) => n.attrs?.class === 'vote-steps')[0];
     const current = find(steps, (n) => n.attrs?.['aria-current'] === 'step');
     assert.equal(current.length, 1);
     const phases = find(tree, (n) => String(n.attrs?.class || '').startsWith('phase-steps'))[0];
     assert.deepEqual(find(phases, (n) => n.attrs?.['aria-current'] === 'step').map((n) => n.attrs.text), ['Voting']);
-    assert.equal(current[0].attrs.text, 'Mark your ballot');
+    assert.equal(current[0].attrs.text, 'Choose');
     const checklist = find(tree, (n) => String(n.attrs?.class || '').includes('vote-blockers'));
     assert.equal(checklist.length, 1);
-    assert.match(texts(checklist).join(' '), /Sign in\..*Create a passkey/s);
+    assert.match(texts(checklist).join(' '), /Sign in\..*Make a passkey/s);
     const submit = find(tree, (n) => n.tag === 'button' && n.attrs.type === 'submit')[0];
     assert.equal(submit.attrs.disabled, true);
   });
@@ -124,11 +124,11 @@ describe('ballot page', () => {
       me: { user: { id: 'u1', pinBound: true } },
       publicRecord: {},
     });
-    assert.match(texts(tree).join('\n'), /Poll, counted by this node/);
+    assert.match(texts(tree).join('\n'), /Poll, counted on this site/);
     assert.equal(find(tree, (n) => String(n.attrs?.class || '').includes('vote-blockers')).length, 0);
     const submit = find(tree, (n) => n.tag === 'button' && n.attrs.type === 'submit')[0];
     assert.equal(submit.attrs.disabled, false);
-    assert.equal(submit.attrs.text, 'Next: vote PIN');
+    assert.equal(submit.attrs.text, 'Next: your PIN');
   });
 
   test('a live ballot cannot be cast while the election is not open', async () => {

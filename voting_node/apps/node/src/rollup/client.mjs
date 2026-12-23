@@ -20,7 +20,7 @@ import { privateKeyToAccount } from 'viem/accounts';
 import { fromJSONSafe, toJSONSafe } from '../../public/ballot-crypto.js';
 import { l1ViemHttp, redactL1RpcAuth } from '../../../../l2/l1RpcAuth.js';
 
-function l1AuthEnv(cfg) {
+export function l1AuthEnv(cfg) {
   if (cfg && Object.prototype.hasOwnProperty.call(cfg, 'authToken')) {
     return { L1_RPC_AUTH_TOKEN: cfg.authToken ?? '' };
   }
@@ -30,9 +30,9 @@ function l1AuthEnv(cfg) {
 }
 
 const require = createRequire(import.meta.url);
-const { ROLLUP_ABI, ERRORS_ABI, decodeElectionInfo } = require('@zk-voting/chain-client');
+const { ROLLUP_ABI, OLDER_ROLLUP_ABI, ERRORS_ABI, decodeElectionInfo, isOlderRollup, keepTime } = require('@zk-voting/chain-client');
 
-const ABI = [...ROLLUP_ABI, ...ERRORS_ABI];
+const ABI = [...ROLLUP_ABI, ...OLDER_ROLLUP_ABI, ...ERRORS_ABI];
 const hex32 = (v) => `0x${BigInt(v).toString(16).padStart(64, '0')}`;
 
 export class RollupError extends Error {
@@ -50,11 +50,28 @@ function safeReason(reason) {
 }
 
 /** Contract revert → `{ status, code }` the API can return. */
-function fromRevert(err, authEnv) {
+export function fromRevert(err, authEnv) {
   const reverted = err instanceof BaseError ? err.walk((e) => e instanceof ContractFunctionRevertedError) : null;
   const name = reverted?.data?.errorName;
   if (name) return new RollupError(`L1 rejected the call: ${name}`, { status: 409, code: name });
   return new RollupError(redactL1RpcAuth(err?.shortMessage || err?.message || 'L1 call failed', authEnv));
+}
+
+/**
+ * L2 process health. HTTP 200 with status "degraded" is reported here; it does not throw. A
+ * refused connection is "unreachable".
+ */
+export async function l2Health(l2Url, fetchImpl = globalThis.fetch) {
+  if (!l2Url) return { status: 'unconfigured', reason: null };
+  try {
+    const res = await fetchImpl(new URL('/health', l2Url), { method: 'GET', signal: AbortSignal.timeout(2_000) });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) return { status: 'unreachable', reason: 'unreachable' };
+    if (['degraded', 'starting', 'standby'].includes(json.status)) return { status: json.status, reason: safeReason(json.reason) || json.status };
+    return { status: 'ok', reason: null };
+  } catch {
+    return { status: 'unreachable', reason: 'unreachable' };
+  }
 }
 
 /**
@@ -63,9 +80,7 @@ function fromRevert(err, authEnv) {
  */
 export function createRollupClient(cfg, { fetchImpl = globalThis.fetch } = {}) {
   if (!cfg?.l1Rpc || !cfg?.address) return null;
-  // ZkVotingRollupV2 takes ecGFp5 elections with Plonky2 voter proofs; the node still makes
-  // v1 (Baby Jubjub) elections and ballots (ROLLUP-V2 step 5). Civic votes stay off here
-  // while the L2 operator settles the v2 rollup.
+  // ZkVotingRollupV2 has a client of its own (clientV2.mjs).
   if (Number(cfg.version) === 2) return null;
   const authEnv = l1AuthEnv(cfg);
   const chain = defineChain({
@@ -107,19 +122,35 @@ export function createRollupClient(cfg, { fetchImpl = globalThis.fetch } = {}) {
     return pub.readContract({ address, abi: ABI, functionName, args });
   };
 
-  async function send(functionName, args) {
-    if (!wallet) throw new RollupError('the node has no L1 key (ROLLUP_PRIVATE_KEY)', { status: 503, code: 'NO_L1_KEY' });
+  /** Asked once; after an RPC failure, again on the next use. */
+  let older = null;
+  const isOlder = () =>
+    (older ??= isOlderRollup(read).catch((err) => {
+      older = null;
+      throw err;
+    }));
+
+  async function sendNow(functionName, args) {
     await onExpectedChain();
-    let request;
+    let receipt;
     try {
-      ({ request } = await pub.simulateContract({ address, abi: ABI, functionName, args, account }));
+      const { request } = await pub.simulateContract({ address, abi: ABI, functionName, args, account });
+      receipt = await pub.waitForTransactionReceipt({ hash: await wallet.writeContract(request) });
     } catch (err) {
       throw fromRevert(err, authEnv);
     }
-    const hash = await wallet.writeContract(request);
-    const receipt = await pub.waitForTransactionReceipt({ hash });
     if (receipt.status !== 'success') throw new RollupError(`${functionName} reverted`, { code: 'REVERTED' });
     return receipt;
+  }
+
+  // One transaction after the other: two at once would take the same nonce, and one of them would
+  // fail for no reason that anybody could understand.
+  let sending = Promise.resolve();
+  function send(functionName, args) {
+    if (!wallet) return Promise.reject(new RollupError('the node has no L1 key (ROLLUP_PRIVATE_KEY)', { status: 503, code: 'NO_L1_KEY' }));
+    const mine = sending.then(() => sendNow(functionName, args));
+    sending = mine.catch(() => {});
+    return mine;
   }
 
   async function l2(path, { method = 'GET', body } = {}) {
@@ -203,6 +234,8 @@ export function createRollupClient(cfg, { fetchImpl = globalThis.fetch } = {}) {
     async now() {
       return Number((await pub.getBlock({ blockTag: 'latest' })).timestamp);
     },
+    /** Lets time pass on the built-in test chain; `times` are the ones that votes wait for. */
+    keepTime: (times) => keepTime(pub, { chainId: cfg.chainId, times }),
 
     // ----------------------------------------------------------- L1 writes
     async createElection(config) {
@@ -213,8 +246,10 @@ export function createRollupClient(cfg, { fetchImpl = globalThis.fetch } = {}) {
     commitGuardian: (id, index, c) => send('commitGuardian', [id, index, c.cx, c.cy, c.pok, c.auth]),
     complainShare: (id, dealer, recipient, share, sig) => send('complainShare', [id, dealer, recipient, share, sig]),
     openShareDispute: (id, dealer, recipient, sig) => send('openShareDispute', [id, dealer, recipient, sig]),
-    revealShare: (id, dealer, share) => send('revealShare', [id, dealer, share]),
-    expireShareDispute: (id, dealer) => send('expireShareDispute', [id, dealer]),
+    revealShare: async (id, dealer, recipient, share) =>
+      send('revealShare', (await isOlder()) ? [id, dealer, share] : [id, dealer, recipient, share]),
+    expireShareDispute: async (id, dealer, recipient) =>
+      send('expireShareDispute', (await isOlder()) ? [id, dealer] : [id, dealer, recipient]),
     finalizeKey: (id) => send('finalizeKey', [id]),
     haltElection: (id) => send('haltElection', [id]),
     registerVoters: (id, commitments) => send('registerVoters', [id, commitments.map(BigInt)]),
@@ -224,28 +259,7 @@ export function createRollupClient(cfg, { fetchImpl = globalThis.fetch } = {}) {
     finalizeResult: (id, counts, subset) => send('finalizeResult', [id, counts.map(BigInt), subset]),
 
     // ----------------------------------------------------------------- L2
-    /**
-     * L2 process health. HTTP 200 with status "degraded" is reported here;
-     * it does not throw. A refused connection is "unreachable".
-     */
-    async l2Health() {
-      if (!cfg.l2Url) return { status: 'unconfigured', reason: null };
-      try {
-        const res = await fetchImpl(new URL('/health', cfg.l2Url), {
-          method: 'GET',
-          signal: AbortSignal.timeout(2_000),
-        });
-        const json = await res.json().catch(() => ({}));
-        if (!res.ok) return { status: 'unreachable', reason: 'unreachable' };
-        if (json.status === 'degraded' || json.status === 'starting' || json.status === 'standby') {
-          const reason = safeReason(json.reason) || json.status;
-          return { status: json.status, reason };
-        }
-        return { status: 'ok', reason: null };
-      } catch {
-        return { status: 'unreachable', reason: 'unreachable' };
-      }
-    },
+    l2Health: () => l2Health(cfg.l2Url, fetchImpl),
     submitBallot: (body) => l2('/v1/ballots', { method: 'POST', body }),
     receipt: (id, nullifier) => l2(`/v1/receipts/${id}/${BigInt(nullifier)}`),
     async l2Election(id) {

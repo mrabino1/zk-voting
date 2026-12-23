@@ -4,35 +4,35 @@
 
 A zero-knowledge, Ethereum-settled voting and polling system that anyone can self-host, fork and rebrand, the way a community runs its own Discourse.
 
-- **Civic votes** settle on **ZkVotingRollup**, one Ethereum L1 contract shared by every jurisdiction. Ballots are encrypted in the voter's browser; an L2 operator batches them; after the cutoff, k-of-n guardians decrypt **only the final sum**, and L1 checks it. No single ballot is ever decrypted. Design: [`smart-contracts/docs/ROLLUP.md`](./smart-contracts/docs/ROLLUP.md).
-- **Polls** run on your own Node: ranked choice (IRV), interim results, ERC-20 token polls. Their privacy is weaker than a civic vote's, and the app says so.
+- **Civic votes** are for decisions that matter. The voter's own device closes the ballot and proves that it is valid.
+  Nobody ever opens a single ballot, not even whoever runs the site: several guardians together open only the total, and
+  one Ethereum contract, shared by everybody, checks the proof that the total is right. Every site has an L2 of its own
+  on that contract, and nobody has to be asked. [How it works](./docs/proposals/ROLLUP-V2.md).
+- **Polls** are quick, and counted on your own server: several answers, order of choice (IRV), interim results, ERC-20 token
+  polls. Their privacy is weaker than a civic vote's, and the pages say so.
 
-## Quick start: fork and deploy on Coolify (no settings to type)
+**Not audited yet.** Civic votes run on a practice chain that comes with every installation. The test networks Sepolia and Hoodi
+can be chosen as well. Do not hold a binding vote with it ([Known limits](#known-limits)).
 
-1. Fork this repository on GitHub.
-2. In [Coolify](https://coolify.io): **+ New → Public Repository** → your fork → build pack **Docker Compose**, Base Directory `/voting_node`, Docker Compose Location `/docker-compose.coolify.yml` → **Deploy**.
-3. Give the `node` service your https domain, open it, and follow the setup screen: claim the site with the setup token Coolify generated (`SERVICE_PASSWORD_SETUP`), then choose how civic votes are counted (polls only, a free built-in test chain, or a public Ethereum network, whose chain id and shared contract address are filled in for you).
+## Install your own
 
-Coolify generates the database password and setup token; the app generates its other secrets and derives its address from Coolify's domain. Guide: [Coolify](./voting_node/docs/self-hosting/coolify.md).
-
-## Quick start: clone and launch on your own server
+You need a server with Docker, and a name for the site that leads to it. To try it out, your own computer is enough.
 
 ```bash
 git clone https://github.com/mrabino1/zk-voting.git
-cd zk-voting
-./setup.sh            # or: cd voting_node && npm run setup
+cd zk-voting/voting_node
+./setup.sh
 ```
 
-`./setup.sh` asks six short questions and writes `voting_node/.env`:
+It asks for the site's address, makes the passwords, starts everything with HTTPS, and prints a link. **Everything else is
+chosen in the browser:** name, logo and colours, languages, every text, email, where civic votes are counted. Then make your first
+vote under **Office**. `./update.sh` brings newer versions, and leaves all of that as it is.
 
-1. **Super admin**: handle, contact email, and a setup token (`SETUP_TOKEN`) that guards `/setup` until you claim it.
-2. **Chain id**: the node's own chain id (27427 by default, or 1, 11155111, 31337, your own); or leave it for the `/setup` page.
-3. **Entropy ceremony**: is there one, and its host (for example `ceremony.zk-voting.org`).
-4. **Setup entropy**: if the ceremony is closed, paste its validated `zke1:ceremony:…` output; otherwise generate local entropy now or skip.
-5. **Site and environment**: public hostname (`VOTE_FQDN`), port, reverse proxy, database (Postgres, or JSON files without Compose), product name. Missing app secrets are generated.
-6. **Rollup**: a **local chain** in Docker Compose (the default: Anvil on chain 31337 with ZkVotingRollup deployed for you, nothing to pay or sign up for) or **an existing deployment** (`L1_RPC`, `ROLLUP_ADDRESS`, your jurisdiction id, the node key and the L2 operator key, with an L1 balance check). Optional `L1_RPC_AUTH_TOKEN` is a bearer token for an L1 RPC that requires auth; leave it empty when the endpoint does not.
-
-It never prints a secret, keeps your answers as the defaults when you run it again (a re-run with nothing changed writes nothing), and ends with the exact launch command: `docker compose up -d --build` here, the Coolify settings (`--deploy coolify`), or `npm run dev`. Then open `/setup` in the browser to create the super admin passkey and finish. Options: `./setup.sh --help` (`-y` takes every default). Details: [First launch](./voting_node/docs/self-hosting/first-launch.md), [Self-hosting](./voting_node/docs/self-hosting/README.md), [Forking and staying current](./voting_node/docs/self-hosting/forking.md).
+- [Your own server](./voting_node/docs/self-hosting/docker-compose.md)
+- [Coolify](./voting_node/docs/self-hosting/coolify.md): fork, deploy, open the site. There is nothing to type first.
+- [First launch](./voting_node/docs/self-hosting/first-launch.md), step by step
+- [A machine for proofs](./voting_node/docs/self-hosting/prover.md): which Linux machine a large civic vote needs
+- [Fork it and stay current](./voting_node/docs/self-hosting/forking.md)
 
 ## What is in this repository
 
@@ -40,10 +40,10 @@ This repository is a monorepo with four parts:
 
 | Folder | What it is | Served at |
 | --- | --- | --- |
-| [`voting_node/`](./voting_node) | The full application: Node app (`apps/node`), the L2 rollup operator (`l2/rollup`), shared packages, circuits, tools, docs, Docker Compose files. Its [README](./voting_node/README.md) is the full product and developer guide. | demo.zk-voting.org (Coolify base directory `/voting_node`) |
+| [`voting_node/`](./voting_node) | The full application: the site (`apps/node`), the L2 operator (`l2/rollup`), the prover (`prover`, Rust), what voters' and guardians' devices run (`packages/ballot`), tools, docs, Docker Compose files. Its [README](./voting_node/README.md) is the guide for developers. | demo.zk-voting.org (Coolify base directory `/voting_node`) |
 | [`site/`](./site) | Static informational landing page (HTML/CSS served by nginx). | zk-voting.org (Coolify base directory `/site`) |
-| [`zk-entropy/`](./zk-entropy) | Entropy library + CLI (keyboard, mouse, `crypto.getRandomValues`, jitter; portable `zke1:` strings) and the public entropy-ceremony web app in [`zk-entropy/ceremony`](./zk-entropy/ceremony). | ceremony.zk-voting.org (Coolify base directory `/zk-entropy`, Dockerfile `ceremony/Dockerfile`) |
-| [`smart-contracts/`](./smart-contracts) | `ZkVotingRollup` and its libraries and verifiers (Foundry, vendored `forge-std`). Hand-owned: changes to contract code are made by maintainers only. | Ethereum L1 |
+| [`zk-entropy/`](./zk-entropy) | Entropy library + CLI (keyboard, mouse, `crypto.getRandomValues`, jitter; portable `zke1:` strings) and the public entropy-ceremony web app in [`zk-entropy/ceremony`](./zk-entropy/ceremony). Made for the trusted setup of the first circuits, which was retired in December 2026. A site does not need it. | ceremony.zk-voting.org (Coolify base directory `/zk-entropy`, Dockerfile `ceremony/Dockerfile`) |
+| [`smart-contracts/`](./smart-contracts) | `ZkVotingRollupV2` and the first `ZkVotingRollup`, their libraries and verifiers (Foundry, vendored `forge-std`). Hand-owned: changes to contract code are made by maintainers only. | Ethereum L1 |
 
 `circuits` at the root is a symlink to `voting_node/circuits`, so the Foundry tests in `smart-contracts/` can still read `../circuits/fixtures`.
 
@@ -74,38 +74,38 @@ bash scripts/ceremony/ssss.sh selftest
 bash scripts/ceremony/roundtrip.sh
 ```
 
-## Canonical contract address
+## Contract address
 
-Every jurisdiction on a public chain uses **one** ZkVotingRollup deployment; a fork does not deploy
-its own. **It is not deployed on any public chain yet** (see Known limits). The address will be
-published here, in a signed release, and on [zk-voting.org](https://zk-voting.org).
+One `ZkVotingRollupV2` on Ethereum serves everybody: a site registers an L2 of its own there, which takes one transaction and nobody's
+permission. **It is not on Ethereum yet**, because it has not been audited. Its address will be published here, in a signed release,
+and on [zk-voting.org](https://zk-voting.org). On the test networks a site puts one there itself.
 
-| Contract | Role | Ethereum mainnet address |
-| --- | --- | --- |
-| `ZkVotingRollup` | Jurisdictions, elections, guardian key ceremony, ballot batches, threshold decryption of the final sum, desert mode | **TBD** |
+| Contract | Ethereum mainnet address |
+| --- | --- |
+| `ZkVotingRollupV2` | **TBD** |
 
-> **Warning:** check an address against at least two official sources (this README on `master`, a
-> signed release, zk-voting.org) before you use it. Anyone can deploy a look-alike contract.
+> **Warning:** compare an address with at least two official sources (this README on `master`, a signed release, zk-voting.org) before
+> you use it. Anyone can put up a contract that looks the same.
 
 ## Known limits
 
-Read these before you plan a real election:
+Read these before you plan a real vote:
 
-- **No batch validity circuit yet.** The circuit that proves each batch (and, recursively, each
-  voter's ballot proof) is specified but not built; the design and options are in
-  [`docs/proposals/batch-validity-circuit.md`](./docs/proposals/batch-validity-circuit.md). Until it is, the rollup settles only against
-  `MockBatchVerifier`, which exists only on the local chain (31337). The operator refuses to start
-  against a real verifier, so a public-chain civic vote is not possible yet.
-- **Eligibility is gated by the Node, not proven.** Roll membership is not proven in zero
-  knowledge. The Node issues one blind vote pass per voter on the roll and records who took a pass
-  (a poll book, never which ballot). The ballot's 0/1 and sum-to-one proofs are real and checked.
-- **Polls are weaker.** A poll is counted by your Node and can disclose interim results.
-- **Docker Compose not yet run end to end.** The same processes (Anvil, `deploy.sh`, the L2
-  operator and the Node) run one civic vote without Docker in `npm run test:fullstack`, and the
-  voter pages are checked in Chrome, but a full `docker compose up` run is still to be done.
-- **The Terms of Use are a placeholder.** `voting_node/apps/node/legal/terms.md` ships as a
-  template with bracketed fields (operator name, governing law, contacts). Fill them in and have
-  counsel review them before real voters accept.
+- **Nobody outside this project has checked it.** The circuits, the contracts and the site need a professional audit before anything
+  binding. Until then Ethereum mainnet cannot be chosen.
+- **The practice chain proves nothing to others.** It believes this server. The pages say so on every such vote.
+- **Sepolia and Hoodi** have been rehearsed on a local chain with the same contracts and real proofs, not on those networks themselves.
+- **Votes can be bought.** Voters can prove how they voted if they want to: they have the secret. Nothing here prevents that.
+- **The registrar decides who is a person**, and enough guardians together with the operator's data could open single ballots, which still
+  do not say whose they are.
+- **Making the proofs takes a strong computer** for large votes: about an hour for 10,000 ballots on 4 processors and 16 GB of memory.
+- **Votes on the first contract** (`ZkVotingRollup`, from before December 2026) go on until they are counted. That one has no proof for its
+  batches. New votes are never made there.
+- **Polls are weaker.** A poll is counted by your Node and can disclose interim results. Only sums
+  are opened, with a proof, but whoever holds the key (your site, or its guardians) could open a
+  single ballot. It does not say whose it is.
+- **The Terms of Use are a template** with gaps (operator, governing law, contacts). Fill them in under Site admin > Terms of Use and
+  have them checked by a lawyer before real voters accept them.
 
 ## Branches
 

@@ -51,7 +51,7 @@ async function createElection({ k = 2, voters = 6 } = {}) {
       startTime: BigInt(now + 2 * 3600),
       cutoffTime: BigInt(now + 30 * 24 * 3600),
       questionSizes: [3],
-      minBallots: 1,
+      minBallots: 5,
       registrar: l1.account,
       officer: l1.account,
       guardians: guardians.map((g) => g.id.key),
@@ -77,8 +77,9 @@ async function createElection({ k = 2, voters = 6 } = {}) {
 function castWith(op, election) {
   return (i, choice) => {
     const { electionId, jointKey, people } = election;
-    const ballot = bc.encryptBallot({ ctx, electionId, jointKey, optionCount: 3, choice });
-    return op.submitBallot({ electionId, nullifier: bc.nullifierOf(people[i].secret, electionId), ...ballot });
+    const nullifier = bc.nullifierOf(people[i].secret, electionId);
+    const ballot = bc.encryptBallot({ ctx, electionId, nullifier, jointKey, optionCount: 3, choice });
+    return op.submitBallot({ electionId, nullifier, ...ballot });
   };
 }
 

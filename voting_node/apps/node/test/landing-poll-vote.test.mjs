@@ -30,6 +30,11 @@ const cssPath = join(siteDir, 'styles.css');
 
 const BANNED = new RegExp("zk" + "-?" + "vote" + "|" + "zk" + "voting" + "|" + "re" + "public" + "|" + "\\bcertified\\b", "i");
 
+/** Names, and words that several languages write as English does. */
+const SAME_WORD = /^(?:Ethereum(?: L1)?|Total|Contact|Votes?)$/;
+/** Filipino has taken these over as they are, and the product says them so too. */
+const FILIPINO_TOO = /^(?:Polls?|[Bb]atch|Operator|Home|Source code|Email)$/;
+
 function pageHtml() {
   return readFileSync(pagePath, 'utf8');
 }
@@ -64,36 +69,24 @@ test('renders the poll vs vote section, both columns, and the named flow graphic
   assert.match(region, /class="ballot-compare"/);
   assert.ok(region.indexOf('id="poll-column"') < region.indexOf('id="vote-column"'));
   const name = accessibleName(region);
-  assert.match(name, /Ballot flow for a poll and a vote/);
-  assert.match(name, /final tally/i);
+  assert.match(name, /The way of a ballot in a civic vote/);
+  assert.match(name, /the guardians, who each open a part/);
   assert.doesNotMatch(name, /certified/i);
   assert.doesNotMatch(region, BANNED);
-  assert.match(region, /k-of-n guardians/);
+  assert.match(region, /several guardians open the total together, and nothing else/);
   assert.match(region, /100 voters have cast their first ballot/);
   assert.doesNotMatch(region, /100 first ballots/);
   assert.match(region, /30-minute delay/);
   assert.match(region, /30 minutes delayed/);
   assert.match(region, /fewer than 10 ballots/);
   assert.match(region, /at least 10/);
-  assert.match(region, /challenge window/i);
-  assert.match(region, /longer than zero/);
-  assert.match(region, /re-vote/);
-  assert.match(region, /including a re-vote/);
-  assert.match(region, /no padding/);
-  assert.match(region, /supplementary batch/);
+  assert.match(region, /In a civic vote it is final\. A poll can allow voting again/);
+  assert.match(region, /With too few ballots the total stays closed for good/);
   assert.match(region, /Published hourly blocks never change/);
   assert.doesNotMatch(region, /almost-live/);
   assert.doesNotMatch(region, /Results freeze/);
   assert.doesNotMatch(region, /data-i18n="pollVote\.vote\.turnout"/);
   assert.match(region, /data-i18n="pollVote\.both\.turnout"/);
-});
-
-test('Spanish coercion card places the poll sentence right after turnout', () => {
-  const dicts = catalogs();
-  assert.match(
-    lookup(dicts.es, 'why.coerceBody'),
-    /como en una encuesta\. Una encuesta también publica los recuentos por opción con ese calendario cuando 100 votantes hayan emitido su primera boleta, o al llegar el fin programado, lo que ocurra primero\./,
-  );
 });
 
 test('Spanish render keeps both columns and translates the accessible name', () => {
@@ -104,9 +97,8 @@ test('Spanish render keeps both columns and translates the accessible name', () 
   assert.match(poll, />Encuesta</);
   assert.match(vote, />Votación</);
   const name = accessibleName(region);
-  assert.match(name, /encuesta/i);
-  assert.match(name, /escrutinio final/i);
-  assert.doesNotMatch(name, /Ballot flow/);
+  assert.equal(name, `${lookup(catalogs().es, 'pollVote.flow.name')} ${lookup(catalogs().es, 'pollVote.flow.desc')}`);
+  assert.doesNotMatch(name, /The way of a ballot/);
   assert.match(html, /data-brand><span class="brand-zk">ZK<\/span><span class="brand-rest">-Voting<\/span>/);
 });
 
@@ -152,15 +144,8 @@ test('poll vs vote copy covers the same keys in all 10 locales', () => {
     assert.ok(usedSet.has(key), `landing page does not use ${key}`);
   }
   assert.equal(lookup(dicts.en, 'pollVote.vote.turnout'), undefined);
-  assert.match(lookup(dicts.en, 'pollVote.both.turnout'), /no padding/);
-  assert.match(lookup(dicts.en, 'pollVote.both.batch'), /supplementary batch/);
-  assert.match(lookup(dicts.en, 'pollVote.both.receipt'), /including a re-vote/);
-  assert.match(lookup(dicts.en, 'pollVote.both.challenge'), /longer than zero/);
   assert.match(lookup(dicts.en, 'pollVote.poll.freeze'), /Published hourly blocks never change/);
   assert.match(lookup(dicts.en, 'pollVote.poll.merge'), /at least 10/);
-  assert.match(lookup(dicts.en, 'how.s5body'), /stay as first published/);
-  assert.match(lookup(dicts.en, 'how.s5body'), /Anyone can check that the published totals match the accepted ballots/);
-  assert.match(html, /once 100 voters have cast their first ballot, or at the scheduled end, whichever comes first/);
   assert.match(html, /once 100 voters have cast their first ballot, or the scheduled end arrives, whichever comes first/);
   assert.match(html, /Counts stay hidden until 100 voters have cast their first ballot or the scheduled end arrives, whichever comes first/);
   assert.doesNotMatch(html, /or the poll ends/);
@@ -168,7 +153,6 @@ test('poll vs vote copy covers the same keys in all 10 locales', () => {
   assert.doesNotMatch(lookup(dicts.en, 'hero.lead'), /100 first ballots/);
   assert.doesNotMatch(lookup(dicts.en, 'how.s4body'), /100 first ballots/);
   assert.doesNotMatch(lookup(dicts.en, 'pollVote.poll.gate'), /100 first ballots/);
-  assert.match(html, /A poll.s published hourly blocks are designed to stay as first published/);
   assert.match(html, /data-i18n="nav\.pollVsVote"/);
   assert.equal(lookup(dicts.en, 'nav.pollVsVote'), 'Poll vs Vote');
   assert.doesNotMatch(html, /class="ballot-visual" dir="ltr"/);
@@ -192,6 +176,7 @@ test('poll vs vote copy covers the same keys in all 10 locales', () => {
       assert.doesNotMatch(value, /https?:\/\/|@[a-z0-9.-]+\.[a-z]{2,}/i, `${code} ${key}`);
       if (code === 'en') continue;
       if (key.startsWith('lang.') && key !== 'lang.label') continue;
+      if (SAME_WORD.test(value) || (code === 'fil' && FILIPINO_TOO.test(value))) continue;
       assert.notEqual(value, lookup(dicts.en, key), `${code} ${key} is an English copy`);
     }
   }
@@ -201,10 +186,6 @@ test('poll vs vote copy covers the same keys in all 10 locales', () => {
   assert.match(lookup(dicts.ko, 'pollVote.poll.name'), /[\uac00-\ud7af]/);
   assert.match(lookup(dicts.hi, 'pollVote.poll.name'), /[\u0900-\u097F]/);
 });
-
-const BOTH_TURNOUT =
-  'Turnout is public every hour for both kinds. A poll also publishes per-choice counts on a 30-minute-delayed hourly schedule once 100 voters have cast their first ballot or the poll ends.';
-const POLL_TURNOUT = 'Turnout is public every hour, as in a poll.';
 
 const TURNOUT_GATE = {
   en: { turnout: /\bturnout\b/i, gate: /\b(?:first 100 ballots|100 first ballots)\b/i, tied: /100 voters have cast their first ballot/i },
@@ -223,75 +204,40 @@ function sentencesOf(value) {
   return value.split(/[.!?。！？।۔]+/).map((part) => part.trim()).filter(Boolean);
 }
 
-test('turnout, re-voting and privacy copy match the agreed wording', () => {
+/** What the website said of the design before the second contract, in each language. */
+const OLD_DESIGN = {
+  en: /mock verifier|challenge window|supplementary batch|Shamir|summing ciphertexts|hash\(L2 ID/i,
+  es: /verificador simulado|ventana de (?:impugnación|disputa)|lote (?:suplementario|complementario)|Shamir/i,
+  fr: /vérificateur fictif|fenêtre de contestation|lot (?:supplémentaire|complémentaire)|Shamir/i,
+  pt: /verificador simulado|janela de contestação|lote (?:suplementar|complementar)|Shamir/i,
+  zh: /模拟验证器|补充批次|Shamir/i,
+  ar: /المُحقق الوهمي|الدفعة التكميلية|Shamir|شامير/i,
+  ko: /모의 검증기|보충 배치|Shamir|샤미르/i,
+  hi: /नकली सत्यापक|पूरक बैच|Shamir|शमीर/i,
+  vi: /xác minh giả|lô bổ sung|Shamir/i,
+  fil: /kunwang tagapagpatunay|karagdagang batch|Shamir/i,
+};
+
+test('the website says what the software does, and what it does not', () => {
   const html = pageHtml();
   const dicts = catalogs();
-  const voterKeys = ['hero.lead', 'why.publicBody', 'why.coerceBody', 'who.clubsBody', 'who.auditorsBody', 'how.s4body', 'pollVote.poll.gate'];
-  for (const key of ['hero.lead', 'why.publicBody', 'who.clubsBody', 'who.auditorsBody']) {
-    assert.match(lookup(dicts.en, key), /Turnout is published on a delayed hourly schedule for both kinds\./);
-    assert.match(lookup(dicts.en, key), /once 100 voters have cast their first ballot, or at the scheduled end, whichever comes first/);
-  }
-  assert.match(lookup(dicts.en, 'how.s4body'), /once 100 voters have cast their first ballot, or the scheduled end arrives, whichever comes first/);
-  assert.match(lookup(dicts.en, 'pollVote.poll.gate'), /until 100 voters have cast their first ballot or the scheduled end arrives, whichever comes first/);
-  assert.match(
-    lookup(dicts.en, 'why.coerceBody'),
-    /as in a poll\. A poll also publishes per-choice counts on that schedule once 100 voters have cast their first ballot, or at the scheduled end, whichever comes first\./,
-  );
-  for (const key of ['why.oneBody', 'how.s3body', 'pollVote.both.revote']) {
-    assert.match(lookup(dicts.en, key), /The operator decides at creation whether re-voting is allowed, and that setting can't be changed afterward\./);
-    assert.match(lookup(dicts.en, key), /If not, a second ballot is rejected\./);
-  }
-  assert.match(lookup(dicts.en, 'hero.lead'), /That setting can't be changed afterward\./);
-  assert.match(lookup(dicts.en, 'hero.lead'), /Individual choices are designed not to be published\./);
-  assert.match(lookup(dicts.en, 'hero.lead'), /\(tests currently use a mock verifier\)/);
-  assert.match(lookup(dicts.en, 'why.privateBody'), /designed so they don't show how you voted/);
-  assert.match(lookup(dicts.en, 'vision.l2p2'), /with the mock verifier in tests, this check is not yet enforced/);
-  assert.match(html, /designed so they don't show how you voted/);
-  assert.match(html, /with the mock verifier in tests, this check is not yet enforced/);
-  assert.equal(lookup(dicts.en, 'hero.title'), 'Ballots designed so nobody can read them.');
-  assert.match(html, /Ballots designed so nobody can read them/);
-  assert.match(lookup(dicts.en, 'pollVote.vote.guardians'), /The design gives the operator no key share\./);
-  assert.match(lookup(dicts.en, 'pollVote.vote.keyL2'), /public key posted on the L2/);
-  assert.match(lookup(dicts.en, 'pollVote.vote.shamir'), /Shamir/);
-  assert.match(html, /data-i18n="pollVote.vote.keyL2"/);
-  assert.match(html, /data-i18n="pollVote.vote.shamir"/);
-  const keyL2At = html.indexOf('data-i18n="pollVote.vote.keyL2"');
-  const shamirAt = html.indexOf('data-i18n="pollVote.vote.shamir"');
-  assert.ok(keyL2At !== -1 && shamirAt !== -1 && keyL2At < shamirAt);
-  for (const banned of [/Nobody's choice is ever published/, /can't show how you voted/, /Individual choices are not published/, /Turnout is public every hour/, /or the poll ends/, /locked until the election ends/]) {
-    assert.doesNotMatch(html, banned);
-  }
-  const marks = {
-    en: { voters: /100 voters have cast their first ballot/, end: /or (?:at the scheduled end|the scheduled end arrives), whichever comes first/, locked: /that setting can't be changed afterward/i, l2p2: /mock verifier in tests/, privateBody: /designed so they don't show how you voted/ },
-    es: { voters: /100 votantes hayan emitido su primera boleta/, end: /o (?:al llegar|llegue) el fin programado, lo que ocurra primero/, locked: /no se puede cambiar después/, l2p2: /verificador simulado/, privateBody: /no mostrar cómo votaste/ },
-    fr: { voters: /100 votants (?:ont|aient) déposé leur premier bulletin/, end: /ou (?:à l'arrivée de la fin prévue|que la fin prévue arrive), selon ce qui arrive en premier/, locked: /ne peut plus être modifié par la suite/, l2p2: /vérificateur fictif/, privateBody: /ne pas révéler votre vote/ },
-    pt: { voters: /100 eleitores (?:tiverem|tenham) enviado sua primeira cédula/, end: /ou (?:ao chegar|chegue) o fim previsto, o que vier primeiro/, locked: /não pode ser alterada depois/, l2p2: /verificador simulado/, privateBody: /não mostrar como você votou/ },
-    zh: { voters: /100 位投票人投出第一张选票/, end: /预定结束(?:时|之前)（以先到者为准）/, locked: /该设置之后不能更改/, l2p2: /模拟验证器/, privateBody: /不显示你如何投票/ },
-    ar: { voters: /100 ناخب بأوراقهم الأولى/, end: /أو (?:عند حلول|تحل) النهاية المقررة، أيهما أسبق/, locked: /لا يمكن تغيير هذا الإعداد بعد ذلك/, l2p2: /المُحقق الوهمي/, privateBody: /لا تُظهر كيف صوّتّ/ },
-    ko: { voters: /100명의 투표자가 자신의 첫 투표용지/, end: /예정된 종료(?: 시점에, 먼저 오는 쪽|가 올 때까지\(먼저 오는 쪽\))/, locked: /이후에는 바꿀 수 없습니다/, l2p2: /모의 검증기/, privateBody: /어떻게 투표했는지/ },
-    hi: { voters: /100 मतदाता अपना पहला मतपत्र/, end: /या तय समाप्ति आ जाए, जो पहले हो/, locked: /बाद में नहीं बदली जा सकती/, l2p2: /नकली सत्यापक/, privateBody: /आपने कैसे वोट किया/ },
-    vi: { voters: /100 cử tri đã bỏ lá phiếu đầu tiên của mình/, end: /thời điểm kết thúc dự kiến(?: đến)?, tùy điều nào đến trước/, locked: /không thể thay đổi sau đó/, l2p2: /xác minh giả/, privateBody: /bạn đã bầu thế nào/ },
-    fil: { voters: /100 botante ng kanilang unang balota/, end: /(?:pagdating ng|dumating ang) nakatakdang pagtatapos, alinman ang mauna/, locked: /hindi na mababago ang setting na iyon pagkatapos/i, l2p2: /kunwang tagapagpatunay/, privateBody: /kung paano ka bumoto/ },
-  };
+  const en = (key) => lookup(dicts.en, key);
+  // The limits, in plain words.
+  assert.match(en('host.statusBody'), /nobody outside the project has audited it yet/);
+  assert.match(en('host.statusBody'), /Don't use it for a binding election today\./);
+  assert.match(en('why.coerceBody'), /No software can protect somebody who is watched while they vote\./);
+  for (const key of ['why.oneBody', 'how.s3body', 'pollVote.both.revote']) assert.match(en(key), /and it is final|it is final\./, key);
+  assert.equal(en('hero.title'), 'Ballots designed so nobody can read them.');
+  for (const banned of [/Nobody's choice is ever published/, /can't show how you voted/, /Turnout is public every hour/, /or the poll ends/]) assert.doesNotMatch(html, banned);
+  assert.doesNotMatch(html.replace(/ data-i18n(?:-\w+)*="[^"]*"/g, ''), OLD_DESIGN.en);
   for (const code of LOCALE_CODES) {
-    const mark = marks[code];
-    for (const key of voterKeys) {
-      assert.match(lookup(dicts[code], key), mark.voters, `${code} ${key}`);
-      assert.match(lookup(dicts[code], key), mark.end, `${code} ${key}`);
-    }
-    for (const key of ['hero.lead', 'why.oneBody', 'how.s3body', 'pollVote.both.revote']) {
-      assert.match(lookup(dicts[code], key), mark.locked, `${code} ${key}`);
-    }
-    assert.match(lookup(dicts[code], 'vision.l2p2'), mark.l2p2, `${code} vision.l2p2`);
-    assert.match(lookup(dicts[code], 'why.privateBody'), mark.privateBody, `${code} why.privateBody`);
     const rules = TURNOUT_GATE[code];
     for (const key of flattenKeys(dicts[code])) {
-      for (const sentence of sentencesOf(lookup(dicts[code], key))) {
+      const value = lookup(dicts[code], key);
+      assert.doesNotMatch(value, OLD_DESIGN[code], `${code} ${key} describes the old design`);
+      for (const sentence of sentencesOf(value)) {
         assert.doesNotMatch(sentence, rules.gate, `${code} ${key} counts the first 100 ballots: ${sentence}`);
-        assert.ok(
-          !(rules.turnout.test(sentence) && rules.tied.test(sentence)),
-          `${code} ${key} ties turnout to the gate: ${sentence}`,
-        );
+        assert.ok(!(rules.turnout.test(sentence) && rules.tied.test(sentence)), `${code} ${key} ties turnout to the gate: ${sentence}`);
       }
     }
   }
@@ -307,6 +253,7 @@ test('comparison stacks on a narrow screen and motion can be reduced', () => {
   assert.match(css, /\.lang-label select:focus-visible\{outline:2px solid var\(--accent2\);outline-offset:2px\}/);
   assert.match(css, /\.mini-ballot text\{direction:ltr;unicode-bidi:isolate\}/);
   assert.match(css, /\.vz-svg text\{[^}]*direction:ltr;unicode-bidi:isolate\}/);
+  assert.match(css, /html\[dir="rtl"\] \.vz-svg text,html\[dir="rtl"\] \.mini-ballot text\{direction:rtl\}/);
   assert.match(css, /html\[dir="rtl"\] \.eyebrow\{letter-spacing:0\}/);
   assert.match(css, /html\[dir="rtl"\] \.ballot-visual\{transform:scaleX\(-1\)\}/);
 });

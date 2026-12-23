@@ -1,0 +1,31 @@
+[package]
+name = "zk-voting-client"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+description = "NOT FOR PROFIT. What voters and guardians run on their own devices: ballots with their proofs, key ceremony, opening a result."
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+zk-voting-prover = { path = "..", default-features = false }
+plonky2 = { version = "1.1.0", default-features = false, features = ["std"] }
+serde_json = "1"
+sha2 = "0.10"
+anyhow = "1"
+num = "0.4"
+getrandom = "0.2"
+
+# One source of randomness for all libraries, and no browser glue: see random/lib.rs.
+[patch.crates-io]
+getrandom = { path = "random/v02" }
+getrandom_04 = { package = "getrandom", path = "random/v04" }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

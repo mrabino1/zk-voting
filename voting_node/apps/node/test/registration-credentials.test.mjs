@@ -20,6 +20,7 @@ const account1 = mnemonicToAccount(MNEMONIC, { addressIndex: 1 });
 
 let tmp;
 let app;
+let store;
 let server;
 let base;
 const adminJar = {};
@@ -107,6 +108,7 @@ describe('registration approval and revocable credentials', () => {
       credentialProviderId: 'demo-dmv',
     });
     app = created.app;
+    store = created.store;
     server = await listen(app);
     base = `http://127.0.0.1:${server.address().port}`;
     const admin = await api('POST', '/api/auth/dev-login', {
@@ -324,6 +326,9 @@ describe('registration approval and revocable credentials', () => {
     assert.equal(loginExpired.status, 403);
     assert.equal(loginExpired.json.code, 'CREDENTIAL_EXPIRED');
 
+    // The number says who; a code to an address on the account proves it (sign-in-ways.test.mjs).
+    assert.equal((await api('POST', '/api/auth/civic-id/login', { body: { kind: 'drivers_license', issuer: 'US-NV', documentNumber: 'NV-LIVE-2222' }, jar: {} })).status, 404);
+    await store.addAuthMethod(voterId, { type: 'email', email: 'licensed@example.org', verified: true });
     const loginLive = await api('POST', '/api/auth/civic-id/login', {
       body: { kind: 'drivers_license', issuer: 'US-NV', documentNumber: 'NV-LIVE-2222' },
       jar: {},

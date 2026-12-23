@@ -2,6 +2,8 @@
  * NOT FOR PROFIT — civic public good, not a commercial product.
  * zk-voting ceremony coordinator. Platform super admin only (the Node
  * enforces this on every /api/ceremony-admin route; this page only mirrors it).
+ * Retired in December 2026: the forms for a new ceremony show only where the Node
+ * still takes one (CEREMONY_ALLOW_NEW=1, for tests). Old ones can be finished and read.
  * TODO(manage_ceremony): when a delegable manage_ceremony capability exists,
  * gate on it here and in apps/node/src/routes/ceremony.mjs.
  */
@@ -285,7 +287,7 @@ function finalizeForm(c) {
           const out = await api(`/api/ceremony-admin/ceremonies/${c.id}/finalize`, { method: "POST", json: { iterations: Number(iters.value) } });
           const job = await waitForJob(out.job.id, { intervalMs: 2000 });
           if (job.status !== "done") throw new Error(job.error || "finalize failed");
-        }, "Finalized. The exports are ready for review.");
+        }, "Finalized.");
       },
     },
     el("h4", {}, "Apply the beacon and export"),
@@ -429,7 +431,7 @@ function ceremonyCard(c) {
   const actions = [];
   const btn = (text, path, ok, cls = "btn") =>
     el("button", { class: cls, type: "button", onClick: () => run(() => api(`/api/ceremony-admin/ceremonies/${c.id}/${path}`, { method: "POST", json: {} }), ok) }, text);
-  if (c.status === "draft") actions.push(btn("Open for contributions", "open", "Ceremony opened."));
+  if (c.status === "draft" && options.allowNew) actions.push(btn("Open for contributions", "open", "Ceremony opened."));
   if (c.status === "open") {
     const enough = c.contributions.length >= c.minContributions;
     actions.push(
@@ -519,7 +521,7 @@ function ceremonyCard(c) {
       ? el(
           "div",
           {},
-          el("h4", {}, "Exports (pending human review)"),
+          el("h4", {}, "Exports (not to be used)"),
           el("p", { class: "field-hint" }, "Stored in this Node's data directory. Not deployed and not copied into smart-contracts/."),
           el("ul", { class: "link-rows" }, ...Object.entries(c.exported.files).map(([f, sha]) => el("li", {}, el("a", { href: `/api/ceremonies/${c.id}/export/${encodeURIComponent(f)}`, download: f }, f), " ", hashCode(sha, "SHA-256"))))
         )
@@ -566,15 +568,18 @@ async function render() {
     }
   }
   const focusId = document.activeElement?.id;
-  fill(root, 
+  const makes = options.allowNew;
+  fill(root,
     el(
       "section",
       { class: "panel", "aria-labelledby": "list-h" },
-      el("h2", { id: "list-h" }, "3. Ceremonies"),
-      ceremonies.length ? el("div", { class: "stack" }, ...ceremonies.map(ceremonyCard)) : el("p", { class: "empty" }, "No ceremonies yet. Add inputs, then create one per production circuit.")
+      el("h2", { id: "list-h" }, makes ? "3. Ceremonies" : "Ceremonies"),
+      ceremonies.length
+        ? el("div", { class: "stack" }, ...ceremonies.map(ceremonyCard))
+        : el("p", { class: "empty" }, makes ? "No ceremonies yet. Add inputs, then create one." : "There is none on this site, and a new one cannot be started.")
     ),
-    inputsPanel(),
-    createPanel()
+    makes ? inputsPanel() : null,
+    makes ? createPanel() : null
   );
   if (focusId) document.getElementById(focusId)?.focus();
 }

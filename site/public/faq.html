@@ -54,7 +54,7 @@
   <link rel="icon" href="/favicon-32.png?v=ac966d961d" type="image/png" sizes="32x32">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=c968590ce2" sizes="180x180">
   <link rel="manifest" href="/site.webmanifest">
-  <link rel="stylesheet" href="/styles.css?v=75f16a0e4f">
+  <link rel="stylesheet" href="/styles.css?v=8bf074e0b9">
 </head>
 <body>
   <!-- NOT FOR PROFIT: civic public good, not a commercial product. No tracking, no third-party assets. -->
@@ -123,11 +123,11 @@
           <p class="eyebrow" data-i18n="faq.group.start">Getting started</p>
           <h1 data-i18n="faq.welcome.title">Welcome</h1>
           <p class="docs-lede" data-i18n="faq.welcome.lede">Notes for voters, officials, and people deciding whether to host a node. This is not a lending protocol. There is nothing to deposit.</p>
-          <p data-i18n="faq.welcome.p1">ZK-Voting is a not-for-profit, open-source way for a group to run its own elections and polls. A civic election is one person, one vote, and the choice is designed to stay unpublished. Separately, a host can run an advisory token signal on Ethereum mainnet. That signal is not a civic election: weight comes from an ERC-20 at one finalized block, there is no registration, signing is free, and the choice stays public.</p>
+          <p data-i18n="faq.welcome.p1">ZK-Voting is a not-for-profit, open-source way for a group to run its own elections and polls. A civic vote is one person, one vote, and only its total is opened. Separately, a host can run an advisory token signal on Ethereum mainnet. That signal is not a civic election: weight comes from an ERC-20 at one finalized block, there is no registration, signing is free, and the choice stays public.</p>
           <p data-i18n="faq.welcome.p2">These pages follow the landing page. They explain how a poll differs from a vote, what is public, what is designed to stay private, and how a group hosts its own node. They are not a promise that a deploy satisfies an elections statute.</p>
           <aside class="docs-callout">
             <h2 data-i18n="faq.welcome.disclaimerTitle">Disclaimer</h2>
-            <p data-i18n="faq.welcome.disclaimer">This site is general information. It is not legal advice and it is not a certification. ZK-Voting is under active development. Tests use a mock verifier, and the trusted-setup ceremony has not happened. Do not use it for a binding election today. Passing a vote never auto-executes anything.</p>
+            <p data-i18n="faq.welcome.disclaimer">This site is general information. It is not legal advice and it is not a certification. ZK-Voting is under active development, and nobody outside the project has audited it yet. Do not use it for a binding election today. Passing a vote never auto-executes anything.</p>
           </aside>
           <p class="docs-pager">
             <a class="docs-next" href="#quick-links"><span data-i18n="faq.pager.next">Next</span><strong data-i18n="faq.quick-links.nav">Quick Links</strong></a>
@@ -219,29 +219,29 @@
             <dt id="gloss-signal" data-i18n="faq.glossary.signal.term">Token signal</dt>
             <dd data-i18n="faq.glossary.signal.def">An advisory poll weighted by an ERC-20 at one finalized Ethereum block. There is no registration, and the choice stays public. It does not use the civic L2.</dd>
             <dt id="gloss-poll" data-i18n="faq.glossary.poll.term">Poll</dt>
-            <dd data-i18n="faq.glossary.poll.def">A civic contest that publishes per-choice counts on a delayed hourly schedule after a gate. Turnout uses that same hourly schedule.</dd>
+            <dd data-i18n="faq.glossary.poll.def">A contest that the site counts. It publishes per-choice counts and turnout by the hour, with a delay, after a gate.</dd>
             <dt id="gloss-vote" data-i18n="faq.glossary.vote.term">Vote</dt>
-            <dd data-i18n="faq.glossary.vote.def">A civic contest that keeps choices sealed until the deadline. Turnout is published on a delayed hourly schedule. There are no interim per-choice counts.</dd>
+            <dd data-i18n="faq.glossary.vote.def">A civic vote: a contest that is counted on Ethereum. Nobody sees how it stands before the end, and only its total is ever opened.</dd>
             <dt id="gloss-roll" data-i18n="faq.glossary.roll.term">Roll</dt>
-            <dd data-i18n="faq.glossary.roll.def">The eligible set for one election. It stores identity commitments, not names, wallet addresses, or document numbers.</dd>
-            <dt id="gloss-commitment" data-i18n="faq.glossary.commitment.term">Identity commitment</dt>
-            <dd data-i18n="faq.glossary.commitment.def">The value written on the roll. It is not a wallet address and not a document number.</dd>
-            <dt id="gloss-revote" data-i18n="faq.glossary.revote.term">Re-vote</dt>
-            <dd data-i18n="faq.glossary.revote.def">The operator decides at creation whether re-voting is allowed, and that setting can't be changed afterward. If it is allowed, the last ballot before the deadline counts. If not, a second ballot is rejected.</dd>
+            <dd data-i18n="faq.glossary.roll.def">The people who may vote in one election, as numbers. It holds no names, wallet addresses, or document numbers.</dd>
+            <dt id="gloss-commitment" data-i18n="faq.glossary.commitment.term">Entry on the roll</dt>
+            <dd data-i18n="faq.glossary.commitment.def">A number that the voter's own device makes for one election. It is not a wallet address and not a document number, and in another election the same person has another one.</dd>
+            <dt id="gloss-revote" data-i18n="faq.glossary.revote.term">Voting again</dt>
+            <dd data-i18n="faq.glossary.revote.def">Not possible in a civic vote: each person has one ballot, and it is final. A poll can allow it, if the site has chosen so before the start. Then the last ballot counts.</dd>
             <dt id="gloss-gate" data-i18n="faq.glossary.gate.term">Gate</dt>
             <dd data-i18n="faq.glossary.gate.def">For a poll, choice counts stay hidden until 100 voters have cast their first ballot, or the scheduled end arrives, whichever comes first.</dd>
             <dt id="gloss-block" data-i18n="faq.glossary.block.term">Hourly block</dt>
             <dd data-i18n="faq.glossary.block.def">A published slice of a poll's per-choice counts. An hour with fewer than 10 ballots merges forward until a block has at least 10. A published block is designed to stay as first published.</dd>
             <dt id="gloss-receipt" data-i18n="faq.glossary.receipt.term">Receipt</dt>
-            <dd data-i18n="faq.glossary.receipt.def">Evidence that a ballot was accepted. It is hashes, designed so it doesn't show how you voted.</dd>
+            <dd data-i18n="faq.glossary.receipt.def">Shows that a ballot was accepted. It doesn't show how you voted.</dd>
             <dt id="gloss-guardian" data-i18n="faq.glossary.guardian.term">Guardian</dt>
-            <dd data-i18n="faq.glossary.guardian.def">One of the k-of-n parties who can decrypt a vote only as an aggregate at the deadline. The design gives the operator no key share.</dd>
+            <dd data-i18n="faq.glossary.guardian.def">Somebody who holds a part of the key of a civic vote. Several guardians together open its total after the end, and Ethereum accepts nothing but a total with a proof. The operator has no part of the key.</dd>
             <dt id="gloss-l2" data-i18n="faq.glossary.l2.term">Civic L2</dt>
-            <dd data-i18n="faq.glossary.l2.def">A purpose-built sequencer and prover a group runs for its own elections. It settles batches to Ethereum. It is not a general-purpose chain.</dd>
-            <dt id="gloss-uuid" data-i18n="faq.glossary.uuid.term">Election UUID</dt>
-            <dd data-i18n="faq.glossary.uuid.def">The public id of one election, unique within that L2. Ethereum keys a batch by hash of the L2 id and this UUID.</dd>
-            <dt id="gloss-mock" data-i18n="faq.glossary.mock.term">Mock verifier</dt>
-            <dd data-i18n="faq.glossary.mock.def">The stand-in used in tests for a real proof check. With it, rejection of a voter who is not pre-approved is not yet enforced.</dd>
+            <dd data-i18n="faq.glossary.l2.def">What a group runs for its own civic votes: an operator that takes encrypted ballots, adds them up, and brings them to Ethereum with a proof. It is not a general-purpose chain.</dd>
+            <dt id="gloss-uuid" data-i18n="faq.glossary.uuid.term">Prover</dt>
+            <dd data-i18n="faq.glossary.uuid.def">The program that proves that encrypted ballots were added up rightly. It runs on the group's server, or on a Linux machine of its own for larger votes. It never sees how anybody voted.</dd>
+            <dt id="gloss-mock" data-i18n="faq.glossary.mock.term">Practice chain</dt>
+            <dd data-i18n="faq.glossary.mock.def">A small chain that comes with every node, for trying things out. Its contract believes the node, and the pages say so on every such vote.</dd>
           </dl>
           <p class="docs-pager">
             <a class="docs-prev" href="#quick-links"><span data-i18n="faq.pager.prev">Previous</span><strong data-i18n="faq.quick-links.nav">Quick Links</strong></a>
@@ -264,19 +264,19 @@
             <a href="#general-admin" data-i18n="faq.general.admin.q">Does anyone control every election?</a>
           </nav>
           <h2 id="general-what" data-i18n="faq.general.what.q">What is ZK-Voting?</h2>
-          <p data-i18n="faq.general.what.a">A not-for-profit, open-source voting system any group can run itself. Zero-knowledge proofs are designed to show that only eligible people voted, each one once, and that the published tally matches the ballots. Tests currently use a mock verifier. Individual choices are designed not to be published.</p>
+          <p data-i18n="faq.general.what.a">A not-for-profit, open-source voting system any group can run itself. Zero-knowledge proofs show that only people on the roll have voted, each one once, and that the total is the sum of their ballots. Individual choices are never published. Nobody outside the project has audited it yet.</p>
           <h2 id="general-features" data-i18n="faq.general.features.q">What are the key features?</h2>
-          <p data-i18n="faq.general.features.a">Self-hosting, and one person, one vote on a civic election. A separate advisory token signal that is not a secret ballot. Polls with delayed hourly choice counts after a gate, and votes that stay sealed until the deadline. Public registration and disqualification codes. Receipts that are hashes. An AGPL license, no fee for voters, and no product token.</p>
+          <p data-i18n="faq.general.features.a">Self-hosting with everything chosen in the browser, and one person, one vote in a civic vote that Ethereum checks. Polls that show how they stand by the hour, after a gate. A separate advisory token signal that is not a secret ballot. Public reasons for whoever was refused. Receipts that don't show how you voted. Ten languages. An AGPL license, no fee for voters, and no product token.</p>
           <h2 id="general-who" data-i18n="faq.general.who.q">Who is it for?</h2>
           <p data-i18n="faq.general.who.a">Any body that needs a roll, a ballot, and a result people can check: cities, counties, unions, cooperatives, boards, schools, clubs, and observers.</p>
           <h2 id="general-fees" data-i18n="faq.general.fees.q">What are the fees?</h2>
           <p data-i18n="faq.general.fees.a">Voters are not charged. There is no deposit, no origination fee, and no interest. A host pays for its own servers. On the civic L2, the operator's minimally funded Ethereum key pays to submit batches. On a token signal, signing a ballot is free. Delegating that token is the transaction that costs gas.</p>
           <h2 id="general-audit" data-i18n="faq.general.audit.q">Has it been audited?</h2>
-          <p data-i18n="faq.general.audit.a">Not as a finished system. The code is public under AGPL-3.0-or-later. Tests use a mock verifier, the first proving path is in progress, and the trusted-setup ceremony has not happened. There is no paid bug-bounty program.</p>
+          <p data-i18n="faq.general.audit.a">No. Nobody outside the project has audited it yet. The code is public under AGPL-3.0-or-later. Until then civic votes run on a practice chain or a test network only. There is no paid bug-bounty program.</p>
           <h2 id="general-down" data-i18n="faq.general.down.q">What if this website goes down?</h2>
           <p data-i18n="faq.general.down.a">This website only explains the project. A group's election runs on the node that group hosts. The software is open source, so someone else can serve the same pages from the repository. A node can also stay on a private network.</p>
           <h2 id="general-admin" data-i18n="faq.general.admin.q">Does anyone control every election?</h2>
-          <p data-i18n="faq.general.admin.a">No. Each group runs its own node and owns its roll. Officials on that node create elections, freeze the roll, record disqualifications, and post the tally. Those jobs are not a back door that publishes choices.</p>
+          <p data-i18n="faq.general.admin.a">No. Each group runs its own node and owns its roll. Officials on that node make votes, admit people, and record a public reason when they refuse somebody. None of that is a back door that shows choices, and in a civic vote none of them can change the result.</p>
           <p class="docs-pager">
             <a class="docs-prev" href="#glossary"><span data-i18n="faq.pager.prev">Previous</span><strong data-i18n="faq.glossary.nav">Glossary</strong></a>
             <a class="docs-next" href="#elections"><span data-i18n="faq.pager.next">Next</span><strong data-i18n="faq.elections.nav">Elections</strong></a>
@@ -295,11 +295,11 @@
             <a href="#elections-districts" data-i18n="faq.elections.districts.q">Can districts be nested?</a>
           </nav>
           <h2 id="elections-what" data-i18n="faq.elections.what.q">What is an election here?</h2>
-          <p data-i18n="faq.elections.what.a">A contest with a roll, a ballot, and a published result. When it is created, the operator chooses a poll or a vote, and whether re-voting is allowed. That setting can't be changed afterward.</p>
+          <p data-i18n="faq.elections.what.a">A contest with a roll, a ballot, and a published result. Whoever makes it chooses a poll or a civic vote. Once people vote, nothing about it can change.</p>
           <h2 id="elections-many" data-i18n="faq.elections.many.q">Can one node run many elections?</h2>
           <p data-i18n="faq.elections.many.a">Yes. One civic L2 can hold any number of elections. Anyone can run a civic L2, and there is no limit on how many exist.</p>
           <h2 id="elections-id" data-i18n="faq.elections.id.q">How is an election identified?</h2>
-          <p data-i18n="faq.elections.id.a">By an election UUID, unique within that L2. Batches settled to Ethereum are keyed by hash of the L2 id and the election UUID, so two groups do not share a record just by reusing a name.</p>
+          <p data-i18n="faq.elections.id.a">By a number of its own on the site. A civic vote also has a number on the shared contract, under the number of the group's L2, so two groups do not share a record just by using the same name.</p>
           <h2 id="elections-districts" data-i18n="faq.elections.districts.q">Can districts be nested?</h2>
           <p data-i18n="faq.elections.districts.a">Yes. A city, county, or district can run elections and referendums with nested districts, measures, and articles. That structure lives on the group's roll. It is not a separate chain.</p>
           <p class="docs-pager">
@@ -320,9 +320,9 @@
             <a href="#registration-token" data-i18n="faq.registration.token.q">Does a token balance put me on the roll?</a>
           </nav>
           <h2 id="registration-join" data-i18n="faq.registration.join.q">How does someone join a civic election?</h2>
-          <p data-i18n="faq.registration.join.a">They register with a passkey, a wallet, email, or an ID. The roll stores an identity commitment. Registering for one election does not enroll someone in every contest on the node.</p>
+          <p data-i18n="faq.registration.join.a">They register with a passkey or an email code; a site can offer Ethereum wallets as well. An official admits them. Registering for one election does not enroll someone in every contest on the node.</p>
           <h2 id="registration-stored" data-i18n="faq.registration.stored.q">What is stored on the roll?</h2>
-          <p data-i18n="faq.registration.stored.a">An identity commitment. Not a name, not a wallet address, and not a document number.</p>
+          <p data-i18n="faq.registration.stored.a">A number that the voter's own device has made for this election. Not a name, not a wallet address, and not a document number.</p>
           <h2 id="registration-deposit" data-i18n="faq.registration.deposit.q">Is registration a deposit?</h2>
           <p data-i18n="faq.registration.deposit.a">No. Nothing of value is locked, escrowed, or lent. There is no collateral and no price bucket.</p>
           <h2 id="registration-token" data-i18n="faq.registration.token.q">Does a token balance put me on the roll?</h2>
@@ -345,13 +345,13 @@
             <a href="#ballots-back" data-i18n="faq.ballots.back.q">What do I get back?</a>
           </nav>
           <h2 id="ballots-cast" data-i18n="faq.ballots.cast.q">How is a ballot cast?</h2>
-          <p data-i18n="faq.ballots.cast.a">The voter marks a choice and submits a proof designed to show they are on the frozen roll and not disqualified. Voters are not charged for that submission.</p>
+          <p data-i18n="faq.ballots.cast.a">The voter marks a choice. Their own device closes the ballot, proves that it is valid and comes from somebody on the roll, and sends it without a name. Voters are not charged for that.</p>
           <h2 id="ballots-change" data-i18n="faq.ballots.change.q">Can I change my vote?</h2>
-          <p data-i18n="faq.ballots.change.a">Only if the operator allowed re-voting when the election was created. The operator decides at creation whether re-voting is allowed, and that setting can't be changed afterward. If it is allowed, the last ballot before the deadline counts. If not, a second ballot is rejected.</p>
+          <p data-i18n="faq.ballots.change.a">Not in a civic vote: each person has one ballot, and it is final. A poll can allow it, if the site has chosen so before the start. Then the last ballot counts.</p>
           <h2 id="ballots-proof" data-i18n="faq.ballots.proof.q">What does the proof show?</h2>
-          <p data-i18n="faq.ballots.proof.a">That an eligible person voted, once, in the way that election allows, and that the ballot is well formed. It is designed not to show which option was marked. With the mock verifier in tests, this check is not yet enforced.</p>
+          <p data-i18n="faq.ballots.proof.a">That the ballot comes from somebody on the roll who has not voted yet, and that it is well formed. It doesn't show who that is, or which option was marked. Ethereum accepts nothing without it.</p>
           <h2 id="ballots-back" data-i18n="faq.ballots.back.q">What do I get back?</h2>
-          <p data-i18n="faq.ballots.back.a">A receipt of hashes, designed so it doesn't show how you voted. Every ballot, including a re-vote, gets one.</p>
+          <p data-i18n="faq.ballots.back.a">A receipt that shows that your ballot is there. It doesn't show how you voted.</p>
           <p class="docs-pager">
             <a class="docs-prev" href="#registration"><span data-i18n="faq.pager.prev">Previous</span><strong data-i18n="faq.registration.nav">Registration</strong></a>
             <a class="docs-next" href="#polls"><span data-i18n="faq.pager.next">Next</span><strong data-i18n="faq.polls.nav">Polls</strong></a>
@@ -361,7 +361,7 @@
         <article class="docs-page" id="polls">
           <p class="eyebrow" data-i18n="faq.group.faqs">FAQs</p>
           <h1 data-i18n="faq.polls.title">Polls</h1>
-          <p class="docs-lede" data-i18n="faq.polls.lede">A civic contest that can show running choice counts, on a delay, after a gate.</p>
+          <p class="docs-lede" data-i18n="faq.polls.lede">A contest that the site counts, and that can show how it stands by the hour, after a gate.</p>
           <nav class="docs-onpage" aria-labelledby="polls-onpage">
             <p id="polls-onpage" data-i18n="faq.onThisPage">On this page</p>
             <a href="#polls-what" data-i18n="faq.polls.what.q">What is a poll?</a>
@@ -370,13 +370,13 @@
             <a href="#polls-blocks" data-i18n="faq.polls.blocks.q">Do published hourly blocks change?</a>
           </nav>
           <h2 id="polls-what" data-i18n="faq.polls.what.q">What is a poll?</h2>
-          <p data-i18n="faq.polls.what.a">A civic contest that publishes per-choice counts on a delayed hourly schedule after a gate. Turnout is published on a delayed hourly schedule for both a poll and a vote.</p>
+          <p data-i18n="faq.polls.what.a">A contest that the site counts. It publishes per-choice counts and turnout by the hour, with a delay, after a gate. It is quicker to make than a civic vote, and its privacy is weaker: the site could open a single ballot, though the ballot doesn't say whose it is.</p>
           <h2 id="polls-when" data-i18n="faq.polls.when.q">When do choice counts appear?</h2>
           <p data-i18n="faq.polls.when.a">Once 100 voters have cast their first ballot, or at the scheduled end, whichever comes first. Each hour publishes 30 minutes after it closes.</p>
           <h2 id="polls-small" data-i18n="faq.polls.small.q">What if an hour is small?</h2>
           <p data-i18n="faq.polls.small.a">An hour with fewer than 10 ballots merges forward until a block has at least 10.</p>
           <h2 id="polls-blocks" data-i18n="faq.polls.blocks.q">Do published hourly blocks change?</h2>
-          <p data-i18n="faq.polls.blocks.a">No. Published hourly blocks are designed to stay as first published. If re-voting was allowed, replacement ballots show up only in the final tally.</p>
+          <p data-i18n="faq.polls.blocks.a">No. If voting again is allowed, replaced ballots show up only in the final count.</p>
           <p class="docs-pager">
             <a class="docs-prev" href="#ballots"><span data-i18n="faq.pager.prev">Previous</span><strong data-i18n="faq.ballots.nav">Ballots</strong></a>
             <a class="docs-next" href="#votes"><span data-i18n="faq.pager.next">Next</span><strong data-i18n="faq.votes.nav">Votes</strong></a>
@@ -386,7 +386,7 @@
         <article class="docs-page" id="votes">
           <p class="eyebrow" data-i18n="faq.group.faqs">FAQs</p>
           <h1 data-i18n="faq.votes.title">Votes</h1>
-          <p class="docs-lede" data-i18n="faq.votes.lede">A civic contest whose choices stay sealed until the deadline.</p>
+          <p class="docs-lede" data-i18n="faq.votes.lede">A civic vote: counted on Ethereum, and closed until its end.</p>
           <nav class="docs-onpage" aria-labelledby="votes-onpage">
             <p id="votes-onpage" data-i18n="faq.onThisPage">On this page</p>
             <a href="#votes-what" data-i18n="faq.votes.what.q">What is a vote?</a>
@@ -395,13 +395,13 @@
             <a href="#votes-rank" data-i18n="faq.votes.rank.q">Can a vote be ranked choice?</a>
           </nav>
           <h2 id="votes-what" data-i18n="faq.votes.what.q">What is a vote?</h2>
-          <p data-i18n="faq.votes.what.a">A civic contest that keeps choices sealed until the deadline. Turnout is published on a delayed hourly schedule. There are no interim per-choice counts.</p>
+          <p data-i18n="faq.votes.what.a">A civic vote. Nobody sees how it stands before the end, not even whoever runs the site. Then only the total is opened, and Ethereum checks a proof of it.</p>
           <h2 id="votes-read" data-i18n="faq.votes.read.q">When can choices be read?</h2>
-          <p data-i18n="faq.votes.read.a">At the deadline, and only as an aggregate. Choices are encrypted to a public key posted on the L2. The matching private key is split among the guardians with Shamir secret sharing, designed so no single party, including the operator, can decrypt early. The design gives the operator no key share.</p>
+          <p data-i18n="faq.votes.read.a">After the end, and only the total. Every guardian makes a part of the key in their own browser, and the whole key is never in one place. Several guardians together open the total. The operator has no part of the key. With too few ballots the total stays closed for good.</p>
           <h2 id="votes-why" data-i18n="faq.votes.why.q">Why choose a vote instead of a poll?</h2>
-          <p data-i18n="faq.votes.why.a">When a running choice count would add pressure. Nothing a voter is given is designed to prove their choice to someone pressuring them.</p>
+          <p data-i18n="faq.votes.why.a">When the decision matters, or when a running count would add pressure. Nobody has to believe whoever runs the site: a wrong count has no proof.</p>
           <h2 id="votes-rank" data-i18n="faq.votes.rank.q">Can a vote be ranked choice?</h2>
-          <p data-i18n="faq.votes.rank.a">Yes, as an opt-in. Ranked choice is also available in polls. In a sealed vote, guardians then see individual rankings, not identities.</p>
+          <p data-i18n="faq.votes.rank.a">Not a civic vote: it takes one answer for each question. Ranked choice is available in polls.</p>
           <p class="docs-pager">
             <a class="docs-prev" href="#polls"><span data-i18n="faq.pager.prev">Previous</span><strong data-i18n="faq.polls.nav">Polls</strong></a>
             <a class="docs-next" href="#results"><span data-i18n="faq.pager.next">Next</span><strong data-i18n="faq.results.nav">Results</strong></a>
@@ -415,21 +415,21 @@
           <nav class="docs-onpage" aria-labelledby="results-onpage">
             <p id="results-onpage" data-i18n="faq.onThisPage">On this page</p>
             <a href="#results-open" data-i18n="faq.results.open.q">What is published while a contest is open?</a>
-            <a href="#results-deadline" data-i18n="faq.results.deadline.q">What happens at the deadline?</a>
-            <a href="#results-extra" data-i18n="faq.results.extra.q">What is the supplementary batch?</a>
+            <a href="#results-deadline" data-i18n="faq.results.deadline.q">What happens after the end?</a>
+            <a href="#results-extra" data-i18n="faq.results.extra.q">What if an operator or a guardian disappears?</a>
             <a href="#results-execute" data-i18n="faq.results.execute.q">Does the tally carry out the decision?</a>
             <a href="#results-check" data-i18n="faq.results.check.q">How can an outsider check?</a>
           </nav>
           <h2 id="results-open" data-i18n="faq.results.open.q">What is published while a contest is open?</h2>
-          <p data-i18n="faq.results.open.a">Turnout is published on a delayed hourly schedule for both kinds. A poll also publishes per-choice counts on that schedule once 100 voters have cast their first ballot, or at the scheduled end, whichever comes first. A vote publishes choices only at the deadline.</p>
-          <h2 id="results-deadline" data-i18n="faq.results.deadline.q">What happens at the deadline?</h2>
-          <p data-i18n="faq.results.deadline.a">No more ballots are accepted. One final batch goes to Ethereum at the deadline. A challenge window, which must be longer than zero, comes before the final tally.</p>
-          <h2 id="results-extra" data-i18n="faq.results.extra.q">What is the supplementary batch?</h2>
-          <p data-i18n="faq.results.extra.a">After the grace period, anyone may post a missing final batch and the supplementary batch, before the final tally.</p>
+          <p data-i18n="faq.results.open.a">For a civic vote, nothing about how it stands. How many ballots are on Ethereum can be read there. A poll publishes turnout by the hour, and per-choice counts once 100 voters have cast their first ballot, or at the scheduled end, whichever comes first.</p>
+          <h2 id="results-deadline" data-i18n="faq.results.deadline.q">What happens after the end?</h2>
+          <p data-i18n="faq.results.deadline.a">No more ballots are accepted. The last batch of a civic vote goes to Ethereum. Then the guardians open their parts, and as soon as enough of them have, Ethereum checks a proof of the total. A poll is counted by the site.</p>
+          <h2 id="results-extra" data-i18n="faq.results.extra.q">What if an operator or a guardian disappears?</h2>
+          <p data-i18n="faq.results.extra.a">Anybody can go on in place of an operator, with what is on Ethereum. A vote needs only some of its guardians, for example three of five. If too few of them come, the result stays closed.</p>
           <h2 id="results-execute" data-i18n="faq.results.execute.q">Does the tally carry out the decision?</h2>
           <p data-i18n="faq.results.execute.a">No. Passing a vote never auto-executes anything. Outcomes are verifiable. Acting on them stays with the people.</p>
           <h2 id="results-check" data-i18n="faq.results.check.q">How can an outsider check?</h2>
-          <p data-i18n="faq.results.check.a">Anyone can check that the published totals match the accepted ballots. An independent auditor is designed to be able to rebuild a published result without the operator's private database. Until a real aggregate verifier is in place, the tally is checked by summing ciphertexts on chain.</p>
+          <p data-i18n="faq.results.check.a">For a civic vote, Ethereum has checked a proof for every batch of ballots and for the result. Anyone can check there that it is the vote that the guardians have signed, with a small open-source program and without asking the site. The result of a poll comes with a proof that the browser checks.</p>
           <p class="docs-pager">
             <a class="docs-prev" href="#votes"><span data-i18n="faq.pager.prev">Previous</span><strong data-i18n="faq.votes.nav">Votes</strong></a>
             <a class="docs-next" href="#privacy"><span data-i18n="faq.pager.next">Next</span><strong data-i18n="faq.privacy.nav">Privacy</strong></a>
@@ -448,11 +448,11 @@
             <a href="#privacy-signal" data-i18n="faq.privacy.signal.q">Is a token signal private?</a>
           </nav>
           <h2 id="privacy-private" data-i18n="faq.privacy.private.q">What is designed to stay private?</h2>
-          <p data-i18n="faq.privacy.private.a">The option on a civic ballot. It is designed never to be a readable field in a transaction or a database. Receipts are hashes, designed so they don't show how you voted.</p>
+          <p data-i18n="faq.privacy.private.a">What somebody has chosen. The ballot is closed on the voter's own device, and in a civic vote no single ballot is ever opened. Who has cast which ballot is not known either. Receipts don't show how you voted.</p>
           <h2 id="privacy-public" data-i18n="faq.privacy.public.q">What is public?</h2>
-          <p data-i18n="faq.privacy.public.a">Registrations and disqualification codes are public. Turnout is published on a delayed hourly schedule for both kinds. A poll also publishes per-choice counts on that schedule once 100 voters have cast their first ballot, or at the scheduled end, whichever comes first. The final tally is public too.</p>
+          <p data-i18n="faq.privacy.public.a">How many people were admitted or refused, and why. The roll of a civic vote, as numbers without names. The questions, the times, and the result with its proof. A poll also publishes turnout and per-choice counts by the hour, after a gate.</p>
           <h2 id="privacy-delay" data-i18n="faq.privacy.delay.q">Why wait to publish turnout?</h2>
-          <p data-i18n="faq.privacy.delay.a">So leaving a polling place cannot be matched to a live tick. The delay is the hourly schedule. Counts are not padded.</p>
+          <p data-i18n="faq.privacy.delay.a">So that nobody can match a person who leaves a polling place with a number that goes up at that moment. The delay is the hourly schedule. Counts are not padded.</p>
           <h2 id="privacy-signal" data-i18n="faq.privacy.signal.q">Is a token signal private?</h2>
           <p data-i18n="faq.privacy.signal.a">No. In a token signal the choice stays public. Secret ballots are the civic election.</p>
           <p class="docs-pager">
@@ -474,9 +474,9 @@
           <h2 id="officers-who" data-i18n="faq.officers.who.q">Who operates a node?</h2>
           <p data-i18n="faq.officers.who.a">The group that hosts it. They own the node, the roll, and the record. No vendor account is required to start, and there is no vendor lock-in.</p>
           <h2 id="officers-jobs" data-i18n="faq.officers.jobs.q">What do officials do?</h2>
-          <p data-i18n="faq.officers.jobs.a">They create the election and the ballot, freeze the roll, approve registration, record a disqualification with a public reason code, and post the tally after the deadline. A host can also publish its own pages.</p>
+          <p data-i18n="faq.officers.jobs.a">They make the vote, invite guardians, admit people, and record a public reason when they refuse or remove somebody. They can call a vote off before it starts. A host can also publish its own pages.</p>
           <h2 id="officers-read" data-i18n="faq.officers.read.q">Can an officer read how people voted?</h2>
-          <p data-i18n="faq.officers.read.a">That is not the design. A vote's choices are encrypted to the guardian key, and the operator has no key share. A poll publishes aggregates. Officials do not get a private live feed of choices.</p>
+          <p data-i18n="faq.officers.read.a">Not in a civic vote: ballots are closed with the guardians' key, and the operator has no part of it. Only several guardians together with the operator could open single ballots, and these don't say whose they are. In a poll the site holds the key.</p>
           <p class="docs-pager">
             <a class="docs-prev" href="#privacy"><span data-i18n="faq.pager.prev">Previous</span><strong data-i18n="faq.privacy.nav">Privacy</strong></a>
             <a class="docs-next" href="#dq"><span data-i18n="faq.pager.next">Next</span><strong data-i18n="faq.dq.nav">Disqualification</strong></a>
@@ -496,9 +496,9 @@
           <h2 id="dq-why" data-i18n="faq.dq.why.q">Why might a registered person be barred?</h2>
           <p data-i18n="faq.dq.why.a">Registered is not the same as eligible. An official can bar someone for a stated reason code, for example not of age, not resident, a duplicate, or a court order. The code is public so a purge cannot hide.</p>
           <h2 id="dq-evidence" data-i18n="faq.dq.evidence.q">Where does the evidence go?</h2>
-          <p data-i18n="faq.dq.evidence.a">Personal evidence stays off the chain. The public record is the reason code and a hash of the evidence, so a later review can match a sealed file to what was posted.</p>
+          <p data-i18n="faq.dq.evidence.a">Personal evidence stays off the chain and off the public pages. The public record is the reason code and a hash of the evidence, so a later review can match a sealed file to what was recorded.</p>
           <h2 id="dq-barred" data-i18n="faq.dq.barred.q">Can a barred person vote anyway?</h2>
-          <p data-i18n="faq.dq.barred.a">No. The eligible set is people who are registered and not currently disqualified. The proof is designed to require membership in that set. With the mock verifier in tests, this check is not yet enforced.</p>
+          <p data-i18n="faq.dq.barred.a">No. Only people on the roll can make a valid proof, and Ethereum accepts no ballot without one. A roll is final shortly before the start.</p>
           <p class="docs-pager">
             <a class="docs-prev" href="#officers"><span data-i18n="faq.pager.prev">Previous</span><strong data-i18n="faq.officers.nav">Officers</strong></a>
             <a class="docs-next" href="#receipts"><span data-i18n="faq.pager.next">Next</span><strong data-i18n="faq.receipts.nav">Receipts</strong></a>
@@ -508,7 +508,7 @@
         <article class="docs-page" id="receipts">
           <p class="eyebrow" data-i18n="faq.group.faqs">FAQs</p>
           <h1 data-i18n="faq.receipts.title">Receipts</h1>
-          <p class="docs-lede" data-i18n="faq.receipts.lede">Proof that you voted. Not proof of the option you marked.</p>
+          <p class="docs-lede" data-i18n="faq.receipts.lede">It shows that your ballot is there. It does not show the option you marked.</p>
           <nav class="docs-onpage" aria-labelledby="receipts-onpage">
             <p id="receipts-onpage" data-i18n="faq.onThisPage">On this page</p>
             <a href="#receipts-what" data-i18n="faq.receipts.what.q">What is on a receipt?</a>
@@ -516,11 +516,11 @@
             <a href="#receipts-pressure" data-i18n="faq.receipts.pressure.q">Can someone demand my receipt as proof of my choice?</a>
           </nav>
           <h2 id="receipts-what" data-i18n="faq.receipts.what.q">What is on a receipt?</h2>
-          <p data-i18n="faq.receipts.what.a">Hashes that show a ballot was accepted. Enough to look it up, not the option that was marked. If a screen says which option you chose, that is a bug.</p>
+          <p data-i18n="faq.receipts.what.a">Numbers that show that a ballot was accepted. Enough to look it up, not the option that was marked. If a screen says which option you chose, that is a bug.</p>
           <h2 id="receipts-check" data-i18n="faq.receipts.check.q">How do I check that it counted?</h2>
-          <p data-i18n="faq.receipts.check.a">On the node that ran the election, open the receipt page and paste the proof, or use the file the node gave you. The check answers whether that ballot was accepted. It does not show a candidate.</p>
+          <p data-i18n="faq.receipts.check.a">On the node that ran the election, open the receipt page and paste the receipt, or use the file that the node gave you. The page says whether that ballot was accepted. It does not show how anybody voted.</p>
           <h2 id="receipts-pressure" data-i18n="faq.receipts.pressure.q">Can someone demand my receipt as proof of my choice?</h2>
-          <p data-i18n="faq.receipts.pressure.a">A receipt is designed so it doesn't show how you voted. It cannot satisfy someone who demands proof of a choice. That refusal is intentional.</p>
+          <p data-i18n="faq.receipts.pressure.a">A receipt doesn't show how you voted, so it cannot satisfy somebody who demands proof of a choice. But no software can protect a person who is watched while they vote, or stop somebody who wants to show what their own device knows.</p>
           <p class="docs-pager">
             <a class="docs-prev" href="#dq"><span data-i18n="faq.pager.prev">Previous</span><strong data-i18n="faq.dq.nav">Disqualification</strong></a>
             <a class="docs-next" href="#token"><span data-i18n="faq.pager.next">Next</span><strong data-i18n="faq.token.nav">Not a token</strong></a>
@@ -574,22 +574,22 @@
         <article class="docs-page" id="runs">
           <p class="eyebrow" data-i18n="faq.group.info">Info</p>
           <h1 data-i18n="faq.runs.title">Where it runs</h1>
-          <p class="docs-lede" data-i18n="faq.runs.lede">Civic ballots settle to Ethereum. There is no bridge between lending markets, because there are no lending markets.</p>
+          <p class="docs-lede" data-i18n="faq.runs.lede">Civic votes are counted on Ethereum. There is no bridge between lending markets, because there are no lending markets.</p>
           <nav class="docs-onpage" aria-labelledby="runs-onpage">
             <p id="runs-onpage" data-i18n="faq.onThisPage">On this page</p>
             <a href="#runs-land" data-i18n="faq.runs.land.q">Where do civic ballots land?</a>
             <a href="#runs-signal" data-i18n="faq.runs.signal.q">Where do token signals land?</a>
-            <a href="#runs-addresses" data-i18n="faq.runs.addresses.q">Is there one list of official contract addresses?</a>
-            <a href="#runs-rebuild" data-i18n="faq.runs.rebuild.q">Can results be rebuilt if a node disappears?</a>
+            <a href="#runs-addresses" data-i18n="faq.runs.addresses.q">Where is the contract?</a>
+            <a href="#runs-rebuild" data-i18n="faq.runs.rebuild.q">What if a node disappears?</a>
           </nav>
           <h2 id="runs-land" data-i18n="faq.runs.land.q">Where do civic ballots land?</h2>
-          <p data-i18n="faq.runs.land.a">On the group's civic L2, a purpose-built sequencer and prover. Final batches settle to Ethereum so the record outlives any single operator. Day-to-day activity is not a general-purpose chain, and it does not bridge deposits.</p>
+          <p data-i18n="faq.runs.land.a">On the group's own L2, which brings them to one shared contract on Ethereum in batches, each with a proof. So the result outlives any single operator. It is not a general-purpose chain, and it does not bridge deposits.</p>
           <h2 id="runs-signal" data-i18n="faq.runs.signal.q">Where do token signals land?</h2>
           <p data-i18n="faq.runs.signal.a">On Ethereum mainnet only. That mode needs an Ethereum mainnet RPC. It does not use the civic L2.</p>
-          <h2 id="runs-addresses" data-i18n="faq.runs.addresses.q">Is there one list of official contract addresses?</h2>
-          <p data-i18n="faq.runs.addresses.a">No single global deployment is published here as a table to copy. Each group pins the contracts its own node uses. The demo node is for trying the software, not for a production election.</p>
-          <h2 id="runs-rebuild" data-i18n="faq.runs.rebuild.q">Can results be rebuilt if a node disappears?</h2>
-          <p data-i18n="faq.runs.rebuild.a">Settling to Ethereum is what makes that possible. Results are designed to be rebuilt from the L2's data or from the L1 record. An unproven root publishes nothing and can roll back after a timeout.</p>
+          <h2 id="runs-addresses" data-i18n="faq.runs.addresses.q">Where is the contract?</h2>
+          <p data-i18n="faq.runs.addresses.a">One contract will serve everybody. It is not on Ethereum mainnet yet, because it has not been audited. Its address will be published on this page, in the README of the repository and in a signed release. Compare at least two of them before you believe an address.</p>
+          <h2 id="runs-rebuild" data-i18n="faq.runs.rebuild.q">What if a node disappears?</h2>
+          <p data-i18n="faq.runs.rebuild.a">Results that Ethereum has stay there. A vote that is going on can be continued by somebody else, with what is on Ethereum; only ballots that had not arrived there yet are lost. Polls are on the group's own server, so it should keep backups.</p>
           <p class="docs-pager">
             <a class="docs-prev" href="#community"><span data-i18n="faq.pager.prev">Previous</span><strong data-i18n="faq.community.nav">Community</strong></a>
             <a class="docs-next" href="#fits"><span data-i18n="faq.pager.next">Next</span><strong data-i18n="faq.fits.nav">How it fits</strong></a>
@@ -599,7 +599,7 @@
         <article class="docs-page" id="fits">
           <p class="eyebrow" data-i18n="faq.group.info">Info</p>
           <h1 data-i18n="faq.fits.title">How it fits</h1>
-          <p class="docs-lede" data-i18n="faq.fits.lede">Many independent civic L2s. One shared record on Ethereum.</p>
+          <p class="docs-lede" data-i18n="faq.fits.lede">Many independent civic L2s. One shared contract on Ethereum.</p>
           <nav class="docs-onpage" aria-labelledby="fits-onpage">
             <p id="fits-onpage" data-i18n="faq.onThisPage">On this page</p>
             <a href="#fits-picture" data-i18n="faq.fits.picture.q">What is the large picture?</a>
@@ -607,11 +607,11 @@
             <a href="#fits-drawing" data-i18n="faq.fits.drawing.q">Where is the diagram?</a>
           </nav>
           <h2 id="fits-picture" data-i18n="faq.fits.picture.q">What is the large picture?</h2>
-          <p data-i18n="faq.fits.picture.a">Anyone can run a civic L2, and there is no limit on how many exist. Each L2 can hold any number of elections. Every L2 settles its vote batches to Ethereum, keyed by hash of the L2 id and the election UUID.</p>
+          <p data-i18n="faq.fits.picture.a">Anyone can run a civic L2, and there is no limit on how many exist. Each L2 can hold any number of elections. All of them bring their batches to one shared contract, where each L2 has a number of its own and none can touch another.</p>
           <h2 id="fits-inside" data-i18n="faq.fits.inside.q">What happens inside one L2?</h2>
-          <p data-i18n="faq.fits.inside.a">Voters at the edge vote for free. Only pre-approved voters are accepted. The sequencer batches the votes. The L2 computes the state root and the tally. L1 commits that root hourly and is designed to check a proof of the computation later, in order. Until a real aggregate verifier is in place, the tally is checked by summing ciphertexts on chain.</p>
+          <p data-i18n="faq.fits.inside.a">Voters vote for free, on their own devices. The operator puts encrypted ballots into batches, adds them up, and proves that it did so rightly. Ethereum checks each proof and keeps the encrypted sums. After the end the guardians open only the total, and Ethereum checks that as well.</p>
           <h2 id="fits-drawing" data-i18n="faq.fits.drawing.q">Where is the diagram?</h2>
-          <p data-i18n="faq.fits.drawing.a">The home page draws it: a macro view of many L2s, an L2 view of one election team, and the path a poll and a vote take to the final tally. Those figures are the protocol diagram.</p>
+          <p data-i18n="faq.fits.drawing.a">The home page draws it: a macro view of many L2s, an L2 view of one election team, and the way of a ballot in a civic vote.</p>
           <p class="docs-pager">
             <a class="docs-prev" href="#runs"><span data-i18n="faq.pager.prev">Previous</span><strong data-i18n="faq.runs.nav">Where it runs</strong></a>
             <a class="docs-next" href="#roadmap"><span data-i18n="faq.pager.next">Next</span><strong data-i18n="faq.roadmap.nav">Roadmap</strong></a>
@@ -621,17 +621,17 @@
         <article class="docs-page" id="roadmap">
           <p class="eyebrow" data-i18n="faq.group.info">Info</p>
           <h1 data-i18n="faq.roadmap.title">Roadmap</h1>
-          <p class="docs-lede" data-i18n="faq.roadmap.lede">What is true on this development line, and what a tally will not start doing later.</p>
+          <p class="docs-lede" data-i18n="faq.roadmap.lede">What is true today, and what a result will not start doing later.</p>
           <nav class="docs-onpage" aria-labelledby="roadmap-onpage">
             <p id="roadmap-onpage" data-i18n="faq.onThisPage">On this page</p>
             <a href="#roadmap-today" data-i18n="faq.roadmap.today.q">What is true today?</a>
-            <a href="#roadmap-proving" data-i18n="faq.roadmap.proving.q">What is the proving path?</a>
+            <a href="#roadmap-proving" data-i18n="faq.roadmap.proving.q">What comes before a binding election?</a>
             <a href="#roadmap-never" data-i18n="faq.roadmap.never.q">What will a result not do?</a>
           </nav>
           <h2 id="roadmap-today" data-i18n="faq.roadmap.today.q">What is true today?</h2>
-          <p data-i18n="faq.roadmap.today.a">You can read this site and try the voting demo. Tests use a mock verifier. The trusted-setup ceremony has not happened. Do not use it for a binding election today.</p>
-          <h2 id="roadmap-proving" data-i18n="faq.roadmap.proving.q">What is the proving path?</h2>
-          <p data-i18n="faq.roadmap.proving.a">A real proof check is in progress. With the mock verifier in tests, rejection of a voter who is not pre-approved is not yet enforced. Do not describe a local demo as ready for a binding election.</p>
+          <p data-i18n="faq.roadmap.today.a">You can install a node, set it up in the browser, and hold polls and civic votes with it, on a practice chain or a test network. On a test network every count can be proved; the practice chain takes the node's word. Nothing has been audited by others. Do not use it for a binding election today.</p>
+          <h2 id="roadmap-proving" data-i18n="faq.roadmap.proving.q">What comes before a binding election?</h2>
+          <p data-i18n="faq.roadmap.proving.a">An audit by professionals, the circuits first, and then the shared contract on Ethereum mainnet. Until then a node cannot choose mainnet for civic votes. No trusted-setup ceremony is needed: the proofs do without one.</p>
           <h2 id="roadmap-never" data-i18n="faq.roadmap.never.q">What will a result not do?</h2>
           <p data-i18n="faq.roadmap.never.a">It will not auto-execute. The tally is evidence. Acting on it stays with the people. The project will also not add a product token or a fee for voters.</p>
           <p class="docs-pager">
@@ -651,7 +651,7 @@
             <a href="#builder-agpl" data-i18n="faq.builder.agpl.q">What does AGPL ask of a host?</a>
           </nav>
           <h2 id="builder-repo" data-i18n="faq.builder.repo.q">What is in the repository?</h2>
-          <p data-i18n="faq.builder.repo.a">The node, the civic L2, the contracts, and the circuits, together, under AGPL-3.0-or-later. A group is not meant to depend on a vendor's private build. Fork it and keep the not-for-profit label.</p>
+          <p data-i18n="faq.builder.repo.a">The node, the L2 operator, the prover, the contracts, and what runs on voters' devices, together, under AGPL-3.0-or-later. A group is not meant to depend on a vendor's private build. Fork it and keep the not-for-profit label.</p>
           <h2 id="builder-read" data-i18n="faq.builder.read.q">What should I read first?</h2>
           <p data-i18n="faq.builder.read.a">The README at the root of the repository, then the self-hosting guides. Every running node serves those guides at /docs.</p>
           <h2 id="builder-agpl" data-i18n="faq.builder.agpl.q">What does AGPL ask of a host?</h2>
@@ -673,15 +673,15 @@
             <a href="#deploy-not" data-i18n="faq.deploy.not.q">What should I not deploy?</a>
           </nav>
           <h2 id="deploy-start" data-i18n="faq.deploy.start.q">How do I start a node?</h2>
-          <p data-i18n="faq.deploy.start.a">From a checkout, copy the example environment file, then start the stack. The node answers a health check. This website is only the explanation. It is not the node.</p>
+          <p data-i18n="faq.deploy.start.a">Get the code and run one script. It asks for the site's address, makes the passwords, starts everything with Docker, and prints a link. You choose the rest in the browser. This website is only the explanation. It is not the node.</p>
           <pre class="terminal" aria-label="Self-host quickstart" data-i18n-aria-label="faq.deploy.terminalLabel"><span class="dim" dir="auto" data-i18n="faq.deploy.terminalComment"># run your own node</span>
-cp .env.example .env
-docker compose up -d --build
-curl -fsS http://127.0.0.1:3000/health</pre>
+git clone https://github.com/mrabino1/zk-voting.git
+cd zk-voting/voting_node
+./setup.sh</pre>
           <h2 id="deploy-platforms" data-i18n="faq.deploy.platforms.q">Which platforms?</h2>
           <p data-i18n="faq.deploy.platforms.a">Docker Compose, Coolify, Dokploy, or CapRover. The node can stay private behind a Tailscale sidecar.</p>
           <h2 id="deploy-not" data-i18n="faq.deploy.not.q">What should I not deploy?</h2>
-          <p data-i18n="faq.deploy.not.a">Do not deploy a lending pool, a bridge for deposits, or a token sale. This software does not include them. Pin the contracts for that group's node, and do not treat the demo as a finished ceremony.</p>
+          <p data-i18n="faq.deploy.not.a">Do not deploy a lending pool, a bridge for deposits, or a token sale. This software does not include them. Do not put a contract of your own on a public network either: civic votes of all groups are meant to share one, and the setup page knows it.</p>
           <p class="docs-pager">
             <a class="docs-prev" href="#builder"><span data-i18n="faq.pager.prev">Previous</span><strong data-i18n="faq.builder.nav">Builder kit</strong></a>
           </p>

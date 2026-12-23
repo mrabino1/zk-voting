@@ -9,6 +9,8 @@ import { publishDue } from '../electionState.mjs';
 import { presentOutcomeDetail, presentOutcomesIndex } from '../outcomes.mjs';
 import { dispatchOfficialOutcomeReports } from '../outcomeReports.mjs';
 import { rollupAudit } from '../rollup/audit.mjs';
+import { buildAuditorPack } from '../auditorPack.mjs';
+import { verifyTally } from '../../../../tools/auditor/verify.mjs';
 
 import { uuidParam } from '../recordIds.mjs';
 
@@ -25,6 +27,14 @@ export function outcomesRouter(deps) {
     }),
   );
 
+  const tallyChecks = new WeakMap();
+  function tallyCheck(election) {
+    const pack = buildAuditorPack(election, deps);
+    if (!pack.tally) return { ok: null };
+    if (!tallyChecks.has(election.tally)) tallyChecks.set(election.tally, verifyTally(pack));
+    return tallyChecks.get(election.tally);
+  }
+
   router.get(
     '/outcomes/:id',
     asyncHandler(async (req, res) => {
@@ -32,6 +42,13 @@ export function outcomesRouter(deps) {
       const election = deps.store.getElection(req.params.id);
       if (!election) throw new HttpError(404, 'election not found');
       const detail = presentOutcomeDetail(election, deps, { now });
+      // Are the counts what the encrypted ballots add up to? Checked once per posted tally.
+      const tally = await tallyCheck(election);
+      if (tally.ok !== null) {
+        detail.verification.tally = tally;
+        detail.verification.ok = detail.verification.ok && tally.ok;
+        detail.verification.errors = [...detail.verification.errors, ...tally.errors];
+      }
       // A civic vote is also audited from L1 itself (tools/auditor verify-rollup).
       const l1 = await rollupAudit(election, deps);
       if (l1) {

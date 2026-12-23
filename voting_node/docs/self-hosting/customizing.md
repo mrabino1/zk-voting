@@ -2,8 +2,17 @@
 
 **NOT FOR PROFIT** — civic public good. Not a commercial product.
 
-A Node's home page (`/`) can be rebuilt without changing code, the way a Discourse forum gets its
-own home page, CSS and header. There are three parts:
+Most of what a site looks like needs neither CSS nor HTML. **Site admin** has a page for each:
+
+| You want to change | Page |
+| --- | --- |
+| Name, tagline, logo, icon, colours, fonts, corners, menu, notices | Name, colours, menu |
+| Any text on the pages, in every language | Texts |
+| The emails | Emails |
+| Pictures: upload them, and take their address from there | Pictures and files |
+
+This page is about what goes further. A site's home page (`/`) can be rebuilt without changing code, the way
+a Discourse forum gets its own home page, CSS and header. There are three parts:
 
 - **Landing page builder.** The page is a list of sections. Reorder, hide, edit or remove the
   built-in parts, and add your own (hero, text, images, cards, questions, election lists, …).
@@ -14,7 +23,7 @@ All three are edited in **Site admin > Landing page** and **Site admin > Custom 
 the [JSON API](#json-api), or from files in your fork. Every route validates input with the same
 rules, so nothing reaches the page that the editor would refuse.
 
-You need the `edit_layout` capability (site administrators have it).
+You need the `edit_layout` capability. Super admins, admins and designers have it (Site admin > Roles & users).
 
 ## Drafts, preview, publish
 
@@ -25,11 +34,11 @@ Every change goes to a **draft**. Visitors see the **published** version until y
 | Preview | Opens `/?landingPreview=1`. Only accounts with `edit_layout` see the draft; everyone else gets the published page. A banner shows that you are previewing. |
 | Publish | Makes the draft live. The previous published version goes to history. |
 | Discard draft | Throws the draft away and goes back to the published version. |
-| Reset to fork default | Replaces the draft with your fork's `site/` files, or the built-in page if there are none. Publish to make it live. |
+| Reset to fork default | Drops the draft **and the published page**: visitors see your fork's `site/` files, or the built-in page if there are none, at once. The history stays, so you can restore a version. |
 | History | The last 20 published versions. Restore copies one into the draft. |
 | Export / Import | Download the draft or published theme as one JSON file, or load one into the draft. |
 
-Every save, publish, restore and import is written to the site audit log (Site admin > Audit),
+Every save, publish, restore and import is written to the site audit log (Site admin > Audit log),
 with the account and, for API calls, the API key id.
 
 ## Sections
@@ -67,7 +76,7 @@ today's page exactly.
 
 | Type | Props |
 | --- | --- |
-| `hero` | `heading` (required), `subheading`, `imageUrl`, `imageAlt`, `imageDecorative`, `background`, `backgroundImage`, `textColor`, `align` (`left`, `center`), `buttons` (up to 4 of `{label, href, style}`) |
+| `hero` | `heading` (required), `subheading`, `imageUrl`, `imageAlt`, `imageDecorative`, `background`, `backgroundImage`, `textColor`, `align` (`left`, `center`), `buttons` (up to 3 of `{label, href, style}`) |
 | `rich_text` | `markdown`: headings, **bold**, *italic*, `code`, links, lists, quotes, `---` |
 | `image` | `url` (required), `alt` (required unless `decorative: true`), `caption`, `href` |
 | `features` | `heading`, `columns` (2, 3 or 4), `items`: 2 to 6 cards of `{icon, title, text, href, imageUrl, imageAlt, imageDecorative}` |
@@ -81,7 +90,8 @@ today's page exactly.
 | `plugin` | `plugin`, `slot`: renders an enabled plugin's client slot (use the `landing` slot) |
 
 Links and image addresses must be a site path (`/faq`) or `https://`. Links may also be `#anchor`
-or `mailto:`. Anything else is refused.
+or `mailto:`. Anything else is refused. Upload your own pictures under Site admin > Pictures and files, and
+use the address shown there.
 
 ### Accessibility checks
 
@@ -94,18 +104,58 @@ or `mailto:`. Anything else is refused.
 
 The stylesheet is served at `/site/custom.css` (with an `ETag`) and, on pages, as
 `/site/custom-<hash>.css`, which can be cached for a year because the name changes when the CSS
-changes. Limit: 200 KB.
+changes. Limit: 512 KB.
 
 It is **not** loaded on `/site-admin`, `/admin`, `/back-office`, `/office` or `/setup`, so a broken
 stylesheet cannot lock you out of the screens that fix it.
 
-Refused: `@import`, `expression(`, `javascript:` and `vbscript:` URLs, `-moz-binding`, `behavior:`,
-`</style` and `<script`, and any `url()` that is not a site path or `https://`. CSS escapes and
-comments are decoded before checking, so they do not get around these rules.
+**No addresses.** The stylesheet may not load anything: `url()` takes only an embedded `data:` image
+or font (or `#id`), and `@import`, `image-set()`, `cross-fade()`, `src()`, `expression()`,
+`-moz-binding` and `behavior:` are refused. The reason is ballot secrecy. A rule such as
+`.choice:has(:checked) { background: url(/x.png) }` makes the browser ask for a file at the moment
+a voter ticks a box, and that request tells whoever sees it how the person voted. The same trick
+reads a PIN. **Insert an image or font at the cursor** in the editor embeds a file for you. The
+check reads the CSS as a browser does, so escapes, comments and strings do not get around it.
+
+A stylesheet saved by an older version keeps working: the parts refused now are left out, and the
+editor lists them.
 
 **Ballot pages.** The custom CSS also applies to ballot and receipt pages. You are responsible
 for what voters see: do not hide or reorder ballot options, notices or receipts. The editor
 warns when the CSS uses `display: none` or `visibility: hidden`.
+
+### Colours and shapes to build on
+
+**Site admin > Name, colours, menu** sets the main colours and the fonts without any CSS, on every page. Pick
+as few colours as you like: everything you leave open is worked out from what you picked, so a light background
+gives dark text, readable buttons and status colours. The editor warns when two colours you picked
+are too close to read. Visitors who ask their device for more contrast get the high-contrast
+palette instead.
+
+Custom CSS loads after these and has the last word. The rules of the site read these
+variables, so setting them restyles whole pages:
+
+| Variables | Used for |
+| --- | --- |
+| `--canvas`, `--card`, `--card-hover`, `--soft`, `--soft-hover`, `--sunken`, `--sidebar`, `--sidebar-accent` | Backgrounds, from the page to panels and fields |
+| `--fg`, `--muted` | Text, and quieter text |
+| `--project`, `--on-primary`, `--project-text` | The brand colour on buttons, the text on it, and the brand colour as text and links |
+| `--org`, `--focus`, `--magenta`, `--brand-accent` | Links, focus rings, accents |
+| `--border`, `--border-strong`, `--input` | Lines and field edges |
+| `--ok`, `--warn`, `--danger`, `--info`, `--sent` and the same names with `-bg` | Status text and its panel |
+| `--accent-yellow`, `-orange`, `-green`, `-purple`, `-red`, `-lime` | Card icons |
+| `--radius`, `--radius-card`, `--radius-option` | Corners |
+| `--font-sans`, `--font-serif`, `--font-mono`, `--measure`, `--page` | Type, and the width of text and pages |
+
+```css
+:root {
+  --canvas: #faf7f0;
+  --card: #ffffff;
+  --fg: #1c1c1c;
+  --project: #0a5c36;
+  --radius: 0.25rem;
+}
+```
 
 ## Custom header and footer HTML
 
@@ -115,21 +165,26 @@ before inserting it. Allowed: text formatting, headings, lists, links, images, t
 attribute, inline `style`, and any link or image address that is not a site path, `https://`,
 `#anchor` or `mailto:`. Element ids must start with `custom-`.
 
-The header and footer are hidden on operator screens (`/office`, `/admin`, `/back-office`,
-`/site-admin`).
+The header and footer are hidden on the screens for whoever runs the site (`/office`, `/admin`,
+`/back-office`, `/site-admin`, `/setup`).
 
 ### Why there is no custom JavaScript
 
 A voting site must not run code that the project has not reviewed. Custom script in the page
 could read a voter's choice before it is encrypted, change what the ballot shows, or send data
 somewhere else. Use a [plugin](../plugins/README.md) for new behaviour: plugins declare where they
-render, are scanned at import, and can be disabled from Site admin.
+render, are scanned at import, and can be disabled from Site admin. No plugin runs on the ballot
+page (`/vote/…`), and custom HTML images always load with the page (`loading="lazy"` is dropped),
+for the same reason as the CSS rule above.
 
 ## Safe mode
 
-Add `?safe_mode=1` to any address to see the built-in page with no custom sections, CSS or HTML.
-It stays on for that browser tab; `?safe_mode=0` turns it off. Use it when a change made the site
-unusable, then fix or discard it in Site admin.
+Add `?safe_mode=1` to any address to see the site as shipped: no custom sections, CSS or HTML, no
+colours, fonts, menu changes or widgets of your own, and no plugins. It stays on for that browser tab;
+`?safe_mode=0` turns it off. Use it when a change made the site unusable, then fix or discard it.
+It works in Site admin too: open `/site-admin/layout?safe_mode=1`.
+
+`PLUGINS_SAFE_MODE=1` in the environment starts the server without any plugin.
 
 ## Files in your fork
 
@@ -144,8 +199,12 @@ A fork can ship its own default page in `apps/node/site/`:
 
 What `/` shows, in order: the version published from Site admin or the API; otherwise your fork's
 files; otherwise the built-in page. Each file is checked with the same rules at boot. A file that
-fails is logged and ignored, and the Node uses the built-in default for that part. Site admin
-shows which files were loaded and any errors.
+fails is logged and ignored, and the Node uses the built-in default for that part; in
+`custom.css` only the refused parts are left out. Site admin shows which files were loaded and any
+errors.
+
+The published theme is read the same way after an update or a rollback: a part this version does
+not know is left out and listed in the editor, and the rest of the page stays.
 
 The `*.example.*` files in `apps/node/site/` show every section type; copy one without
 `.example` to use it. The Docker image includes `apps/node/site/`. These files are yours, so

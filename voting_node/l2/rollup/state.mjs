@@ -107,6 +107,8 @@ export class RollupState {
         const e = this._require(req.electionId);
         const ballot = forcedPayload && verifyForced ? verifyForced(e, req, forcedPayload) : null;
         if (!ballot || e.status !== STATUS_OPEN) return { accepted: false };
+        // Nullifiers are public on L1, so a forced ballot never replaces one already cast.
+        if (e.ballots.has(key(req.nullifier))) return { accepted: false };
         this._cast(e, req.nullifier, ballot.ciphertexts);
         return { accepted: true };
       }

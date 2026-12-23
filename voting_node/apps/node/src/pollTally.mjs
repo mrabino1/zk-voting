@@ -75,8 +75,22 @@ export function retryingSource(source, { attempts = 3, baseMs = 250, onError } =
   });
 }
 
-function publicError(err) {
-  return { code: errorCode(err), message: String(err?.message || err || 'tally failed').slice(0, 300) };
+/**
+ * Our own errors are written for people. Anything else may quote an RPC address, which
+ * carries the provider key, so only its name is kept. `detail` is for the operator.
+ */
+function jobError(err) {
+  const ours = err instanceof HttpError;
+  return {
+    code: errorCode(err),
+    message: ours ? String(err.message).slice(0, 300) : `internal error (${String(err?.name || 'Error').slice(0, 60)})`,
+    ...(ours && err.detail ? { detail: String(err.detail).slice(0, 300) } : {}),
+  };
+}
+
+function shownError(error, full) {
+  if (!error) return null;
+  return full ? error : { code: error.code, message: error.message };
 }
 
 /** Operator view. `full` adds diagnostics (voter addresses) and who started the job. */
@@ -97,7 +111,7 @@ export function jobView(job, { full = false } = {}) {
     updatedAt: job.updatedAt || null,
     finishedAt: job.finishedAt || null,
     nextAttemptAt: job.nextAttemptAt ?? null,
-    lastError: job.lastError || null,
+    lastError: shownError(job.lastError, full),
     resultHash: job.resultHash || null,
     hasDiagnostics: Boolean(job.diagnostics),
   };
@@ -112,7 +126,13 @@ export function jobView(job, { full = false } = {}) {
 export function createPollTallyService(deps, options = {}) {
   const config = deps.config;
   const opt = {
-    autoTally: options.autoTally ?? config.pollAutoTally !== false,
+    // Can change in Site admin while this runs.
+    get autoTally() {
+      return options.autoTally ?? config.pollAutoTally !== false;
+    },
+    set autoTally(on) {
+      options = { ...options, autoTally: on };
+    },
     concurrency: Number(options.concurrency ?? config.pollTallyRpcConcurrency ?? 4) || 4,
     maxAttempts: Number(options.maxAttempts ?? config.pollTallyMaxAttempts ?? 8) || 8,
     backoffSeconds: Number(options.backoffSeconds ?? config.pollTallyBackoffSeconds ?? 30),
@@ -228,7 +248,7 @@ export function createPollTallyService(deps, options = {}) {
     } catch (err) {
       const next = classifyTallyError(err);
       const now = nowSec();
-      job.lastError = publicError(err);
+      job.lastError = jobError(err);
       job.diagnostics = err?.extra?.diagnostics || null;
       if (errorCode(err) === 'ALREADY_TALLIED') {
         job.state = 'done';
@@ -263,7 +283,7 @@ export function createPollTallyService(deps, options = {}) {
           title: poll.title,
           jurisdictionId: poll.jurisdictionId,
           state: job.state,
-          error: job.lastError,
+          error: shownError(job.lastError, false),
           mismatches: job.diagnostics?.mismatches?.length || 0,
         });
       }
@@ -355,7 +375,7 @@ export function createPollTallyService(deps, options = {}) {
     if (!config.pollsEnabled || !writable()) return [];
     // Announced polls fix their snapshot block once its time is final, even if nobody opens them.
     await resolveDueSnapshots(deps).catch((err) => {
-      if (!config.quiet) console.warn(`[poll-snapshot] ${err?.message || err}`);
+      if (!config.quiet) console.warn(`[poll-snapshot] ${jobError(err).message}`);
     });
     if (!opt.autoTally) return [];
     const now = nowSec();
@@ -371,7 +391,7 @@ export function createPollTallyService(deps, options = {}) {
         const out = start(SYSTEM_TALLY_ACTOR, poll.id, { trigger: 'auto', rpc: job?.rpc });
         if (out.started) started.push(poll.id);
       } catch (err) {
-        if (!config.quiet) console.warn(`[poll-tally] ${poll.id}: ${err?.message || err}`);
+        if (!config.quiet) console.warn(`[poll-tally] ${poll.id}: ${jobError(err).message}`);
       }
     }
     return started;

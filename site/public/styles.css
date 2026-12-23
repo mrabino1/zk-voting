@@ -160,7 +160,12 @@ footer{border-top:1px solid var(--line);padding:36px 0 28px;color:var(--muted);f
 html[dir="rtl"] .eyebrow{letter-spacing:0}
 html[dir="rtl"] .stats strong,html[dir="rtl"] .n{direction:ltr;unicode-bidi:isolate}
 html[dir="rtl"] .ballot-visual{transform:scaleX(-1)}
-html[dir="rtl"] .mini-ballot text{transform:scaleX(-1);transform-box:fill-box;transform-origin:center}
+html[dir="rtl"] .mini-ballot text,html[dir="rtl"] .mini-ballot path{transform:scaleX(-1);transform-box:fill-box;transform-origin:center}
+/* Labels in a drawing: written from right to left, so that "Ethereum" or "A" stands where a reader of Arabic expects it.
+   The anchor turns round with the direction, so it is turned back. */
+html[dir="rtl"] .vz-svg text,html[dir="rtl"] .mini-ballot text{direction:rtl}
+html[dir="rtl"] .vz-svg text:not([text-anchor]),html[dir="rtl"] .mini-ballot text:not([text-anchor]){text-anchor:end}
+html[dir="rtl"] .vz-svg text[text-anchor="end"],html[dir="rtl"] .mini-ballot text[text-anchor="end"]{text-anchor:start}
 
 /* FAQ: sections on the left, the open page on the right. */
 .docs{display:grid;grid-template-columns:minmax(220px,280px) minmax(0,1fr);column-gap:40px;align-items:start;max-width:1120px;margin:0 auto;padding:28px 24px 72px}

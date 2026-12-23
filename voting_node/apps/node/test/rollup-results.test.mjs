@@ -30,7 +30,7 @@ test('closed: shows guardian progress and turnout, still no totals', () => {
   const m = rollupResultsModel(view('closed'), election);
   assert.equal(m.rows, null);
   assert.equal(m.ballotCount, 12);
-  assert.match(m.detail, /1 of 2 required guardians/);
+  assert.match(m.detail, /1 of the 2 guardians/);
 });
 
 test('finalized: certified totals with shares and the winner; ties are named', () => {
@@ -68,8 +68,8 @@ test('finalized with several questions: each question is split by the L1 layout,
 test('withheld below the floor, halted, and not yet published', () => {
   const w = rollupResultsModel(view('withheld'), election);
   assert.equal(w.rows, null);
-  assert.match(w.detail, /Fewer than 5 ballots/);
-  assert.equal(rollupResultsModel(view('halted'), election).headline, 'Halted');
-  assert.equal(rollupResultsModel({ published: false }, election).headline, 'Not on L1 yet');
+  assert.match(w.detail, /Fewer than 5 people/);
+  assert.equal(rollupResultsModel(view('halted'), election).headline, 'Stopped');
+  assert.equal(rollupResultsModel({ published: false }, election).headline, 'Being prepared');
   assert.equal(rollupResultsModel(null, election).status, 'draft');
 });
