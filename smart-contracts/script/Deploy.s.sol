@@ -7,10 +7,11 @@ import {Script, console2} from "forge-std/Script.sol";
 
 import {ZkVotingRollup} from "../src/ZkVotingRollup.sol";
 import {DesertVerifier} from "../src/verifiers/DesertVerifier.sol";
+import {LedgerBatchVerifier} from "../src/verifiers/LedgerBatchVerifier.sol";
 import {FriBatchVerifier} from "../src/verifiers/fri/FriBatchVerifier.sol";
 
-/// @notice Deploy with the real batch verifier: `FriBatchVerifier`, which checks the prover's
-///         last layer directly with FRI (hashes only, no ceremony, no BN254; see
+/// @notice Deploy with the real batch verifier: `FriBatchVerifier` (behind
+///         `LedgerBatchVerifier`), which checks the prover's last layer directly with FRI (hashes only, no ceremony, no BN254; see
 ///         docs/proposals/L1-PROOF-VERIFICATION.md). Its verifying key is compiled in, from
 ///         `voting_node/prover` (`cargo run --release --bin l1_fixture`).
 ///
@@ -31,7 +32,8 @@ contract Deploy is Script {
         vm.startBroadcast();
         DesertVerifier desert = new DesertVerifier();
         FriBatchVerifier verifier = new FriBatchVerifier();
-        rollup = new ZkVotingRollup(governor, verifier, desert);
+        LedgerBatchVerifier adapter = new LedgerBatchVerifier(verifier);
+        rollup = new ZkVotingRollup(governor, adapter, desert);
         vm.stopBroadcast();
 
         string memory json = "deployment";

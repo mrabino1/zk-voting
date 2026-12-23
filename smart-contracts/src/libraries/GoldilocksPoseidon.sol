@@ -3,54 +3,14 @@ pragma solidity 0.8.24;
 
 // NOT FOR PROFIT — civic public good, not a commercial product.
 
-import {FriBatchVerifierConstants as K} from "../verifiers/fri/FriBatchVerifierConstants.sol";
+import {FriVerifyingKeys as K} from "../verifiers/fri/FriVerifyingKeys.sol";
 
 /// @title GoldilocksPoseidon
-/// @notice Plonky2's Poseidon over Goldilocks (width 12, rate 8, 8 full and 22 partial rounds,
-///         x^7) and its `hash_no_pad` sponge: the hash of the v2 L2 state (election leaves and
-///         tree nodes, ballot commitments, election keys). `FriVerifier` uses the permutation
-///         for its public-inputs hash; `ZkVotingRollupV2` uses the sponge for forced ballots
-///         and desert exits. Inputs and outputs are canonical field elements (below P).
+/// @notice Plonky2's Poseidon permutation over Goldilocks (width 12, 8 full and 22 partial rounds,
+///         x^7), for `FriVerifier`'s hash of its public inputs. Inputs and outputs are canonical
+///         field elements.
 library GoldilocksPoseidon {
     uint256 internal constant P = 0xFFFFFFFF00000001;
-
-    /// @notice `PoseidonHash::hash_no_pad`: overwrite the first elements of the state with each
-    ///         8-element chunk, permute, and read the first four elements. No padding: callers
-    ///         hash fixed-length inputs.
-    function hashNoPad(uint256[] memory inputs) internal pure returns (uint256[4] memory h) {
-        uint256[12] memory s;
-        uint256 n = inputs.length;
-        for (uint256 i; i < n; i += 8) {
-            uint256 end = i + 8 < n ? i + 8 : n;
-            for (uint256 j = i; j < end; ++j) {
-                s[j - i] = inputs[j];
-            }
-            permute(s);
-        }
-        (h[0], h[1], h[2], h[3]) = (s[0], s[1], s[2], s[3]);
-    }
-
-    /// @notice A digest as 32 bytes: four canonical elements, big-endian (`state::digest_bytes`).
-    function toBytes32(uint256[4] memory h) internal pure returns (bytes32) {
-        return bytes32((h[0] << 192) | (h[1] << 128) | (h[2] << 64) | h[3]);
-    }
-
-    /// @notice The four elements of a 32-byte digest, in order.
-    function elements(bytes32 d) internal pure returns (uint256[4] memory e) {
-        uint256 v = uint256(d);
-        (e[0], e[1], e[2], e[3]) =
-        (v >> 192, (v >> 128) & 0xFFFFFFFFFFFFFFFF, (v >> 64) & 0xFFFFFFFFFFFFFFFF, v & 0xFFFFFFFFFFFFFFFF);
-    }
-
-    /// @notice Plonky2's tree node hash: hash_no_pad(left || right).
-    function node(bytes32 left, bytes32 right) internal pure returns (bytes32) {
-        uint256[4] memory l = elements(left);
-        uint256[4] memory r = elements(right);
-        uint256[12] memory s;
-        (s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7]) = (l[0], l[1], l[2], l[3], r[0], r[1], r[2], r[3]);
-        permute(s);
-        return bytes32((s[0] << 192) | (s[1] << 128) | (s[2] << 64) | s[3]);
-    }
 
     /// @dev The permutation, in place.
     function permute(uint256[12] memory s) internal pure {

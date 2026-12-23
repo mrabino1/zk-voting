@@ -3,424 +3,573 @@ pragma solidity 0.8.24;
 
 // NOT FOR PROFIT — civic public good, not a commercial product.
 
-import {Test} from "forge-std/Test.sol";
-
-import {MockBatchVerifier} from "../../src/verifiers/MockBatchVerifier.sol";
-import {IZkVotingRollupV2} from "../../src/v2/IZkVotingRollupV2.sol";
+import {IProofLedger} from "../../src/interfaces/IProofLedger.sol";
+import {IZkVotingRollupV2 as I} from "../../src/v2/IZkVotingRollupV2.sol";
 import {ZkVotingRollupV2} from "../../src/v2/ZkVotingRollupV2.sol";
+import {MockProofLedger} from "../../src/verifiers/MockProofLedger.sol";
+import {Base} from "./Base.sol";
 
-/// @dev Builds what the operator sends: records in the prover's layout and the commitment
-///      the batch proof would prove.
-abstract contract V2Base is Test {
-    ZkVotingRollupV2 internal rollup;
-    address internal governor = makeAddr("governor");
-    address internal operator = makeAddr("operator");
-    address internal clerk = makeAddr("clerk");
+contract ZkVotingRollupV2Test is Base {
+    // ------------------------------------------------------------- many L2s, apart
 
-    uint256 internal constant P = 0xFFFFFFFF00000001;
+    /// Two L2s with their own people, queues and batches; what one does the other never sees.
+    function test_l2sDoNotTouchEachOther() public {
+        address other = makeAddr("other");
+        vm.prank(other);
+        uint32 second = rollup.registerL2();
+        assertEq(second, l2Id + 1);
+        uint32 a = _create(1);
+        uint32 b = _createOn(second, other, 1);
+        assertEq(a, 1);
+        assertEq(b, 1, "each L2 counts its own elections");
 
-    function _key() internal pure returns (uint64[10] memory k) {
-        for (uint256 i; i < 10; ++i) {
-            k[i] = uint64(i + 1);
-        }
+        // Neither may act on the other.
+        I.NewElection memory e = _new(2);
+        bytes[] memory s = _sign(second, e);
+        vm.startPrank(admin);
+        vm.expectRevert(I.NotClerk.selector);
+        rollup.createElection(second, e, s);
+        vm.expectRevert(I.NotClerk.selector);
+        rollup.registerVoters(second, b, 0, new bytes(32));
+        vm.expectRevert(I.NotOperator.selector);
+        rollup.commitBatch(second, bytes32(0), _now(), 1, _none());
+        vm.expectRevert(I.NotAdmin.selector);
+        rollup.setOperator(second, admin, true);
+        vm.stopPrank();
+
+        // The first stands still; the second goes on, and only the first can be taken over.
+        vm.prank(other);
+        uint256 claim = rollup.commitBatch(second, keccak256("s"), _now(), 1, _none());
+        batches.say(claim);
+        rollup.finalizeBatches(second, 1);
+        skip(4 days);
+        assertTrue(rollup.isOverdue(l2Id));
+        assertFalse(rollup.isOverdue(second));
+        assertEq(rollup.getL2(l2Id).finalized, 0);
+        assertEq(rollup.getL2(second).finalized, 1);
     }
 
-    /// @dev One question of `options` options.
-    function _one(uint8 options) internal pure returns (uint8[] memory s) {
-        s = new uint8[](1);
-        s[0] = options;
-    }
-
-    function _two(uint8 a, uint8 b) internal pure returns (uint8[] memory s) {
-        s = new uint8[](2);
-        (s[0], s[1]) = (a, b);
-    }
-
-    /// @dev A one-question election's CREATE record.
-    function _createRecord(uint32 id, bytes32 config, uint32 start, uint32 cutoff, uint8 options, uint64[10] memory k)
-        internal
-        pure
-        returns (bytes memory)
-    {
-        return _createRecord(id, config, start, cutoff, options, 1, k);
-    }
-
-    /// @dev type(1) id(4) config(32) start(4) cutoff(4) options(1) questionStarts(1) key(80), zero-padded.
-    function _createRecord(
-        uint32 id,
-        bytes32 config,
-        uint32 start,
-        uint32 cutoff,
-        uint8 options,
-        uint8 starts,
-        uint64[10] memory k
-    ) internal pure returns (bytes memory r) {
-        r = abi.encodePacked(uint8(1), id, config, start, cutoff, options, starts);
-        for (uint256 i; i < 10; ++i) {
-            r = abi.encodePacked(r, k[i]);
-        }
-        r = abi.encodePacked(r, new bytes(7));
-    }
-
-    function _registerRecord(uint32 id, bytes32 c) internal pure returns (bytes memory) {
-        return abi.encodePacked(uint8(2), id, c, new bytes(97));
-    }
-
-    function _closeRecord(uint32 id, uint32 count, bytes32 acc) internal pure returns (bytes memory) {
-        return abi.encodePacked(uint8(6), id, count, acc, new bytes(93));
-    }
-
-    function _ballotRecord(uint32 id, bytes32 nullifier, bytes32 c) internal pure returns (bytes memory) {
-        return abi.encodePacked(uint8(4), id, nullifier, c, uint8(0));
-    }
-
-    function _commitment(
-        IZkVotingRollupV2.StoredBatch memory last,
-        IZkVotingRollupV2.NewBatch memory next,
-        uint64 number
-    ) internal view returns (bytes32) {
-        bytes32 ops;
-        for (uint256 o; o < next.priorityRecords.length; o += 134) {
-            ops = sha256(abi.encodePacked(ops, _slice(next.priorityRecords, o, 134)));
-        }
-        for (uint256 o; o < next.ballotRecords.length; o += 70) {
-            ops = sha256(abi.encodePacked(ops, _slice(next.ballotRecords, o, 70)));
-        }
-        return bytes32(
+    /// The same batch has another claim on another L2, contract or chain, so no proof fits two.
+    function test_claimsAreBoundToTheirPlace() public {
+        _create(1);
+        uint256 snapshot = vm.snapshotState();
+        uint256 here = _commit(l2Id, 1, _none());
+        assertEq(
+            here,
             uint256(
                 sha256(
                     abi.encodePacked(
-                        last.stateRoot,
-                        next.newStateRoot,
-                        number,
-                        next.timestamp,
                         uint64(block.chainid),
-                        address(rollup),
-                        ops
+                        rollup,
+                        l2Id,
+                        uint64(1),
+                        _now(),
+                        rollup.EMPTY_STATE(),
+                        keccak256(abi.encode(l2Id, uint64(1), _none())),
+                        bytes32(0),
+                        rollup.getRequest(l2Id, 0).chain,
+                        bytes32(0)
                     )
                 )
-            ) & ((uint256(1) << 253) - 1)
+            ) & ((1 << 253) - 1)
         );
+        vm.revertToState(snapshot);
+        vm.chainId(5);
+        assertNotEq(here, _commit(l2Id, 1, _none()));
     }
 
-    function _slice(bytes memory b, uint256 from, uint256 len) internal pure returns (bytes memory s) {
-        s = new bytes(len);
-        for (uint256 i; i < len; ++i) {
-            s[i] = b[from + i];
-        }
-    }
-
-    function _stored(
-        IZkVotingRollupV2.StoredBatch memory last,
-        IZkVotingRollupV2.NewBatch memory next,
-        uint64 priorityOps,
-        bytes memory closes
-    ) internal view returns (IZkVotingRollupV2.StoredBatch memory s) {
-        bytes32 chained;
-        for (uint256 o; o < closes.length; o += 134) {
-            chained = keccak256(abi.encode(chained, keccak256(_slice(closes, o, 134))));
-        }
-        s = IZkVotingRollupV2.StoredBatch({
-            batchNumber: last.batchNumber + 1,
-            timestamp: next.timestamp,
-            priorityOperations: priorityOps,
-            stateRoot: next.newStateRoot,
-            onchainOpsHash: chained,
-            commitment: _commitment(last, next, last.batchNumber + 1)
-        });
-    }
-
-    function _genesis(bytes32 root) internal pure returns (IZkVotingRollupV2.StoredBatch memory) {
-        return IZkVotingRollupV2.StoredBatch(0, 0, 0, root, bytes32(0), bytes32(0));
-    }
-}
-
-contract ZkVotingRollupV2Test is V2Base {
-    MockBatchVerifier internal mock;
-    bytes32 internal constant CONFIG = bytes32(uint256(9));
-    bytes32 internal constant ALICE =
-        bytes32(uint256(0x0000000000000001_0000000000000002_0000000000000003_0000000000000004));
-
-    function setUp() public {
-        vm.warp(1000);
-        mock = new MockBatchVerifier();
-        rollup = new ZkVotingRollupV2(governor, mock, mock);
-        vm.startPrank(governor);
-        rollup.setOperator(operator, true);
-        rollup.setClerk(clerk, true);
-        vm.stopPrank();
-    }
-
-    function _create() internal returns (uint32 id) {
-        vm.prank(clerk);
-        id = rollup.createElection(CONFIG, 2000, 3000, _one(3), _key());
-    }
-
-    function test_mockVerifierRefusedOnMainnet() public {
-        vm.chainId(1);
-        vm.expectRevert(IZkVotingRollupV2.MockVerifierOnTestChainsOnly.selector);
-        new ZkVotingRollupV2(governor, mock, mock);
-    }
-
-    function test_createQueuesTheProversRecord() public {
-        bytes memory expected = _createRecord(1, CONFIG, 2000, 3000, 3, _key());
-        assertEq(expected.length, 134);
-        vm.expectEmit(true, false, false, true);
-        emit IZkVotingRollupV2.PriorityRequestQueued(0, 1, expected, uint64(1000 + 3 days));
-        uint32 id = _create();
-        assertEq(id, 1);
-        (bytes32 h,, uint8 t) = rollup.priorityRequests(0);
-        assertEq(h, keccak256(expected));
-        assertEq(t, 1);
-        IZkVotingRollupV2.Election memory e = rollup.election(1);
-        assertEq(uint8(e.status), uint8(IZkVotingRollupV2.Status.Open));
-        assertEq(e.clerk, clerk);
-    }
-
-    function test_createCarriesTheQuestionLayout() public {
-        bytes memory expected = _createRecord(1, CONFIG, 2000, 3000, 5, 0x09, _key());
-        assertEq(expected.length, 134);
-        vm.expectEmit(true, false, false, true);
-        emit IZkVotingRollupV2.ElectionCreated(1, CONFIG, 2000, 3000, _two(3, 2));
-        vm.expectEmit(true, false, false, true);
-        emit IZkVotingRollupV2.PriorityRequestQueued(0, 1, expected, uint64(1000 + 3 days));
-        vm.prank(clerk);
-        uint32 id = rollup.createElection(CONFIG, 2000, 3000, _two(3, 2), _key());
-        IZkVotingRollupV2.Election memory e = rollup.election(id);
-        assertEq(e.optionCount, 5);
-        assertEq(e.questionStarts, 0x09);
-        uint8[] memory sizes = rollup.questionSizes(id);
-        assertEq(sizes.length, 2);
-        assertEq(sizes[0], 3);
-        assertEq(sizes[1], 2);
-    }
-
-    function test_createRejectsBadConfig() public {
-        uint64[10] memory k = _key();
-        vm.startPrank(clerk);
-        vm.expectRevert(IZkVotingRollupV2.BadElectionConfig.selector);
-        rollup.createElection(CONFIG, 2000, 3000, _one(1), k);
-        vm.expectRevert(IZkVotingRollupV2.BadElectionConfig.selector);
-        rollup.createElection(CONFIG, 2000, 3000, _one(9), k);
-        vm.expectRevert(IZkVotingRollupV2.BadElectionConfig.selector);
-        rollup.createElection(CONFIG, 2000, 3000, new uint8[](0), k);
-        vm.expectRevert(IZkVotingRollupV2.BadElectionConfig.selector);
-        rollup.createElection(CONFIG, 2000, 3000, _two(4, 1), k);
-        vm.expectRevert(IZkVotingRollupV2.BadElectionConfig.selector);
-        rollup.createElection(CONFIG, 2000, 3000, _two(5, 4), k);
-        vm.expectRevert(IZkVotingRollupV2.BadElectionConfig.selector);
-        rollup.createElection(CONFIG, 1000, 3000, _one(3), k);
-        vm.expectRevert(IZkVotingRollupV2.BadElectionConfig.selector);
-        rollup.createElection(CONFIG, 2000, 2000, _one(3), k);
-        k[7] = uint64(P);
-        vm.expectRevert(IZkVotingRollupV2.BadElectionConfig.selector);
-        rollup.createElection(CONFIG, 2000, 3000, _one(3), k);
-        vm.stopPrank();
-        vm.expectRevert(IZkVotingRollupV2.NotClerk.selector);
-        rollup.createElection(CONFIG, 2000, 3000, _one(3), _key());
-    }
-
-    function test_registrationRules() public {
-        uint32 id = _create();
-        bytes32[] memory cs = new bytes32[](1);
-        cs[0] = ALICE;
-        vm.expectRevert(IZkVotingRollupV2.NotClerk.selector);
-        rollup.registerVoters(id, cs);
-
-        vm.prank(clerk);
-        rollup.registerVoters(id, cs);
-        (bytes32 h,, uint8 t) = rollup.priorityRequests(1);
-        assertEq(h, keccak256(_registerRecord(id, ALICE)));
-        assertEq(t, 2);
-
-        cs[0] = bytes32(uint256(P) << 192); // a limb that is not canonical
-        vm.prank(clerk);
-        vm.expectRevert(IZkVotingRollupV2.BadInput.selector);
-        rollup.registerVoters(id, cs);
-
-        cs[0] = ALICE;
-        vm.warp(2000);
-        vm.prank(clerk);
-        vm.expectRevert(IZkVotingRollupV2.TooLate.selector);
-        rollup.registerVoters(id, cs);
-    }
-
-    function test_closeOnlyAfterCutoff() public {
-        uint32 id = _create();
-        vm.expectRevert(IZkVotingRollupV2.TooEarly.selector);
-        rollup.closeElection(id);
-        vm.warp(3000);
-        rollup.closeElection(id);
-        assertEq(uint8(rollup.election(id).status), uint8(IZkVotingRollupV2.Status.Closing));
-        vm.expectRevert(
-            abi.encodeWithSelector(IZkVotingRollupV2.WrongStatus.selector, IZkVotingRollupV2.Status.Closing)
-        );
-        rollup.closeElection(id);
-    }
-
-    /// Create + register, a ballot, then CLOSE: commit, verify and execute each.
-    function test_lifeCycle() public {
-        uint32 id = _create();
-        bytes32[] memory cs = new bytes32[](1);
-        cs[0] = ALICE;
-        vm.prank(clerk);
-        rollup.registerVoters(id, cs);
-
-        IZkVotingRollupV2.StoredBatch memory last = _genesis(rollup.EMPTY_STATE_ROOT());
-        IZkVotingRollupV2.NewBatch memory next = IZkVotingRollupV2.NewBatch({
-            newStateRoot: bytes32(uint256(11)),
-            timestamp: 1000,
-            priorityRecords: abi.encodePacked(
-                _createRecord(id, CONFIG, 2000, 3000, 3, _key()), _registerRecord(id, ALICE)
-            ),
-            ballotRecords: ""
-        });
-        last = _settle(last, next, 2, "");
-        assertEq(rollup.openPriorityRequests(), 0);
-
-        vm.warp(2500);
-        next = IZkVotingRollupV2.NewBatch({
-            newStateRoot: bytes32(uint256(22)),
-            timestamp: 2500,
-            priorityRecords: "",
-            ballotRecords: _ballotRecord(id, bytes32(uint256(5)), ALICE)
-        });
-        last = _settle(last, next, 0, "");
-
-        vm.warp(3100);
-        rollup.closeElection(id);
-        bytes memory close = _closeRecord(id, 1, bytes32(uint256(0xacc)));
-        next = IZkVotingRollupV2.NewBatch({
-            newStateRoot: bytes32(uint256(33)), timestamp: 3100, priorityRecords: close, ballotRecords: ""
-        });
-        last = _settle(last, next, 1, close);
-
-        IZkVotingRollupV2.Election memory e = rollup.election(id);
-        assertEq(uint8(e.status), uint8(IZkVotingRollupV2.Status.Closed));
-        assertEq(e.ballotCount, 1);
-        assertEq(e.accumulatorDigest, bytes32(uint256(0xacc)));
-        assertEq(rollup.executedStateRoot(), bytes32(uint256(33)));
-        assertEq(rollup.totalBatchesExecuted(), 3);
-    }
-
-    function _settle(
-        IZkVotingRollupV2.StoredBatch memory last,
-        IZkVotingRollupV2.NewBatch memory next,
-        uint64 priorityOps,
-        bytes memory closes
-    ) internal returns (IZkVotingRollupV2.StoredBatch memory s) {
-        s = _stored(last, next, priorityOps, closes);
-        vm.prank(operator);
-        rollup.commitBatch(last, next);
-        rollup.verifyBatch(s, hex"01");
-        IZkVotingRollupV2.StoredBatch[] memory bs = new IZkVotingRollupV2.StoredBatch[](1);
-        bs[0] = s;
-        bytes[] memory cr = new bytes[](1);
-        cr[0] = closes;
-        rollup.executeBatches(bs, cr);
-    }
-
-    function test_priorityRecordsMustMatchTheQueue() public {
-        uint32 id = _create();
-        IZkVotingRollupV2.StoredBatch memory last = _genesis(rollup.EMPTY_STATE_ROOT());
-        // Another config than the one queued.
-        IZkVotingRollupV2.NewBatch memory next = IZkVotingRollupV2.NewBatch({
-            newStateRoot: bytes32(uint256(1)),
-            timestamp: 1000,
-            priorityRecords: _createRecord(id, bytes32(uint256(8)), 2000, 3000, 3, _key()),
-            ballotRecords: ""
-        });
-        vm.startPrank(operator);
-        vm.expectRevert(IZkVotingRollupV2.PriorityOpMismatch.selector);
-        rollup.commitBatch(last, next);
-        // More records than requests.
-        next.priorityRecords =
-            abi.encodePacked(_createRecord(id, CONFIG, 2000, 3000, 3, _key()), _registerRecord(id, ALICE));
-        vm.expectRevert(IZkVotingRollupV2.MissingPriorityOps.selector);
-        rollup.commitBatch(last, next);
-        // A forced ballot record in the ballot lane that L1 never queued.
-        next.priorityRecords = "";
-        next.ballotRecords = abi.encodePacked(uint8(5), id, bytes32(0), ALICE, uint8(1));
-        vm.expectRevert(IZkVotingRollupV2.PriorityOpMismatch.selector);
-        rollup.commitBatch(last, next);
-        vm.stopPrank();
-    }
-
-    function test_badProofAndOrdering() public {
-        IZkVotingRollupV2.StoredBatch memory last = _genesis(rollup.EMPTY_STATE_ROOT());
-        IZkVotingRollupV2.NewBatch memory next = IZkVotingRollupV2.NewBatch(bytes32(uint256(1)), 1000, "", "");
-        IZkVotingRollupV2.StoredBatch memory s = _stored(last, next, 0, "");
-        vm.prank(operator);
-        rollup.commitBatch(last, next);
-        vm.expectRevert(IZkVotingRollupV2.InvalidProof.selector);
-        rollup.verifyBatch(s, hex"00");
-        IZkVotingRollupV2.StoredBatch[] memory bs = new IZkVotingRollupV2.StoredBatch[](1);
-        bs[0] = s;
-        vm.expectRevert(IZkVotingRollupV2.BatchNotVerified.selector);
-        rollup.executeBatches(bs, new bytes[](1));
-        s.commitment = bytes32(uint256(s.commitment) ^ 1);
-        vm.expectRevert(IZkVotingRollupV2.BadStoredBatch.selector);
-        rollup.verifyBatch(s, hex"01");
-    }
-
-    function test_timestampBounds() public {
-        IZkVotingRollupV2.StoredBatch memory last = _genesis(rollup.EMPTY_STATE_ROOT());
-        IZkVotingRollupV2.NewBatch memory next = IZkVotingRollupV2.NewBatch(bytes32(uint256(1)), 1001, "", "");
-        vm.startPrank(operator);
-        vm.expectRevert(IZkVotingRollupV2.BadTimestamp.selector);
-        rollup.commitBatch(last, next);
-        next.timestamp = 1000 - 15 minutes - 1;
-        vm.warp(1000);
-        vm.expectRevert(IZkVotingRollupV2.BadTimestamp.selector);
-        rollup.commitBatch(last, next);
-        vm.stopPrank();
-    }
-
-    function test_revertRestoresTheQueueCursor() public {
-        uint32 id = _create();
-        IZkVotingRollupV2.StoredBatch memory last = _genesis(rollup.EMPTY_STATE_ROOT());
-        IZkVotingRollupV2.NewBatch memory next = IZkVotingRollupV2.NewBatch({
-            newStateRoot: bytes32(uint256(1)),
-            timestamp: 1000,
-            priorityRecords: _createRecord(id, CONFIG, 2000, 3000, 3, _key()),
-            ballotRecords: ""
-        });
-        vm.startPrank(operator);
-        rollup.commitBatch(last, next);
-        assertEq(rollup.totalCommittedPriorityRequests(), 1);
-        rollup.revertBatches(last);
-        assertEq(rollup.totalCommittedPriorityRequests(), 0);
-        assertEq(rollup.totalBatchesCommitted(), 0);
-        rollup.commitBatch(last, next); // the same request can be committed again
-        vm.stopPrank();
-    }
-
-    function test_desertModeAfterExpiry() public {
-        vm.expectRevert(IZkVotingRollupV2.NoExpiredRequest.selector);
-        rollup.activateDesertMode();
-        _create();
-        vm.warp(1000 + 3 days);
-        vm.expectRevert(IZkVotingRollupV2.NoExpiredRequest.selector);
-        rollup.activateDesertMode();
-        vm.warp(1001 + 3 days);
-        rollup.activateDesertMode();
-        assertTrue(rollup.desertMode());
-        vm.prank(clerk);
-        vm.expectRevert(IZkVotingRollupV2.DesertMode.selector);
-        rollup.createElection(CONFIG, 1e6, 2e6, _one(3), _key());
-    }
-
-    function test_governance() public {
+    function test_admin() public {
         address next = makeAddr("next");
-        vm.prank(governor);
-        rollup.transferGovernor(next);
-        vm.expectRevert(IZkVotingRollupV2.NotPendingGovernor.selector);
-        rollup.acceptGovernor();
+        vm.prank(stranger);
+        vm.expectRevert(I.NotAdmin.selector);
+        rollup.transferAdmin(l2Id, stranger);
+        vm.prank(admin);
+        rollup.transferAdmin(l2Id, next);
+        vm.prank(stranger);
+        vm.expectRevert(I.NotPending.selector);
+        rollup.acceptAdmin(l2Id);
+        assertEq(rollup.getL2(l2Id).admin, admin);
         vm.prank(next);
-        rollup.acceptGovernor();
-        assertEq(rollup.governor(), next);
-        vm.expectRevert(IZkVotingRollupV2.NotGovernor.selector);
+        rollup.acceptAdmin(l2Id);
+        assertEq(rollup.getL2(l2Id).admin, next);
+        vm.startPrank(next);
+        rollup.setClerk(l2Id, stranger, true);
+        rollup.setClerk(l2Id, admin, false);
+        rollup.setOperator(l2Id, admin, false);
+        vm.expectRevert(I.ZeroAddress.selector);
+        rollup.setOperator(l2Id, address(0), true);
+        vm.stopPrank();
+        assertTrue(rollup.isClerk(l2Id, stranger));
+        assertFalse(rollup.isClerk(l2Id, admin));
+        vm.expectRevert(I.UnknownL2.selector);
+        rollup.getL2(77);
+    }
+
+    // ------------------------------------------------------------- elections
+
+    function test_anElectionNeedsEveryGuardian() public {
+        I.NewElection memory e = _new(1);
+        bytes[] memory s = _sign(l2Id, e);
+        bytes memory good = s[1];
+        vm.startPrank(admin);
+        s[1] = s[0];
+        vm.expectRevert(abi.encodeWithSelector(I.NotSigned.selector, e.guardians[1]));
+        rollup.createElection(l2Id, e, s);
+        s[1] = "";
+        vm.expectRevert(abi.encodeWithSelector(I.NotSigned.selector, e.guardians[1]));
+        rollup.createElection(l2Id, e, s);
+        s[1] = good;
+        // Changing anything after they signed.
+        e.jointKey[5] = 4611686017353646080; // u = -1/4: another valid key
+        vm.expectPartialRevert(I.NotSigned.selector);
+        rollup.createElection(l2Id, e, s);
+        e.jointKey[5] = 13835058052060938241;
+        e.end += 1;
+        vm.expectPartialRevert(I.NotSigned.selector);
+        rollup.createElection(l2Id, e, s);
+        e.end -= 1;
+        rollup.createElection(l2Id, e, s);
+        // One approval, one election.
+        vm.expectRevert(I.AlreadyUsed.selector);
+        rollup.createElection(l2Id, e, s);
+        vm.stopPrank();
+    }
+
+    function test_signaturesAreForOneL2() public {
+        vm.prank(admin);
+        uint32 second = rollup.registerL2();
+        I.NewElection memory e = _new(1);
+        bytes[] memory s = _sign(l2Id, e);
+        vm.prank(admin);
+        vm.expectPartialRevert(I.NotSigned.selector);
+        rollup.createElection(second, e, s);
+    }
+
+    function test_whatAnElectionMayBe() public {
+        I.NewElection memory e;
+        for (uint256 i; i < 12; ++i) {
+            e = _new(i);
+            bytes4 why = I.BadElection.selector;
+            if (i == 0) e.start = _now();
+            if (i == 1) e.end = e.start;
+            if (i == 2) e.leastBallots = 4;
+            if (i == 3) e.questionSizes = new uint8[](0);
+            if (i == 4) e.questionSizes[0] = 1;
+            if (i == 5) e.questionSizes[0] = 7;
+            if (i == 6) (e.jointKey[3], why) = (e.jointKey[3] + 1, I.BadKey.selector);
+            if (i == 7) (e.jointKey, why) = (_zeros(), I.BadKey.selector);
+            if (i == 8) (e.threshold, why) = (1, I.BadGuardians.selector);
+            if (i == 9) (e.threshold, why) = (4, I.BadGuardians.selector);
+            if (i == 10) (e.guardians[0], e.guardians[1], why) = (e.guardians[1], e.guardians[0], I.BadGuardians.selector);
+            if (i == 11) (e.guardians[1], why) = (e.guardians[0], I.BadGuardians.selector);
+            bytes[] memory s = _sign(l2Id, e);
+            if (i == 10) (s[0], s[1]) = (s[1], s[0]);
+            if (i == 11) s[1] = s[0];
+            vm.prank(admin);
+            vm.expectRevert(why);
+            rollup.createElection(l2Id, e, s);
+        }
+        vm.prank(stranger);
+        e = _new(20);
+        vm.expectRevert(I.NotClerk.selector);
+        rollup.createElection(l2Id, e, new bytes[](3));
+    }
+
+    function _zeros() internal pure returns (uint64[10] memory z) {}
+
+    function test_theRoll() public {
+        uint32 id = _create(1);
+        // 300 entries: two pages, two requests.
+        bytes memory entries = new bytes(300 * 32);
+        for (uint256 i; i < entries.length; ++i) {
+            entries[i] = bytes1(uint8(i % 251));
+        }
+        vm.startPrank(admin);
+        rollup.registerVoters(l2Id, id, 0, entries);
+        assertEq(rollup.getL2(l2Id).requests, 3);
+        assertEq(rollup.getElection(l2Id, id).pages, 2);
+        bytes32 chain = rollup.getRequest(l2Id, 0).chain;
+        bytes memory page = _slice(entries, 0, 8192);
+        chain = sha256(abi.encodePacked(chain, uint32(2), id, uint32(0), sha256(page)));
+        assertEq(rollup.getRequest(l2Id, 1).chain, chain);
+        page = bytes.concat(_slice(entries, 8192, 44 * 32), new bytes(212 * 32));
+        chain = sha256(abi.encodePacked(chain, uint32(2), id, uint32(1), sha256(page)));
+        assertEq(rollup.getRequest(l2Id, 2).chain, chain);
+        // A page can be replaced, or be the next one; none may be left out.
+        rollup.registerVoters(l2Id, id, 1, _slice(entries, 0, 64));
+        rollup.registerVoters(l2Id, id, 2, _slice(entries, 0, 64));
+        vm.expectRevert(I.BadInput.selector);
+        rollup.registerVoters(l2Id, id, 4, _slice(entries, 0, 64));
+        vm.expectRevert(I.BadInput.selector);
+        rollup.registerVoters(l2Id, id, 0, new bytes(33));
+        vm.expectRevert(I.BadInput.selector);
+        rollup.registerVoters(l2Id, id, 0, "");
+        // From the start on the roll is fixed.
+        vm.warp(start);
+        vm.expectRevert(I.TooLate.selector);
+        rollup.registerVoters(l2Id, id, 0, new bytes(32));
+        vm.expectRevert(I.TooLate.selector);
+        rollup.cancelElection(l2Id, id);
+        vm.stopPrank();
+    }
+
+    /// Another clerk of the same L2 keeps their hands off, and so does a dismissed one.
+    function test_onlyItsClerkKeepsTheRoll() public {
+        uint32 id = _create(1);
+        vm.prank(admin);
+        rollup.setClerk(l2Id, stranger, true);
+        vm.prank(stranger);
+        vm.expectRevert(I.NotClerk.selector);
+        rollup.registerVoters(l2Id, id, 0, new bytes(32));
+        vm.startPrank(admin);
+        rollup.setClerk(l2Id, admin, false);
+        vm.expectRevert(I.NotClerk.selector);
+        rollup.registerVoters(l2Id, id, 0, new bytes(32));
+        vm.stopPrank();
+    }
+
+    function test_cancel() public {
+        uint32 id = _create(1);
+        assertEq(rollup.getL2(l2Id).running, 1);
+        vm.prank(admin);
+        rollup.cancelElection(l2Id, id);
+        assertEq(rollup.getL2(l2Id).running, 0);
+        vm.warp(end);
+        vm.expectRevert(abi.encodeWithSelector(I.WrongStatus.selector, I.Status.Cancelled));
+        rollup.closeElection(l2Id, id);
+    }
+
+    function test_theResult() public {
+        uint32 id = _create(1);
+        vm.warp(end - 1);
+        vm.expectRevert(I.TooEarly.selector);
+        rollup.closeElection(l2Id, id);
+        vm.warp(end);
+        vm.prank(stranger);
+        rollup.closeElection(l2Id, id);
+        uint32[8] memory totals = [uint32(1), 2, 3, 4, 2, 0, 0, 0];
+        vm.expectRevert(I.UnknownBatch.selector);
+        rollup.postResult(l2Id, id, 1, 6, totals);
+        _settle(l2Id);
+        vm.expectRevert(I.NotProven.selector);
+        rollup.postResult(l2Id, id, 1, 6, totals);
+        _result(l2Id, id, 1, 6, totals);
+        I.Election memory e = rollup.getElection(l2Id, id);
+        assertEq(uint8(e.status), uint8(I.Status.Counted));
+        assertEq(e.ballots, 6);
+        assertEq(e.totals, (uint256(1) << 224) | (uint256(2) << 192) | (uint256(3) << 160) | (uint256(4) << 128) | (2 << 96));
+        assertEq(rollup.getL2(l2Id).running, 0);
+        vm.expectRevert(abi.encodeWithSelector(I.WrongStatus.selector, I.Status.Counted));
+        rollup.postResult(l2Id, id, 1, 6, totals);
+    }
+
+    function test_tooFewBallotsStayClosed() public {
+        uint32 id = _create(1);
+        vm.warp(end);
+        rollup.closeElection(l2Id, id);
+        _settle(l2Id);
+        uint32[8] memory none;
+        _result(l2Id, id, 1, 4, none);
+        assertEq(uint8(rollup.getElection(l2Id, id).status), uint8(I.Status.Withheld));
+        assertEq(rollup.getElection(l2Id, id).totals, 0);
+    }
+
+    function test_anElectionThatNobodyOpens() public {
+        uint32 id = _create(1);
+        vm.warp(end);
+        rollup.closeElection(l2Id, id);
+        vm.expectRevert(I.TooEarly.selector);
+        rollup.giveUp(l2Id, id);
+        vm.warp(end + 90 days);
+        rollup.giveUp(l2Id, id);
+        assertEq(uint8(rollup.getElection(l2Id, id).status), uint8(I.Status.Unopened));
+        assertEq(rollup.getL2(l2Id).running, 0);
+    }
+
+    // ------------------------------------------------------------- ballots sent here
+
+    function test_forceBallot() public {
+        uint32 id = _create(1);
+        bytes memory ballot = new bytes(640);
+        bytes32 z;
+        vm.expectRevert(I.TooEarly.selector);
+        rollup.forceBallot(l2Id, id, bytes8(uint64(9)), z, z, z, ballot);
+        vm.warp(start);
+        vm.expectRevert(I.NotProven.selector);
+        rollup.forceBallot(l2Id, id, bytes8(uint64(9)), z, z, z, ballot);
+        vm.expectRevert(I.BadInput.selector);
+        rollup.forceBallot(l2Id, id, bytes8(uint64(9)), z, z, z, new bytes(639));
+        vm.prank(stranger);
+        uint64 index = _force(l2Id, id, bytes8(uint64(9)));
+        bytes32 h = keccak256(abi.encode(bytes8(uint64(9))));
+        assertEq(
+            rollup.getRequest(l2Id, index).chain,
+            sha256(abi.encodePacked(rollup.getRequest(l2Id, index - 1).chain, uint32(3), id, bytes8(uint64(9)), h, h, h))
+        );
+        // One proof is one request: the queue cannot be filled with copies.
+        vm.expectRevert(I.AlreadyUsed.selector);
+        rollup.forceBallot(l2Id, id, bytes8(uint64(9)), h, h, h, ballot);
+        vm.warp(end);
+        vm.expectRevert(I.TooLate.selector);
+        rollup.forceBallot(l2Id, id, bytes8(uint64(10)), z, z, z, ballot);
+    }
+
+    /// The operator cannot count other ballots and leave this one out.
+    function test_aForcedBallotCannotBePassedOver() public {
+        uint32 id = _create(1);
+        vm.warp(start);
+        _settle(l2Id);
+        _force(l2Id, id, bytes8(uint64(9)));
+        // Within the first hour it may still be on its way.
+        skip(1 hours);
+        _commit(l2Id, 0, _one());
+        skip(1);
+        vm.prank(admin);
+        vm.expectRevert(I.RequestsLeftOut.selector);
+        rollup.commitBatch(l2Id, bytes32(0), _now(), 0, _one());
+        _commit(l2Id, 1, _one());
+    }
+
+    // ------------------------------------------------------------- batches
+
+    function test_batchesInOrder() public {
+        _create(1);
+        _create(2);
+        _create(3);
+        uint256 first = _commit(l2Id, 1, _none());
+        uint256 second = _commit(l2Id, 2, _none());
+        vm.expectRevert(I.NotProven.selector);
+        rollup.finalizeBatches(l2Id, 2);
+        // The later proof is there first: nothing is final before the earlier one.
+        batches.say(second);
+        vm.expectRevert(I.NotProven.selector);
+        rollup.finalizeBatches(l2Id, 2);
+        batches.say(first);
+        vm.prank(stranger);
+        assertEq(rollup.finalizeBatches(l2Id, 2), 2);
+        vm.expectRevert(I.NotProven.selector);
+        rollup.finalizeBatches(l2Id, 2);
+        vm.expectRevert(I.UnknownBatch.selector);
+        rollup.finalizeBatches(l2Id, 3);
+        assertEq(rollup.getBatch(l2Id, 2).requests, 3);
+    }
+
+    function test_whatABatchMayBe() public {
+        _create(1);
+        vm.startPrank(admin);
+        vm.expectRevert(I.EmptyBatch.selector);
+        rollup.commitBatch(l2Id, bytes32(0), _now(), 0, _none());
+        vm.expectRevert(I.BadInput.selector);
+        rollup.commitBatch(l2Id, bytes32(0), _now(), 2, _none());
+        vm.expectRevert(I.BadTime.selector);
+        rollup.commitBatch(l2Id, bytes32(0), _now() + 1, 1, _none());
+        // Ballots of an old batch would count although they came after the end.
+        vm.expectRevert(I.BadTime.selector);
+        rollup.commitBatch(l2Id, bytes32(0), _now() - 15 minutes - 1, 1, _one());
+        rollup.commitBatch(l2Id, bytes32(0), _now() - 15 minutes, 1, _one());
+        vm.expectRevert(I.BadTime.selector);
+        rollup.commitBatch(l2Id, bytes32(0), _now() - 16 minutes, 0, _one());
+        vm.stopPrank();
+    }
+
+    function test_revertBatches() public {
+        _create(1);
+        _create(2);
+        batches.say(_commit(l2Id, 1, _none()));
+        uint256 second = _commit(l2Id, 1, _none());
+        vm.prank(stranger);
+        vm.expectRevert(I.NotOperator.selector);
+        rollup.revertBatches(l2Id, 1);
+        rollup.finalizeBatches(l2Id, 1);
+        vm.startPrank(admin);
+        vm.expectRevert(I.UnknownBatch.selector);
+        rollup.revertBatches(l2Id, 0);
+        rollup.revertBatches(l2Id, 1);
+        vm.stopPrank();
+        vm.expectRevert(I.UnknownBatch.selector);
+        rollup.getBatch(l2Id, 2);
+        // The request is free again.
+        assertEq(_commit(l2Id, 1, _none()), second);
+    }
+
+    // ------------------------------------------------------------- when the operator is gone
+
+    /// After the deadline anyone settles the queue, with proofs; the L2 never freezes, and once
+    /// nothing is overdue it goes on as before.
+    function test_anyoneCanGoOn() public {
+        uint32 id = _create(1);
+        _settle(l2Id);
+        vm.warp(start);
+        _force(l2Id, id, bytes8(uint64(9)));
+        // The operator commits a batch that nobody can prove, and disappears.
+        _commit(l2Id, 1, _none());
+        skip(3 days);
+        vm.startPrank(stranger);
+        vm.expectRevert(I.NotOperator.selector);
+        rollup.revertBatches(l2Id, 1);
+        skip(1);
+        assertTrue(rollup.isOverdue(l2Id));
+        rollup.revertBatches(l2Id, 1);
+        // Not without a proof, and not with ordinary ballots.
+        vm.expectRevert(I.NotProven.selector);
+        rollup.commitBatch(l2Id, keccak256("next"), _now(), 1, _none());
+        vm.expectRevert(I.RequestsLeftOut.selector);
+        rollup.commitBatch(l2Id, keccak256("next"), _now(), 1, _one());
+        vm.stopPrank();
+        // Nor may the operator come back and block the way with another one.
+        vm.prank(admin);
+        vm.expectRevert(I.NotProven.selector);
+        rollup.commitBatch(l2Id, keccak256("bad"), _now(), 1, _none());
+
+        uint256 claim = uint256(
+            sha256(
+                abi.encodePacked(
+                    uint64(block.chainid),
+                    rollup,
+                    l2Id,
+                    uint64(2),
+                    _now(),
+                    rollup.getBatch(l2Id, 1).state,
+                    keccak256("next"),
+                    rollup.getRequest(l2Id, 0).chain,
+                    rollup.getRequest(l2Id, 1).chain,
+                    bytes32(0)
+                )
+            )
+        ) & ((1 << 253) - 1);
+        batches.say(claim);
+        vm.startPrank(stranger);
+        assertEq(rollup.commitBatch(l2Id, keccak256("next"), _now(), 1, _none()), claim);
+        rollup.finalizeBatches(l2Id, 2);
+        vm.stopPrank();
+        assertFalse(rollup.isOverdue(l2Id));
+        rollup.closeElection(l2Id, id);
+        vm.prank(stranger);
+        vm.expectRevert(I.NotOperator.selector);
+        rollup.commitBatch(l2Id, bytes32(0), _now(), 1, _none());
+        _settle(l2Id);
+    }
+
+    /// A batch whose proof was checked is not taken back by a stranger, only made final.
+    function test_aProvenBatchIsSafe() public {
+        _create(1);
+        batches.say(_commit(l2Id, 1, _none()));
+        skip(4 days);
+        vm.startPrank(stranger);
+        vm.expectRevert(I.BatchesOpen.selector);
+        rollup.revertBatches(l2Id, 0);
+        rollup.finalizeBatches(l2Id, 1);
+    }
+
+    /// A long queue gets a longer deadline: ten seconds for each request before it.
+    function test_theDeadlineGrowsWithTheQueue() public {
+        uint32 id = _create(1);
+        vm.startPrank(admin);
+        for (uint32 i; i < 20; ++i) {
+            rollup.registerVoters(l2Id, id, i, new bytes(8192));
+        }
+        assertEq(rollup.getRequest(l2Id, 0).deadline, _now() + 3 days);
+        assertEq(rollup.getRequest(l2Id, 20).deadline, _now() + 3 days + 200);
+        skip(1 hours);
+        rollup.registerVoters(l2Id, id, 20, new bytes(32));
+        assertEq(rollup.getRequest(l2Id, 21).deadline, _now() + 3 days);
+    }
+
+    // ------------------------------------------------------------- verifiers
+
+    function test_newVerifiersTakeThirtyDaysAndWaitForElections() public {
+        vm.expectRevert(I.NotGovernor.selector);
+        rollup.listVersion(batches, forced, results);
+        MockProofLedger next = new MockProofLedger();
         vm.prank(governor);
-        rollup.setOperator(operator, false);
+        uint32 v = rollup.listVersion(next, next, next);
+        uint32 id = _create(1);
+        _settle(l2Id);
+        vm.startPrank(admin);
+        vm.expectRevert(I.VersionNotReady.selector);
+        rollup.adoptVersion(l2Id, v);
+        vm.expectRevert(I.UnknownVersion.selector);
+        rollup.adoptVersion(l2Id, v + 1);
+        skip(30 days);
+        vm.expectRevert(I.ElectionsRunning.selector);
+        rollup.adoptVersion(l2Id, v);
+        vm.stopPrank();
+        rollup.closeElection(l2Id, id);
+        _settle(l2Id);
+        uint32[8] memory none;
+        _result(l2Id, id, 2, 0, none);
+        vm.prank(stranger);
+        vm.expectRevert(I.NotAdmin.selector);
+        rollup.adoptVersion(l2Id, v);
+        vm.prank(admin);
+        rollup.adoptVersion(l2Id, v);
+        assertEq(rollup.getL2(l2Id).version, v);
+        // New L2s start with it.
+        assertEq(rollup.getL2(rollup.registerL2()).version, v);
+    }
+
+    /// Whoever can prove the claim 0 has broken a verifier. Then nothing rests on it any more, and
+    /// its L2s may move at once, even in the middle of an election.
+    function test_aBrokenVerifierIsStopped() public {
+        MockProofLedger next = new MockProofLedger();
+        vm.prank(governor);
+        uint32 v = rollup.listVersion(next, next, next);
+        uint32 id = _create(1);
+        _settle(l2Id);
+        vm.warp(start + 30 days);
+        rollup.closeElection(l2Id, id);
+        _commit(l2Id, 1, _none());
+
+        vm.expectRevert(I.NotProven.selector);
+        rollup.reportBroken(1);
+        results.say(0);
+        vm.prank(stranger);
+        rollup.reportBroken(1);
+        assertTrue(rollup.getVersion(1).broken);
+
+        vm.expectRevert(I.VerifierBroken.selector);
+        rollup.finalizeBatches(l2Id, 2);
+        uint32[8] memory none;
+        vm.expectRevert(I.VerifierBroken.selector);
+        rollup.postResult(l2Id, id, 1, 0, none);
+        vm.startPrank(admin);
+        vm.expectRevert(I.VerifierBroken.selector);
+        rollup.commitBatch(l2Id, bytes32(0), _now(), 1, _none());
+        vm.expectRevert(I.VerifierBroken.selector);
+        rollup.adoptVersion(l2Id, 1);
+        rollup.adoptVersion(l2Id, v);
+        vm.stopPrank();
+        assertEq(rollup.getL2(l2Id).committed, 1, "what was not final is made again");
+        uint256 claim = _commit(l2Id, 1, _none());
+        next.say(claim);
+        rollup.finalizeBatches(l2Id, 2);
+    }
+
+    function test_governor() public {
+        vm.expectRevert(I.NotGovernor.selector);
+        rollup.transferGovernor(stranger);
+        vm.prank(governor);
+        rollup.transferGovernor(stranger);
+        vm.expectRevert(I.NotPending.selector);
+        rollup.acceptGovernor();
+        vm.prank(stranger);
+        rollup.acceptGovernor();
+        assertEq(rollup.governor(), stranger);
+    }
+
+    function test_mocksOnTestChainsOnly() public {
+        (IProofLedger b, IProofLedger f, IProofLedger r) = _ledgers();
+        vm.chainId(1);
+        vm.expectRevert(I.MockOnTestChainsOnly.selector);
+        new ZkVotingRollupV2(governor, b, f, r);
+        vm.prank(governor);
+        vm.expectRevert(I.MockOnTestChainsOnly.selector);
+        rollup.listVersion(b, f, r);
+    }
+
+    /// It has to fit into a contract.
+    function test_size() public {
+        emit log_named_uint("bytes of 24,576", address(rollup).code.length);
+        assertLe(address(rollup).code.length, 24_576);
     }
 }

@@ -4,7 +4,7 @@ pragma solidity 0.8.24;
 // NOT FOR PROFIT — civic public good, not a commercial product.
 
 import {Goldilocks as G} from "./Goldilocks.sol";
-import {FriBatchVerifierConstants as K} from "./FriBatchVerifierConstants.sol";
+import {FriVerifyingKeys as K} from "./FriVerifyingKeys.sol";
 
 /// @title Plonky2Gates
 /// @notice The gate constraints of the Keccak last layer (voting_node/prover/src/keccak_wrap.rs),
@@ -14,7 +14,7 @@ import {FriBatchVerifierConstants as K} from "./FriBatchVerifierConstants.sol";
 ///        0: Noop, Constant(2), PoseidonMds, PublicInput, BaseSum(63, B=2), ReducingExtension(32), Reducing(43)
 ///        1: ArithmeticExtension(10), Arithmetic(20), MulExtension(13), RandomAccess(bits 4, 4 copies, 2 constants)
 ///        2: CosetInterpolation(subgroup 2^4, degree 6), Poseidon
-///      `FriBatchVerifierConstants` is generated with a check that the gate set is unchanged.
+///      `FriVerifyingKeys` is generated with a check that the gate set is unchanged.
 ///      Values are packed extension elements (see `Goldilocks`). An "algebra" element of
 ///      F_ext[Y]/(Y^2 - 7) is a pair of them, read from two consecutive wires.
 ///      The gates are written in Yul for gas; each Yul gate mirrors the Rust code line by line.
