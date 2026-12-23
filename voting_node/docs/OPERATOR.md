@@ -114,6 +114,9 @@ Choose the network on `/setup`, or later under **Site admin > Civic votes: netwo
 
 The same page shows how much ETH is left, and for how many more votes that is enough. Voters and guardians never pay. **Whoever loses the volume `install` loses both accounts and the L2** ([Backups](./self-hosting/backups.md)).
 
+To take ETH out again, import the key into a wallet such as MetaMask and send it from there: `docker compose exec node cat /install/node.key`,
+and the same for `operator.key`. Do it when no civic vote is going on. Whoever sees such a key owns the account and the L2.
+
 Choose real proofs or a contract that takes this server's word. With real ones somebody has to make them: this server, or [another machine](./self-hosting/prover.md) (**Site admin > Civic votes: proofs**). Without a prover, ballots are taken but no result appears.
 
 ### A vote, step by step

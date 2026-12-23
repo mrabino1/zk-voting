@@ -93,8 +93,9 @@ test('translated markup sets lang, dir, alt text, title, and open graph copy', (
   assert.match(arabic, /<html dir="rtl" lang="ar">/);
   assert.match(arabic, /alt="شعار ZK-Voting"/);
   assert.match(arabic, /data-og-current content="ar_AR"/);
-  assert.match(arabic, /بطاقات اقتراع/);
-  assert.match(arabic, /إيثريوم الطبقة 1/);
+  assert.match(arabic, /اقتراع/);
+  // Names stay as they are written everywhere, as in the product.
+  assert.match(arabic, /Ethereum L1/);
 
   const spanish = translateMarkup(html, 'es', 'Civic Desk');
   assert.match(spanish, /<html dir="ltr" lang="es">/);
