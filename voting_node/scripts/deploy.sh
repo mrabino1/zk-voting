@@ -4,7 +4,8 @@
 #
 # Targets:
 #   local   DeployLocal.s.sol  rollup + MockBatchVerifier + a sample jurisdiction on Anvil (31337)
-#   public  Deploy.s.sol       rollup + FriBatchVerifier (deploy ONCE; local chain until v2)
+#   public  Deploy.s.sol       v1 rollup + FriBatchVerifier; refuses every chain but the local one.
+#                              v2, for Sepolia and Hoodi: docs/L2.md
 #
 # The forge script writes the deployment record (smart-contracts/deployments/local.json or
 # deployments/<chainId>.json). This wrapper adds the one-time guard, the signer, the mainnet
@@ -44,8 +45,8 @@ local reads OPERATOR, CLERK and JURISDICTION_ID (all optional; DeployLocal.s.sol
 public needs GOVERNOR (the governance address, ideally a multisig). It deploys
 FriBatchVerifier, which checks the prover's proofs directly with FRI (no ceremony, no
 BN254; its verifying key is compiled in). Deploy.s.sol refuses every chain but the local
-one (31337) until the v2 contracts land: this rollup still computes the v1 batch
-commitment, so no real proof could verify (docs/proposals/ROLLUP-V2.md).
+one (31337), because the prover proves v2's batches and not this rollup's. For Sepolia and
+Hoodi deploy v2 with script/DeployV2.s.sol (docs/L2.md).
 USAGE
 }
 

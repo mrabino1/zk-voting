@@ -85,8 +85,8 @@ GOVERNOR=0x… \
 
 `FriBatchVerifier` checks the prover's proofs directly with FRI: no ceremony, no BN254, and its
 verifying key is compiled in (`voting_node/prover`, `l1_fixture`). `Deploy.s.sol` refuses every
-chain but the local one until the v2 contracts land: this rollup still computes the v1 batch
-commitment, so no real proof could verify (`docs/proposals/ROLLUP-V2.md`).
+chain but the local one, because the prover proves v2's batches and not this rollup's. For Sepolia
+and Hoodi deploy v2 with `DeployV2.s.sol` ([`docs/L2.md`](../docs/L2.md#the-v2-rollup-zkvotingrollupv2)).
 
 | Variable | Flag | Meaning |
 | --- | --- | --- |

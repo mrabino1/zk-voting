@@ -34,7 +34,7 @@
         "Public endpoints such as https://ethereum-sepolia-rpc.publicnode.com work for trying things out, but are rate-limited."
       ],
       "faucet": "https://cloud.google.com/application/web3/faucet/ethereum/sepolia",
-      "joinPolicy": "governor-approval"
+      "joinPolicy": "permissionless"
     },
     {
       "id": "mainnet",
@@ -54,7 +54,7 @@
         "Avoid free public endpoints for a real election: they are rate-limited and you cannot rely on them on election day."
       ],
       "faucet": null,
-      "joinPolicy": "governor-approval"
+      "joinPolicy": "permissionless"
     }
   ]
 }

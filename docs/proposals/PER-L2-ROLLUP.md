@@ -161,7 +161,7 @@ Already in this PR (they work today, with the current single-L2 contract):
 
 When this proposal lands, in order:
 
-1. `networks.json`: set `joinPolicy: "permissionless"` and the new contract address per network.
+1. `networks.json`: ~~set `joinPolicy: "permissionless"`~~ (done) and the new contract address per network.
 2. `/setup` step 6 gains one button, **Register this site's L2**: the node key calls
    `registerL2(l2Uuid, salt)` (both generated and kept in `voting.json`), waits for the receipt,
    and stores `l2Id`. Then **Create your jurisdiction** calls `createJurisdiction(l2Id, …)` with

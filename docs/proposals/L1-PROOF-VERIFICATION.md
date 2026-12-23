@@ -119,7 +119,7 @@ A phase-2 ceremony is still needed.
 - No ceremony, and nothing to migrate when Ethereum moves to post-quantum security.
 - Keep **B** only as a fallback if a measured Solidity verifier comes in far above the 16.7M cap.
 
-Forced ballots (ROLLUP-V2 §5) use the same verifier on the voter proof's last layer.
+Forced ballots (ROLLUP-V2 §6) use the same verifier on the voter proof's last layer.
 
 ## 5. Defence in depth (needs a decision on the contract)
 
@@ -153,10 +153,10 @@ swapped. Proposed, not implemented (contract changes need the maintainer's appro
    (`l2/rollup/prover.mjs`); `script/Deploy.s.sol` deploys `FriBatchVerifier`. The fixtures now
    come from the service with the default shape, so the compiled-in key is the production one.
    What this does not do: the rollup still computes the v1 batch commitment, which is not the
-   one the prover proves (ROLLUP-V2 §2), so no real batch can settle until the v2 contracts land
-   (ROLLUP-V2 step 3). `Deploy.s.sol` is local-only until then.
+   one the prover proves, so no real batch can settle there and `Deploy.s.sol` is local-only.
+   `ZkVotingRollupV2` computes the one the prover proves.
 4. ~~Forced ballots on the same verifier.~~ Done: `voting_node/prover/src/forced.rs` re-proves a
-   voter proof to expose one claim value (ROLLUP-V2 §5, amended) and wraps it in a last layer of
+   voter proof to expose one claim value (ROLLUP-V2 §6) and wraps it in a last layer of
    the batch's shape; `FriForcedBallotVerifier` is `FriVerifier` with that key and
    `ForcedBallotClaim.sol` rebuilds the claim on L1. Measured: about 7.7M gas of execution plus
    2.55M of calldata; the service's `force_prove` makes the proof in about 20 s. `forceBallot`
@@ -164,4 +164,4 @@ swapped. Proposed, not implemented (contract changes need the maintainer's appro
 5. ~~Delete the BN254 wrapper, `bn254.rs`, `Groth16Verifier.sol`.~~ Done, with `wrap.rs`,
    `wrap_fixture` and the `ark-bn254` dependency. Not deleted: the v1 circom path. The running
    app still makes and checks v1 voter proofs with it (off chain); it goes when the browser
-   moves to the Plonky2 voter proof (ROLLUP-V2 §1).
+   moves to the Plonky2 voter proof (ROLLUP-V2 §4).

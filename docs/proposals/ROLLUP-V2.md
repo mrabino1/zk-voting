@@ -105,8 +105,8 @@ with enough ballots, whatever the operator tells them.
 
 **The client is small and checkable.** One WebAssembly file whose only import is the device's
 random numbers: it has no way to reach a network or a disk. The same source gives the same file,
-byte for byte, for everybody who builds it on Linux (`npm run ballot:build`); its hash is in the
-repository, and a browser runs no file with another one.
+byte for byte, when it is built with `npm run ballot:build` on Linux (checked with different folders,
+so far on one machine); its hash is in the repository, and a browser runs no file with another one.
 
 What this does **not** give: a voter can prove to a buyer how they voted (they have the secret);
 a page that lies, or malware on the device, sees the vote; relay and operator together can match
@@ -159,8 +159,8 @@ void.
 - A request must be in a final batch after 3 days, plus 10 seconds for each one that waits before
   it, so that a large roll does not run into its own deadline.
 - If one is overdue, **anybody** may take back unproved batches and settle batches of requests,
-  proof first; an operator process with any funded key does it by itself. There is no freeze and no "desert mode": the L2 goes on, and its operator can come
-  back at any time.
+  proof first; an operator process with any funded key does it by itself. There is no freeze and no
+  "desert mode": the L2 goes on, and its operator can come back at any time.
 - `forceBallot` takes a ballot past the operator. It needs a proof made for L1 (some 30 seconds on
   4 cores and 10 GB of memory); any helper can make it and learns no more than the operator would.
 
@@ -239,8 +239,8 @@ second on average: 7 machines of this small size, or one large one. A run on man
 been measured yet.
 
 On L1 a proof costs the same for one ballot as for thousands. The old design took 340,000 gas a
-ballot. One batch in every Ethereum block would be some 400 ballots a second; that, and not proving, is
-the ceiling of this design.
+ballot. One batch of 5,060 in every Ethereum block would be some 400 ballots a second, one of 14,168
+some 1,200; that, and not proving, is the ceiling of this design.
 
 ## 10. Compared with Lighter
 

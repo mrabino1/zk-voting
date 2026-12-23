@@ -2,11 +2,13 @@
 
 **NOT FOR PROFIT** — civic public good. Not a commercial product.
 
-> **Not possible yet.** The batch verifier exists (`FriBatchVerifier`: direct FRI verification,
-> no ceremony), but the rollup still computes the v1 batch commitment while the prover proves
-> the v2 one, so `Deploy.s.sol` refuses every chain but the local one until the v2 contracts
-> land (`docs/proposals/ROLLUP-V2.md`). The steps below are what the deploy will look like.
-> Everything you need today runs on the local chain in Docker Compose.
+> **Not for this contract.** This page is about `ZkVotingRollup` (v1). Nothing proves its batches,
+> so `Deploy.s.sol` refuses every chain but the local one, and that will not change. For a test
+> network there are two ways: `ZkVotingRollupV2`, whose batches are proved
+> ([L2.md](./L2.md#the-v2-rollup-zkvotingrollupv2); no governor has to approve an L2 there), or v1 with one
+> operator whom everybody trusts ([trusted testnet](../l2/README.md#trusted-testnet)). Neither goes to mainnet:
+> v2 needs an audit first. The steps below are v1's, kept for the accounts and settings of the node.
+> Everything you need to try it runs on the local chain in Docker Compose.
 
 There is **one** ZkVotingRollup per public chain, shared by every jurisdiction. A fork does not
 deploy its own; it asks the governor for a jurisdiction on the shared deployment.

@@ -191,7 +191,7 @@ export class Operator {
    * Anyone can call `forceBallot` on L1, for any nullifier, and nothing in a v1 payload shows
    * that the sender is on the roll. So without `checkForcedEligibility` every forced ballot is
    * recorded as rejected: accepting them would let outsiders add ballots at will. (v2 forced
-   * ballots carry a proof L1 checks; see docs/proposals/ROLLUP-V2.md §5.)
+   * ballots carry a proof L1 checks; see docs/proposals/ROLLUP-V2.md §6.)
    */
   verifyForced = (e, req, payloadHex) => {
     try {
