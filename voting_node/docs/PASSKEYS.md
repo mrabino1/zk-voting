@@ -1,100 +1,68 @@
 # Passkeys
 
-**NOT FOR PROFIT** — civic public good. Not a commercial product. See [`/NOT_FOR_PROFIT.md`](../NOT_FOR_PROFIT.md).
+**NOT FOR PROFIT** — civic public good. Not a commercial product. See [`NOT_FOR_PROFIT.md`](./NOT_FOR_PROFIT.md).
 
-ZK-Voting voters do not handle seed phrases. A **WebAuthn** credential on the device is the root secret. Two independent derivations are taken from it:
+Voters handle no seed phrases and no wallet. A **passkey** (WebAuthn) on their device signs them in, and it gives the device the
+secret that their place on a roll and their ballots are made from. The secret never leaves the device. There are two ways to make it:
 
-1. An **account** seed, wrapped in IndexedDB and used to sign the voter's own operations.
-2. A **ZK identity** `(identityTrapdoor, nullifierSecret)`: the roll commitment and, per election,
-   the nullifier (`Poseidon(nullifierSecret, electionId)`), for civic votes and polls alike.
+| For | Code in `apps/node/public` | On the roll |
+| --- | --- | --- |
+| **Civic votes** | `voter-key.js` | Another number for every vote |
+| **Polls**, and votes that are still on the first contract | `passkey-wallet.js` | The same number (`identityCommitment`) in all of them |
 
-The ballot is unlinkable from the account. Voters never pay gas: civic ballots are relayed by the
-Node to the L2 operator, which pays L1 gas for batches. This document is the implementation note for that construction; the package map
-is [`ARCHITECTURE.md`](./ARCHITECTURE.md). **Implemented today** in
-`apps/node/public/passkey-wallet.js`: WebAuthn + PRF wrap of a 32-byte seed in
-IndexedDB. `getAddress()` returns `zk-voting-local-address` (SHA-256 of the seed).
-Production Ethereum addresses (keccak256 of the uncompressed secp256k1 pubkey)
-are **Future** in that helper — it does not ship a curve implementation.
+This is the note for those who work on that code. How people sign in and register is in [`IDENTITY.md`](./IDENTITY.md), the whole
+system in [`ARCHITECTURE.md`](./ARCHITECTURE.md).
 
 ---
 
 ## Why passkeys
 
-| Problem | Passkey answer |
+| Problem | Answer |
 | --- | --- |
-| Seed phrases in a civic UX | Resident WebAuthn key; nothing to write down. |
-| Malware exfiltrating an unlocked private key | PRF / `hmac-secret` stays in the authenticator. Plaintext secp256k1 is unwrapped only in memory for one signature, then dropped. |
-| “The voter paid gas, so their EOA is next to the ballot” | The voter never sends a transaction: the Node relays the ballot and the operator pays for the batch. |
-| Linking civil identity → wallet → choice | Wallet is not the Merkle leaf; choice is not a public field. |
+| Seed phrases in a civic vote | There is nothing to write down, and no page ever shows such words. |
+| Somebody steals the site's data | The site has only the public key of a passkey. |
+| A stolen copy of the browser's data | The PRF output comes from the authenticator, for this site only, after the person has unlocked it. |
+| “The voter paid gas, so their address is next to the ballot” | Voters never send a transaction. The site and its L2 pay. |
+| From the name to the ballot | The roll has a number, and the ballot does not say which of them it belongs to. |
 
-The browser never displays a mnemonic. ZK-Voting adds a second PRF domain for the ZK trapdoor so the **account key and the vote identity are not the same bytes**.
-
----
-
-## WebAuthn PRF wrapping the Ethereum key
-
-### Create
-
-1. `navigator.credentials.create` with `residentKey: "required"` (or `discoverable credential`), `userVerification: "required"`, and `extensions: { prf: { eval: { first: saltAccount } } }` (and a second salt for identity when the authenticator supports two evals / two salts).
-2. Persist `credentialId` (and COSE P-256 `x,y` if using on-chain WebAuthn verification) on the Node. Not the PRF output.
-3. `prf.eval` first output → **HKDF-SHA-256** → either:
-   - **Wrap** a randomly generated secp256k1 private key (AES-GCM or equivalent) and store the blob in IndexedDB, or
-   - **Derive** the secp256k1 key directly from HKDF (simpler; rotation means a new account).
-No on-chain account is deployed: the rollup does not need one. An ERC-4337 passkey account is
-**Future**, if a jurisdiction ever wants voters to act on chain directly (for example to force a
-ballot themselves).
-
-### Sign
-
-1. `navigator.credentials.get` with `extensions.prf.eval` (same salts).
-2. HKDF → unwrap (or re-derive) secp256k1.
-3. Sign.
-4. **Zero** the key material in memory (overwrite `Uint8Array`, drop closures).
-5. Hand the result to the Node. The voter does not broadcast from a personal RPC with a funded account.
-
-### Fallback if PRF is unavailable
-
-Some authenticators still lack `prf` / `hmac-secret`. Then:
-
-- Still create the passkey for **login** (discoverable credential).
-- Wrap the secp256k1 key with a key derived from the **assertion signature** (or from a device-bound secret the Node never sees).
-- Document this path as **weaker**: a cloned assertion transcript might be more useful to an attacker than PRF output that never left the authenticator.
-- **Never** display a mnemonic as the fallback.
+The secret comes from the WebAuthn extension **PRF** (`hmac-secret`): asked with the same input, a passkey gives the same 32 bytes, and
+no other passkey gives them. The site asks for `residentKey: "required"` and `userVerification: "required"`. Before anything of a
+passkey goes to the site, the page takes the PRF outputs out (`extensionResultsForServer`), because a password manager may hand them over
+in a form that would be sent along.
 
 ---
 
-## ZK identity (second PRF domain)
+## Civic votes: a secret for each vote
 
 ```text
-prf.eval(saltIdentity) ──► HKDF ──► (identityTrapdoor, nullifierSecret)
-                              │
-                              └── Poseidon(trapdoor, nullifierSecret) = identityCommitment
+bytes     = prf.eval({ first: "zk-voting:voter:v2", filled up with dots to 32 bytes })
+seed      = HKDF-SHA-256(ikm = bytes, salt = "zk-voting:voter:v2", info = "seed", L = 32)
+secret    = 4 numbers of the Goldilocks field, i = 0 … 3, each from the first 16 bytes of
+            SHA-256("zk-voting v2 voter" || i || seed || "zk-voting vote <id of the vote>")
+entry     = Poseidon hash of the secret, 32 bytes                   → on the roll
+nullifier = Poseidon(secret, Poseidon(L2, election)), 8 bytes       → with the ballot
 ```
 
-The commitment is the **Merkle leaf** `VoterRegistry.register` inserts. It is not the smart-account address, not the credential id, and not a name.
+The steps from the seed on run in WebAssembly (`prover/client`, `voterFromSeed`).
 
-A person may also bind **email** (up to 5, one primary), a **Web3 wallet**, a **smart-card reader**, or a hashed **driver’s license / passport**. Those authenticators identify the same person. Sign-in still completes with email MFA. Several ETH addresses can be verified internally; only one is active. A person may register **up to 5 passkeys**; any of them can log in. Details: [`IDENTITY.md`](./IDENTITY.md).
+- **Another number in every vote.** Nobody can tell from two rolls that the same person is on both, or match a ballot with an entry.
+- **A synced passkey gives the same bytes on every device of its owner.** They can register on one and vote on another.
+- **If the passkey has no PRF**, the browser makes 32 random bytes and keeps them in IndexedDB (`zk-voting-voter`), under a key that it uses
+  but gives to nobody, not even to a page. Then only this browser can vote, and the page says so. Whoever clears its data loses the
+  vote, and has to ask the office for a new device before registration closes.
+- `localStorage` has the id of the passkey with which somebody registered for a vote (`zkv-voter:<id>`), so that the browser asks for
+  the right one.
 
-At vote time the circuit (`circuits/vote.circom`) proves knowledge of trapdoor + secret whose leaf is in the **eligible** tree, and reveals
+The ballot goes to the operator of the L2, or to a relay, without a session (`device-vote.js`,
+[`packages/ballot/booth.js`](../packages/ballot/booth.js)). Its proof says that it belongs to somebody on the roll.
 
-```text
-nullifier = Hash(nullifierSecret, electionId)
-```
+---
 
-Circom `Hasher()` and the demo SPA commitment are both Poseidon(2). The nullifier is unlinkable to the passkey account and to the civil file without the trapdoor. Wiring Poseidon is not a ceremony. The circuit also proves the leaf is outside the disqualification chain (`disqRoot`).
+## Polls and older votes: the wallet
 
-Use **domain-separated salts** so account HKDF and identity HKDF cannot be swapped:
-
-- `saltAccount`  = `HKDF-Extract` info `"zk-voting:account:v1"` + `credentialId` + chain id
-- `saltIdentity` = `"zk-voting:identity:v1"` + `credentialId` + `jurisdictionId`
-
-Do not reuse the Ethereum private key as `identityTrapdoor`. That would make every on-chain account signature a potential identity leak.
-
-### SPA construction (`apps/node/public/passkey-wallet.js`)
-
-The browser wallet implements those two domains. After create, it **re-evals** PRF with salts derived from the new `credentialId` (create-time `prf.eval` only enables the extension; that output is discarded).
-
-Exact HKDF-SHA-256 (WebCrypto; equivalent to HKDF-Extract then Expand, L = 32):
+`passkey-wallet.js` asks the passkey for two outputs, with salts that are made for this passkey. After the creation it asks once more
+with them (what `prf.eval` gives while a passkey is made only switches the extension on, and is thrown away). HKDF-SHA-256 is that of
+WebCrypto, L = 32 unless said otherwise:
 
 ```text
 saltAccount  = HKDF(ikm = credentialId, salt = "zk-voting:account:v1",  info = decimal chain id)
@@ -102,60 +70,60 @@ saltIdentity = HKDF(ikm = credentialId, salt = "zk-voting:identity:v1", info = j
 
 prf.eval({ first: saltAccount, second: saltIdentity })
 
-account wrap key = HKDF(ikm = prf.first,  salt = "zk-voting:account:v1",  info = "zk-voting-secp256k1-wrap")
 (trapdoor || nullifierSecret) = HKDF(ikm = prf.second, salt = "zk-voting:identity:v1", info = "trapdoor+nullifier", L = 64)
+account wrap key              = HKDF(ikm = prf.first,  salt = "zk-voting:account:v1",  info = "zk-voting-secp256k1-wrap")
+
+identityCommitment = Poseidon(trapdoor, nullifierSecret)     → on the roll
+nullifier          = Poseidon(nullifierSecret, election)     → with the ballot
 ```
 
-If the authenticator returns `first` but not `second`, the wallet runs a **second assertion** with `eval.first = saltIdentity`. It will not fold identity into the account seed.
+- If the authenticator gives `first` but not `second`, the wallet asks a **second time** with `eval.first = saltIdentity`. It never makes
+  the identity out of the account's part.
+- `election` is the poll's `localElectionId`, a proxy ballot's own scope, or the number on the first contract. Poseidon is the one over the
+  BN254 scalar field; the 32-byte outputs are reduced modulo that field.
+- `jurisdictionId` is that of the vote for which the wallet was made, else `demo`. It is kept in the record, and so is the chain id (the
+  site's `CHAIN_ID`, default `27427`), so that later votes give the same number.
+- **A passkey without PRF cannot vote in polls.** The page says so and asks for another one.
+- **Only the browser in which the wallet was made can vote**, also when the passkey is synced: the record is in its IndexedDB.
+- **The account's part has no use today.** The wallet wraps 32 random bytes, meant for an Ethereum account of the voter's own. The address that
+  the register page shows for this device (`zk-voting-local-address`, from SHA-256 of them) is only a label.
 
-`jurisdictionId` is bound when the wallet is provisioned (selected election, else `demo`) and stored on the IndexedDB record so later votes re-derive the same leaf. Default chain id is ZK-Voting L2 `27427`. Returning-user `loginPasskey` is session-only and does not eval these salts; wallet unwrap still uses `prfEvalSaltsForCredential` / `buildPrfEvalExtension`.
+The record is in the store `zk-voting-wallet` (schema 2, record `version` 3, `identityScheme` `prf-hkdf-poseidon-v3`). Records of version 1
+and 2 made the identity in another way and cannot be changed over: the page asks for a new passkey, and to register again for votes that
+have not started.
 
-#### IndexedDB record version 3 (Poseidon leaf)
-
-Wallet store `zk-voting-wallet` schema is **version 2**. Record field `version` is `3`, `identityScheme` is `prf-hkdf-poseidon-v3`.
-
-v1 wraps (single random PRF salt; trapdoor HKDF’d from the account seed) cannot be unwrapped under the domain salts. v2 records stored `keccak256(trapdoor || nullifierSecret)`, which is not the circuit leaf. The SPA treats both as stale and asks the voter to **reset the device wallet** and create a new passkey. The identity commitment changes; any prior demo roll row will not match.
-
-#### Intentional demo deviations that remain
-
-- The demo SPA commitment is **Poseidon(trapdoor, nullifierSecret)** (`poseidonCommitmentHex`), the same leaf as `circuits/identity.circom`. 32-byte HKDF outputs are reduced mod the bn254 scalar field. Foundry `IdentityCommitment.toLeaf` is still keccak for unit-test trees. Do not insert a keccak leaf into a Poseidon tree.
-- Account “address” is still `SHA-256(seed)[0:20]` (`zk-voting-local-address`), not secp256k1/keccak.
-- The account signature is HMAC-SHA256 of the seed, not a secp256k1 signature.
-- When the identity-domain PRF output is missing, the device may still wrap an account seed. It does **not** derive a vote identity from the credential id. Voting throws `IDENTITY_PRF_REQUIRED`.
-- Node HTTP stores the credential id, the COSE public key, and that key's COSE algorithm (`coseAlg`). It does not see PRF output or trapdoors.
+Nothing proves to the site that a nullifier belongs to somebody on the roll. What lets a ballot in is the **vote pass**, which only
+somebody on the roll gets, once ([Ballot unlinkability](./OPERATOR.md#polls)).
 
 ---
 
 ## Voters pay no gas
 
-There is no token and no voter fee. The Node account (`ROLLUP_PRIVATE_KEY`) pays for publishing,
-roll sync, relays, close and finalize; the operator (`OPERATOR_PRIVATE_KEY`) pays for batches.
-Both are funded by the jurisdiction **at cost**. If they run dry, the vote stalls (liveness), and
-anyone can still close and finalize on L1. See [`voting_cost_estimate.md`](./voting_cost_estimate.md).
+There is no token and no voter fee. Two accounts of the site pay on L1 **at cost**: the site's own for putting votes and rolls there, and
+the L2 operator's for batches, proofs and results; the first fills up the second. If the money runs out, what is left waits until there is
+more ([Civic votes](./OPERATOR.md#civic-votes), [`voting_cost_estimate.md`](./voting_cost_estimate.md)). Polls cost no gas.
 
 ---
 
 ## Unlinkability from the ballot
 
-A coercer can observe:
+Anybody can see how many numbers are on a roll, one nullifier for each ballot (civic votes: on L1 with a batch; polls: in an hourly
+block), and encrypted sums or a ballot's hash.
 
-- That an identity commitment is on the roll.
-- That **some** nullifier appeared in a batch (civic) or a disclosure block (poll).
-- A hiding commitment or ballot hash (not the option).
+They cannot, from public data alone:
 
-They cannot, from chain data alone:
+- match a nullifier with an account, a number on the roll, or a name;
+- match a ballot with an answer;
+- get an “I voted for X” receipt from the site: there is none.
 
-- Map a nullifier to the account or the commitment.
-- Map a nullifier to a civil name.
-- Map a ballot to an option.
-- Demand an “I voted for X” receipt from the Node (forbidden).
+Caveats, plainly:
 
-Caveats (honest, not marketing):
-
-- **Registration UX** still ties a person to a commitment in the clerk’s off-chain file. That is a legal roll, not a public join.
-- **Timing / network metadata** (kiosk IP, proxy logs) can leak if operators keep identifying logs next to the `/vote` request. Do not.
-- **First versions** may be weaker on coercion resistance (a voter might still prove how they voted *off-chain* if they keep the witness). Last-vote-counts / MACI-style messaging is a later upgrade. Passkeys do not by themselves solve vote buying.
-- If PRF is skipped and the same secp256k1 key is used as the trapdoor, unlinkability **collapses**. Do not ship that.
+- **The office knows who is on the roll**, and which number belongs to whom. That is the legal roll. The ballot does not lead back to it.
+- **Time and internet address** can give somebody away to whoever runs the server. For civic votes a relay takes that away; for polls
+  nothing does. Do not keep logs next to ballots ([log policy](./OPERATOR.md#vote-log-policy-operators-must-enforce)).
+- **Vote buying.** Voters who want to can prove how they voted: the secret is theirs. Passkeys do not solve that, and nothing else here
+  does ([ROLLUP-V2 §11](../../docs/proposals/ROLLUP-V2.md#11-what-is-still-open)).
+- **The page.** A page that lies, or malware on the device, sees the choice.
 
 ---
 
@@ -168,26 +136,15 @@ POST /api/auth/passkey/login/begin
 POST /api/auth/passkey/login/finish
 GET  /api/me/passkeys
 DELETE /api/me/passkeys/:credentialId
-POST /api/auth/web3/challenge
-POST /api/auth/web3/login
-POST /api/auth/logout
-POST /api/auth/dev-login              (ALLOW_DEV_LOGIN / NODE_ENV=test only)
-POST /api/elections/:id/register    (after passkey; commitment, not name)
-POST /api/elections/:id/vote-pass   (signed in: blind vote pass)
-POST /api/elections/:id/vote        (no cookies: ballot + pass)
-GET  /api/identity/methods
-POST /api/identity/web3/challenge
-POST /api/identity/web3/verify
-POST /api/identity/smart-card/challenge
-POST /api/identity/smart-card/verify
-GET  /api/me/identity
-POST /api/me/eth-accounts
-POST /api/me/eth-accounts/active
-POST /api/persons/:id/person-key     (registrar)
-POST /api/persons/:id/methods
-POST /api/persons/:id/eth-accounts
-POST /api/persons/:id/eth-accounts/active
+POST /api/auth/dev-login            (ALLOW_DEV_LOGIN; never in production)
+POST /api/elections/:id/register    (the number for the roll, not a name)
+
+POST /l2/v2/ballots                 (civic votes: ballot and proof, no cookies)
+POST /api/elections/:id/vote-pass   (polls, signed in: blind vote pass)
+POST /api/elections/:id/vote        (polls, no cookies: ballot and pass)
 ```
+
+All others: [`IDENTITY.md`](./IDENTITY.md#http).
 
 Relying party id and origins follow the request host when that host is allowed by `VOTE_FQDN`, `WEBAUTHN_ORIGINS`, `RP_ID`, or `WEBAUTHN_HOST_SUFFIXES`. A public `RP_ID` is used only when it is the host or a parent of it. Otherwise the request hostname is the RP ID, so a rotating test host does not share passkeys with the voting hostname. An unknown `Host` does not widen the allowlist. Registration and login require user verification and a resident key. Attestation stays `none`: the server still checks the challenge, the origin, the RP ID hash, the user-presence and user-verification flags, and stores the COSE public key from the authenticator data. It does not store a public key supplied beside the attestation. See [OPERATOR.md](./OPERATOR.md) for `VOTE_FQDN` and the setup token.
 
@@ -201,4 +158,4 @@ Both fills are idempotent. Running them again does not change an algorithm that 
 
 ML-DSA signatures are checked by the WebAuthn library through WebCrypto. The Node and L2 images are `node:24-bookworm-slim`, and the engines require Node.js 24.7 or newer, which implements `ML-DSA-44` and `ML-DSA-65`. On an older Node the library rejects an ML-DSA registration or login and this Node does not substitute another verifier. The error names the missing WebCrypto algorithm and the Node version that provides it. ES256, Ed25519, RS256, ML-DSA-44, and ML-DSA-65 are verified on Node.js 24.7 and newer.
 
-The Node stores credential ids, COSE public keys, and `coseAlg`. It may also store wrapped-key **ciphertexts** if the wrap-in-IndexedDB-plus-backup path is enabled. It must not store PRF output or trapdoors.
+The site stores credential ids, COSE public keys, and `coseAlg`. It must never get PRF output, or a secret that is made from it.

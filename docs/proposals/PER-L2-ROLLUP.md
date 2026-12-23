@@ -5,8 +5,8 @@
 Status: **built, 2026-12-23, as `ZkVotingRollupV2`** ([ROLLUP-V2](./ROLLUP-V2.md)). `registerL2` starts an L2
 without anybody's permission; queue, batches, roles and deadlines are its own. This is the original
 proposal, kept for its reasons; where they differ, ROLLUP-V2 is right. The largest difference: there
-is no desert mode any more, not even for one L2. Off chain, `/setup` does not offer it yet; see
-[Off-chain changes](#off-chain-changes).
+is no desert mode any more, not even for one L2. Off chain it is done as well: `/setup` starts an L2
+for every site ([Off-chain changes](#off-chain-changes) was the plan for that).
 
 Related: [`smart-contracts/docs/ROLLUP.md`](../../smart-contracts/docs/ROLLUP.md) (the current
 design), [`L2-REGISTRY-AND-ELECTION-KEYS.md`](./L2-REGISTRY-AND-ELECTION-KEYS.md) (an earlier

@@ -1,23 +1,30 @@
 # Rolling updates
 
-NOT FOR PROFIT. This is the handover used when Coolify (or any other runner) starts the new
-**Node** container before it stops the old one. Old and new share one data volume on one host.
-Only one of them writes.
+**NOT FOR PROFIT** — civic public good. Not a commercial product.
 
-The **L2 operator** is not overlapped: it has no writer lease. Recreate its container (stop, then
-start). While it is down the Node answers ballot requests with 503 and voters retry; nothing is
-lost, because ballots the operator had accepted are in its state file and everything committed
-is on L1.
+For programmers: what happens when a platform such as Coolify starts the new **Node** container before it stops the old one. What a
+site keeper needs is in [the short page](./self-hosting/rolling-updates.md); on a server of your own `./update.sh` replaces the
+containers, and there is no overlap.
+
+Old and new share one data volume on one host. Only one of them writes.
+
+The **L2 operator** is not overlapped: it has no writer lease. Recreate its container (stop, then start). Nothing that it has accepted is
+lost: it is in its files, or on L1. A ballot of a civic vote that arrives meanwhile gets a 502 from the site, and the voter's device sends it
+again by itself for some 25 seconds (`patiently` in [`packages/ballot/booth.js`](../packages/ballot/booth.js)). However often it arrives, it counts
+once. Ballots of votes on the first contract get a 503, and the voter tries again.
+
+**Not around the end of a civic vote.** L1 takes its last ballots for a quarter of an hour after the end (`MAX_BATCH_AGE` in the contract). If the
+operator does not come back in that time, the ballots that still waited are lost.
 
 ## Failure modes
 
 | Overlap | What goes wrong | What this repo does |
 | --- | --- | --- |
 | Two Node writers | Torn store, duplicate votes or registrations | Node lease. Mutations on the standby return HTTP 503 |
-| Two rollup ticks | Two closes or two finalizes sent to L1 | Only the lease holder runs the rollup tick; L1 refuses a second close or finalize anyway |
-| Crash, no SIGTERM | The lock directory is left behind | Steal after the lease TTL (default 8s) and bump the fencing epoch |
+| Two rollup ticks | The same vote or roll is sent to L1 twice, and costs gas twice | Only the lease holder runs the tick. The contract takes a signed vote only once |
+| Crash, no SIGTERM | The lock directory is left behind | Steal after the lease TTL (`WRITER_LEASE_TTL_MS`, default 8 s) and bump the fencing epoch |
 | Healthcheck that fails while standby | Coolify never marks the new container healthy, so it never stops the old one | `/health` is HTTP 200 with `ok: true` for active and standby |
-| Two operators | Conflicting batches on L1 | Not supported. Run one operator; L1 accepts only batches that extend the committed chain |
+| Two operators on one volume | Two processes write the same files and send batches with one key | Not supported. Two operators of an L2, each with **its own key and volume**, get out of each other's way ([L2](./L2.md#what-it-keeps)); on the first contract there must be only one |
 
 File locks only work when both containers mount the **same** Docker volume on the **same** host.
 They do not coordinate two hosts, and they are not reliable on NFS. If the volume cannot be
@@ -27,13 +34,14 @@ shared, stop the old container first.
 
 `l2/lease/lease.mjs` is the lock. `mkdir` of `dataDir/leases/node.lock` is the atomic acquire. The
 owner file records `ownerId`, `epoch`, `pid`, `heartbeat` and `ttlMs`; the epoch file is
-`leases/node.epoch`.
+`leases/node.epoch`. It is on the volume `node-data` also when the data is in Postgres.
 
 A new container that cannot get the lease starts **standby**:
 
 - It serves reads.
 - `/health` stays ready (`ok: true`, `mode: "standby"`).
 - It does not mutate the store or run the rollup tick.
+- It passes ballots of civic votes on to the L2 (`/l2/v2/…`), like the active one: the site stores nothing of them.
 - It polls about once a second.
 
 The old container, on SIGTERM, stops accepting new writes, finishes in-flight writes, deletes the
@@ -46,10 +54,10 @@ a stale owner is rejected.
 
 - A second ballot for the same nullifier is rejected (`NULLIFIER_USED`, HTTP 409). After the
   cutoff the code is `CLOSED`. Standby mutations are HTTP 503 `STANDBY` with `Retry-After: 2`.
-- A vote pass is recorded in the poll book before its signature is returned, so a handover cannot
+- A vote pass (polls) is recorded in the poll book before its signature is returned, so a handover cannot
   issue a second pass.
-- L1 calls the tick makes (roll sync, close, finalize) are refused by the contract when they have
-  already happened.
+- What the tick does on L1 can be done again: it first looks whether the vote is there, sends the roll only if it is another one, and the
+  contract refuses what has already happened.
 
 ## Health
 
@@ -86,5 +94,6 @@ HTTP 200.
 
 ## The rollup contract
 
-ZkVotingRollup is deployed **once** per chain ([`L2_VPS_SETUP.md`](./L2_VPS_SETUP.md)). Container
-start and a rolling update only read its address; nothing in a container deploys it.
+An update does not touch it: containers read its address from the volume `install`. The site puts a contract on a chain in two cases only. On the
+practice chain it does so at its first start, and again if that chain is a new one. On a public test network somebody presses the button for it on
+`/setup` ([L2](./L2.md#start-one)).

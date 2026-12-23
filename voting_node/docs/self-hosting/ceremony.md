@@ -2,14 +2,20 @@
 
 **NOT FOR PROFIT** — civic public good. Not a commercial product.
 
-zk-voting's ballot and tally proofs use Groth16, which needs a circuit-specific trusted setup ("phase 2") before keys can be trusted in a binding election. The Node can run that setup as a web ceremony. No production ceremony has been run yet; exported keys are marked untrusted until a human reviews them.
+> **You do not need this, and nobody should hold it.** The ceremony makes keys for the project's first circuits, and nothing that a
+> site counts rests on them any more: civic votes are proved without a trusted setup, and the ballots of polls carry proofs of another
+> kind. The curve of those circuits, BN254, counts as **broken** since 6 December 2026. So proofs made with such keys can be forged,
+> however carefully the ceremony is held (`docs/audit/2026-12-06-bn254-advisory.md` in the repository).
+
+The pages for it are still in the software. What follows says how they work, for whoever wants to try such a ceremony out. None has ever
+been held, and exported keys are marked untrusted.
 
 The full design, threat model, and verification guide is `docs/ceremony-web.md` in the repository. The command-line runbook is `docs/CEREMONY.md`.
 
 ## What you need
 
 - A **super admin** account on this Node. Only the platform super admin can coordinate.
-- The compiled circuit (`.r1cs`) from the reviewed commit, one per production circuit: `Vote(20)` and `Tally(8, 4)`.
+- The compiled circuit (`.r1cs`): `Vote(20)` or `Tally(8, 4)`.
 - A **phase-1 file** (`.ptau`). Use a Hermez file. The Node never downloads it; fetch it yourself and check its published BLAKE2b-512 hash. Power 16 covers `Vote(20)`.
 - An **Ethereum mainnet JSON-RPC endpoint** in `CEREMONY_ETH_RPC_URL` (your own node or a provider). The beacon is read from it, read-only. Without it, committing the beacon and finalizing fail closed.
 - Disk: roughly (contributions + 2) × zkey size, plus the ptau, under `CEREMONY_DIR`. Back it up with the rest of `DATA_DIR`.

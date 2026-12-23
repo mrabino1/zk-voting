@@ -2,67 +2,26 @@
 
 **NOT FOR PROFIT** — civic public good. Not a commercial product.
 
-> **Not for this contract.** This page is about `ZkVotingRollup` (v1). Nothing proves its batches,
-> so `Deploy.s.sol` refuses every chain but the local one, and that will not change. For a test
-> network there are two ways: `ZkVotingRollupV2`, whose batches are proved
-> ([L2.md](./L2.md#the-v2-rollup-zkvotingrollupv2); no governor has to approve an L2 there), or v1 with one
-> operator whom everybody trusts ([trusted testnet](../l2/README.md#trusted-testnet)). Neither goes to mainnet:
-> v2 needs an audit first. The steps below are v1's, kept for the accounts and settings of the node.
-> Everything you need to try it runs on the local chain in Docker Compose.
+> **This page has no use any more.** It was about the first contract, which takes no new votes and which `Deploy.s.sol` puts on no chain but a
+> local one. A site starts its own L2 on the second contract by itself, on `/setup`; by hand it is in [L2](./L2.md#start-one).
 
-There is **one** ZkVotingRollup per public chain, shared by every jurisdiction. A fork does not
-deploy its own; it asks the governor for a jurisdiction on the shared deployment.
+| You want to | Read |
+| --- | --- |
+| install a site, with an L2 of its own | [Docker Compose quickstart](./self-hosting/docker-compose.md), [First launch](./self-hosting/first-launch.md) |
+| know which server that takes | [Requirements](./self-hosting/requirements.md) |
+| add a Linux machine that makes the proofs | [A machine for proofs](./self-hosting/prover.md) |
+| run an L2 without a site | [L2](./L2.md#the-v2-rollup-zkvotingrollupv2) |
 
-## 1. Deploy once (maintainers)
+## What was here: the accounts of the first contract
 
-```bash
-cd voting_node
-GOVERNOR=0x…multisig \
-  ./scripts/deploy.sh --target public --rpc-url "$L1_RPC" --account deployer --sender 0x… --yes --verify
-```
+For whoever still has votes on it, on a test network with an operator whom everybody trusts (`DeployTrustedTestnet.s.sol`):
 
-`scripts/deploy.sh` runs `smart-contracts/script/Deploy.s.sol`: it deploys `DesertVerifier`,
-`FriBatchVerifier` and `ZkVotingRollup(governor, verifier, desert)`, and writes
-`smart-contracts/deployments/<chainId>.json`. It refuses to redeploy when `ROLLUP_ADDRESS` or a
-record with code already exists (`--force` overrides and splits the chain of record), and needs
-`--yes` on mainnet. `npm run deploy:l1 -- --verify` checks the deployed code and prints the `.env`
-lines.
+- The **governor** (ideally a multisig; handover in two steps with `transferGovernor` / `acceptGovernor`) names operators,
+  `setOperator(operator, true)`, and jurisdictions, `createJurisdiction(jurisdictionId, admin, name)`. It cannot touch an election, a roll, a
+  ballot or a result.
+- The **admin of a jurisdiction** makes the site's account a clerk: `setClerk(jurisdictionId, nodeAccount, true)`.
+- The **site** has these in `voting_node/.env`: `ROLLUP_VERSION=1`, `L1_RPC`, `L1_CHAIN_ID`, `ROLLUP_ADDRESS`, `ROLLUP_JURISDICTION_ID` (bytes32),
+  `ROLLUP_PRIVATE_KEY` (the clerk), `OPERATOR_PRIVATE_KEY`, `L2_BALLOT_TOKEN`; and `L1_RPC_AUTH_TOKEN` if the RPC wants one, which is never
+  logged ([configuration](./self-hosting/configuration.md#civic-votes)). Anvil's public test keys are refused on any chain but 31337.
 
-## 2. Governor setup
-
-The governor (ideally a multisig; handover is two-step with `transferGovernor` /
-`acceptGovernor`):
-
-- `setOperator(operator, true)` for each L2 operator account.
-- `createJurisdiction(jurisdictionId, admin, name)` for each jurisdiction.
-
-The governor cannot touch an election, a roll, a ballot or a result.
-
-## 3. Each jurisdiction
-
-Its admin calls `setClerk(jurisdictionId, nodeAccount, true)` for the Node's account. Then, in
-`voting_node/.env` (or `./setup.sh`, step 6, "an existing deployment"):
-
-```env
-COMPOSE_PROFILES=
-ROLLUP_DEPLOYMENT_FILE=
-L1_RPC=https://…
-# Optional. Empty sends no Authorization header. Never log this value.
-L1_RPC_AUTH_TOKEN=
-L1_CHAIN_ID=1
-ROLLUP_ADDRESS=0x…
-ROLLUP_JURISDICTION_ID=0x…               # bytes32
-ROLLUP_PRIVATE_KEY=0x…                   # the clerk account; a little ETH for gas
-OPERATOR_PRIVATE_KEY=0x…                 # only if this host runs an operator
-ZK_VOTING_ALLOW_MOCK_PROOFS=
-```
-
-`/setup` step 6 (`GET /api/setup/rollup`) shows the connection and the L1 balance. Anvil's public
-test keys are refused on any chain but 31337.
-
-`L1_RPC_AUTH_TOKEN` is an optional bearer token for an L1 RPC that requires auth; leave it empty when the endpoint does not. It is never logged.
-
-## Host
-
-Any Linux host with Docker runs the stack ([Requirements](./self-hosting/requirements.md)). Keep
-the operator port (8546) and Postgres off the public internet; publish only the Node behind TLS.
+Design and rules: [`ROLLUP.md`](../../smart-contracts/docs/ROLLUP.md).
