@@ -125,9 +125,14 @@ export function jobView(job, { full = false } = {}) {
 
 export function createPollTallyService(deps, options = {}) {
   const config = deps.config;
-  // Can change in Site admin while this runs.
-  const autoTally = () => options.autoTally ?? config.pollAutoTally !== false;
   const opt = {
+    // Can change in Site admin while this runs.
+    get autoTally() {
+      return options.autoTally ?? config.pollAutoTally !== false;
+    },
+    set autoTally(on) {
+      options = { ...options, autoTally: on };
+    },
     concurrency: Number(options.concurrency ?? config.pollTallyRpcConcurrency ?? 4) || 4,
     maxAttempts: Number(options.maxAttempts ?? config.pollTallyMaxAttempts ?? 8) || 8,
     backoffSeconds: Number(options.backoffSeconds ?? config.pollTallyBackoffSeconds ?? 30),
@@ -372,7 +377,7 @@ export function createPollTallyService(deps, options = {}) {
     await resolveDueSnapshots(deps).catch((err) => {
       if (!config.quiet) console.warn(`[poll-snapshot] ${jobError(err).message}`);
     });
-    if (!autoTally()) return [];
+    if (!opt.autoTally) return [];
     const now = nowSec();
     const started = [];
     for (const poll of deps.store.listPolls()) {
@@ -402,7 +407,7 @@ export function createPollTallyService(deps, options = {}) {
       const state = job?.state === 'queued' ? 'running' : job?.state;
       if (state && state in counts) counts[state] += 1;
     }
-    return { autoTally: autoTally(), ...counts };
+    return { autoTally: opt.autoTally, ...counts };
   }
 
   return { start, wait, idle, tick, status, summary, on, emit, options: opt };

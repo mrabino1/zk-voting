@@ -3,38 +3,10 @@
 // SES wins when both are configured. Tests use an in-memory capture mailer so
 // OTP codes are never sent off-box.
 
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash } from 'node:crypto';
 
-import { brandName } from './branding.mjs';
 import { HttpError } from './http.mjs';
-
-
-export function otpEmailBodies({ code, product = brandName(), purpose } = {}) {
-  const pinReset = purpose === 'pin-reset';
-  const subject = pinReset ? `${brandName()} vote PIN reset code` : `${brandName()} sign-in code`;
-  const lead = pinReset
-    ? `Your ${product} vote PIN reset code is ${code}.`
-    : `Your ${product} verification code is ${code}.`;
-  const ignore = pinReset
-    ? 'It expires in 10 minutes. If you did not ask to reset a vote PIN, ignore this message.'
-    : 'It expires in 10 minutes. If you did not try to sign in, ignore this message.';
-  const text = [
-    lead,
-    '',
-    ignore,
-    '',
-    'NOT FOR PROFIT — civic public good. Not a commercial product.',
-  ].join('\n');
-  const html = `<!DOCTYPE html>
-<html lang="en"><body style="font-family:ui-sans-serif,system-ui,sans-serif;line-height:1.5;color:#111">
-<p class="nfp" style="font-weight:700;letter-spacing:0.04em">NOT FOR PROFIT</p>
-<p>${pinReset ? `Your ${product} vote PIN reset code is:` : `Your ${product} verification code is:`}</p>
-<p style="font-size:1.6rem;font-weight:700;letter-spacing:0.12em">${code}</p>
-<p>${ignore}</p>
-<p style="color:#444">Civic public good. Not a commercial product.</p>
-</body></html>`;
-  return { subject, text, html };
-}
+import { renderMail } from './mails/index.mjs';
 
 export function otpFromText(text) {
   const m = String(text || '').match(/\b(\d{6})\b/);
@@ -59,13 +31,6 @@ function headerSafe(value) {
   return String(value || '').replace(/[\r\n]+/g, ' ').trim();
 }
 
-function foldBase64(value) {
-  const s = String(value || '');
-  const lines = [];
-  for (let i = 0; i < s.length; i += 76) lines.push(s.slice(i, i + 76));
-  return lines.join('\r\n');
-}
-
 function attachmentMeta(file) {
   const content = Buffer.isBuffer(file.content)
     ? file.content
@@ -79,57 +44,11 @@ function attachmentMeta(file) {
   };
 }
 
-/**
- * SES Simple content cannot carry attachments. The terms PDF is sent as a
- * raw MIME attachment on the same SES path as OTP mail.
- */
 function safeReplyTo(value) {
   const cleaned = headerSafe(value);
   if (!cleaned || /\s/.test(cleaned)) return '';
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleaned)) return '';
   return cleaned;
-}
-
-export function buildRawMime({ from, to, subject, text, html, attachments = [], replyTo } = {}) {
-  const mixed = `ZkVotingMixed_${randomBytes(12).toString('hex')}`;
-  const alt = `ZkVotingAlt_${randomBytes(12).toString('hex')}`;
-  const reply = safeReplyTo(replyTo);
-  const lines = [
-    `From: ${headerSafe(from)}`,
-    `To: ${headerSafe(to)}`,
-    `Subject: ${headerSafe(subject)}`,
-    ...(reply ? [`Reply-To: ${reply}`] : []),
-    'MIME-Version: 1.0',
-    `Content-Type: multipart/mixed; boundary="${mixed}"`,
-    '',
-    `--${mixed}`,
-    `Content-Type: multipart/alternative; boundary="${alt}"`,
-    '',
-    `--${alt}`,
-    'Content-Type: text/plain; charset=UTF-8',
-    'Content-Transfer-Encoding: 8bit',
-    '',
-    String(text || ''),
-    `--${alt}`,
-    'Content-Type: text/html; charset=UTF-8',
-    'Content-Transfer-Encoding: 8bit',
-    '',
-    String(html || ''),
-    `--${alt}--`,
-  ];
-  for (const file of attachments) {
-    const att = attachmentMeta(file);
-    lines.push(
-      `--${mixed}`,
-      `Content-Type: ${att.contentType}; name="${att.filename}"`,
-      'Content-Transfer-Encoding: base64',
-      `Content-Disposition: attachment; filename="${att.filename}"`,
-      '',
-      foldBase64(att.content.toString('base64')),
-    );
-  }
-  lines.push(`--${mixed}--`, '');
-  return Buffer.from(lines.join('\r\n'), 'utf8');
 }
 
 /** "ses", "smtp" or null: which delivery path this config can use. SES wins when both are set. */
@@ -183,6 +102,29 @@ async function sendViaSmtp(config, { to, subject, text, html, attachments = [], 
   }
 }
 
+/** What Amazon SES gets. It makes the message itself, so accents and long lines are its business. */
+export function sesInput(config, { to, subject, text, html, attachments = [], replyTo }) {
+  const reply = safeReplyTo(replyTo);
+  return {
+    FromEmailAddress: config.sesFromAddress,
+    Destination: { ToAddresses: [to] },
+    ...(reply ? { ReplyToAddresses: [reply] } : {}),
+    ...(config.sesConfigurationSet ? { ConfigurationSetName: config.sesConfigurationSet } : {}),
+    Content: {
+      Simple: {
+        Subject: { Data: subject, Charset: 'UTF-8' },
+        Body: {
+          Text: { Data: text, Charset: 'UTF-8' },
+          ...(html ? { Html: { Data: html, Charset: 'UTF-8' } } : {}),
+        },
+        ...(attachments.length
+          ? { Attachments: attachments.map((f) => ({ FileName: f.filename, ContentType: f.contentType, ContentDisposition: 'ATTACHMENT', ContentTransferEncoding: 'BASE64', RawContent: f.content })) }
+          : {}),
+      },
+    },
+  };
+}
+
 async function sendViaSesv2(config, { to, subject, text, html, attachments = [], replyTo }) {
   let SESv2Client;
   let SendEmailCommand;
@@ -198,42 +140,8 @@ async function sendViaSesv2(config, { to, subject, text, html, attachments = [],
     // reads AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY from the environment.
     ...(config.sesCredentials ? { credentials: config.sesCredentials } : {}),
   });
-  const input = {
-    FromEmailAddress: config.sesFromAddress,
-    Destination: { ToAddresses: [to] },
-  };
-  if (attachments.length) {
-    input.Content = {
-      Raw: {
-        Data: buildRawMime({
-          from: config.sesFromAddress,
-          to,
-          subject,
-          text,
-          html,
-          attachments,
-        }),
-      },
-    };
-  } else {
-    input.Content = {
-      Simple: {
-        Subject: { Data: subject, Charset: 'UTF-8' },
-        Body: {
-          Text: { Data: text, Charset: 'UTF-8' },
-          Html: { Data: html, Charset: 'UTF-8' },
-        },
-      },
-    };
-  }
-  const reply = safeReplyTo(replyTo);
-  if (reply) input.ReplyToAddresses = [reply];
-  if (config.sesConfigurationSet) {
-    input.ConfigurationSetName = config.sesConfigurationSet;
-  }
-  await client.send(new SendEmailCommand(input));
+  await client.send(new SendEmailCommand(sesInput(config, { to, subject, text, html, attachments, replyTo })));
 }
-
 /**
  * @param {Record<string, unknown>} config
  */
@@ -314,8 +222,8 @@ export function createMailer(config = {}) {
     return record;
   }
 
-  async function sendOtp({ to, code, purpose, factor }) {
-    const bodies = otpEmailBodies({ code, product: config.product || brandName(), purpose });
+  async function sendOtp({ to, code, purpose, factor, locale = config.defaultLanguage || 'en', minutes = 10 }) {
+    const bodies = renderMail(purpose === 'pin-reset' ? 'pinReset' : 'signInCode', { locale, vars: { code, minutes } });
     return send({
       to,
       ...bodies,
@@ -368,6 +276,8 @@ export function createMailer(config = {}) {
     },
     sesReady,
     smtpReady,
+    /** Mails really go out, one way or the other. */
+    ready: Boolean(transport),
     vendor: transport || 'ses',
     get sendCount() {
       return sendCount;

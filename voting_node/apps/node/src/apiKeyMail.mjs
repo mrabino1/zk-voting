@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 
 import { apiKeyLevelLabel, formatApiKeyExpiry } from './apiKeys.mjs';
 import { emailHint, userEmail } from './identity.mjs';
-import { escapeHtml } from './mailTemplates.mjs';
+import { localeOf, renderMail } from './mails/index.mjs';
 import { publicMailSummary } from './promotionMail.mjs';
 
 export const API_KEY_CREATED_TEMPLATE_ID = 'api_key.created';
@@ -66,81 +66,11 @@ export function renderApiKeyCreatedEmail(input) {
   const createdAt = singleLine(input.createdAt);
   const profileUrl = singleLine(input.profileUrl) || '/me';
   const supportUrl = singleLine(input.supportUrl) || '/feedback';
-  const subject = `An API key was created on your ${brandName()} account`;
-  const headline = subject;
-
-  const text = [
-    'NOT FOR PROFIT — civic public good. Not a commercial product.',
-    '',
-    `Hello ${handle},`,
-    '',
-    `An API key was created on your ${brandName()} account.`,
-    `Name: ${keyName}`,
-    `Authorization: ${levelLabel}`,
-    `Expiration: ${expiryLabel}`,
-    `Created at: ${createdAt}`,
-    '',
-    'The key itself is not in this email. It was shown once, on your profile, and it cannot be shown again.',
-    '',
-    `If you created this key, you can review its name or revoke it at ${profileUrl}.`,
-    '',
-    `If you did not create this API key, contact support as soon as possible: ${supportUrl}`,
-    'Then sign in and revoke any key you do not recognize. A key you did not create can act as you, up to the authorization listed above.',
-    '',
-    'This message is not a vote receipt. Ballot choice is never included.',
-    'API-key mail is stored on the Node. It is never written on chain.',
-    '',
-    `— ${brandName()}`,
-  ].join('\n');
-
-  const row = (label, value) =>
-    `<tr><th align="left" style="padding:6px 12px 6px 0;font-size:14px;color:#333333;vertical-align:top;">${escapeHtml(label)}</th><td style="padding:6px 0;font-size:14px;color:#111111;">${escapeHtml(value)}</td></tr>`;
-
-  const html = `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8"/>
-  <meta name="viewport" content="width=device-width, initial-scale=1"/>
-  <title>${escapeHtml(subject)}</title>
-</head>
-<body style="margin:0;padding:0;background:#e8e4d9;color:#111111;font-family:ui-sans-serif,system-ui,-apple-system,Segoe UI,sans-serif;">
-  <div style="max-width:640px;margin:0 auto;padding:24px 12px 40px;">
-    <p style="margin:0 0 12px;font-size:12px;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;color:#13294b;">NOT FOR PROFIT</p>
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#ffffff;border:1px solid #c9c3b2;border-radius:4px;">
-      <tr>
-        <td style="background:#13294b;color:#f4f1ea;padding:20px 24px;">
-          <p style="margin:0 0 4px;font-size:13px;letter-spacing:0.04em;">${escapeHtml(brandName())}</p>
-          <h1 style="margin:0;font-size:22px;line-height:1.3;">${escapeHtml(headline)}</h1>
-        </td>
-      </tr>
-      <tr>
-        <td style="padding:24px;">
-          <p style="margin:0 0 16px;font-size:16px;line-height:1.5;">Hello ${escapeHtml(handle)},</p>
-          <p style="margin:0 0 16px;font-size:16px;line-height:1.5;">An API key was created on your ${escapeHtml(brandName())} account.</p>
-          <table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 16px;">
-            ${row('Name', keyName)}
-            ${row('Authorization', levelLabel)}
-            ${row('Expiration', expiryLabel)}
-            ${row('Created at', createdAt)}
-          </table>
-          <p style="margin:0 0 16px;font-size:16px;line-height:1.5;">The key itself is not in this email. It was shown once, on your profile, and it cannot be shown again.</p>
-          <p style="margin:0 0 16px;font-size:16px;line-height:1.5;">If you created this key, you can review or revoke it on your profile.</p>
-          <p style="margin:0 0 16px;">
-            <a href="${escapeHtml(profileUrl)}" style="display:inline-block;background:#13294b;color:#f4f1ea;text-decoration:none;font-weight:700;padding:12px 16px;border-radius:4px;">Review API keys</a>
-          </p>
-          <p style="margin:0 0 12px;font-size:16px;line-height:1.5;font-weight:700;">If you did not create this API key, contact support as soon as possible.</p>
-          <p style="margin:0 0 16px;font-size:16px;line-height:1.5;">A key you did not create can act as you, up to the authorization listed above. Sign in and revoke any key you do not recognize.</p>
-          <p style="margin:0 0 16px;">
-            <a href="${escapeHtml(supportUrl)}" style="display:inline-block;background:#8a1c1c;color:#ffffff;text-decoration:none;font-weight:700;padding:12px 16px;border-radius:4px;">Contact support</a>
-          </p>
-          <p style="margin:20px 0 0;font-size:13px;line-height:1.45;color:#444444;">This message is not a vote receipt. Ballot choice is never included. API-key mail is stored on the Node and is never written on chain.</p>
-        </td>
-      </tr>
-    </table>
-    <p style="margin:16px 4px 0;font-size:12px;line-height:1.45;color:#444444;">Civic public good. Not a commercial product. No token. No fees to voters.</p>
-  </div>
-</body>
-</html>`;
+  const { subject, text, html } = renderMail('apiKey', {
+    locale: input.locale,
+    vars: { name: handle, profileUrl, supportUrl },
+    blocks: { key: [['Name', keyName], ['Rights', levelLabel], ['Expires', expiryLabel], ['Made', createdAt]] },
+  });
 
   return {
     templateId: API_KEY_CREATED_TEMPLATE_ID,
@@ -170,6 +100,7 @@ export async function deliverApiKeyCreatedNotice(deps, { user, apiKey } = {}) {
     createdAt: apiKey?.createdAt,
     profileUrl: absoluteOrPath(config, '/me'),
     supportUrl: absoluteOrPath(config, '/feedback'),
+    locale: localeOf(user, config),
   });
   const record = {
     id: randomUUID(),

@@ -7,6 +7,7 @@ import { establishSession } from './auth.mjs';
 import { noteDemoAbuse } from './demoPurge.mjs';
 import { HttpError, setMfaCookie, clearMfaCookie } from './http.mjs';
 import { emailHint, mfaDestinationEmail, normalizeEmail, publicIdentity, userEmail, assertEmailRoom } from './identity.mjs';
+import { localeOf } from './mails/index.mjs';
 import { publicUser } from './roles.mjs';
 
 const OTP_TTL_MS = 10 * 60 * 1000;
@@ -154,6 +155,8 @@ export function createMfaService({ config, store, mailer, terms }) {
       code,
       purpose: rec.purpose,
       factor: rec.factor,
+      minutes: OTP_TTL_MS / 60_000,
+      locale: res?.req?.locale || localeOf(rec.userId ? store.getUser(rec.userId) : null, config),
     });
     return rec;
   }
@@ -343,7 +346,6 @@ export function createMfaService({ config, store, mailer, terms }) {
     drop(rec);
     await establishSession(res, store, config, store.getUser(user.id));
     clearMfaCookie(res, config);
-    await notifyTermsOnSignIn(store.getUser(user.id));
     if (isPinReset) {
       await store.grantPinReset(user.id);
     }
@@ -354,6 +356,8 @@ export function createMfaService({ config, store, mailer, terms }) {
         source: rec.purpose || rec.factor || 'register',
       });
     }
+    // After that: whoever has just accepted this text gets it once, not twice.
+    await notifyTermsOnSignIn(store.getUser(user.id));
     const payload = sessionPayload(store.getUser(user.id));
     if (isPinReset) {
       payload.pinResetGranted = true;

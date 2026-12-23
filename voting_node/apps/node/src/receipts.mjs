@@ -15,6 +15,7 @@ import { electionDisclosurePolicy, isSoftDeleted } from './store.mjs';
 import { HttpError } from './http.mjs';
 import { isUnsafeObjectKey } from './safeKeys.mjs';
 import { emailHint, normalizeEmail } from './identity.mjs';
+import { localeOf, renderMail } from './mails/index.mjs';
 import { toBytes32 } from './merkle.mjs';
 import {
   buildDeterministicPdf,
@@ -149,14 +150,6 @@ export function optionalUserOpHash(value) {
   const s = String(value).trim();
   if (!/^(0x)?[0-9a-fA-F]{8,128}$/.test(s)) return null;
   return s.startsWith('0x') || s.startsWith('0X') ? s.toLowerCase() : `0x${s.toLowerCase()}`;
-}
-
-function htmlEscape(value) {
-  return String(value || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
 }
 
 export function isoUtc(unix) {
@@ -399,34 +392,14 @@ export async function issueAndStoreReceiptPdf(deps, { election, vote, receiptRow
  * no userOp hash, no acceptance time and no PDF attachment — an inbox (or the
  * mail provider) should not hold the public handle of the ballot.
  */
-export function receiptEmailBodies({ election, vote, receipt, token }) {
+export function receiptEmailBodies({ election, vote, receipt, token, locale, base = '' }) {
   const bits = electionPublicBits(election);
   const electionId = bits.electionId || vote?.electionId || receipt?.electionId || null;
-  const proof = formatReceiptProof({ electionId, token });
-  const subject = `${brandName()} vote receipt (not your choices)`;
-  const text = [
-    'NOT FOR PROFIT — civic public good. Not a commercial product.',
-    '',
-    'You asked for a copy of your vote receipt by email. This message is evidence of voting, not of how you voted. It does not list a candidate, an option, or the ballot nullifier.',
-    '',
-    `Election: ${bits.electionTitle || '—'}`,
-    `Election id: ${electionId || '—'}`,
-    '',
-    'Paste the receipt below at /receipt to confirm the ballot was accepted, or to download the locked PDF. Anyone holding this token can do the same, so delete this message if you do not need it.',
-    '',
-    proof,
-  ].join('\n');
-  const html = `<!DOCTYPE html>
-<html lang="en"><body style="font-family:ui-sans-serif,system-ui,sans-serif;line-height:1.5;color:#111">
-<p class="nfp" style="font-weight:700;letter-spacing:0.04em">NOT FOR PROFIT</p>
-<p>You asked for a copy of your vote receipt by email. This message is <strong>evidence of voting</strong>, not of how you voted. It does not list a candidate, an option, or the ballot nullifier.</p>
-<p>Election: ${htmlEscape(bits.electionTitle || '—')}<br/>
-Election id: <code>${htmlEscape(electionId || '—')}</code></p>
-<p>Paste the receipt below at <code>/receipt</code> to confirm the ballot was accepted, or to download the locked PDF. Anyone holding this token can do the same, so delete this message if you do not need it.</p>
-<pre style="font-family:ui-monospace,monospace;font-size:0.85rem;white-space:pre-wrap;word-break:break-all;background:#f6f4ef;padding:0.85rem;border:1px solid #ccc">${htmlEscape(proof)}</pre>
-<p style="color:#444">Civic public good. Not a commercial product.</p>
-</body></html>`;
-  return { subject, text, html };
+  return renderMail('receipt', {
+    locale,
+    vars: { election: bits.electionTitle || electionId || '', url: `${base}/receipt` },
+    blocks: { receipt: { pre: formatReceiptProof({ electionId, token }) } },
+  });
 }
 
 export function presentHolderReceipt({
@@ -796,7 +769,14 @@ export async function emailReceipt(deps, req, body = {}) {
   if (!vote) throw new HttpError(404, 'receipt not found', { code: 'RECEIPT_NOT_FOUND' });
   const election = deps.store.requireElection(vote.electionId);
   const to = resolveEmail(req, body);
-  const bodies = receiptEmailBodies({ election, vote, receipt: row, token: proof.token });
+  const bodies = receiptEmailBodies({
+    election,
+    vote,
+    receipt: row,
+    token: proof.token,
+    locale: localeOf(req.user, deps.config),
+    base: String(deps.config.publicBaseUrl || '').replace(/\/+$/, ''),
+  });
   await deps.mailer.send({
     to,
     ...bodies,

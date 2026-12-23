@@ -36,6 +36,7 @@ import { registerDemoPurgeSchedule } from './demoPurge.mjs';
 import { createPinService } from './pin.mjs';
 import { createTermsService } from './terms.mjs';
 import { createSettings } from './settings.mjs';
+import { useOwnTexts } from './ownTexts.mjs';
 import { createSiteTexts, withSiteTexts } from './siteTexts.mjs';
 import { HTML_LANG } from '../public/i18n.js';
 import { Store } from './store.mjs';
@@ -454,6 +455,7 @@ export async function createApp(overrides = {}) {
   const settings = createSettings({ config, overrides: configOverrides });
   const store = await Store.open(config, { onLoaded: (opened) => settings.attach(opened) });
   const siteTexts = createSiteTexts({ store, config });
+  useOwnTexts((locale, key) => siteTexts.own(locale, key));
   // One chain id accessor: env CHAIN_ID > first-run setup choice > 27427.
   installChainIdAccessor(config, store);
   store.writerActive = writer.active;

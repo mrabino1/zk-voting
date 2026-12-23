@@ -98,6 +98,8 @@ export function createSiteTexts({ store, config }) {
     index = new Map();
     for (const [key, row] of pageTexts(config.publicDir)) index.set(key, { kind: 'page', english: row.english, pages: [...row.pages] });
     for (const key of Object.keys(MAIL_TEXTS.en)) index.set(key, { kind: 'mail', english: MAIL_TEXTS.en[key], pages: ['email'] });
+    // Notices go into emails and into "My desk"; the server writes them.
+    for (const key of flattenKeys(CATALOGS.en.notify)) index.set(`notify.${key}`, { kind: 'notice', english: lookupText('en', `notify.${key}`), pages: ['email'] });
     return index;
   }
 
@@ -128,6 +130,7 @@ export function createSiteTexts({ store, config }) {
         original,
         text: saved?.text ?? null,
         rule: ruleOf(key),
+        ...(k.kind === 'mail' ? { needs: MAIL_TEXTS.must(key), can: MAIL_TEXTS.allowed(key) } : {}),
         // An update has changed the words that these replaced: worth another look.
         outdated: Boolean(saved && saved.was != null && saved.was !== (original ?? k.english)),
         at: saved?.at || null,
@@ -159,7 +162,8 @@ export function createSiteTexts({ store, config }) {
       }
       if (next.length > MAX) throw new HttpError(400, `at most ${MAX} characters`, { code: 'TEXT_REFUSED' });
       if (REFUSED.test(next)) throw new HttpError(400, 'it has invisible characters that change how other words are shown; type it anew', { code: 'TEXT_REFUSED' });
-      const allowed = new Set([...placeholders(row.english), ...placeholders(row.original ?? ''), 'brand']);
+      if (key.endsWith('.subject') && (next.includes('\n') || next.length > 150)) throw new HttpError(400, 'a subject is one line of at most 150 characters', { code: 'TEXT_REFUSED' });
+      const allowed = new Set([...placeholders(row.english), ...placeholders(row.original ?? ''), ...(row.kind === 'mail' ? MAIL_TEXTS.allowed(key) : []), 'brand']);
       const unknown = placeholders(next).filter((name) => !allowed.has(name));
       if (unknown.length) throw new HttpError(400, `{${unknown[0]}} means nothing here. You can use: ${[...allowed].map((n) => `{${n}}`).join(', ')}`, { code: 'TEXT_REFUSED' });
       const must = row.kind === 'mail' ? MAIL_TEXTS.must(key).filter((name) => next && !placeholders(next).includes(name)) : [];
@@ -187,7 +191,7 @@ export function createSiteTexts({ store, config }) {
     forPages() {
       const texts = {};
       for (const [locale, mine] of Object.entries(all())) {
-        const rows = Object.entries(mine).filter(([key, v]) => !key.startsWith('mail.') && ruleOf(key) !== 'fixed' && typeof v?.text === 'string');
+        const rows = Object.entries(mine).filter(([key, v]) => !/^(mail|notify)\./.test(key) && ruleOf(key) !== 'fixed' && typeof v?.text === 'string');
         if (rows.length) texts[locale] = Object.fromEntries(rows.map(([key, v]) => [key, v.text]));
       }
       const { defaultLanguage = 'en', languages = [] } = config;

@@ -9,6 +9,7 @@ import { identityForm, siteSetupSteps } from '/setup-site.js';
 import { renderCustomizeView, renderLandingView } from '/site-admin-landing.js';
 import { todoList } from '/site-overview.js';
 import { renderSettingsView } from '/site-settings.js';
+import { renderMailsView, renderTextsView } from '/site-texts.js';
 import { present } from '/nodes.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -97,6 +98,11 @@ async function renderOverview() {
 function renderSettings() {
   titleEl.textContent = 'Settings';
   return renderSettingsView({ h, view, call, say, isOwner: isOwner(), signInAgain });
+}
+
+function renderWords(title, render) {
+  titleEl.textContent = title;
+  return render({ h, view, call, say, confirmDialog });
 }
 
 const isOwner = () => me?.user?.role === 'platform_super_admin';
@@ -835,6 +841,8 @@ const VIEWS = {
   network: { cap: 'manage_settings', owner: true, render: () => renderStep('Civic votes', siteSetupSteps.votes) },
   token: { cap: 'manage_settings', owner: true, render: () => renderStep('Token polls', siteSetupSteps.tokens) },
   email: { cap: 'manage_settings', owner: true, render: () => renderStep('Mail service', siteSetupSteps.mail) },
+  texts: { cap: 'edit_texts', render: () => renderWords('Texts', renderTextsView) },
+  mails: { cap: 'edit_texts', render: () => renderWords('Emails', renderMailsView) },
   roles: { cap: 'access_site_admin', render: renderRoles },
   layout: { cap: 'edit_layout', render: renderLayout },
   landing: { cap: 'edit_layout', render: () => renderLandingView(landingEnv()) },

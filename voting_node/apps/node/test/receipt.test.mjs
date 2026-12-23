@@ -319,7 +319,7 @@ describe('email receipt, PDF, and verify portal', () => {
     const captured = mailer.lastVoteReceipt();
     assert.ok(captured);
     assert.equal(captured.to, 'voter@example.org');
-    assert.match(captured.subject, /not your choices/i);
+    assert.match(captured.text, /that you voted, not how/i);
     assert.match(captured.text, /BEGIN ZK-VOTING VOTE RECEIPT/);
     assert.match(captured.html, /BEGIN ZK-VOTING VOTE RECEIPT/);
     // Thin, opt-in email: token only. No attachment, nullifier, ballot hash.

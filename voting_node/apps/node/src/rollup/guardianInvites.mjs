@@ -13,9 +13,8 @@
 
 import { createHash, randomBytes } from 'node:crypto';
 
-import { brandName } from '../branding.mjs';
 import { HttpError } from '../http.mjs';
-import { escapeHtml } from '../mailTemplates.mjs';
+import { renderMail, whenFor } from '../mails/index.mjs';
 
 /** Guardian phases with a deadline, in order. */
 export const GUARDIAN_PHASES = Object.freeze(['register', 'commit', 'receive', 'decrypt']);
@@ -74,31 +73,12 @@ export function audit(r, action, actor, detail = {}) {
   r.audit.push({ at: new Date().toISOString(), action, actor: actor || null, ...detail });
 }
 
-/** Plain-language invite email. Same layout as the other node mail; no tracking. */
-export function guardianInviteMail({ electionTitle, label, link, deadlines = {}, product = brandName() }) {
-  const when = (s) => new Date(s * 1000).toUTCString();
-  const lines = GUARDIAN_PHASES.filter((p) => deadlines[p]).map((p) => `- ${PHASE_TEXT[p]}: by ${when(deadlines[p])}`);
-  const subject = `${product}: you are invited to be a guardian of "${electionTitle}"`;
-  const text = [
-    `You have been invited to be a guardian (${label}) of the vote "${electionTitle}".`,
-    '',
-    'Guardians hold the key that opens the final count. No single guardian can open it alone,',
-    'and nobody can see an individual ballot. Your part takes a few minutes in your browser at each step.',
-    '',
-    `Accept the invite: ${link}`,
-    '',
-    ...(lines.length ? ['Deadlines:', ...lines, ''] : []),
-    'Your secret key is made in your browser and never leaves it. Keep the encrypted backup file safe.',
-    'If you did not expect this email, you can ignore it. The link expires in 14 days.',
-  ].join('\n');
-  const html = `<p>You have been invited to be a guardian (${escapeHtml(label)}) of the vote <strong>${escapeHtml(electionTitle)}</strong>.</p>
-<p>Guardians hold the key that opens the final count. No single guardian can open it alone, and nobody can see an individual ballot.</p>
-<p><a href="${escapeHtml(link)}">Accept the invite</a></p>
-${lines.length ? `<p>Deadlines:</p><ul>${lines.map((l) => `<li>${escapeHtml(l.slice(2))}</li>`).join('')}</ul>` : ''}
-<p>Your secret key is made in your browser and never leaves it. Keep the encrypted backup file safe.</p>
-<p>If you did not expect this email, you can ignore it. The link expires in 14 days.</p>`;
-  return { subject, text, html };
-}
+export const guardianInviteMail = ({ electionTitle, label, link, deadlines = {}, locale, days = 14 }) =>
+  renderMail('guardianInvitation', {
+    locale,
+    vars: { election: electionTitle, seat: label, url: link, days },
+    blocks: { deadlines: { list: GUARDIAN_PHASES.filter((p) => deadlines[p]).map((p) => `${PHASE_TEXT[p]}: ${whenFor(locale, deadlines[p])}`) } },
+  });
 
 const PHASE_TEXT = Object.freeze({
   register: 'Make your guardian key',
@@ -118,6 +98,7 @@ export async function sendGuardianInvite({ mailer, config, election, slot, token
       label: slot.label,
       link: `${base}${path}`,
       deadlines: election.rollup?.schedule || {},
+      locale: config?.defaultLanguage,
     });
     await mailer.send({ to: slot.email, ...mail, meta: { purpose: 'guardian-invite', electionId: election.id } });
     return { sent: true, path };

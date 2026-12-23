@@ -134,7 +134,7 @@ describe('personal API keys', () => {
     const notice = mailer.sent.slice(before).find((row) => row.meta?.purpose === 'api-key-created');
     assert.ok(notice);
     assert.equal(notice.to, 'ada@example.com');
-    assert.match(notice.subject, /API key was created/);
+    assert.match(notice.subject, /new API key on your account/);
     assert.match(notice.text, /contact support as soon as possible/i);
     assert.match(notice.text, /cannot be shown again/i);
     assert.match(notice.html, /api_key|cannot be shown again|Contact support/);

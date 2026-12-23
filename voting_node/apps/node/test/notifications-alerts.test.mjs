@@ -476,7 +476,7 @@ describe('notifications and operator alerts', () => {
     const raised = [];
     bus.on('mail.failed', (p) => raised.push(p));
     const flaky = {
-      sesReady: true,
+      ready: true,
       sent: [],
       async send() {
         throw new Error('SES throttled');
@@ -510,7 +510,7 @@ describe('notifications and operator alerts', () => {
     assert.equal(store.data.opsAlerts.find((x) => x.key === 'email_delivery' && !x.resolvedAt), undefined);
 
     const offStore = { ...fakeStore, data: { notifyQueue: [], notifyState: {} } };
-    const off = createNotifier({ store: offStore, mailer: { sesReady: false }, config: { captureEmail: false } });
+    const off = createNotifier({ store: offStore, mailer: { ready: false }, config: { captureEmail: false } });
     off.onNotification({ userId: 'u1', type: 'x', title: 'T', body: 'B', category: 'duties' });
     assert.equal(offStore.data.notifyQueue.length, 0);
     assert.equal(off.mailEnabled(), false);
@@ -531,7 +531,7 @@ describe('notifications and operator alerts', () => {
     for (const id of ['a', 'b', 'c']) fakeStore.users.set(id, { id, contactEmail: `${id}@example.org` });
     const notifier = createNotifier({
       store: fakeStore,
-      mailer: { sesReady: true, async send(m) { sent.push(m); return m; } },
+      mailer: { ready: true, async send(m) { sent.push(m); return m; } },
       config: { notifyDigestMinutes: 15, notifyEmailPerMinute: 2, publicBaseUrl: 'https://vote.example.org' },
       nowMs: () => ms,
     });

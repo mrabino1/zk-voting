@@ -7,7 +7,6 @@
 import { Router } from 'express';
 
 import { requireAuth, requireElectionRole } from '../auth.mjs';
-import { brandName } from '../branding.mjs';
 import {
   createRecoveryCodes,
   invitationEmail,
@@ -22,6 +21,7 @@ import { presentElection } from '../electionState.mjs';
 import { ELECTION_TYPE_VOTE, electionTypeOf } from '../electionType.mjs';
 import { asyncHandler, HttpError } from '../http.mjs';
 import { emailHint, userEmail } from '../identity.mjs';
+import { localeOf } from '../mails/index.mjs';
 import { uuidParam } from '../recordIds.mjs';
 
 const isCivicVote = (election) => electionTypeOf(election) === ELECTION_TYPE_VOTE;
@@ -71,7 +71,6 @@ export function civicRollRouter(deps) {
   router.param('id', uuidParam('id'));
   const officers = [requireAuth, requireElectionRole(store, 'clerk', 'registrar')];
   const clerk = [requireAuth, requireElectionRole(store, 'clerk')];
-  const product = () => brandName();
   const origin = () => String(config?.publicBaseUrl || '').trim().replace(/\/+$/, '');
   const reviewerOf = (req, how) => ({ id: req.user.id, handle: `${req.user.handle}${how ? ` (${how})` : ''}` });
 
@@ -165,10 +164,10 @@ export function civicRollRouter(deps) {
       for (const e of todo) {
         try {
           const mail = invitationEmail({
-            product: product(),
             electionTitle: election.title,
             registerUrl,
             closesAt: rollCloseTime(election),
+            locale: config.defaultLanguage,
           });
           await mailer.send({ to: e.value, ...mail, meta: { purpose: 'roll-invitation', electionId: String(election.id) } });
           e.invitedAt = new Date().toISOString();
@@ -290,7 +289,7 @@ export function civicRollRouter(deps) {
       const code = codes.issue(req.user.id, election.id);
       await mailer.send({
         to: email,
-        ...recoveryCodeEmail({ code, product: product(), electionTitle: election.title }),
+        ...recoveryCodeEmail({ code, electionTitle: election.title, locale: localeOf(req.user, config) }),
         meta: { purpose: 'roll-recovery', code },
       });
       res.json({ ok: true, nfp: true, sentTo: emailHint(email) });

@@ -9,7 +9,7 @@ import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 
 import { createApp } from '../src/server.mjs';
-import { buildRawMime } from '../src/mailer.mjs';
+import { sesInput } from '../src/mailer.mjs';
 import {
   getTermsDocument,
   loadTermsDocument,
@@ -139,21 +139,17 @@ describe('terms document hashes', () => {
     assert.equal(requireAcceptedTerms({ acceptedTerms: 'yes' }), true);
   });
 
-  test('SESv2 raw MIME carries a PDF attachment', () => {
-    const pdf = getTermsDocument().pdf;
-    const raw = buildRawMime({
-      from: 'noreply@example.com',
-      to: 'voter@example.com',
-      subject: 'Terms',
-      text: 'attached',
-      html: '<p>attached</p>',
-      attachments: [{ filename: 'zk-voting-terms.pdf', contentType: 'application/pdf', content: pdf }],
-    });
-    const mime = raw.toString('utf8');
-    assert.match(mime, /multipart\/mixed/);
-    assert.match(mime, /application\/pdf/);
-    assert.match(mime, /filename="zk-voting-terms.pdf"/);
-    assert.match(mime, /Content-Transfer-Encoding: base64/);
+  test('Amazon SES gets the PDF as an attachment, and an accent in the subject as it is', () => {
+    const { pdf } = getTermsDocument();
+    const input = sesInput(
+      { sesFromAddress: 'noreply@example.com' },
+      { to: 'voter@example.com', subject: 'Condiciones: versi\u00f3n 4', text: 'attached', html: '<p>attached</p>', attachments: [{ filename: 'zk-voting-terms.pdf', contentType: 'application/pdf', content: pdf }] },
+    );
+    const { Subject, Attachments } = input.Content.Simple;
+    assert.deepEqual(Subject, { Data: 'Condiciones: versi\u00f3n 4', Charset: 'UTF-8' });
+    assert.deepEqual([Attachments[0].FileName, Attachments[0].ContentType, Attachments[0].RawContent], ['zk-voting-terms.pdf', 'application/pdf', pdf]);
+    // Without HTML there must be no empty part for it.
+    assert.equal('Html' in sesInput({}, { to: 'a@b.c', subject: 's', text: 't' }).Content.Simple.Body, false);
   });
 });
 

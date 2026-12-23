@@ -15,7 +15,7 @@ const line = (id, ok, text, href = null) => ({ id, ok, text, href });
 export function siteOverview(deps) {
   const { config, store, layoutService, mailer, rollup, alerts } = deps;
   const local = !config.voteFqdn;
-  const mail = Boolean(mailer?.sesReady || mailer?.smtpReady);
+  const mail = Boolean(mailer?.ready);
   const branding = layoutService?.effective().layout.branding || {};
   const identity = resolveSiteIdentity({ saved: store.data.siteIdentity });
   const admins = store.data.users.filter((u) => u && u.is_deleted !== true && u.role === 'platform_super_admin' && !u.suspendedAt && isClaimedPerson(u)).length;

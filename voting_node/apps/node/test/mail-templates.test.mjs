@@ -87,7 +87,6 @@ describe('role-promotion mail templates', () => {
       assert.match(rendered.subject, /ZK-Voting/);
       assert.match(rendered.text, /NOT FOR PROFIT/);
       assert.match(rendered.text, /not a vote receipt/i);
-      assert.match(rendered.text, /never written on chain/i);
       assert.match(rendered.html, /NOT FOR PROFIT/);
       assert.match(rendered.html, /not a vote receipt/i);
       assert.doesNotMatch(rendered.html, /<script>/);

@@ -14,6 +14,8 @@
 import { randomUUID } from 'node:crypto';
 
 import { brandName, escapeHtml } from './branding.mjs';
+import { mailFrame } from './mails/index.mjs';
+import { ownText } from './ownTexts.mjs';
 import en from '../public/locales/en.js';
 import es from '../public/locales/es.js';
 import zh from '../public/locales/zh.js';
@@ -31,6 +33,7 @@ export const NOTIFY_LOCALES = Object.freeze(Object.keys(CATALOGS));
 /** voting: elections the person is on the roll for. duties: office work. alerts: node health (super admin). */
 export const NOTIFY_CATEGORIES = Object.freeze(['voting', 'duties', 'alerts']);
 export const NOTIFY_CHANNELS = Object.freeze(['email', 'inapp']);
+/** @type {Readonly<{ voting: string, duties: string, alerts: string, locale: string }>} */
 export const DEFAULT_NOTIFY_PREFS = Object.freeze({ voting: 'email', duties: 'email', alerts: 'email', locale: 'en' });
 
 /** Notice types that already send their own email (role promotion, API key, outcome PDF). */
@@ -57,11 +60,10 @@ function lookup(dict, key) {
 /** Server-side `t()` over the same catalogs the website uses. `{brand}` is the site name. */
 export function translate(locale, key, vars = {}) {
   const code = CATALOGS[locale] ? locale : 'en';
-  let template;
-  if (vars && Number(vars.count) === 1) {
-    template = lookup(CATALOGS[code], `${key}_one`) || lookup(en, `${key}_one`);
-  }
-  if (template == null) template = lookup(CATALOGS[code], key) || lookup(en, key);
+  // The site's own words first (siteTexts.mjs).
+  const words = (k) => ownText(code, k) ?? lookup(CATALOGS[code], k) ?? ownText('en', k) ?? lookup(en, k);
+  let template = vars && Number(vars.count) === 1 ? words(`${key}_one`) : undefined;
+  template ??= words(key);
   if (template == null) return key;
   const all = { brand: brandName(), ...(vars || {}) };
   return template.replace(/\{(\w+)\}/g, (match, name) => (all[name] == null ? match : String(all[name])));
@@ -130,36 +132,23 @@ export function electionVoterIds(store, electionId) {
 
 // ----------------------------------------------------------------- service
 
-function mailTemplate({ lead, items, footer, nfp, cta, link, more }) {
-  const text = [
-    lead,
-    '',
-    ...items.flatMap((i) => [i.title, i.body, i.link ? i.link : '', '']),
-    ...(more ? [more, ''] : []),
-    ...(link ? [`${cta}: ${link}`, ''] : []),
-    footer,
-    '',
-    nfp,
-  ]
-    .filter((line, idx, all) => !(line === '' && all[idx - 1] === ''))
-    .join('\n');
-  const html = `<!DOCTYPE html>
-<html><body style="font-family:ui-sans-serif,system-ui,sans-serif;line-height:1.5;color:#111">
-<p style="font-weight:700;letter-spacing:0.04em">${escapeHtml(nfp)}</p>
-${lead ? `<p>${escapeHtml(lead)}</p>` : ''}
-${items
-  .map(
-    (i) =>
-      `<h2 style="font-size:1.05rem;margin:1.2em 0 0.2em">${escapeHtml(i.title)}</h2><p style="margin:0">${escapeHtml(i.body)}</p>${
-        i.link ? `<p style="margin:0.3em 0 0"><a href="${escapeHtml(i.link)}">${escapeHtml(i.link)}</a></p>` : ''
-      }`,
-  )
-  .join('\n')}
-${more ? `<p>${escapeHtml(more)}</p>` : ''}
-${link ? `<p><a href="${escapeHtml(link)}">${escapeHtml(cta)}</a></p>` : ''}
-<p style="color:#444;font-size:0.9em">${escapeHtml(footer)}</p>
-</body></html>`;
-  return { text, html };
+/** One mail with one or several notices, in the frame that all mails have. */
+function noticeMail(locale, { lead, items, footer, cta, link, more }) {
+  const p = (text) => ({ text, html: `<p style="margin:0 0 16px;font-size:16px;line-height:1.5">${escapeHtml(text)}</p>` });
+  const go = (href, label) => ({ text: label === href ? href : `${label}: ${href}`, html: `<p style="margin:0 0 16px"><a href="${escapeHtml(href)}">${escapeHtml(label)}</a></p>` });
+  return mailFrame({
+    locale,
+    parts: [
+      ...(lead ? [p(lead)] : []),
+      ...items.flatMap((i) => [
+        { text: `${i.title}\n${i.body}`, html: `<h2 style="margin:20px 0 4px;font-size:17px">${escapeHtml(i.title)}</h2><p style="margin:0 0 8px;font-size:16px;line-height:1.5">${escapeHtml(i.body)}</p>` },
+        ...(i.link ? [go(i.link, i.link)] : []),
+      ]),
+      ...(more ? [p(more)] : []),
+      ...(link ? [go(link, cta)] : []),
+    ],
+    notes: [footer],
+  });
 }
 
 /**
@@ -184,7 +173,7 @@ export function createNotifier({ store, mailer, config = {}, events = null, log 
 
   /** A real provider (SES), or the test capture mailer. Otherwise notices stay in-app. */
   function mailEnabled() {
-    return Boolean(mailer && (mailer.sesReady || config.captureEmail || config.notifyCaptureEmail));
+    return Boolean(mailer && (mailer.ready || config.captureEmail || config.notifyCaptureEmail));
   }
 
   function publicLink(path) {
@@ -278,25 +267,23 @@ export function createNotifier({ store, mailer, config = {}, events = null, log 
 
   function renderMail(locale, items) {
     const footer = translate(locale, 'notify.emailFooter');
-    const nfp = translate(locale, 'notify.nfp');
     const cta = translate(locale, 'notify.emailOpen');
     const link = publicLink('/back-office#notices');
     if (items.length === 1) {
       const [item] = items;
       return {
         subject: `${brandName()}: ${item.title}`,
-        ...mailTemplate({ lead: '', items, footer, nfp, cta, link: item.link ? '' : link }),
+        ...noticeMail(locale, { lead: '', items, footer, cta, link: item.link ? '' : link }),
       };
     }
     const shown = items.slice(0, DIGEST_LIST_LIMIT);
     const rest = items.length - shown.length;
     return {
       subject: translate(locale, 'notify.digestSubject', { count: items.length }),
-      ...mailTemplate({
+      ...noticeMail(locale, {
         lead: translate(locale, 'notify.digestLead'),
         items: shown,
         footer,
-        nfp,
         cta,
         link,
         more: rest > 0 ? translate(locale, 'notify.digestMore', { count: rest }) : '',

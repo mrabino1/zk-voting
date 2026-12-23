@@ -11,6 +11,7 @@ import { keccak256, stringToHex } from 'viem';
 
 import { HttpError } from './http.mjs';
 import { personEmailMethods } from './identity.mjs';
+import { renderMail, whenFor } from './mails/index.mjs';
 import { toBytes32 } from './merkle.mjs';
 
 /** Shortest public reason accepted when an election is cancelled. */
@@ -243,30 +244,11 @@ export function createRecoveryCodes({ nowMs = () => Date.now() } = {}) {
   };
 }
 
-export function recoveryCodeEmail({ code, product, electionTitle }) {
-  const lines = [
-    `Your ${product} code to replace a lost device for "${electionTitle}" is ${code}.`,
-    '',
-    'It expires in 15 minutes. A registrar or clerk still has to approve the change.',
-    'If you did not ask for this, ignore this message and tell the election office.',
-    '',
-    'NOT FOR PROFIT — civic public good. Not a commercial product.',
-  ];
-  return { subject: `${product} lost-device code`, text: lines.join('\n') };
-}
+export const recoveryCodeEmail = ({ code, electionTitle, locale }) =>
+  renderMail('lostDevice', { locale, vars: { code, election: electionTitle, minutes: RECOVERY_CODE_TTL_MS / 60_000 } });
 
-export function invitationEmail({ product, electionTitle, registerUrl, closesAt }) {
-  const lines = [
-    `You are on the list of people who may vote in "${electionTitle}".`,
-    '',
-    `To get on the roll, sign in with this email address and request registration: ${registerUrl}`,
-    'Because your address is on the eligibility list, the request is approved without waiting for an officer.',
-    closesAt ? `Registration closes when voting opens: ${new Date(closesAt * 1000).toUTCString()}.` : '',
-    '',
-    'NOT FOR PROFIT — civic public good. Not a commercial product.',
-  ].filter((l) => l !== null);
-  return { subject: `${product}: you are invited to register for ${electionTitle}`, text: lines.join('\n') };
-}
+export const invitationEmail = ({ electionTitle, registerUrl, closesAt, locale }) =>
+  renderMail('rollInvitation', { locale, vars: { election: electionTitle, url: registerUrl, closes: whenFor(locale, closesAt) } });
 
 export function normalizeCancelReason(reason) {
   const text = String(reason ?? '').trim().replace(/\s+/g, ' ');
