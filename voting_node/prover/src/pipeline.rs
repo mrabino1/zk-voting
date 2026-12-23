@@ -33,9 +33,9 @@ use crate::tally::{Closed, ResultClaim, TallyCircuit, Totals};
 use crate::voter::{Ballot, VoterCircuit, VoterClaim};
 
 /// Ballots in a full step (2^17 rows) and in a small one (2^14 rows).
-pub const SLOTS: [usize; 2] = [51, 6];
+pub const SLOTS: [usize; 2] = [44, 5];
 /// Nullifiers in a full publication (2^14 rows) and in a small one.
-pub const PUBLISH: [usize; 2] = [20 * SLOTS[0], 10 * SLOTS[1]];
+pub const PUBLISH: [usize; 2] = [23 * SLOTS[0], 12 * SLOTS[1]];
 
 /// The step circuits, in the order `Aggregator` has them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

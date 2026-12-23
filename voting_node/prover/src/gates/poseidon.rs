@@ -77,6 +77,23 @@ fn partial_round<A: Algebra>(a: &mut A, mut s: State<A>, r: usize, input: Option
     a.poseidon_mds(&s)
 }
 
+/// The inputs, with the first four and the next four changing places when `swap` is set.
+fn swapped<A: Algebra>(a: &mut A, w: &dyn Fn(usize) -> A::V, emit: &mut dyn FnMut(A::V)) -> State<A> {
+    let swap = w(top::SWAP);
+    let v = a.mad(F::ONE, swap, swap, F::NEG_ONE, swap);
+    emit(v);
+    let mut s: State<A> = std::array::from_fn(w);
+    for i in 0..4 {
+        let delta = w(top::DELTA + i);
+        let d = a.sub(s[i + 4], s[i]);
+        let v = a.mad(F::ONE, swap, d, F::NEG_ONE, delta);
+        emit(v);
+        s[i] = a.add(s[i], delta);
+        s[i + 4] = a.sub(s[i + 4], delta);
+    }
+    s
+}
+
 /// Inputs 12, outputs 12, swap, four deltas, then S-box inputs.
 #[derive(Clone, Debug, Default)]
 pub struct PoseidonTop;
@@ -99,19 +116,7 @@ impl Rules for PoseidonTop {
     const CONSTRAINTS: usize = 5 + WIDTH * (HALF_FULL - 1) + SPLIT + WIDTH;
 
     fn constraints<A: Algebra>(a: &mut A, _c: &dyn Fn(usize) -> A::V, w: &dyn Fn(usize) -> A::V, emit: &mut dyn FnMut(A::V)) {
-        // The first four inputs change places with the next four when `swap` is set.
-        let swap = w(top::SWAP);
-        let v = a.mad(F::ONE, swap, swap, F::NEG_ONE, swap);
-        emit(v);
-        let mut s: State<A> = std::array::from_fn(w);
-        for i in 0..4 {
-            let delta = w(top::DELTA + i);
-            let d = a.sub(s[i + 4], s[i]);
-            let v = a.mad(F::ONE, swap, d, F::NEG_ONE, delta);
-            emit(v);
-            s[i] = a.add(s[i], delta);
-            s[i + 4] = a.sub(s[i + 4], delta);
-        }
+        let mut s = swapped::<A>(a, w, emit);
         for r in 0..HALF_FULL {
             let inputs = (r > 0).then(|| std::array::from_fn(|i| w(top::FULL + WIDTH * (r - 1) + i)));
             s = full_round(a, s, r, inputs, emit);
@@ -168,6 +173,46 @@ impl Rules for PoseidonBottom {
 
     fn generators(row: usize, _constants: &[F]) -> Vec<WitnessGeneratorRef<F, D>> {
         vec![WitnessGeneratorRef::new(HalfGenerator { row, bottom: true }.adapter())]
+    }
+}
+
+/// The constraints of Plonky2's own gate (one row of 135 wires), in its order, for
+/// `fast/prove.rs`: evaluated on many points at once.
+#[derive(Clone, Debug, Default)]
+pub struct PoseidonWide;
+
+impl Rules for PoseidonWide {
+    const NAME: &'static str = "PoseidonWide";
+    const WIRES: usize = 135;
+    const CONSTANTS: usize = 0;
+    const DEGREE: usize = 7;
+    const CONSTRAINTS: usize = 5 + WIDTH * (2 * HALF_FULL - 1) + PARTIAL + WIDTH;
+
+    fn constraints<A: Algebra>(a: &mut A, _c: &dyn Fn(usize) -> A::V, w: &dyn Fn(usize) -> A::V, emit: &mut dyn FnMut(A::V)) {
+        let full = top::FULL;
+        let partial = full + WIDTH * (HALF_FULL - 1);
+        let second = partial + PARTIAL;
+        let mut s = swapped::<A>(a, w, emit);
+        for r in 0..HALF_FULL {
+            let inputs = (r > 0).then(|| std::array::from_fn(|i| w(full + WIDTH * (r - 1) + i)));
+            s = full_round(a, s, r, inputs, emit);
+        }
+        add_constants(a, &mut s, |i| <F as Poseidon>::FAST_PARTIAL_FIRST_ROUND_CONSTANT[i]);
+        for r in 0..PARTIAL {
+            s = partial_round(a, s, r, Some(w(partial + r)), emit);
+        }
+        for r in 0..HALF_FULL {
+            let inputs = std::array::from_fn(|i| w(second + WIDTH * r + i));
+            s = full_round(a, s, HALF_FULL + PARTIAL + r, Some(inputs), emit);
+        }
+        for (i, v) in s.into_iter().enumerate() {
+            let v = a.sub(v, w(top::OUT + i));
+            emit(v);
+        }
+    }
+
+    fn generators(_row: usize, _constants: &[F]) -> Vec<WitnessGeneratorRef<F, D>> {
+        unreachable!("only its constraints are used")
     }
 }
 
@@ -353,6 +398,19 @@ mod tests {
             assert_eq!(proof.public_inputs, F::poseidon(v));
             data.verify(proof).unwrap();
         }
+    }
+
+    /// On any wires, right or wrong, the same values in the same order as Plonky2's gate.
+    #[test]
+    fn the_wide_rules_are_plonky2s() {
+        use plonky2::gates::gate::Gate;
+        use plonky2::gates::poseidon::PoseidonGate;
+        use plonky2::plonk::vars::EvaluationVarsBaseBatch;
+        let (n, h) = (24, HashOut::<F>::rand());
+        let w = F::rand_vec(135 * n);
+        let vars = EvaluationVarsBaseBatch::new(n, &[], &w, &h);
+        let library = PoseidonGate::<F, D>::new().eval_unfiltered_base_batch(vars);
+        assert_eq!(RuleGate::<PoseidonWide>::new().eval_unfiltered_base_batch(vars), library);
     }
 
     #[test]

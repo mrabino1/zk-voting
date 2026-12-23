@@ -13,9 +13,11 @@ pub mod sha;
 
 use std::fmt::Debug;
 use std::marker::PhantomData;
+use std::simd::Simd;
 
 use plonky2::field::extension::Extendable;
 
+use plonky2::field::goldilocks_field::GoldilocksField;
 use plonky2::field::packed::PackedField;
 use plonky2::field::types::Field;
 use plonky2::gates::gate::Gate;
@@ -116,6 +118,21 @@ impl<P: PackedField<Scalar = F>> Algebra for Packed<P> {
     fn mul(&mut self, a: P, b: P) -> P {
         a * b
     }
+    #[inline(always)]
+    fn poseidon_mds(&mut self, s: &[P; 12]) -> [P; 12] {
+        match P::WIDTH {
+            8 => mds_lanes::<P, 8>(s),
+            4 => mds_lanes::<P, 4>(s),
+            _ => mds_lanes::<P, 1>(s),
+        }
+    }
+}
+
+/// `fast::hash::mds` on packed values of N elements.
+#[inline(always)]
+fn mds_lanes<P: PackedField<Scalar = F>, const N: usize>(s: &[P; 12]) -> [P; 12] {
+    let lanes = s.map(|v| Simd::from_array(std::array::from_fn(|k| v.as_slice()[k].0)));
+    crate::fast::hash::mds::<N>(&lanes).map(|v| *P::from_slice(&v.to_array().map(GoldilocksField)))
 }
 
 pub struct InCircuit<'a>(pub &'a mut CircuitBuilder<F, D>);

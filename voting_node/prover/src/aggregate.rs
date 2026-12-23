@@ -25,6 +25,7 @@ use plonky2::plonk::proof::ProofWithPublicInputsTarget;
 use serde::{Deserialize, Serialize};
 
 use crate::config::{Builder, Circuit, Digest, Proof, C, D, F};
+use crate::fast::prove::prove;
 use crate::gadgets::*;
 use crate::sha::{sha256, words};
 use crate::state::{BatchClaim, Run, PUBLISHED, START, ZERO};
@@ -248,7 +249,7 @@ impl Aggregator {
             pw.set_proof_with_pis_target(t, p)?;
         }
         pw.set_hash_target(w.node, self.node_key)?;
-        Ok(Part { by: kind + 1, proof: w.data.prove(pw)? })
+        Ok(Part { by: kind + 1, proof: prove(&w.data, pw)? })
     }
 
     /// Joins up to `FAN_IN` consecutive parts.
@@ -259,7 +260,7 @@ impl Aggregator {
         for (c, p) in self.node.children.iter().zip(fill(&mut pw, &self.node.used, parts)?) {
             c.set(&mut pw, p, &keys)?;
         }
-        Ok(Part { by: 0, proof: self.node.data.prove(pw)? })
+        Ok(Part { by: 0, proof: prove(&self.node.data, pw)? })
     }
 
     /// Joins neighbours until one is left.
@@ -362,6 +363,6 @@ impl BatchCircuit {
         self.before.set(&mut pw, &before)?;
         self.after.set(&mut pw, &after)?;
         set_words(&mut pw, &self.head, &claim.bytes()[..44])?;
-        self.data.prove(pw)
+        prove(&self.data, pw)
     }
 }

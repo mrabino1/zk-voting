@@ -20,6 +20,7 @@ use plonky2::plonk::proof::ProofWithPublicInputsTarget;
 
 use crate::aggregate::{claim_words, domain_target};
 use crate::config::{Builder, Circuit, Proof, VoterConfig, VoterProof, C, D};
+use crate::fast::prove::prove;
 use crate::gadgets::*;
 use crate::sha::element_bytes;
 use crate::state::{claim_hash, digest_bytes, place};
@@ -80,6 +81,6 @@ impl ForcedClaimCircuit {
         pw.set_proof_with_pis_target(&self.voter, proof)?;
         set_words(&mut pw, &self.place, &place(chain_id, rollup, l2_id))?;
         set_sums(&mut pw, &self.ballot, ballot)?;
-        self.data.prove(pw)
+        prove(&self.data, pw)
     }
 }

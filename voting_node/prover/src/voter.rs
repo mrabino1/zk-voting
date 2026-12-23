@@ -34,6 +34,7 @@ use plonky2::plonk::circuit_data::{CircuitConfig, CircuitData};
 use crate::config::{config, Builder, Digest, VoterConfig, VoterProof, D, F};
 use crate::curve::{self, PointTarget, Window};
 use crate::ecgfp5::{scalar_bits, Point, SCALAR_BITS};
+use crate::fast::prove::{build, prove, Building, Proving, Tree};
 use crate::gadgets::*;
 
 pub const ROLL_DEPTH: usize = 24;
@@ -50,10 +51,10 @@ pub const PUBLIC_INPUTS: usize = 19;
 pub type Ciphertext = (Point, Point);
 pub type Ballot = [Ciphertext; CIPHERTEXTS];
 
-/// Ballot proofs: narrow rows for the voter's device, and a low rate with few queries, which
-/// makes them cheap to check in a batch.
+/// Ballot proofs: narrow rows, and rate 1/32. Halving the rate again would save a batch about
+/// 15% of its work and double the time and memory a ballot takes on the voter's phone.
 pub fn voter_config() -> CircuitConfig {
-    voter_config_with(6, 14, FriReductionStrategy::Fixed(vec![3, 3, 3]))
+    voter_config_with(5, 17, FriReductionStrategy::Fixed(vec![3, 3, 2, 2]))
 }
 
 pub fn voter_config_with(rate_bits: usize, queries: usize, arity: FriReductionStrategy) -> CircuitConfig {
@@ -228,8 +229,24 @@ impl ClaimTargets {
 
 pub struct VoterCircuit {
     pub data: CircuitData<F, VoterConfig, D>,
+    inputs: Inputs,
+}
+
+/// `VoterCircuit::start_build`
+pub struct VoterCircuitBuilding {
+    pub building: Building<VoterConfig>,
+    inputs: Inputs,
+}
+
+impl VoterCircuitBuilding {
+    pub fn finish(self, hash: impl FnOnce(Vec<Vec<F>>) -> Tree) -> VoterCircuit {
+        VoterCircuit { data: self.building.finish(hash), inputs: self.inputs }
+    }
+}
+
+struct Inputs {
     /// Rows before the blinding rows that hide the witness.
-    pub rows: usize,
+    rows: usize,
     domain: HashOutTarget,
     election_id: Target,
     roll: HashOutTarget,
@@ -296,7 +313,31 @@ impl VoterCircuit {
     }
 
     pub fn build_with(config: CircuitConfig) -> Self {
+        let (data, inputs) = build::<VoterConfig, _>(config, Inputs::build);
+        Self { data, inputs }
+    }
+
+    /// Building the circuit in steps, as `start`: when its rows are hashed, `finish` has it.
+    pub fn start_build() -> VoterCircuitBuilding {
+        let (building, inputs) = Building::new(voter_config(), Inputs::build);
+        VoterCircuitBuilding { building, inputs }
+    }
+
+    /// The circuit in the library's own builder, to compare.
+    pub fn build_plain(config: CircuitConfig) -> Builder {
         let mut b = Builder::new(config);
+        Inputs::build(&mut b);
+        b
+    }
+
+    /// Rows that the circuit needs before those that blind it.
+    pub fn rows(&self) -> usize {
+        self.inputs.rows
+    }
+}
+
+impl Inputs {
+    fn build(b: &mut Builder) -> Self {
         let domain = b.add_virtual_hash();
         let election_id = b.add_virtual_target();
         let roll = b.add_virtual_hash();
@@ -305,21 +346,21 @@ impl VoterCircuit {
 
         // 1. An entry of the roll.
         let roll_index = b.add_virtual_target();
-        let roll_siblings = virtual_digests(&mut b, ROLL_DEPTH);
-        let leaf = hash_targets(&mut b, [&secret[..], &[one]].concat());
+        let roll_siblings = virtual_digests(b, ROLL_DEPTH);
+        let leaf = hash_targets(b, [&secret[..], &[one]].concat());
         let index_bits = b.split_le(roll_index, ROLL_DEPTH);
-        let root = root_from(&mut b, leaf, &index_bits, &roll_siblings);
+        let root = root_from(b, leaf, &index_bits, &roll_siblings);
         b.connect_hashes(root, roll);
 
         // 2. The nullifier.
-        let context = hash_targets(&mut b, [&domain.elements[..], &[election_id]].concat());
-        let n = hash_targets(&mut b, [secret, context.elements].concat()).elements[0];
+        let context = hash_targets(b, [&domain.elements[..], &[election_id]].concat());
+        let n = hash_targets(b, [secret, context.elements].concat()).elements[0];
         let (low, high) = b.split_low_high(n, 32, 64);
-        assert_canonical(&mut b, [high, low]);
+        assert_canonical(b, [high, low]);
 
         // 3. One choice per question, encrypted.
         let bools = |b: &mut Builder| (0..MAX_OPTIONS).map(|_| b.add_virtual_bool_target_safe()).collect::<Vec<_>>();
-        let (active, chosen) = (bools(&mut b), bools(&mut b));
+        let (active, chosen) = (bools(b), bools(b));
         let option_count = b.add_many(active.iter().map(|t| t.target));
         for i in 1..MAX_OPTIONS {
             // Active options come first.
@@ -327,31 +368,31 @@ impl VoterCircuit {
             let gap = b.mul(active[i].target, gap.target);
             b.assert_zero(gap);
         }
-        let starts = question_starts(&mut b, &active);
-        one_choice_each(&mut b, &active, &starts, &chosen);
+        let starts = question_starts(b, &active);
+        one_choice_each(b, &active, &starts, &chosen);
 
-        let joint_key = curve::virtual_point(&mut b);
-        let g = curve::constant_point(&mut b, Point::generator());
-        let randomness: Vec<Vec<Window>> = (0..CIPHERTEXTS).map(|_| curve::virtual_scalar(&mut b)).collect();
+        let joint_key = curve::virtual_point(b);
+        let g = curve::constant_point(b, Point::generator());
+        let randomness: Vec<Vec<Window>> = (0..CIPHERTEXTS).map(|_| curve::virtual_scalar(b)).collect();
         let scalars: Vec<&[Window]> = randomness.iter().map(|r| &r[..]).collect();
-        let g_tables = curve::power_tables(&mut b, &g, SCALAR_BITS / 2);
-        let key_tables = curve::power_tables(&mut b, &joint_key, SCALAR_BITS / 2);
-        let c1 = curve::mul_many(&mut b, &g_tables, &scalars);
-        let shared = curve::mul_many(&mut b, &key_tables, &scalars);
+        let g_tables = curve::power_tables(b, &g, SCALAR_BITS / 2);
+        let key_tables = curve::power_tables(b, &joint_key, SCALAR_BITS / 2);
+        let c1 = curve::mul_many(b, &g_tables, &scalars);
+        let shared = curve::mul_many(b, &key_tables, &scalars);
         let second = second_option();
-        let votes = [Point::generator(), second, second.add(Point::generator())].map(|p| curve::constant_point(&mut b, p));
+        let votes = [Point::generator(), second, second.add(Point::generator())].map(|p| curve::constant_point(b, p));
         let pairs: Vec<Window> = chosen.chunks(2).map(|c| [c[0].target, c[1].target]).collect();
-        let m = curve::select(&mut b, &votes, &pairs);
+        let m = curve::select(b, &votes, &pairs);
         let mut words = Vec::with_capacity(20 * CIPHERTEXTS);
         for j in 0..CIPHERTEXTS {
-            let c2 = curve::add(&mut b, &shared[j], &m[j]);
+            let c2 = curve::add(b, &shared[j], &m[j]);
             words.extend(c1[j].0.into_iter().chain(c2.0));
         }
 
         // 4. What the batch adds to the count.
-        let commitment = hash_targets(&mut b, words);
+        let commitment = hash_targets(b, words);
         let starts_value = b.le_sum(starts.iter());
-        let key = hash_targets(&mut b, [&joint_key.0[..], &[option_count, starts_value]].concat());
+        let key = hash_targets(b, [&joint_key.0[..], &[option_count, starts_value]].concat());
 
         b.register_public_inputs(&domain.elements);
         b.register_public_input(election_id);
@@ -360,9 +401,7 @@ impl VoterCircuit {
         b.register_public_inputs(&commitment.elements);
         b.register_public_inputs(&key.elements);
         let rows = b.num_gates();
-        let data = b.build::<VoterConfig>();
         Self {
-            data,
             rows,
             domain,
             election_id,
@@ -377,15 +416,32 @@ impl VoterCircuit {
             randomness,
         }
     }
+}
 
+impl VoterCircuit {
     /// Encrypts and proves a ballot.
     pub fn prove(&self, who: &VoterSecret, what: &Vote) -> Result<(Ballot, VoterProof)> {
         layout(&what.question_sizes)?;
         self.prove_unchecked(who, what, &chosen(&what.question_sizes, &what.choices)?)
     }
 
+    /// The same in steps, for a device that hashes in several workers: `Proving::rows` is what
+    /// to hash next, and `Proving::go_on` takes the result.
+    pub fn start(&self, who: &VoterSecret, what: &Vote) -> Result<(Ballot, Proving<'_, VoterConfig>)> {
+        layout(&what.question_sizes)?;
+        let chosen = chosen(&what.question_sizes, &what.choices)?;
+        let proving = Proving::new(&self.data, self.witness(who, what, &chosen)?)?;
+        Ok((encrypt(what.joint_key, &chosen, &what.randomness), proving))
+    }
+
     /// With any choice flags and layout, right or wrong: for tests of what has no proof.
     pub fn prove_unchecked(&self, who: &VoterSecret, what: &Vote, chosen: &[bool; MAX_OPTIONS]) -> Result<(Ballot, VoterProof)> {
+        let proof = prove(&self.data, self.witness(who, what, chosen)?)?;
+        Ok((encrypt(what.joint_key, chosen, &what.randomness), proof))
+    }
+
+    /// The ballot as the circuit's inputs.
+    fn witness(&self, who: &VoterSecret, what: &Vote, chosen: &[bool; MAX_OPTIONS]) -> Result<PartialWitness<F>> {
         let mut starts = [false; MAX_OPTIONS];
         let mut count = 0;
         for &size in &what.question_sizes {
@@ -395,24 +451,25 @@ impl VoterCircuit {
             count += size;
         }
         let mut pw = PartialWitness::new();
-        pw.set_hash_target(self.domain, what.domain)?;
-        pw.set_target(self.election_id, F::from_canonical_u32(what.election_id))?;
-        pw.set_hash_target(self.roll, what.roll)?;
-        pw.set_target_arr(&self.secret, &who.secret)?;
-        pw.set_target(self.roll_index, F::from_canonical_u32(who.roll_index))?;
+        let t = &self.inputs;
+        pw.set_hash_target(t.domain, what.domain)?;
+        pw.set_target(t.election_id, F::from_canonical_u32(what.election_id))?;
+        pw.set_hash_target(t.roll, what.roll)?;
+        pw.set_target_arr(&t.secret, &who.secret)?;
+        pw.set_target(t.roll_index, F::from_canonical_u32(who.roll_index))?;
         ensure!(who.roll_siblings.len() == ROLL_DEPTH, "a roll path has {ROLL_DEPTH} steps");
-        for (t, v) in self.roll_siblings.iter().zip(&who.roll_siblings) {
-            pw.set_hash_target(*t, *v)?;
+        for (s, v) in t.roll_siblings.iter().zip(&who.roll_siblings) {
+            pw.set_hash_target(*s, *v)?;
         }
-        curve::set_point(&mut pw, &self.joint_key, what.joint_key)?;
+        curve::set_point(&mut pw, &t.joint_key, what.joint_key)?;
         for i in 0..MAX_OPTIONS {
-            pw.set_bool_target(self.active[i], i < count)?;
-            pw.set_bool_target(self.starts[i], starts[i])?;
-            pw.set_bool_target(self.chosen[i], chosen[i])?;
+            pw.set_bool_target(t.active[i], i < count)?;
+            pw.set_bool_target(t.starts[i], starts[i])?;
+            pw.set_bool_target(t.chosen[i], chosen[i])?;
         }
-        for (t, r) in self.randomness.iter().zip(&what.randomness) {
-            curve::set_scalar(&mut pw, t, &scalar_bits(r))?;
+        for (k, r) in t.randomness.iter().zip(&what.randomness) {
+            curve::set_scalar(&mut pw, k, &scalar_bits(r))?;
         }
-        Ok((encrypt(what.joint_key, chosen, &what.randomness), self.data.prove(pw)?))
+        Ok(pw)
     }
 }

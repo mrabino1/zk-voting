@@ -32,6 +32,7 @@ use crate::aggregate::claim_words;
 use crate::config::{Builder, Circuit, Digest, Proof, C, F};
 use crate::curve::{self, InGroup, PointTarget, Window};
 use crate::ecgfp5::{scalar_bits, Point, SCALAR_BITS};
+use crate::fast::prove::prove;
 use crate::gadgets::*;
 use crate::guardian::{interpolation, purpose, DecryptionShare, MAX_THRESHOLD};
 use crate::state::{claim_hash, digest_bytes, root_over, Election, Status, ELECTION_DEPTH};
@@ -325,6 +326,6 @@ impl TallyCircuit {
             curve::set_scalar(&mut pw, t, &bits(&m, 64))?;
         }
         let shown = if enough { totals } else { [0; MAX_OPTIONS] };
-        Ok((what.claim(shown), self.data.prove(pw)?))
+        Ok((what.claim(shown), prove(&self.data, pw)?))
     }
 }

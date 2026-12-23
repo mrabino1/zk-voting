@@ -20,6 +20,7 @@ use plonky2::plonk::proof::ProofWithPublicInputsTarget;
 use crate::config::{config, Builder, Circuit, Digest, Proof, VoterConfig, VoterProof, C, D, F};
 use crate::curve::{self, PointTarget};
 use crate::ecgfp5::Point;
+use crate::fast::prove::prove;
 use crate::gadgets::*;
 use crate::sha::{sha256, words, Words8};
 use crate::state::*;
@@ -398,7 +399,7 @@ impl BallotsCircuit {
     pub fn prove(&self, step: &Step, proofs: &[VoterProof], filler: &Filler) -> Result<Proof> {
         let mut pw = PartialWitness::new();
         self.fill(&mut pw, step, proofs, filler)?;
-        self.data.prove(pw)
+        prove(&self.data, pw)
     }
 
     /// Writes the step into the circuit's inputs.
@@ -546,7 +547,7 @@ impl PublishCircuit {
             pw.set_target_arr(w, &p.encode().0)?;
             pw.set_bool_target(*neutral, p == Point::NEUTRAL)?;
         }
-        self.data.prove(pw)
+        prove(&self.data, pw)
     }
 }
 
@@ -598,6 +599,11 @@ impl CreateCircuit {
     }
 
     pub fn prove(&self, step: &Step) -> Result<Proof> {
+        prove(&self.data, self.witness(step)?)
+    }
+
+    /// The step as the circuit's inputs.
+    pub fn witness(&self, step: &Step) -> Result<PartialWitness<F>> {
         let Kind::Create { request } = &step.kind else { bail!("not a new election") };
         let Request::Create { options, question_starts, .. } = request else { bail!("not a new election") };
         let mut pw = PartialWitness::new();
@@ -605,7 +611,7 @@ impl CreateCircuit {
         set_words(&mut pw, &self.record, &request.record())?;
         pw.set_target(self.starts, F::from_canonical_u8(*question_starts))?;
         pw.set_target(self.options, F::from_canonical_u8(*options))?;
-        self.data.prove(pw)
+        Ok(pw)
     }
 }
 
@@ -663,7 +669,7 @@ impl PageCircuit {
         set_words(&mut pw, &self.entries, &page_bytes(entries))?;
         pw.set_hash_target(self.old_page, *old_page)?;
         set_digests(&mut pw, &self.siblings, siblings)?;
-        self.data.prove(pw)
+        prove(&self.data, pw)
     }
 }
 
@@ -744,7 +750,7 @@ impl ForcedCircuit {
         set_words(&mut pw, &self.record, &request.record())?;
         set_sums(&mut pw, &self.ballot, ballot)?;
         self.place.set(&mut pw, place)?;
-        self.data.prove(pw)
+        prove(&self.data, pw)
     }
 }
 
@@ -777,7 +783,7 @@ impl CloseCircuit {
         let mut pw = PartialWitness::new();
         self.frame.set(&mut pw, step)?;
         self.was.set(&mut pw, was)?;
-        self.data.prove(pw)
+        prove(&self.data, pw)
     }
 }
 
