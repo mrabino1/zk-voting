@@ -12,6 +12,7 @@ import pg from 'pg';
 
 import { createApp } from '../src/server.mjs';
 import { MIGRATIONS, closePools, migrate } from '../src/db.mjs';
+import { loadElectionSecret } from '../src/electionSecrets.mjs';
 
 const url = process.env.TEST_DATABASE_URL || '';
 
@@ -122,6 +123,27 @@ describe('postgres app state', { skip: url ? false : 'TEST_DATABASE_URL unset' }
     assert.equal(body.db.backend, 'postgres');
     assert.equal(body.db.ok, true);
     await node.close();
+  });
+
+  test('the keys of running elections move along from files to Postgres', async () => {
+    const kind = 'poll-tally-key';
+    const dir = await tmp();
+    const files = { dataDir: dir, databaseUrl: '', quiet: true };
+    const mint = async () => ({ x: `0x${'5a'.repeat(32)}` });
+    const made = await loadElectionSecret(files, { kind, electionId: 'poll-1', mint });
+
+    const moved = { dataDir: dir, databaseUrl: url, quiet: true };
+    const never = async () => assert.fail('a new key would make the ballots cast so far impossible to count');
+    assert.deepEqual(await loadElectionSecret(moved, { kind, electionId: 'poll-1', mint: never }), made);
+    // From now on it is in the database: the folder is no longer needed.
+    const elsewhere = { dataDir: await tmp(), databaseUrl: url, quiet: true };
+    assert.deepEqual(await loadElectionSecret(elsewhere, { kind, electionId: 'poll-1' }), made);
+    // An election without a key anywhere gets one, once.
+    assert.equal(await loadElectionSecret(elsewhere, { kind, electionId: 'poll-2' }), null);
+    const [a, b] = await Promise.all(
+      ['0x01', '0x02'].map((x) => loadElectionSecret(elsewhere, { kind, electionId: 'poll-2', mint: async () => ({ x }) })),
+    );
+    assert.deepEqual(a, b);
   });
 
   test('state survives a restart with an empty DATA_DIR (no volume)', async () => {
