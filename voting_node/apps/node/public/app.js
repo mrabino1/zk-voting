@@ -431,6 +431,13 @@ export function recordVoteReceipt(electionId, payload) {
   writeVoterStore(store);
 }
 
+/** For a ballot that never arrived: its voter makes it once more. */
+export function forgetVoteReceipt(electionId) {
+  const store = readVoterStore();
+  delete store.votes[String(electionId)];
+  writeVoterStore(store);
+}
+
 const RECEIPT_EXTRAS = [
   "rollup",
   "l1ElectionId",
@@ -645,6 +652,7 @@ function ctx() {
     readVoterStore,
     recordRegistration,
     recordVoteReceipt,
+    forgetVoteReceipt,
     reasonLabel,
     setTitle,
     SAMPLE_QUESTIONS,

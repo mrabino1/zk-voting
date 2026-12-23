@@ -8,9 +8,42 @@ It does **not** replace a trusted-setup ceremony.
 
 ---
 
-## Civic votes: `verify-rollup`
+## Civic votes: `verify-vote`
 
-A civic vote is audited from Ethereum alone. Give it an RPC, the ZkVotingRollup address and the
+The contract checks every ballot, every sum and the result itself: a wrong count has no proof, whoever runs the site. What
+is left for an observer is to see that the vote on Ethereum is the one that people were shown, and what came out. That
+takes the address of any page of the vote, and an Ethereum server that you trust:
+
+```bash
+git clone https://github.com/mrabino1/zk-voting.git && cd zk-voting/voting_node && npm ci
+node tools/auditor/cli.mjs verify-vote https://vote.example.org/elections/ID/results --rpc "$L1_RPC" --contract 0x…
+```
+
+It prints the questions with the numbers that Ethereum has, and what it has checked:
+
+| Check | What it means |
+| --- | --- |
+| `contract` | The vote is on the contract that you have named. Without `--contract`, compare the address in the answer with an [official source](../../README.md#contract-address) yourself. |
+| `questionsOnL1` | Ethereum has the hash of the questions and options that you read here. |
+| `guardiansSigned` | Every guardian has signed them, with the times, the key and the rules. |
+| `timesOnL1`, `threshold` | Ethereum has the same start and end, and the same number of guardians and ballots for a result. |
+| `countsFit` | In every question the numbers add up to the number of ballots. |
+| `proofsChecked` | The contract checks proofs. On a practice chain it believes whoever runs the site, and the answer says so. |
+
+The site is asked for the signed papers only (`GET /api/elections/ID/rollup/papers`), and none of what it says is believed.
+Keep a copy of that answer during the vote, and the check needs nothing from the site later. Exit code 0: in order; 2: not in
+order; 3: in order, but only practice. `--json` is for programs.
+
+What nobody can see from outside: whether the people whom the registrar has admitted are the right ones. The roll is on
+Ethereum as a list of numbers, so its length and every change are public.
+
+The site makes the same check for its visitors (`/outcomes/ID`).
+
+---
+
+## Votes on the first contract: `verify-rollup`
+
+This is for votes from before December 2026 (`ZkVotingRollup`). They are audited from Ethereum alone. Give the program an RPC, the ZkVotingRollup address and the
 L1 election id (`rollupElectionId`); it needs neither the Node nor the L2 operator:
 
 ```bash

@@ -147,8 +147,14 @@ export function progressBar(h, said) {
   );
 }
 
-/** The receipt on the ballot page. It looks at Ethereum by itself until the ballot is there. */
-export function deviceReceipt(h, { receipt, api, announce, copyText, save, paint }) {
+/** After this time a ballot should be on Ethereum. If not, the operator may have lost its files. */
+const LATE_AFTER = 30 * 60_000;
+
+/**
+ * The receipt on the ballot page. It looks at Ethereum by itself until the ballot is there. With
+ * `again`, somebody whose ballot does not get there can make it once more: only one ever counts.
+ */
+export function deviceReceipt(h, { receipt, api, announce, copyText, save, paint, again = null }) {
   const proof = receiptText(receipt);
   if (receipt.status !== "counted" && !receipt.watching) {
     // Kept out of what is saved: a page that is opened again starts to look again.
@@ -174,6 +180,9 @@ export function deviceReceipt(h, { receipt, api, announce, copyText, save, paint
     h("h2", { id: "receipt-heading", text: text(receipt.status === "counted" ? "receiptCounted" : "receiptSent") }),
     receipt.earlier ? h("p", { class: "notice", text: text("earlier") }) : null,
     h("p", { text: text(receipt.status === "counted" ? "isCounted" : "notYet") }),
+    again && receipt.status !== "counted" && Date.now() - Date.parse(receipt.at) > LATE_AFTER
+      ? h("div", { class: "notice notice-warn" }, h("p", { text: text("late") }), h("div", { class: "cluster" }, h("button", { class: "btn btn-secondary", type: "button", text: text("again"), onClick: again })))
+      : null,
     h("p", { text: text("receiptWhat") }),
     h(
       "ul",

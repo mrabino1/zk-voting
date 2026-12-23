@@ -324,9 +324,9 @@ menu() {
     echo "    4) merge $DEV_BRANCH → $PROD_BRANCH and push"
     echo
     echo "  Data / chain"
-    echo "    5) JSON store status"
+    echo "    5) JSON store status (development, without Docker)"
     echo "    6) connectivity (Node / L2 / chain)"
-    echo "    7) list local Node users (handle + role)"
+    echo "    7) list users (development, without Docker)"
     echo "    v) dev-only flags (ALLOW_DEV_LOGIN / mocks)"
     echo
     echo "  Host"

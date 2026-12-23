@@ -8,6 +8,7 @@ import path from 'node:path';
 import { exportFromNode, exportPollFromNode } from './export.mjs';
 import { auditRollupElection } from './rollup.mjs';
 import { verifyAuditorBundle, AUDITOR_SCHEMA } from './verify.mjs';
+import { auditVote, report } from './vote.mjs';
 import { verifyPollBundle, POLL_AUDITOR_SCHEMA } from './verifyPoll.mjs';
 
 function usage() {
@@ -15,7 +16,11 @@ function usage() {
 
 Verify a public election without the Node private database.
 
-Civic votes (ZkVotingRollup on L1; needs only an Ethereum RPC):
+Civic votes (needs an Ethereum server that you trust; URL is any page of that vote):
+  node tools/auditor/cli.mjs verify-vote URL --rpc URL [--contract 0x…] [--json]
+  Exit code 0 in order, 2 not in order, 3 in order but only practice.
+
+Civic votes on the first contract, from before December 2026 (ZkVotingRollup):
   node tools/auditor/cli.mjs verify-rollup --rpc URL --rollup 0x… --election N [--from-block B]
 
 Polls (public packs from a Node, or a saved file):
@@ -179,6 +184,19 @@ async function main(argv) {
       return 0;
     }
     return printResult(verifyAuditorBundle(bundle), bundle);
+  }
+
+  if (cmd === 'verify-vote') {
+    const rpc = arg('--rpc', argv) || process.env.L1_RPC;
+    const page = argv[1];
+    if (!rpc || !page || page.startsWith('--')) {
+      process.stderr.write('verify-vote requires the address of a page of the vote, and --rpc URL (or L1_RPC)\n');
+      return 1;
+    }
+    const result = await auditVote({ page, rpc, contract: arg('--contract', argv, '') });
+    process.stdout.write(argv.includes('--json') ? `${JSON.stringify(result, null, 2)}\n` : report(result));
+    if (!result.ok) return 2;
+    return result.practice ? 3 : 0;
   }
 
   if (cmd === 'verify-rollup') {

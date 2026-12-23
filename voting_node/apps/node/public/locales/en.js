@@ -510,6 +510,8 @@ export default {
       otherPlace: "This receipt belongs to another vote.",
       onlyHere: "Your passkey cannot carry your voting key to other devices, so the key stays in this browser. Vote from this browser, and do not clear its data before.",
       keyElsewhere: "Your key for this vote is in the browser that you registered with. Vote from there.",
+      late: "Your ballot is still not on Ethereum. That can happen when the site has had trouble. If you like, make it once more: only one ever counts.",
+      again: "Make my ballot once more",
     },
     sampleBallot: "Sample ballot",
     electionId: "Election id",

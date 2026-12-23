@@ -510,6 +510,8 @@ export default {
       otherPlace: "Para sa ibang botohan ang resibong ito.",
       onlyHere: "Hindi madadala ng passkey mo sa ibang device ang susi mo sa pagboto, kaya nananatili ang susi sa browser na ito. Bumoto mula sa browser na ito, at huwag munang burahin ang data nito bago ka makaboto.",
       keyElsewhere: "Nasa browser na ginamit mo sa pagrehistro ang susi mo para sa botohang ito. Doon ka bumoto.",
+      late: "Wala pa rin sa Ethereum ang balota mo. Maaaring mangyari ito kapag nagkaproblema ang site. Kung gusto mo, gawin ito ulit: isa lang ang binibilang.",
+      again: "Gawin ulit ang balota ko",
     },
     sampleBallot: "Sample na balota",
     electionId: "Election id",

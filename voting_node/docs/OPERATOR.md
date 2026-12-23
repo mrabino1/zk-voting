@@ -82,7 +82,7 @@ On an empty store the site seeds one `platform_super_admin`. A later boot does n
 
 **Changing it.** Questions and times can change until voting opens or, in a civic vote, until the guardians sign. After that the API answers 409 (`ROLL_FROZEN`, `BALLOT_LOCKED`).
 
-**Calling it off.** On the page of the vote, as long as it is not on L1. After that in the back office (**Clerk > Cancel or archive**), or with `POST /api/elections/:id/cancel` `{ reason }`. It takes a public reason of 10 characters or more, and is refused after the end or a count. The site then takes no registrations, shows the reason instead of the ballot, and tells everybody on the roll. It cannot be undone. A civic vote that has not started is cancelled on L1 as well. **Once it has started, L1 knows nothing of it:** the vote goes on there and may even get a result, and only the site shows it as called off.
+**Calling it off.** On the page of the vote, in the back office (**Clerk > Cancel or archive**), or with `POST /api/elections/:id/cancel` `{ reason }`. It takes a public reason of 10 characters or more. The site then takes no registrations, shows the reason instead of the ballot, and tells everybody on the roll. It cannot be undone. A poll can be called off until its end. **A civic vote only until its start:** it is cancelled on L1 first, and once it has started nobody can stop it, not even you (`STARTED_ON_L1`). If something is badly wrong with a running vote, tell the guardians: without them its result stays closed.
 
 **Archive.** `POST /api/elections/:id/archive` / `unarchive`, or the button on its page, for an election past its cutoff, tallied or cancelled. `GET /api/elections` hides archived elections; `?archived=1` lists only those and `?archived=all` both. The public results list has a "Show archived elections" link.
 
@@ -250,7 +250,7 @@ A later DMV / AAMVA / national-eID connector can `POST /api/integrations/credent
 
 Only the jurisdiction's disqualification officers may do that. Every mark has a **reason code** from the public catalog, an evidence **hash**, issuer and timestamp. No silent deletes: revocation is an event.
 
-- **Civic vote:** possible until the start (409 after that). If registration has closed already, the roll on L1 is written once more. **In the last third of the time between the end of registration and the start (20 of 60 minutes) that does not happen any more:** the site shows the mark, but L1 still takes a ballot from that person. So do it earlier.
+- **Civic vote:** possible until shortly before the start. If registration has closed already, the roll on L1 is written once more. In the last third of the time between the end of registration and the start (the last 20 of 60 minutes) that would come too late, so the site refuses it (`ROLL_FINAL`).
 - **Poll:** marks after the roll freeze are refused unless the poll was created with `lateUpdateAllowed` (default false, discouraged).
 
 The operator's job is to keep the site and its L2 up and its account funded — not to decide who is eligible.

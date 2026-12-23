@@ -510,6 +510,8 @@ export default {
       otherPlace: "Ce reçu appartient à un autre vote.",
       onlyHere: "Votre passkey ne peut pas emporter votre clé de vote sur d’autres appareils ; la clé reste donc dans ce navigateur. Votez depuis ce navigateur, et n’effacez pas ses données avant d’avoir voté.",
       keyElsewhere: "Votre clé pour ce vote se trouve dans le navigateur utilisé pour votre inscription. Votez depuis celui-là.",
+      late: "Votre bulletin n’est toujours pas sur Ethereum. Cela peut arriver quand le site a eu des problèmes. Si vous le souhaitez, refaites-le : un seul compte.",
+      again: "Refaire mon bulletin",
     },
     sampleBallot: "Bulletin d’exemple",
     electionId: "Id d’élection",

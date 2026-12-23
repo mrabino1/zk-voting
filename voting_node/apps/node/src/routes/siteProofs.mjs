@@ -1,5 +1,5 @@
 // NOT FOR PROFIT — civic public good, not a commercial product.
-// Site admin > Proofs (../provers.mjs). Session only, CSRF on every write; the super admin alone changes
+// Site admin > Civic votes: proofs (../provers.mjs). Session only, CSRF on every write; the super admin alone changes
 // something, shortly after signing in.
 //
 //   GET    /api/site-admin/proofs                 this server, the other machines, what waits

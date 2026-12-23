@@ -161,6 +161,7 @@ export async function renderVote(main, ctx) {
     loadMe,
     readVoterStore,
     recordVoteReceipt,
+    forgetVoteReceipt,
     formatTime,
     electionStateInfo,
     electionId,
@@ -632,6 +633,11 @@ export async function renderVote(main, ctx) {
   }
 
   /** Clear the in-flight ballot state once a receipt exists. */
+  function voteAnew() {
+    forgetVoteReceipt(receiptKey);
+    renderVote(main, ctx);
+  }
+
   function acceptReceipt(receipt, announcement) {
     recordVoteReceipt(receiptKey, receipt);
     state.receipt = receipt;
@@ -734,7 +740,7 @@ export async function renderVote(main, ctx) {
     if (state.receipt && (state.step === "receipt" || election.state === 2)) {
       children.push(
         state.receipt.device
-          ? deviceReceipt(h, { receipt: state.receipt, api, announce, copyText, paint, save: (r) => recordVoteReceipt(receiptKey, r) })
+          ? deviceReceipt(h, { receipt: state.receipt, api, announce, copyText, paint, save: (r) => recordVoteReceipt(receiptKey, r), again: election.state === 2 ? voteAnew : null })
           : state.receipt.rollup
           ? renderRollupReceipt(state, { h, api, announce, election, paint, recordVoteReceipt })
           : renderReceipt(state, { h, api, announce, election, paint, voteCopy, formatTime, allowRevote })

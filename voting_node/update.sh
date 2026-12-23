@@ -98,6 +98,8 @@ if [[ -n "$BACKUP" ]]; then
   if docker compose exec -T node test -d /install 2>/dev/null; then copy node /install keys.tar.gz; fi
   copy l2 /data l2.tar.gz
   copy l1 /data practice-chain.tar.gz optional
+  # Where the first contract is, for votes from before December 2026.
+  if docker compose exec -T node sh -c 'ls /deployments/*.json' > /dev/null 2>&1; then copy node /deployments first-contract.tar.gz optional; fi
   cp -p "$ENV_FILE" "$to/env"
   # Only those that this script has made.
   ls -1d backups/update-[0-9]* 2>/dev/null | sort -r | tail -n +6 | while IFS= read -r old; do rm -rf -- "${DIR:?}/$old"; done

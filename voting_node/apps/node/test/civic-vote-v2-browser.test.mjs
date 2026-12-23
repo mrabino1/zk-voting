@@ -117,6 +117,23 @@ test('guardians and voters hold a vote with nothing but their browsers', { skip,
   }
   await ana.go(`/vote/${id}`);
   await ana.reads('Nobody can take it away or change it');
+  // The page of somebody whose ballot does not arrive offers to make it once more. Ana's first
+  // ballot is there, so she only gets its receipt again.
+  await ana.page.evaluate((vote) => {
+    for (const key of Object.keys(localStorage)) {
+      const store = /"votes"/.test(localStorage[key]) && JSON.parse(localStorage[key]);
+      if (!store?.votes?.[vote]) continue;
+      Object.assign(store.votes[vote], { status: 'sent', nullifier: '0x00000000000000aa', at: new Date(Date.now() - 3600_000).toISOString() });
+      localStorage[key] = JSON.stringify(store);
+    }
+  }, id);
+  await ana.go(`/vote/${id}`);
+  await ana.reads('Your ballot is still not on Ethereum.');
+  await ana.click('#main button', 'Make my ballot once more');
+  await ana.reads('Who shall be mayor?');
+  assert.match(await ana.voteOnDevice(id, ['Cam Ito']), /You had voted before/);
+  assert.deepEqual(ana.problems.splice(0), [`400 POST ${world.base}/l2/v2/ballots`], 'the second ballot was refused');
+  await ana.reads('Nobody can take it away or change it');
   // The receipt says so on the public page as well, for whoever has it.
   const receipt = await ana.page.$eval('#receipt-proof-copy', (e) => e.value);
   await ben.go('/receipt');

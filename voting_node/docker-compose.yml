@@ -60,7 +60,7 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-zkvote}
       DATABASE_URL: ${DATABASE_URL:-}
       CHAIN_ID: ${CHAIN_ID:-}
-      # Setup entropy (/setup steps 3-4). ZK_ENTROPY is a secret.
+      # Extra randomness from a ceremony (docs/self-hosting/ceremony.md). ZK_ENTROPY is a secret.
       ENTROPY_CEREMONY_URL: ${ENTROPY_CEREMONY_URL:-}
       ZK_ENTROPY: ${ZK_ENTROPY:-}
       # Product name defaults; Site admin > Branding wins. Empty = "ZK-Voting".
@@ -108,7 +108,7 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-}
-      # Token polls (ERC-20, docs/POLLS.md). Off unless POLLS_ENABLED=1.
+      # Token polls (ERC-20, docs/POLLS.md). Empty = whatever Site admin says. Setting any of these fixes them here.
       POLLS_ENABLED: ${POLLS_ENABLED:-}
       VOTING_TOKEN_ADDRESS: ${VOTING_TOKEN_ADDRESS:-}
       VOTING_TOKEN_CHAIN_ID: ${VOTING_TOKEN_CHAIN_ID:-}
@@ -146,6 +146,11 @@ services:
       PLUGINS_ALLOW_UPLOAD: ${PLUGINS_ALLOW_UPLOAD:-}
       PLUGINS_SAFE_MODE: ${PLUGINS_SAFE_MODE:-}
       PLUGIN_UPDATE_INTERVAL_MS: ${PLUGIN_UPDATE_INTERVAL_MS:-}
+      # Languages, ways to sign in, and whether the site asks GitHub for newer versions.
+      DEFAULT_LANGUAGE: ${DEFAULT_LANGUAGE:-}
+      LANGUAGES: ${LANGUAGES:-}
+      SIGN_IN_METHODS: ${SIGN_IN_METHODS:-}
+      LOOK_FOR_UPDATES: ${LOOK_FOR_UPDATES:-}
       # Which other sites may frame these pages or call the API with a session.
       FRAME_ANCESTORS: ${FRAME_ANCESTORS:-}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-}

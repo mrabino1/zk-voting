@@ -2,7 +2,7 @@
 // What a voter's or guardian's device talks to besides the pages (docs/L2.md):
 //
 //   /l2/v2/...            the operator of this site's L2, for browsers and for a relay, and under
-//                         /l2/v2/work for machines that make proofs (Site admin > Proofs)
+//                         /l2/v2/work for machines that make proofs (Site admin > Civic votes: proofs)
 //   POST /l1              Ethereum, where this site has its own practice chain; a public network
 //                         has public servers, and browsers ask those
 //   /packages/ballot/...  the program that makes ballots and guardians' keys, on their device
@@ -103,7 +103,7 @@ export function operatorDoor({ l2Url, fetchImpl = globalThis.fetch, asks = 600, 
     if (!l2Url) return say(503, 'this site has no L2');
     if (req.method === 'POST' && WORK.test(req.path)) {
       if (!mayWork(req)) return say(429, 'too much from this address at once; try again in a minute');
-      if (!/^Bearer [A-Za-z0-9_-]{20,}$/.test(String(req.headers.authorization || ''))) return say(401, 'a code from Site admin > Proofs is needed');
+      if (!/^Bearer [A-Za-z0-9_-]{20,}$/.test(String(req.headers.authorization || ''))) return say(401, 'a code from Site admin > Civic votes: proofs is needed');
       try {
         const body = await read(req, WORK_BYTES);
         if (!body) return say(413, 'too large');

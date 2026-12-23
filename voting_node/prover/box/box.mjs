@@ -4,7 +4,7 @@
 // the answer back. The other end is l2/rollup/v2/machines.mjs.
 //
 //   SITE    the site's address, https://vote.example.org
-//   TOKEN   from Site admin > Proofs. It lets this machine work for that site, and nothing else
+//   TOKEN   from Site admin > Civic votes: proofs. It lets this machine work for that site, and nothing else
 
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';

@@ -52,6 +52,8 @@ services:
       POSTGRES_PASSWORD: ${SERVICE_PASSWORD_POSTGRES}
       POSTGRES_DB: ${POSTGRES_DB:-zkvoting}
       POSTGRES_HOST: db
+      # A database somewhere else, instead of the service db.
+      DATABASE_URL: ${DATABASE_URL:-}
       # Protects /setup until you claim the site. Find the value under Environment
       # Variables (SERVICE_PASSWORD_SETUP) and type it on the setup screen.
       SETUP_TOKEN: ${SERVICE_PASSWORD_SETUP}
@@ -89,6 +91,17 @@ services:
       PLUGINS_ALLOW_UPLOAD: ${PLUGINS_ALLOW_UPLOAD:-}
       PLUGINS_SAFE_MODE: ${PLUGINS_SAFE_MODE:-}
       PLUGIN_UPDATE_INTERVAL_MS: ${PLUGIN_UPDATE_INTERVAL_MS:-}
+      # Languages, ways to sign in, and whether the site asks GitHub for newer versions.
+      DEFAULT_LANGUAGE: ${DEFAULT_LANGUAGE:-}
+      LANGUAGES: ${LANGUAGES:-}
+      SIGN_IN_METHODS: ${SIGN_IN_METHODS:-}
+      LOOK_FOR_UPDATES: ${LOOK_FOR_UPDATES:-}
+      REQUIRE_EMAIL_MFA: ${REQUIRE_EMAIL_MFA:-}
+      FEEDBACK_RATE_WINDOW_SECONDS: ${FEEDBACK_RATE_WINDOW_SECONDS:-}
+      FEEDBACK_MIN_SUBMIT_MS: ${FEEDBACK_MIN_SUBMIT_MS:-}
+      FEEDBACK_MAX_BODY_BYTES: ${FEEDBACK_MAX_BODY_BYTES:-}
+      CREDENTIAL_PROVIDER_SECRET: ${CREDENTIAL_PROVIDER_SECRET:-}
+      CREDENTIAL_PROVIDER_ID: ${CREDENTIAL_PROVIDER_ID:-}
       # Which other sites may frame these pages or call the API with a session.
       FRAME_ANCESTORS: ${FRAME_ANCESTORS:-}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-}
@@ -115,15 +128,17 @@ services:
       AWS_REGION: ${SES_FROM_ADDRESS:+${AWS_REGION:-}}
       AWS_ACCESS_KEY_ID: ${SES_FROM_ADDRESS:+${AWS_ACCESS_KEY_ID:-}}
       AWS_SECRET_ACCESS_KEY: ${SES_FROM_ADDRESS:+${AWS_SECRET_ACCESS_KEY:-}}
-      # Or any SMTP server. Usually chosen on /setup (step 8) instead.
+      SES_CONFIGURATION_SET: ${SES_CONFIGURATION_SET:-}
+      SES_ENDPOINT: ${SES_ENDPOINT:-}
+      SES_DRY_RUN: ${SES_DRY_RUN:-}
+      # Or any SMTP server. Usually chosen on /setup instead.
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-}
       SMTP_SECURE: ${SMTP_SECURE:-}
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-}
-      # Token polls (ERC-20, docs/POLLS.md). Empty = whatever /setup chose (step 7).
-      # Setting any of these fixes token polls here.
+      # Token polls (ERC-20, docs/POLLS.md). Empty = whatever Site admin says. Setting any of these fixes them here.
       POLLS_ENABLED: ${POLLS_ENABLED:-}
       VOTING_TOKEN_ADDRESS: ${VOTING_TOKEN_ADDRESS:-}
       VOTING_TOKEN_CHAIN_ID: ${VOTING_TOKEN_CHAIN_ID:-}

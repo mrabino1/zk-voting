@@ -16,7 +16,7 @@
 //   ZKV_PROVER_BIN           the prover (default voting_node/prover/target/release/zkv_prover)
 //   ZKV_PROVER_WORKERS       commands that start provers, separated by ";", for several machines:
 //                            "zkv_prover worker; ssh prover-2 zkv_prover worker". "none": not here.
-//                            Empty: what Site admin > Proofs says, INSTALL_DIR/provers.json. The
+//                            Empty: what Site admin > Civic votes: proofs says, INSTALL_DIR/provers.json. The
 //                            machines that are added there come by themselves (machines.mjs)
 
 import { existsSync, mkdirSync } from 'node:fs';
@@ -128,7 +128,7 @@ export async function startV2({ env, chainId, privateKey, deployment = null, log
     throw err;
   }
   if (installDir) {
-    if (join && workers === 'none') log('this machine makes no proofs: they come from the machines in Site admin > Proofs');
+    if (join && workers === 'none') log('this machine makes no proofs: they come from the machines in Site admin > Civic votes: proofs');
     operator.machines = createMachines({ socket: join, known: () => install.readProvers(installDir).machines, version: proverVersion(binary), log });
   }
   log(`operator of L2 ${l2Id} on ${l1.address}; the key for sealed ballots is ${operator.sealKeys.publicKey}`);

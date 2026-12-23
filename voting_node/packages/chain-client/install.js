@@ -53,7 +53,7 @@ const FILES = Object.freeze({
   nodeKey: 'node.key',
   operatorKey: 'operator.key',
   // Who makes the proofs of civic votes: whether this machine does, and which others may
-  // (Site admin > Proofs; l2/rollup/v2/machines.mjs).
+  // (Site admin > Civic votes: proofs; l2/rollup/v2/machines.mjs).
   provers: 'provers.json',
   // Node only (the l2 never reads them): token polls and outgoing email, saved on /setup.
   polls: 'polls.json',

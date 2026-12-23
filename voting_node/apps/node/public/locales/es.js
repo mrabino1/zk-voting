@@ -510,6 +510,8 @@ export default {
       otherPlace: "Este recibo es de otra votación.",
       onlyHere: "Su passkey no puede llevar su clave de voto a otros dispositivos, así que la clave se queda en este navegador. Vote desde este navegador y, hasta entonces, no borre sus datos.",
       keyElsewhere: "Su clave para esta votación está en el navegador con el que se registró. Vote desde allí.",
+      late: "Su boleta todavía no está en Ethereum. Puede pasar cuando el sitio ha tenido problemas. Si quiere, hágala otra vez: solo cuenta una.",
+      again: "Hacer mi boleta otra vez",
     },
     sampleBallot: "Boleta de muestra",
     electionId: "Id de la elección",

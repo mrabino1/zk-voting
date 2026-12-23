@@ -1,5 +1,5 @@
 // NOT FOR PROFIT — civic public good, not a commercial product.
-// Site admin > Proofs: machines are added and removed in the browser, and reach the L2 operator through
+// Site admin > Civic votes: proofs: machines are added and removed in the browser, and reach the L2 operator through
 // the site. The operator's end is tested in l2/rollup/test/v2-machines.test.mjs.
 
 import assert from 'node:assert/strict';
@@ -19,7 +19,7 @@ import { createApp } from '../src/server.mjs';
 
 const install = createRequire(import.meta.url)('@zk-voting/chain-client/install');
 
-describe('Site admin > Proofs', () => {
+describe('Site admin > Civic votes: proofs', () => {
   let dir;
   let server;
   let l2;

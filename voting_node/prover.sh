@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # NOT FOR PROFIT — civic public good, not a commercial product.
-# For a machine of its own that makes the proofs of civic votes. Site admin > Proofs shows the line to
+# For a machine of its own that makes the proofs of civic votes. Site admin > Civic votes: proofs shows the line to
 # paste here. It connects to the site by itself: it needs no address and no open port. It sees
 # encrypted ballots only, and cannot change a result. More: docs/self-hosting/prover.md
 set -euo pipefail
@@ -22,7 +22,7 @@ Usage: ./prover.sh https://vote.example.org CODE   make proofs for that site, fr
   --anyway      also on a machine with too little memory, or without a fast processor
   -h, --help    this text
 
-The code is in Site admin > Proofs. The machine should have 4 processors and 16 GB of memory or more.
+The code is in Site admin > Civic votes: proofs. The machine should have 4 processors and 16 GB of memory or more.
 TEXT
 }
 
@@ -36,7 +36,7 @@ while (( $# )); do
       need_docker alone
       docker rm -f "$NAME" >/dev/null 2>&1 || true
       rm -f "$ENV_FILE"
-      say "Stopped. Remove this machine in Site admin > Proofs as well: then its code is worth nothing."
+      say "Stopped. Remove this machine in Site admin > Civic votes: proofs as well: then its code is worth nothing."
       exit 0 ;;
     http://*|https://*) SITE="${1%/}" ;;
     -*) usage >&2; fail "Unknown option: $1" ;;
@@ -47,10 +47,10 @@ done
 
 if [[ -z "$SITE$TOKEN" ]]; then
   SITE="$(get SITE)" TOKEN="$(get TOKEN)"
-  [[ -n "$SITE" ]] || { usage >&2; fail "Which site? Copy the line from its Site admin > Proofs."; }
+  [[ -n "$SITE" ]] || { usage >&2; fail "Which site? Copy the line from its Site admin > Civic votes: proofs."; }
 fi
 [[ "$SITE" =~ ^https?://[A-Za-z0-9.:-]+$ && -n "$TOKEN" ]] || { usage >&2; fail "The site's address and the code are both needed."; }
-[[ "$TOKEN" =~ ^[A-Za-z0-9_-]{20,}$ ]] || fail "That is not a complete code. Copy the line from Site admin > Proofs again."
+[[ "$TOKEN" =~ ^[A-Za-z0-9_-]{20,}$ ]] || fail "That is not a complete code. Copy the line from Site admin > Civic votes: proofs again."
 
 # --------------------------------------------------------------- the machine
 need_docker alone
@@ -91,7 +91,7 @@ for _ in $(seq 1 100); do
   log="$(docker logs "$NAME" 2>&1 || true)"
   if grep -q 'connected to' <<<"$log"; then
     say ""
-    say "This machine makes proofs for $SITE now, also after a restart. You see it in Site admin > Proofs."
+    say "This machine makes proofs for $SITE now, also after a restart. You see it in Site admin > Civic votes: proofs."
     say "Stop it with: ./prover.sh --stop"
     exit 0
   fi

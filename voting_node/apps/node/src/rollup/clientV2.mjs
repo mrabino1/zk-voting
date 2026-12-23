@@ -9,7 +9,7 @@ import { redactL1RpcAuth } from '../../../../l2/l1RpcAuth.js';
 import { fromRevert, l1AuthEnv, l2Health, RollupError } from './client.mjs';
 
 /** The contract has room for eight options (`IZkVotingRollupV2.Election.totals`). */
-export const countsOf = (totals, options) => Array.from({ length: options }, (_, i) => Number((BigInt(totals) >> BigInt(32 * (7 - i))) & 0xffffffffn));
+export { countsOf } from '../../../../tools/auditor/vote.mjs';
 
 /**
  * @param {object} cfg config.rollup: { version: 2, l1Rpc, chainId, address, l2Id, privateKey, l2Url }

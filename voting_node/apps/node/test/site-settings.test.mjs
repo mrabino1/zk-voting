@@ -42,6 +42,14 @@ describe('the list', () => {
     assert.ok(guide.includes(settingsTable()), 'run: node apps/node/scripts/settings-guide.mjs');
   });
 
+  test('is passed on by every Compose file: .env fixes a setting only when the container gets it', async () => {
+    for (const file of ['docker-compose.yml', 'docker-compose.coolify.yml', 'docker-compose.tailscale.yml']) {
+      const compose = await readFile(path.join(here, '../../..', file), 'utf8');
+      const missing = SETTINGS.map((s) => s.name).filter((name) => !compose.includes(`\n      ${name}: \${${name}:-}\n`));
+      assert.deepEqual(missing, [], file);
+    }
+  });
+
   test('refuses what makes no sense, in words', () => {
     const s = (name) => SETTINGS.find((x) => x.name === name);
     assert.equal(checkSetting(s('RESULTS_MIN_VOTES'), '25'), 25);

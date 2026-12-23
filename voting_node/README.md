@@ -125,7 +125,7 @@ Polls: [`docs/POLLS.md`](./docs/POLLS.md).
 | Languages | Ten on the pages and in the emails. In English only: Site admin, the back office, the explorer, the documentation, and the PDFs (receipts of polls, official results) |
 | Accessibility | Checks with axe for WCAG 2.2 AA on the main pages ([`docs/ACCESSIBILITY.md`](./docs/ACCESSIBILITY.md)) |
 | Bot API | Public `/api` docs, OpenAPI and `llms.txt`; personal API keys on `/me` ([`docs/BOT_API.md`](./docs/BOT_API.md)) |
-| Independent auditor | `tools/auditor` checks a civic vote again from L1 alone ([`docs/AUDITOR.md`](./docs/AUDITOR.md)) |
+| Independent check | `tools/auditor` checks a civic vote with an Ethereum server of your choice, without believing the site ([`docs/AUDITOR.md`](./docs/AUDITOR.md)) |
 
 Also know:
 
@@ -285,7 +285,8 @@ public **reason code** and the hash of sealed evidence:
 | 6 `MOVED_OUT` | Left the jurisdiction | 13 `SANCTION_OR_PROHIBITION` | Legal prohibition |
 | 7 `DISTRICT_MISMATCH` | Wrong district | 14 `OTHER` | Needs a memo reference |
 
-- In a civic vote people can be taken off the roll until registration closes; after that the roll is fixed.
+- In a civic vote people can be taken off the roll until shortly before the start (when registration closes an hour before, until about
+  20 minutes before). After that the roll is final on Ethereum, and the site says so.
 - The **fact** of a disqualification and its code are public; the evidence and the person's file
   are not; a ballot is never attached to it.
 - Revoking a disqualification is its own auditable event. Nothing is silently deleted.
@@ -333,7 +334,7 @@ or invent a result.
 | --- | --- |
 | Privacy of choice | Ballots are encrypted on the voter's device. Of a civic vote only the total is ever opened; of a poll, only sums. |
 | Unlinkability | A ballot comes without session or name. In a civic vote its proof says "somebody on this roll, once" and nothing else, and a relay can hide the internet address. In a poll a blind vote pass separates the person from the ballot. |
-| Verifiability | Ethereum checks a proof for every batch and every result of a civic vote. Anybody can check it again from there, with the page of the result or with `tools/auditor`. |
+| Verifiability | Ethereum checks a proof for every batch and every result of a civic vote. Anybody can see there that it is the vote that the guardians have signed, with the page of the result or with `tools/auditor`. |
 | Coercion | Receipts list hashes only and cannot prove a choice. Polls may allow revoting. MACI-style collusion resistance is not implemented. |
 | Disqualification transparency | Reason codes are public so a mass purge cannot hide. |
 | Proxy voting (opt-in, member elections) | **Not secret from the proxy**: the proxy marks the ballot. The ballot itself is still blind and cookie-less. The appointment (member → proxy) and its use are public by default, or visible to officers only; the explorer logs each step (an officer's revoke reason as a hash). Off by default; refused on rollup civic votes. |

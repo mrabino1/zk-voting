@@ -33,6 +33,7 @@ you alone, and the last five stay:
 | `site.tar.gz` | `node-data` |
 | `l2.tar.gz` | `l2-data` |
 | `practice-chain.tar.gz` | `l1-data` |
+| `first-contract.tar.gz` | `l1-deployment`: only on sites from before December 2026 |
 | `env` | `.env` |
 
 If you use another Postgres (`DATABASE_URL`), back that one up where it is.
@@ -143,28 +144,25 @@ The file is encrypted with AES-256-GCM under a key derived from your passphrase 
 
 ### Restore a downloaded backup
 
-> **In version 0.2.0 this does not work yet.** It ends with `null value in column "doc"` and changes nothing. Rely on
-> the backups of `./update.sh` or `now.sh` until a newer version has corrected it.
-
 The restore tool is in the site's image. It decrypts and checks the whole file before it changes anything.
 
 ```bash
 docker compose stop node l2
 docker compose up -d --wait db
-docker compose run --rm --no-deps -v "$PWD/FILE.zkvbackup:/backup.zkvbackup:ro" node sh -c \
-  'DATABASE_URL="postgres://$POSTGRES_USER:$POSTGRES_PASSWORD@db:5432/$POSTGRES_DB" node scripts/restore-backup.mjs --restore --force /backup.zkvbackup'
+docker compose run --rm --no-deps -v "$PWD/FILE.zkvbackup:/backup.zkvbackup:ro" node \
+  node scripts/restore-backup.mjs --restore --force /backup.zkvbackup
 docker compose up -d
 ```
 
 It asks for the passphrase. `--force` replaces what is there: it **drops the site's tables (`zkv_*`) in the database** and
-overwrites files. Without it the tool refuses to touch a site that has data. If it says `Skipped: database`, it had no
-`DATABASE_URL`, and the database is not restored.
+overwrites files. Without it the tool refuses to touch a site that has data.
 
 Other ways to use it:
 
 - `--list FILE` shows what is inside.
 - `--extract DIR FILE` decrypts into a folder you can read: `manifest.json`, `database/*.jsonl` (one
   row per line), `node-data/` and `install/`. Delete that folder when you are done; it holds personal data.
+- `--files-only` leaves the database of the backup out.
 - `--passphrase-file FILE`, or the variable `BACKUP_PASSPHRASE`, instead of typing it.
 
 A backup from an older release is upgraded as it is restored. One from a newer release is refused; restore it with
@@ -201,13 +199,13 @@ docker compose up -d l2
 ```
 
 **An older copy is good enough:** the L2 gets everything that has happened since from Ethereum. Only ballots that it
-had accepted and not yet brought there are gone. Ask people whose page still says "Your ballot is on its way" to
-vote again before the vote ends, in a private window: in the usual one the page only shows the receipt.
+had accepted and not yet brought there are gone. The page of those voters says "Your ballot is on its way"; after half an
+hour it offers to make the ballot once more. Tell people to look at it again before the vote ends.
 
-**Without a copy** the L2 starts with an empty folder and gets elections, rolls and counted ballots back from
-Ethereum. For votes that have not started that is enough. But in a vote that is going on nobody can vote any
-more, and its result cannot be opened: the site gives the L2 the questions and the guardians' papers only before the
-start. So make a backup once each civic vote has started.
+**Without a copy** the L2 starts with an empty folder. It gets elections, rolls and counted ballots back from Ethereum, and
+the questions and the guardians' papers from the site, also while people vote. The ballots that were waiting are gone, as
+above. With a [relay](../L2.md) the vote cannot go on: ballots that come through one are closed with a key that was in that
+folder. So make a backup once such a vote has started.
 
 ## Rebuild the L2 operator state from L1
 
@@ -217,8 +215,7 @@ against what L1 stored, and writes a file only when the result equals the latest
 
 ```bash
 docker compose stop l2
-docker compose exec -T node sh -c \
-  'DATABASE_URL="postgres://$POSTGRES_USER:$POSTGRES_PASSWORD@db:5432/$POSTGRES_DB" node scripts/export-l2-receipts.mjs' > node-receipts.json
+docker compose exec -T node node scripts/export-l2-receipts.mjs > node-receipts.json
 docker compose run --rm --no-deps -T -e ROLLUP_DEPLOYMENT_FILE=/deployments/local.json l2 \
   node rollup/scripts/rebuild-from-l1.mjs --node-receipts - < node-receipts.json
 docker compose start l2

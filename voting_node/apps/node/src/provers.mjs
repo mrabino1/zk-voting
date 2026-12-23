@@ -1,5 +1,5 @@
 // NOT FOR PROFIT — civic public good, not a commercial product.
-// Site admin > Proofs: which machines make the proofs of this site's civic votes. This server, others
+// Site admin > Civic votes: proofs: which machines make the proofs of this site's civic votes. This server, others
 // that somebody has added (voting_node/prover.sh), or both. INSTALL_DIR/provers.json has it, and the
 // L2 operator reads it (l2/rollup/v2/machines.mjs). The code of a machine is shown once; what is
 // kept is its hash.

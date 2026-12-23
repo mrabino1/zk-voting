@@ -11,8 +11,8 @@
 # deployments/<chainId>.json). This wrapper adds the one-time guard, the signer, the mainnet
 # confirmation, and prints the lines to put in .env. Nothing is hardcoded.
 #
-# Docker Compose does the local deploy itself (the l1-deploy service); use --target local here
-# for a host-side Anvil started with ./scripts/start-anvil.sh.
+# This is the first contract, for votes from before December 2026. A site puts the second one on its
+# practice chain by itself. --target local is for an Anvil started with ./scripts/start-anvil.sh.
 set -euo pipefail
 
 # shellcheck source-path=SCRIPTDIR source=lib/common.sh

@@ -10,6 +10,7 @@ import { openBooth } from '../../../packages/ballot/booth.js';
 import * as ceremony from '../../../packages/ballot/ceremony.js';
 import { newAccount } from '../../../packages/ballot/ethereum.js';
 import { nodeBallotMaker, nodeClient } from '../../../packages/ballot/node.js';
+import { auditVote, checkVote, report } from '../../../tools/auditor/vote.mjs';
 import { skipCivic as skip, startCivicWorld, until } from './civic-world.mjs';
 
 let world;
@@ -229,6 +230,20 @@ test('from the invitation of guardians to a counted result', { skip, timeout: 24
   assert.equal(done.l1.ballotCount, 5);
   assert.deepEqual(done.l1.questionSizes, [3, 2]);
   assert.match(done.result.tx, /^0x[0-9a-f]{64}$/);
+
+  // Anybody can check it, with the address of a page and an Ethereum server.
+  const page = `${world.base}${election.replace('/api', '')}/results`;
+  const audit = await auditVote({ page, rpc: world.chain.anvil.rpcUrl, contract: world.chain.place.rollup });
+  assert.deepEqual([audit.ok, audit.practice, audit.status, audit.ballots], [true, true, 'counted', 5], JSON.stringify(audit.checks));
+  assert.deepEqual(audit.questions.map((q) => q.options.map((o) => o.votes)), [[3, 1, 1], [4, 1]]);
+  assert.match(report(audit), /3 {2}Ada[\s\S]*Guardians: .*League[\s\S]*In order, but only practice/);
+  // Other questions than the guardians have signed are found, and so is another contract.
+  const signed = await league.papers();
+  const l1 = await world.created.rollup.second.client.election(signed.election);
+  const forged = { ...signed, manifest: signed.manifest.replace('Ada', 'Eve') };
+  const { checks } = await checkVote({ papers: forged, l1, mock: true, client });
+  assert.deepEqual(checks.filter((c) => !c.ok).map((c) => c.name), ['questionsOnL1', 'guardiansSigned', 'proofsChecked']);
+  assert.equal((await auditVote({ page, rpc: world.chain.anvil.rpcUrl, contract: `0x${'11'.repeat(20)}` })).ok, false);
   assert.deepEqual(world.lines.filter((l) => /tick|error/i.test(l)), []);
 });
 

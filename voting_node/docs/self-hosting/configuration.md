@@ -199,10 +199,9 @@ saved there wins over the variable.
 | `CUSTOM_CSS_FILE` | `apps/node/site/custom.css` | The fork's default custom CSS. |
 | `CUSTOM_HEADER_FILE` | `apps/node/site/header.html` | The fork's default header HTML. |
 | `CUSTOM_FOOTER_FILE` | `apps/node/site/footer.html` | The fork's default footer HTML. |
-
 | `LAYOUT_FILE` | `apps/node/site/layout.json` | Menu, colours, widgets and branding as a file. A part it does not mention is left to Site admin. |
 | `LAYOUT_OVERRIDE_MODULE` | `apps/node/site/layout.override.mjs` | The same from code. See [Plugins](../plugins/README.md#layout-overrides-without-plugins). |
-| `BRAND_NAME`, `BRAND_SHORT_NAME`, `BRAND_TAGLINE` | `ZK-Voting` | Name until someone sets one in Site admin > Appearance. |
+| `BRAND_NAME`, `BRAND_SHORT_NAME`, `BRAND_TAGLINE` | `ZK-Voting` | Name until someone sets one on `/setup` or in Site admin > Layout & branding. |
 | `CLIENT_BRAND_NAME`, `CLIENT_BRAND_SUBTITLE` | empty | With `VOTE_FQDN` set: the name and the line under it, above what Site admin saves. |
 | `CLIENT_LOGO_URL`, `CLIENT_BRAND_URL` | empty | With `VOTE_FQDN` set: the header mark, and where it links. A site path or `https://`. |
 | `PLUGINS_ALLOW_UPLOAD` | off | `1`: a super admin may upload plugins in Site admin. |

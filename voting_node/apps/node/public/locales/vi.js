@@ -510,6 +510,8 @@ export default {
       otherPlace: "Biên lai này thuộc về một cuộc bỏ phiếu khác.",
       onlyHere: "Passkey của bạn không thể mang khóa bỏ phiếu của bạn sang thiết bị khác, nên khóa chỉ nằm trong trình duyệt này. Hãy bỏ phiếu từ trình duyệt này, và trước lúc đó đừng xóa dữ liệu của nó.",
       keyElsewhere: "Khóa của bạn cho cuộc bỏ phiếu này nằm trong trình duyệt bạn đã dùng để đăng ký. Hãy bỏ phiếu từ trình duyệt đó.",
+      late: "Lá phiếu của bạn vẫn chưa có trên Ethereum. Điều này có thể xảy ra khi trang web gặp sự cố. Nếu muốn, bạn có thể tạo lại: chỉ một lá phiếu được tính.",
+      again: "Tạo lại lá phiếu của tôi",
     },
     sampleBallot: "Lá phiếu mẫu",
     electionId: "Id cuộc bầu cử",

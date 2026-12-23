@@ -118,7 +118,7 @@ test('an update: build, backup, change over; and the way back', () => {
   assert.deepEqual(order, ['tag zk-voting-node:local zk-voting-node:previous', 'tag zk-voting-l2:local zk-voting-l2:previous', 'compose build', 'dump', 'compose up -d --remove-orphans']);
   const [folder] = readdirSync(path.join(p.dir, 'backups'));
   const files = readdirSync(path.join(p.dir, 'backups', folder)).sort();
-  assert.deepEqual(files, ['database.sql.gz', 'env', 'keys.tar.gz', 'l2.tar.gz', 'practice-chain.tar.gz', 'site.tar.gz']);
+  assert.deepEqual(files, ['database.sql.gz', 'env', 'first-contract.tar.gz', 'keys.tar.gz', 'l2.tar.gz', 'practice-chain.tar.gz', 'site.tar.gz']);
   assert.equal(statSync(path.join(p.dir, 'backups', folder)).mode & 0o777, 0o700);
   assert.equal(statSync(path.join(p.dir, 'backups', folder, 'keys.tar.gz')).mode & 0o777, 0o600);
 

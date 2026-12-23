@@ -510,6 +510,8 @@ export default {
       otherPlace: "Este recibo é de outra votação.",
       onlyHere: "Sua passkey não consegue levar sua chave de voto para outros dispositivos, então a chave fica neste navegador. Vote neste navegador e, até lá, não apague os dados dele.",
       keyElsewhere: "Sua chave para esta votação está no navegador com que você se registrou. Vote por lá.",
+      late: "Sua cédula ainda não está na Ethereum. Isso pode acontecer quando o site teve problemas. Se quiser, faça-a de novo: só uma conta.",
+      again: "Fazer minha cédula de novo",
     },
     sampleBallot: "Cédula de exemplo",
     electionId: "Id da eleição",
