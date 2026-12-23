@@ -117,7 +117,7 @@
 
 | Suite | Result on this branch |
 |---|---|
-| Node app | 1,149 of 1,149 pass on files. Run again with **every site under test in its own PostgreSQL 16 database**, 1,137 pass; the other 12 open the JSON file that only exists in file mode. The tests that need PostgreSQL pass too. One browser test (`landing-builder-browser`) failed once in five full runs under load and passed in 15 repeats; I did not find the cause |
+| Node app | 1,149 of 1,149 pass on files. Run again with **every site under test in its own PostgreSQL 16 database**, 1,137 pass; the other 12 open the JSON file that only exists in file mode. The tests that need PostgreSQL pass too. One browser test (`landing-builder-browser`) failed once in five full runs: it compared two pages whose sample dates count from now, and the minute changed in between. The test was at fault, and is fixed |
 | L2 operator v1 and v2 | 84: 82 pass, 2 need the prover. One of these was run with it (next line); the other needs more than the 15 GB of memory here |
 | Rust prover | unit and batch tests pass; one election with **real proofs** end to end through the service (4 min) |
 | Voter browser + node + operator + Anvil (`test:fullstack`) | passes |

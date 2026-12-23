@@ -75,8 +75,10 @@ async function newPage() {
   return page;
 }
 
-async function openPage(url, { cookie } = {}) {
+/** `clock` fixes the page's time (ms). The sample elections on the home page count from now. */
+async function openPage(url, { cookie, clock } = {}) {
   const page = await newPage();
+  if (clock) await page.evaluateOnNewDocument((ms) => (Date.now = () => ms), clock);
   const errors = [];
   page.on('pageerror', (err) => errors.push(String(err)));
   if (cookie) await page.setCookie({ name: cookie.name, value: cookie.value, url: base, httpOnly: true });
@@ -134,8 +136,10 @@ describe('landing page builder in the browser', () => {
   });
 
   test('the default sections render exactly the built-in home (and safe mode)', async () => {
-    const live = await openPage('/');
-    const builtin = await openPage('/?safe_mode=1');
+    // One clock for both pages: they are opened a moment apart, and the minute may change meanwhile.
+    const clock = Date.now();
+    const live = await openPage('/', { clock });
+    const builtin = await openPage('/?safe_mode=1', { clock });
     const a = await mainMarkup(live.page);
     const b = await mainMarkup(builtin.page);
     assert.equal(a, b);
