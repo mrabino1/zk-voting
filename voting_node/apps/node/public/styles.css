@@ -1525,14 +1525,15 @@ a.session-chrome-btn:hover {
   min-height: 3rem;
   font-size: 1.25rem;
   font-weight: 700;
-  border: 2px solid var(--ink, #13294b);
-  background: var(--paper, #fff);
+  color: var(--ink);
+  border: 2px solid var(--ink);
+  background: var(--paper);
   border-radius: 0.4rem;
   cursor: pointer;
 }
 
 .pin-key:hover:not(:disabled) {
-  background: var(--wash, #eef2f7);
+  background: var(--card-hover);
 }
 
 .pin-key:disabled {
@@ -1748,6 +1749,7 @@ a.session-chrome-btn:hover {
 .office-hub a[aria-current="page"] {
   border-color: var(--navy);
   background: var(--info-bg);
+  color: var(--ink);
 }
 
 .hub-cards h2 {
@@ -2248,11 +2250,17 @@ code {
   body {
     display: grid;
     grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
     grid-template-areas:
       "banner banner"
+      "sidebar strip"
       "sidebar main"
       "footer footer";
+  }
+
+  /* Banners and the custom header HTML (site-theme.js); an empty row when there are none. */
+  .page-strip {
+    grid-area: strip;
   }
 
   .skip-link,
@@ -3203,10 +3211,11 @@ html[data-client-host="1"] .site-footer {
 @media (min-width: 960px) {
   body.app-shell {
     grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
-    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    grid-template-rows: auto auto auto minmax(0, 1fr) auto;
     grid-template-areas:
       "banner banner"
       "topbar topbar"
+      "sidebar strip"
       "sidebar main"
       "sidebar footer";
   }

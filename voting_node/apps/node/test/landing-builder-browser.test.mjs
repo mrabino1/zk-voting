@@ -148,6 +148,27 @@ describe('landing page builder in the browser', () => {
     await builtin.page.close();
   });
 
+  test('no plugin code runs on a page with a ballot, also when it is reached from one with plugins', async () => {
+    const auth = { cookie: `${adminCookie.name}=${adminCookie.value}`, 'content-type': 'application/json', 'x-csrf-token': csrf };
+    const enabled = await fetch(`${base}/api/site-admin/plugins/announcement-banner/enable`, { method: 'POST', headers: auth, body: JSON.stringify({ acceptPermissions: ['client', 'routes', 'storage', 'admin_pages', 'menu'] }) });
+    assert.equal(enabled.status, 200, await enabled.text());
+    const { page } = await openPage('/faq');
+    const requested = [];
+    page.on('request', (r) => requested.push(new URL(r.url()).pathname));
+    const plugins = () => page.evaluate(() => document.documentElement.dataset.plugins);
+    await page.waitForFunction(() => document.documentElement.dataset.plugins === 'loaded');
+    await page.evaluate(() => (window.__sameDocument = true));
+    await Promise.all([
+      page.waitForNavigation({ waitUntil: 'networkidle0' }),
+      page.evaluate(async () => (await import(document.querySelector('script[src*="app.js"]').src.replace('app.js', 'router.js'))).navigate('/vote/none')),
+    ]);
+    assert.equal(await page.evaluate(() => window.__sameDocument), undefined, 'the ballot page is a fresh document');
+    assert.equal(await plugins(), 'kept-out');
+    assert.deepEqual(requested.filter((p) => p.startsWith('/plugins-assets/')), []);
+    await fetch(`${base}/api/site-admin/plugins/announcement-banner/disable`, { method: 'POST', headers: auth, body: '{}' });
+    await page.close();
+  });
+
   test('a published landing: one h1, safe HTML, custom CSS, languages, and safe mode', async () => {
     await adminApi('PUT', '/api/landing/draft', {
       landing: {
@@ -181,7 +202,10 @@ describe('landing page builder in the browser', () => {
       hours: document.getElementById('hours')?.className,
       pwned: window.__pwned || 0,
       stats: [...document.querySelectorAll('.landing-stat dt')].map((e) => e.textContent),
+      // Top to bottom: site header, custom header, page, footer (they once swapped on wide screens).
+      tops: ['.site-header', '[data-custom-html="header"]', '#main', '.site-footer'].map((s) => Math.round(document.querySelector(s).getBoundingClientRect().top)),
     }));
+    assert.deepEqual([...info.tops].sort((a, b) => a - b), info.tops);
     assert.deepEqual(info.h1, ['Springfield votes']);
     assert.equal(info.introTag, 'H2');
     assert.equal(info.header, '<p class="city-notice">Hello city <a href="/faq">FAQ</a></p>');

@@ -273,6 +273,8 @@ async function runScale(n, opts) {
         allowDevLogin: true,
         quiet: true,
         dataDir,
+        // Measures the node's own bookkeeping: ballots here carry no vote pass and no proof.
+        allowMockProofs: true,
         disclosureIntervalSeconds: opts.disclosureSeconds,
         nowFn,
       }),

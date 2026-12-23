@@ -22,7 +22,7 @@ import { createAlerts } from './alerts.mjs';
 import { alertsRouter } from './routes/alerts.mjs';
 import { rollupRouter } from './routes/rollup.mjs';
 import { civicRollRouter } from './routes/civicRoll.mjs';
-import { getConfig } from './config.mjs';
+import { getConfig, secondsSetting } from './config.mjs';
 import { announceGeneratedSetupToken } from './setupToken.mjs';
 import { Explorer } from './explorer.mjs';
 import { errorHandler } from './http.mjs';
@@ -72,8 +72,8 @@ import { zkArtifactRoute } from './voteProof.mjs';
 import { layoutPublicRouter, siteAdminRouter } from './routes/siteAdmin.mjs';
 import { backupRouter } from './routes/backup.mjs';
 import { escapeHtml, getBranding, renderBrandedHtml, setBrandingProvider } from './branding.mjs';
-import { createLayoutService } from './layout.mjs';
-import { createLandingService } from './landing.mjs';
+import { createLayoutService, themeCss } from './layout.mjs';
+import { createLandingService, cssVersion } from './landing.mjs';
 import { customCssRoute, landingRouter } from './routes/landing.mjs';
 import { createPluginManager } from './plugins/manager.mjs';
 import { canonicalPublicPath } from '../public/audience.js';
@@ -133,9 +133,9 @@ export function pageCsp(config = {}) {
   return [
     "default-src 'self'",
     "script-src 'self'",
-    "style-src 'self' 'unsafe-inline' https:",
+    "style-src 'self' 'unsafe-inline'",
     "img-src 'self' https: data: blob:",
-    "font-src 'self' https: data:",
+    "font-src 'self' data:",
     "media-src 'self' https:",
     "connect-src 'self'",
     "worker-src 'self' blob:",
@@ -156,6 +156,13 @@ function setPageSecurityHeaders(req, res, config) {
   if (office || !config.frameAncestors?.length) res.setHeader('X-Frame-Options', 'DENY');
   // The address of a receipt or ballot page is nobody else's business.
   res.setHeader('Referrer-Policy', 'same-origin');
+}
+
+/** A logo on another host (Appearance > Branding) shows on the strict pages too: that host, images only. */
+function allowLogoHost(res, logoUrl) {
+  const csp = String(res.getHeader('Content-Security-Policy') || '');
+  if (!/^https:/i.test(logoUrl || '') || /img-src [^;]*https:/.test(csp)) return;
+  res.setHeader('Content-Security-Policy', csp.replace("img-src 'self'", `img-src 'self' ${new URL(logoUrl).origin}`));
 }
 
 /**
@@ -295,6 +302,27 @@ export function isSafeMode(query) {
   return /^(1|true|yes|on)$/i.test(String(query?.safe_mode ?? query?.safeMode ?? ''));
 }
 
+/** Add a stylesheet link after the page's last one. */
+function linkAfterStyles(html, link) {
+  const head = /<\/head>/i.exec(html);
+  if (!head) return html;
+  const before = html.slice(0, head.index);
+  let last = null;
+  for (const m of before.matchAll(/<link\b[^>]*rel=["']?stylesheet["']?[^>]*>/gi)) last = m;
+  if (!last) return `${before}    ${link}\n  ${html.slice(head.index)}`;
+  const at = last.index + last[0].length;
+  return `${html.slice(0, at)}\n    ${link}${html.slice(at)}`;
+}
+
+/**
+ * Link the Appearance colours on every page, before it paints and before the custom CSS, which
+ * therefore has the last word. Nothing is linked while no colour is set.
+ */
+export function withThemeColors(html, { safeMode, layout }) {
+  const css = safeMode ? '' : themeCss(layout);
+  return css ? linkAfterStyles(html, `<link rel="stylesheet" href="/api/layout/theme-${cssVersion(css)}.css" data-layout-theme />`) : html;
+}
+
 /** Link the custom stylesheet after the page's last stylesheet (public and voter pages only). */
 export function withCustomCss(html, { pathname, file, safeMode, landingService }) {
   if (safeMode || !landingService) return html;
@@ -306,16 +334,7 @@ export function withCustomCss(html, { pathname, file, safeMode, landingService }
     return html;
   }
   if (!css) return html;
-  const link = `<link rel="stylesheet" href="/site/custom-${landingService.cssVersion()}.css" data-custom-css />`;
-  const head = /<\/head>/i.exec(html);
-  if (!head) return html;
-  const before = html.slice(0, head.index);
-  const re = /<link\b[^>]*rel=["']?stylesheet["']?[^>]*>/gi;
-  let last = null;
-  for (const m of before.matchAll(re)) last = m;
-  if (!last) return `${before}    ${link}\n  ${html.slice(head.index)}`;
-  const at = last.index + last[0].length;
-  return `${html.slice(0, at)}\n    ${link}${html.slice(at)}`;
+  return linkAfterStyles(html, `<link rel="stylesheet" href="/site/custom-${landingService.cssVersion()}.css" data-custom-css />`);
 }
 
 function spaFallback(config, layoutService, store, landingService = null) {
@@ -340,12 +359,15 @@ function spaFallback(config, layoutService, store, landingService = null) {
       branding = getBranding();
     }
     let placement = 'top';
+    let layout = null;
     try {
-      placement = layoutService.effective().layout.nav?.placement || 'top';
+      layout = layoutService.effective().layout;
+      placement = layout.nav?.placement || 'top';
     } catch {
       /* keep the default */
     }
     setPageSecurityHeaders(req, res, config);
+    allowLogoHost(res, branding.logoUrl);
     for (const file of htmlCandidate(config, req.path)) {
       if (fs.existsSync(file)) {
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
@@ -359,7 +381,10 @@ function spaFallback(config, layoutService, store, landingService = null) {
           identity = null;
         }
         fs.promises.readFile(file, 'utf8').then(
-          (html) => res.send(renderPublicHtml(withCustomCss(withIdentityMeta(applySiteIdentityHtml(withNavPlacement(brandHtml(html, branding), placement), identity), identity), {
+          (html) => res.send(renderPublicHtml(withCustomCss(withThemeColors(withIdentityMeta(applySiteIdentityHtml(withNavPlacement(brandHtml(html, branding), placement), identity), identity), {
+            safeMode: isSafeMode(req.query),
+            layout,
+          }), {
             pathname: canonicalPublicPath(req.path),
             file,
             safeMode: isSafeMode(req.query),
@@ -369,6 +394,7 @@ function spaFallback(config, layoutService, store, landingService = null) {
             assetVersion: config.assetVersion,
             clientBrand: config.clientBrand,
             logoUrl: branding.logoUrl,
+            sourceUrl: identity ? identity.sourceUrl : '',
             projectUrl: identity ? identity.projectUrl : undefined,
             contactEmail: identity ? identity.contactEmail : '',
             contractingCta: identity ? identity.contractingCta : false,
@@ -688,7 +714,7 @@ export async function startServer(overrides = {}) {
   let rollupTimer = null;
   const armRollupTick = () => {
     if (rollupTimer || !created.rollup?.enabled || created.config.writerActive === false) return;
-    const seconds = Math.max(5, Number(process.env.ROLLUP_TICK_SECONDS || 15));
+    const seconds = secondsSetting('ROLLUP_TICK_SECONDS', process.env.ROLLUP_TICK_SECONDS, { min: 5, fallback: 15 });
     rollupTimer = setInterval(() => created.rollup.tick(), seconds * 1000);
     if (typeof rollupTimer.unref === 'function') rollupTimer.unref();
   };
@@ -699,7 +725,7 @@ export async function startServer(overrides = {}) {
   const armPollTallyTick = () => {
     if (pollTallyTimer || !created.config.pollsEnabled || !created.pollTally) return;
     if (created.config.writerActive === false) return;
-    const seconds = Math.max(5, Number(created.config.pollTallyTickSeconds || 60));
+    const seconds = secondsSetting('POLL_TALLY_TICK_SECONDS', created.config.pollTallyTickSeconds, { min: 5, fallback: 60 });
     pollTallyTimer = setInterval(() => {
       created.pollTally.tick().catch((err) => console.warn('poll tally tick failed:', err?.message || err));
     }, seconds * 1000);
@@ -710,7 +736,7 @@ export async function startServer(overrides = {}) {
   let opsTimer = null;
   const armOpsTimer = () => {
     if (opsTimer || created.config.writerActive === false || !created.lifecycle) return;
-    const seconds = Math.max(15, Number(process.env.NOTIFY_SCAN_SECONDS || 60));
+    const seconds = secondsSetting('NOTIFY_SCAN_SECONDS', process.env.NOTIFY_SCAN_SECONDS, { min: 15, fallback: 60 });
     const run = async () => {
       for (const step of [() => created.alerts.check(), () => created.lifecycle.scan(), () => created.notifier.flush()]) {
         await step().catch((err) => console.warn(`ops timer: ${err?.message || err}`));

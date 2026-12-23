@@ -149,7 +149,11 @@ export function landingRouter(deps) {
       draft,
       meta,
       revision: meta.revision,
-      warnings: themeWarnings(draft),
+      warnings: [
+        ...meta.draftProblems.map((message) => ({ code: 'LEFT_OUT', message: `Left out of the draft: ${message}` })),
+        ...meta.publishedProblems.map((message) => ({ code: 'LEFT_OUT', message: `Left out of the live page: ${message}` })),
+        ...themeWarnings(draft),
+      ],
       ...extra,
       nfp: true,
     };

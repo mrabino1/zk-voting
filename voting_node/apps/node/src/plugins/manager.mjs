@@ -291,10 +291,18 @@ export async function createPluginManager({ store, config, layout }) {
       }
       if (typeof prev.autoUpdate !== 'boolean') prev.autoUpdate = false;
       if (prev.checksum !== p.checksum || prev.version !== p.manifest.version) {
-        // Code changed on disk: never keep running new code under an old grant.
         const wasEnabled = prev.enabled;
+        // A plugin in plugins/ ships with the site's own code, so an update of the site updates
+        // it. It stays on while it asks for nothing it was not granted.
+        if (wasEnabled && p.source === 'repo' && prev.source === 'repo' && p.manifest.permissions.every((perm) => prev.grantedPermissions?.includes(perm))) {
+          Object.assign(prev, { version: p.manifest.version, checksum: p.checksum, updateAvailable: null, updateCheckError: null });
+          await appendSiteAudit(store, { area: 'plugins', action: 'plugin.updated_with_site', after: { name, version: p.manifest.version } });
+          continue;
+        }
+        // Otherwise never keep running new code under an old grant.
         Object.assign(prev, {
           enabled: false,
+          ...(wasEnabled ? { disabledReason: 'files_changed' } : {}),
           version: p.manifest.version,
           checksum: p.checksum,
           grantedPermissions: [],
@@ -321,6 +329,10 @@ export async function createPluginManager({ store, config, layout }) {
     // A standby node must not write the shared store; it reconciles on promotion.
     const writer = store.writerActive !== false;
     if (writer) await syncRegistry();
+    if (config.pluginsSafeMode) {
+      console.warn('[plugins] PLUGINS_SAFE_MODE=1: no plugin is started');
+      return;
+    }
     for (const p of plugins.values()) {
       if (p.invalid || !state(p.manifest.name)?.enabled) continue;
       if (!writer && state(p.manifest.name)?.checksum !== p.checksum) continue;
@@ -350,6 +362,7 @@ export async function createPluginManager({ store, config, layout }) {
       installedBy: s.installedBy || null,
       enabledAt: s.enabledAt || null,
       enabledBy: s.enabledBy || null,
+      disabledReason: s.enabled ? null : s.disabledReason || null,
       grantedPermissions: s.grantedPermissions || [],
       permissionDetails: p.manifest.permissions.map((perm) => ({ id: perm, description: PLUGIN_PERMISSIONS[perm] })),
       canUninstall: p.source === 'upload' && Boolean(viewer && hasCapability(viewer, 'manage_plugins')),
@@ -383,6 +396,7 @@ export async function createPluginManager({ store, config, layout }) {
     }
     const s = state(p.manifest.name);
     s.enabled = true;
+    delete s.disabledReason;
     s.grantedPermissions = requested;
     s.enabledAt = new Date().toISOString();
     s.enabledBy = actor?.handle || null;
@@ -537,6 +551,7 @@ export async function createPluginManager({ store, config, layout }) {
 
   /** Client manifest for the layout runtime: enabled plugins with client code. */
   function clientManifest(viewer) {
+    if (config.pluginsSafeMode) return [];
     const out = [];
     for (const p of plugins.values()) {
       if (p.invalid || !state(p.manifest.name)?.enabled) continue;
@@ -558,6 +573,7 @@ export async function createPluginManager({ store, config, layout }) {
 
   /** Site-admin menu items from enabled plugins the viewer may open. */
   function adminMenu(viewer) {
+    if (config.pluginsSafeMode) return [];
     const items = [];
     for (const p of plugins.values()) {
       if (p.invalid || !state(p.manifest.name)?.enabled) continue;

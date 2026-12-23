@@ -13,15 +13,13 @@ services:
       DISCLOSURE_INTERVAL_SECONDS: "0"
       L2_ALLOW_DEGRADED: ${L2_ALLOW_DEGRADED:-}
     volumes:
-      - ./apps/node/src:/app/src
-      - ./apps/node/public:/app/public
+      - ./apps/node/src:/src/apps/node/src
+      - ./apps/node/public:/src/apps/node/public
+      # Your fork's own look, without rebuilding the image:
+      - ./apps/node/site:/src/apps/node/site
     command: ["node", "--watch", "src/server.mjs"]
 
   l2:
     environment:
       DISCLOSURE_INTERVAL_SECONDS: "0"
       L2_ALLOW_DEGRADED: ${L2_ALLOW_DEGRADED:-}
-
-  prover:
-    environment:
-      DISCLOSURE_INTERVAL_SECONDS: "0"

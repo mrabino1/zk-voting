@@ -24,6 +24,8 @@ let origin;
 let server;
 let base;
 let store;
+let plugins;
+let config;
 const jars = {};
 /** @type {Map<string, { body: Buffer, type: string }>} */
 const files = new Map();
@@ -185,7 +187,7 @@ describe('plugin updates', () => {
       layoutFile: path.join(tmp, 'no-layout.json'),
       layoutOverrideModule: path.join(tmp, 'no-override.mjs'),
     });
-    store = created.store;
+    ({ store, plugins, config } = { store: created.store, plugins: created.plugins, config: created.config });
     server = await new Promise((resolve, reject) => {
       const s = created.app.listen(0, '127.0.0.1', () => resolve(s));
       s.on('error', reject);
@@ -226,6 +228,34 @@ describe('plugin updates', () => {
     assert.equal(check.json.checked, 1);
     assert.deepEqual(check.json.updates, []);
     assert.equal((await plugin('repo-sourced')).updateAvailable, null);
+  });
+
+  test('a plugin that ships with the site stays on through an update, unless it asks for more', async () => {
+    const enable = (permissions) => api('POST', '/api/site-admin/plugins/repo-plain/enable', { jar: jars.super, body: { acceptPermissions: permissions } });
+    const on = await enable(['client']);
+    assert.equal(on.status, 200, on.text);
+    const restart = async (man) => {
+      await writePluginDir(bundled, man, { 'client.mjs': `${CLIENT}\n// ${man.version}` });
+      await plugins.rescan();
+      return plugin('repo-plain');
+    };
+    const updated = await restart(manifest('repo-plain', '1.1.0'));
+    assert.equal(updated.enabled, true);
+    assert.equal(updated.running, true);
+    assert.equal(updated.version, '1.1.0');
+    const greedy = await restart(manifest('repo-plain', '1.2.0', { permissions: ['client', 'layout'] }));
+    assert.equal(greedy.enabled, false);
+    assert.equal(greedy.disabledReason, 'files_changed');
+    assert.equal((await enable(['client', 'layout'])).json.plugin.disabledReason, null);
+    // Every plugin off at start-up, whatever was enabled.
+    config.pluginsSafeMode = true;
+    try {
+      await plugins.rescan();
+      assert.deepEqual((await api('GET', '/api/layout')).json.plugins, []);
+    } finally {
+      config.pluginsSafeMode = false;
+      await restart(manifest('repo-plain', '1.0.0'));
+    }
   });
 
   test('a newer feed shows version, changelog and an audit entry; an older feed does not', async () => {

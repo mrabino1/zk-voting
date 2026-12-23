@@ -27,10 +27,14 @@ export const HTML_DROP_WITH_CONTENT = Object.freeze([
 /** Attributes allowed on every kept tag. `aria-*` is allowed too (see isAllowedAttr). */
 export const HTML_GLOBAL_ATTRS = Object.freeze(["title", "class", "id", "role", "lang", "dir"]);
 
-/** Extra attributes per tag. URL attributes are checked with safeUrl(). */
+/**
+ * Extra attributes per tag. URL attributes are checked with safeUrl(). No `loading`: a lazy image
+ * is fetched when it first shows, and custom CSS decides that, so on a ballot page the request
+ * could reveal a choice. Images here load with the page.
+ */
 export const HTML_TAG_ATTRS = Object.freeze({
   a: ["href", "rel", "hreflang"],
-  img: ["src", "srcset", "sizes", "alt", "width", "height", "loading", "decoding"],
+  img: ["src", "srcset", "sizes", "alt", "width", "height", "decoding"],
   source: ["srcset", "sizes", "media", "type", "width", "height"],
   td: ["colspan", "rowspan", "headers"],
   th: ["colspan", "rowspan", "headers", "scope", "abbr"],
@@ -126,7 +130,6 @@ export function cleanAttr(tag, name, value) {
   if (name === "lang" || name === "hreflang") return LANG_RE.test(v) ? v : null;
   if (name === "dir") return ["ltr", "rtl", "auto"].includes(v) ? v : null;
   if (["width", "height", "colspan", "rowspan", "start"].includes(name)) return NUMBER_RE.test(v) ? v : null;
-  if (name === "loading") return ["lazy", "eager"].includes(v) ? v : null;
   if (name === "decoding") return ["async", "sync", "auto"].includes(v) ? v : null;
   if (name === "scope") return ["row", "col", "rowgroup", "colgroup"].includes(v) ? v : null;
   if (name === "rel") {

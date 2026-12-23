@@ -4,15 +4,14 @@
  * Applies the operator's theme to public pages: custom header / footer HTML
  * (rebuilt through safe-html.js), the custom stylesheet the server linked,
  * the draft preview (?landingPreview=1, editors only) and safe mode
- * (?safe_mode=1: built-in page, no custom CSS / HTML / sections, for
- * recovery). Office and setup screens never show custom CSS or HTML, even
+ * (safe-mode.js). Office and setup screens never show custom CSS or HTML, even
  * when the SPA navigates there from a public page.
  */
 
 import { t } from "./i18n.js";
 import { safeHtmlFragment } from "./safe-html.js";
+import { isSafeMode } from "./safe-mode.js";
 
-const SAFE_KEY = "zkv_safe_mode";
 const PREVIEW_KEY = "zkv_landing_preview";
 const OPERATOR_PATH_RE = /^\/(admin|back-office|office|site-admin|setup)(\/|$)/i;
 
@@ -27,15 +26,10 @@ function storage() {
   }
 }
 
-/** Read ?safe_mode / ?landingPreview once per page load; both stick for the tab. */
+/** Read ?landingPreview once per page load; it sticks for the tab. */
 function readFlags() {
   const params = new URLSearchParams(location.search);
   const store = storage();
-  const safe = params.get("safe_mode") ?? params.get("safeMode");
-  if (safe != null) {
-    if (/^(1|true|yes|on)$/i.test(safe)) store?.setItem(SAFE_KEY, "1");
-    else store?.removeItem(SAFE_KEY);
-  }
   const preview = params.get("landingPreview");
   if (preview != null) {
     if (/^(1|true|yes)$/i.test(preview)) store?.setItem(PREVIEW_KEY, "1");
@@ -43,11 +37,10 @@ function readFlags() {
   }
 }
 
-export function isSafeMode() {
-  return storage()?.getItem(SAFE_KEY) === "1";
-}
+export { isSafeMode };
 
 export function isLandingPreview() {
+  readFlagsOnce();
   return !isSafeMode() && storage()?.getItem(PREVIEW_KEY) === "1";
 }
 
@@ -84,6 +77,20 @@ function stylesheet(data) {
   if (link) link.disabled = off;
 }
 
+/** The full-width row between the site header and the page: banners, then the custom header. */
+function pageStrip() {
+  let strip = document.querySelector(".page-strip");
+  if (strip) return strip;
+  strip = document.createElement("div");
+  strip.className = "page-strip";
+  const header = document.getElementById("site-header") || document.querySelector("header.site-header");
+  const main = document.getElementById("main");
+  if (header) header.after(strip);
+  else if (main) main.before(strip);
+  else document.body.prepend(strip);
+  return strip;
+}
+
 function host(kind) {
   let el = document.querySelector(`[data-custom-html="${kind}"]`);
   if (el) return el;
@@ -91,11 +98,7 @@ function host(kind) {
   el.className = `custom-${kind}`;
   el.dataset.customHtml = kind;
   if (kind === "header") {
-    const header = document.getElementById("site-header") || document.querySelector("header.site-header");
-    const main = document.getElementById("main");
-    if (header) header.after(el);
-    else if (main) main.before(el);
-    else document.body.prepend(el);
+    pageStrip().append(el);
   } else {
     const footer = document.getElementById("site-footer") || document.querySelector("footer.site-footer");
     if (footer) footer.prepend(el);
@@ -147,11 +150,7 @@ function modeBanner(data) {
   a.textContent = link.label;
   p.append(a);
   box.replaceChildren(p);
-  if (!existing) {
-    const main = document.getElementById("main");
-    if (main) main.before(box);
-    else document.body.prepend(box);
-  }
+  if (!existing) pageStrip().prepend(box);
 }
 
 /** Re-apply after every SPA render (the route may have moved to or from an operator screen). */

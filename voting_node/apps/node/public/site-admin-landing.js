@@ -115,15 +115,18 @@ function warningsBox() {
   return h('div', { class: 'sa-card sa-warn', role: 'note' }, h('h2', { text: t('landing.admin.warnings') }), h('ul', {}, items.map((m) => h('li', { text: m }))));
 }
 
-function draftBar(rerender) {
+/** `saveFirst` saves what is typed but not saved yet; publishing makes the draft live, not the form. */
+function draftBar(rerender, saveFirst = async () => true) {
   const preview = h('a', { class: 'btn btn-secondary', href: '/?landingPreview=1', target: '_blank', rel: 'noopener', text: t('landing.admin.preview') });
   const publish = h('button', {
     type: 'button',
     class: 'btn btn-primary',
     text: t('landing.admin.publish'),
+    'data-publish': '',
     disabled: !st.meta?.hasDraft,
     onclick: async () => {
       if (!(await env.confirmDialog(t('landing.admin.publish'), [h('p', { text: t('landing.admin.publishConfirm') })], t('landing.admin.publish')))) return;
+      if (!(await saveFirst())) return;
       const res = await write('POST', '/publish', {}, '');
       if (res) env.say(t('landing.admin.published', { version: res.version }));
       rerender();
@@ -516,27 +519,61 @@ export async function renderCustomizeView(context) {
     const header = codeEditor('sa-custom-header', d.headerHtml, 8);
     const footer = codeEditor('sa-custom-footer', d.footerHtml, 8);
     const kb = (n) => Math.round(n / 1024);
+    const trimmed = (s) => String(s || '').trim();
+    const typed = () => ({ css: css.area.value, headerHtml: header.area.value, footerHtml: footer.area.value });
+    const unsaved = () => Object.entries(typed()).some(([k, v]) => trimmed(v) !== trimmed(d[k]));
+    async function save() {
+      const sent = typed();
+      const res = await write('PUT', '/draft', sent, t('landing.admin.savedDraft'));
+      if (!res) return false;
+      // Compare without white space: the sanitizer writes the same HTML a little differently.
+      const same = (a, b) => String(a || '').replace(/\s+/g, '') === String(b || '').replace(/\s+/g, '');
+      if (!same(res.draft.headerHtml, sent.headerHtml) || !same(res.draft.footerHtml, sent.footerHtml)) env.say(t('landing.admin.htmlCleaned'));
+      return true;
+    }
+    window.onbeforeunload = (e) => {
+      if (form.isConnected && unsaved()) e.preventDefault();
+    };
+    // A stylesheet may not load files (src/cssPolicy.mjs), so an image or font goes in as text.
+    const embed = h('input', {
+      type: 'file',
+      id: 'sa-css-embed',
+      accept: 'image/png,image/jpeg,image/webp,image/gif,image/avif,image/svg+xml,.woff2,.woff',
+      onchange: () => {
+        const file = embed.files?.[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          const type = /\.woff2?$/i.test(file.name) ? `font/${file.name.split('.').pop().toLowerCase()}` : file.type;
+          const url = `url("${String(reader.result).replace(/^data:[^,;]*/, `data:${type}`)}")`;
+          const at = css.area.selectionStart ?? css.area.value.length;
+          css.area.setRangeText(url, at, css.area.selectionEnd ?? at, 'end');
+          css.area.dispatchEvent(new Event('input', { bubbles: true }));
+          css.area.focus();
+          embed.value = '';
+        };
+        reader.readAsDataURL(file);
+      },
+    });
     const form = h(
       'form',
       {
         class: 'sa-card',
         'aria-labelledby': 'sa-css-h',
+        oninput: () => {
+          const publish = document.querySelector('[data-publish]');
+          if (publish) publish.disabled = !st.meta?.hasDraft && !unsaved();
+        },
         onsubmit: async (e) => {
           e.preventDefault();
-          const sent = { css: css.area.value, headerHtml: header.area.value, footerHtml: footer.area.value };
-          const res = await write('PUT', '/draft', sent, t('landing.admin.savedDraft'));
-          if (!res) return;
-          const trimmed = (s) => String(s || '').trim();
-          if (trimmed(res.draft.headerHtml) !== trimmed(sent.headerHtml) || trimmed(res.draft.footerHtml) !== trimmed(sent.footerHtml)) {
-            env.say(t('landing.admin.htmlCleaned'));
-          }
-          await paint();
+          if (await save()) await paint();
         },
       },
       h('h2', { id: 'sa-css-h', text: t('landing.admin.cssHeading') }),
-      h('p', { class: 'sa-hint', text: t('landing.admin.cssHint', { kb: kb(st.limits?.cssBytes || 204800) }) }),
+      h('p', { class: 'sa-hint', text: t('landing.admin.cssHint', { kb: kb(st.limits?.cssBytes || 524288) }) }),
       h('p', { class: 'sa-warn', role: 'note', text: t('landing.admin.cssBallotWarning') }),
       h('div', { class: 'sa-field sa-field-wide' }, h('label', { for: 'sa-custom-css', text: t('landing.admin.cssLabel') }), css.node),
+      h('div', { class: 'sa-field' }, h('label', { for: 'sa-css-embed', text: t('landing.admin.cssEmbed') }), embed),
       h('h2', { text: t('landing.admin.htmlHeading') }),
       h('p', { class: 'sa-hint', text: t('landing.admin.htmlHint') }),
       h('p', { class: 'sa-warn', role: 'note', text: t('landing.admin.noScript') }),
@@ -545,7 +582,7 @@ export async function renderCustomizeView(context) {
       h('div', { class: 'sa-actions' }, h('button', { type: 'submit', class: 'btn btn-primary', text: t('landing.admin.saveDraft') })),
       h('p', { class: 'sa-hint', text: t('landing.admin.safeModeHint') }),
     );
-    env.view.replaceChildren(h('p', { class: 'sa-hint', text: t('landing.admin.cssIntro') }), draftBar(rerender), warningsBox(), form);
+    env.view.replaceChildren(h('p', { class: 'sa-hint', text: t('landing.admin.cssIntro') }), draftBar(rerender, async () => !unsaved() || save()), ...[warningsBox()].filter(Boolean), form);
   }
   await paint();
 }

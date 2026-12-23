@@ -31,6 +31,20 @@ describe('deterministic PDF writer', () => {
     assert.match(a.toString('latin1'), /Alpha line/);
   });
 
+  test('names keep their letters; a script the font lacks is written out, never as "??"', () => {
+    const lines = ['José García Muñoz', 'Zoë Ångström', 'Łukasz Ő', '李雷', '韩梅', '50 €', '(a) \\ b'];
+    const page = buildDeterministicPdf({ title: 'Résultat', lines, created: '2026-09-19' }).toString('latin1');
+    // PDF strings in WinAnsiEncoding: \351 is é.
+    for (const text of ['Jos\\351 Garc\\355a Mu\\361oz', 'Zo\\353 \\305ngstr\\366m', 'Lukasz O', '[U+674E U+96F7]', '[U+97E9 U+6885]', '50 \\200', '\\(a\\) \\\\ b']) {
+      assert.ok(page.includes(`(${text}) Tj`), text);
+    }
+    assert.match(page, /\/Encoding \/WinAnsiEncoding/);
+    assert.doesNotMatch(page, /\?\?/);
+    // Plain text still gives the bytes it always gave, so receipts on file still match.
+    const plain = buildDeterministicPdf({ title: 'T', lines: ['It’s “plain” — ok…'], created: '2026-09-19' });
+    assert.equal(sha256Hex(plain), '8b37baa44f40ae8792ccc2db363d2b429cfa9ab5bcf9ad65af3a2d7ff4b99c2e');
+  });
+
   test('protected PDF forbids modify, hides plaintext, decrypts with empty user password', () => {
     const token = 'tok_HOLD_ER_TOKEN_VALUE_32bytes____';
     const pdf = buildDeterministicPdf({

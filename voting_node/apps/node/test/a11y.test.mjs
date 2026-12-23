@@ -313,6 +313,28 @@ describe('WCAG 2.2 AA axe', () => {
     }
   }
 
+  test('two light colours picked in Appearance give a readable site', async () => {
+    const csrf = await (await fetch(`${base}/api/site-admin/me`, { headers: { cookie: `${adminCookie.name}=${adminCookie.value}` } })).json();
+    const save = (theme) =>
+      fetch(`${base}/api/site-admin/layout`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json', cookie: `${adminCookie.name}=${adminCookie.value}`, 'x-csrf-token': csrf.csrfToken },
+        body: JSON.stringify({ layout: { theme } }),
+      });
+    const page = await browser.newPage();
+    try {
+      await page.setViewport({ width: 1280, height: 900 });
+      assert.equal((await save({ light: { canvas: '#faf7f0', card: '#ffffff' }, dark: {} })).status, 200);
+      await audit(page, `${base}/vote/${electionId}`, { cookie: voterCookie });
+      assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.choice, .option, fieldset label') || document.body).colorScheme), 'light');
+      await audit(page, `${base}/me`, { cookie: voterCookie });
+      await audit(page, `${base}/site-admin/layout`, { cookie: adminCookie });
+    } finally {
+      await save({ light: {}, dark: {} });
+      await page.close();
+    }
+  });
+
   test('keyboard skip link, language listbox, and route focus', async () => {
     const context = await browser.createBrowserContext();
     const page = await context.newPage();

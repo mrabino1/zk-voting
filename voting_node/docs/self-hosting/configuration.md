@@ -16,12 +16,25 @@ Never commit `.env`, and never bake secrets into an image.
 
 ## Precedence
 
+For most settings, highest first:
+
 1. Environment variable you set (Compose `.env`, Coolify / Dokploy UI).
 2. Filled automatically at start-up (next section): from the hosting platform, or from what
    the setup screen saved on the `install` volume.
-3. Value saved in the app, where a setting is editable there. Exception: the product name,
-   short name and tagline saved in Site admin > Appearance win over `BRAND_*`.
+3. Value saved in the app, where a setting is editable there.
 4. Built-in default.
+
+What the site looks like and says about itself is the other way round, so that the people who run
+the site can change it without touching the server:
+
+| Setting | Highest first |
+| --- | --- |
+| Product name | `CLIENT_BRAND_NAME` (only with `VOTE_FQDN`), layout file, Site admin, `BRAND_*` |
+| Header logo | layout file, Site admin, `CLIENT_LOGO_URL` |
+| Menu, colours, widgets | plugin, `layout.override.mjs`, `layout.json`, Site admin |
+| Home page, custom CSS, header and footer HTML | Site admin, your fork's `site/` files |
+| Contact, source, project and forum links | `/setup`, `SITE_*` |
+| Feedback time window, log level | Site admin, environment |
 
 ## Filled automatically
 
@@ -96,6 +109,20 @@ site", available any time to the super admin); a value saved there wins over the
 | `CUSTOM_CSS_FILE` | `apps/node/site/custom.css` | The fork's default custom CSS. |
 | `CUSTOM_HEADER_FILE` | `apps/node/site/header.html` | The fork's default header HTML. |
 | `CUSTOM_FOOTER_FILE` | `apps/node/site/footer.html` | The fork's default footer HTML. |
+
+| `LAYOUT_FILE` | `apps/node/site/layout.json` | Menu, colours, widgets and branding as a file. A part it does not mention is left to Site admin. |
+| `LAYOUT_OVERRIDE_MODULE` | `apps/node/site/layout.override.mjs` | The same from code. See [Plugins](../plugins/README.md#layout-overrides-without-plugins). |
+| `BRAND_NAME`, `BRAND_SHORT_NAME`, `BRAND_TAGLINE` | `ZK-Voting` | Name until someone sets one in Site admin > Appearance. |
+| `CLIENT_BRAND_NAME`, `CLIENT_BRAND_SUBTITLE` | empty | With `VOTE_FQDN` set: the name and the line under it, above what Site admin saves. |
+| `CLIENT_LOGO_URL`, `CLIENT_BRAND_URL` | empty | With `VOTE_FQDN` set: the header mark, and where it links. A site path or `https://`. |
+| `FRAME_ANCESTORS` | empty (nobody) | Comma-separated `https://` origins that may show the public pages in a frame, for example a forum that embeds a poll. Any other site is refused, because a framed ballot can be click-jacked. |
+| `CORS_ALLOWED_ORIGINS` | empty | Other origins that may call the API with a visitor's session. |
+| `PLUGINS_ALLOW_UPLOAD` | off | `1`: a super admin may upload plugins in Site admin. |
+| `PLUGINS_SAFE_MODE` | off | `1`: start with every plugin off, when one of them breaks the site. |
+| `PLUGIN_UPDATE_INTERVAL_MS` | 12 hours | How often plugins with an update source are checked. `0` turns it off. |
+
+In Docker, a path is a path inside the container. `apps/node/site/` is part of the image, or mount
+it (see `docker-compose.override.example.yml`).
 
 Missing files are ignored. A file that fails validation is logged and the built-in default is
 used for that part. A version published from Site admin or the API takes precedence. See
@@ -195,6 +222,11 @@ Civic votes settle on ZkVotingRollup, one L1 contract shared by every jurisdicti
 | `DISCLOSURE_MIN_BLOCK_VOTES` | `10` | Do not publish a disclosure block smaller than this. Short hours merge forward. |
 | `RESULTS_MIN_VOTES` | `100` | Poll per-choice counts wait until this many voters have cast, or until `cutoffTime`. `0` leaves them open (demo only). |
 | `TALLY_CHALLENGE_SECONDS` | `86400` | Wait after a poll's cutoff before its tally. Production minimum is 1 hour. |
+| `ALLOW_REVOTE` | off | `1`: a voter may replace a poll ballot until the poll closes, from the browser that cast it. Only the last one counts. |
+| `POLL_MAX_OPTIONS` | `32` | Options a token poll may have. |
+
+In a small group, early or finely sliced results can show who voted how. Keep the defaults, or raise
+them, for anything but a demo.
 
 Civic votes have no interim disclosure: only the final sum is ever decrypted, on L1.
 

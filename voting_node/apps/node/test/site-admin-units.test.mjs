@@ -4,6 +4,9 @@
 
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign } from 'node:crypto';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, test } from 'node:test';
 
 import {
@@ -13,8 +16,9 @@ import {
   normalizeRoleInput,
   roleChangeError,
 } from '../src/capabilities.mjs';
-import { resolvePluginUpdateIntervalMs } from '../src/config.mjs';
-import { DEFAULT_PRODUCT_NAME, defaultLayout, layoutForAudience, mergeLayout, resolveBranding, safeHref, themeCss, validateLayout } from '../src/layout.mjs';
+import { resolvePluginUpdateIntervalMs, secondsSetting } from '../src/config.mjs';
+import { DEFAULT_PRODUCT_NAME, createLayoutService, defaultLayout, layoutForAudience, mergeLayout, resolveBranding, safeHref, themeCss, themeWarnings, validateLayout } from '../src/layout.mjs';
+import { completePalette, contrast, parseColor } from '../src/palette.mjs';
 import { ManifestError, packageChecksum, semverCmp, semverGt, sha256Hex, validateManifest, validatePackage } from '../src/plugins/manifest.mjs';
 import { fetchBounded, parseUpdateFeed, verifyPackageSignature } from '../src/plugins/updateFeed.mjs';
 import { readZip, safeEntryPath, stripCommonRoot, writeZip, ZipError } from '../src/plugins/zip.mjs';
@@ -111,6 +115,28 @@ describe('layout', () => {
     assert.equal(mergeLayout(base, validateLayout({ branding: { productName: 'Civic' } })).branding.productName, 'Civic');
     assert.equal(mergeLayout(mergeLayout(base, validateLayout({ branding: { productName: 'Civic' } })), validateLayout({})).branding.productName, 'Civic');
   });
+  test('a layout file changes what it mentions and leaves the rest to Site admin', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'zkv-layout-'));
+    try {
+      const saved = validateLayout({ nav: { placement: 'sidebar', items: [{ id: 'help', label: 'Help', href: '/faq' }] }, theme: { light: { fg: '#111111' } } });
+      const service = await createLayoutService({ store: { data: { layout: saved } }, config: { layoutFile: path.join(dir, 'layout.json') } });
+      const write = (layout) => writeFile(path.join(dir, 'layout.json'), JSON.stringify(layout));
+      await write({ theme: { light: { project: '#0a5c36' } } });
+      let { layout } = service.effective();
+      assert.deepEqual(layout.nav, saved.nav);
+      assert.deepEqual(layout.theme.light, { fg: '#111111', project: '#0a5c36' });
+      await write({ nav: { items: [{ id: 'x', label: 'X', href: '/about' }] } });
+      ({ layout } = service.effective());
+      assert.deepEqual(layout.nav.items.map((i) => i.id), ['x']);
+      assert.equal(layout.nav.placement, 'sidebar');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+  test('a timer setting takes seconds, with or without the unit, and never becomes a busy loop', () => {
+    const read = (value) => secondsSetting('X', value, { min: 15, fallback: 60 });
+    assert.deepEqual(['', undefined, '90', '90s', ' 90 S ', '1', '0', '5m', 'soon', '-5'].map(read), [60, 60, 90, 90, 90, 15, 15, 60, 60, 60]);
+  });
   test('safeHref allows same-origin paths and https only', () => {
     assert.equal(safeHref('/faq'), '/faq');
     assert.equal(safeHref('https://example.org/x'), 'https://example.org/x');
@@ -125,6 +151,36 @@ describe('layout', () => {
     assert.match(css, /prefers-color-scheme:\s*dark/);
     assert.throws(() => validateLayout({ theme: { light: { fg: 'red;}*{x:y' } } }));
     assert.throws(() => validateLayout({ theme: { light: { nottoken: '#fff' } } }));
+  });
+  test('any picked colours give a readable site: what was not picked follows from what was', () => {
+    // Deterministic "random" picks, so a failure can be repeated.
+    let seed = 7;
+    const next = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+    const color = () => `#${[0, 0, 0].map(() => Math.floor(next() * 256).toString(16).padStart(2, '0')).join('')}`;
+    for (let i = 0; i < 3000; i += 1) {
+      const tokens = Object.fromEntries(['canvas', 'card', 'fg', 'project'].filter(() => next() < 0.5).map((k) => [k, color()]));
+      const palette = completePalette(tokens);
+      if (!palette) continue;
+      const { colors, picked } = palette;
+      for (const k of Object.keys(tokens)) assert.deepEqual(colors[k], parseColor(tokens[k]), 'a picked colour is kept');
+      assert.ok(contrast(colors['on-primary'], colors.project) >= 4.5, JSON.stringify(tokens));
+      // Two picked surfaces can be so far apart that no colour reads on both.
+      const possible = [[0, 0, 0], [255, 255, 255]].some((c) => ['card', 'canvas'].every((b) => contrast(c, colors[b]) >= 4.5));
+      if (!possible) continue;
+      for (const text of ['fg', 'muted', 'project-text', 'ok', 'warn', 'danger', 'info']) {
+        if (!colors[text] || picked.has(text)) continue;
+        for (const on of ['card', 'canvas', ...(colors[`${text}-bg`] ? [`${text}-bg`] : [])]) {
+          assert.ok(contrast(colors[text], colors[on]) >= 4.5, `${text} on ${on} with ${JSON.stringify(tokens)}`);
+        }
+      }
+    }
+    const light = themeCss(mergeLayout(defaultLayout(), validateLayout({ theme: { light: { card: '#fff' } } })));
+    assert.match(light, /@media not \(prefers-contrast: more\)[\s\S]*color-scheme: light;[\s\S]*--fg: #1[0-9a-f]{5}/);
+    assert.equal(themeCss(defaultLayout()), '', 'nothing is linked while nothing is picked');
+    // A picked pair that does not read is kept, with a warning, also in rgb().
+    const warn = (t) => themeWarnings(mergeLayout(defaultLayout(), validateLayout({ theme: { light: t } })));
+    assert.deepEqual(warn({ card: '#ffffff' }), []);
+    assert.match(warn({ card: 'rgb(255, 255, 255)', fg: 'rgb(230,230,230)' }).join(), /--fg on --card contrast 1\.\d\d:1/);
   });
   test('audience filtering', () => {
     const l = mergeLayout(

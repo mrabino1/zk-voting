@@ -164,7 +164,7 @@ ${link ? `<p><a href="${escapeHtml(link)}">${escapeHtml(cta)}</a></p>` : ''}
  */
 export function createNotifier({ store, mailer, config = {}, events = null, log = () => {}, nowMs = () => Date.now() }) {
   const env = process.env.NODE_ENV === 'test' ? {} : process.env;
-  const digestWindowMs = Math.max(0, Number(config.notifyDigestMinutes ?? env.NOTIFY_DIGEST_MINUTES ?? 15) || 0) * 60_000;
+  const digestWindowMs = Math.max(0, Number(config.notifyDigestMinutes ?? (env.NOTIFY_DIGEST_MINUTES || 15)) || 0) * 60_000;
   const perFlush = Math.max(1, Number(config.notifyEmailPerMinute ?? env.NOTIFY_EMAIL_PER_MINUTE ?? 60) || 60);
 
   function state() {

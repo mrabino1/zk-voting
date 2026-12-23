@@ -5,7 +5,8 @@
  * see it without this stylesheet.
  *
  * You are responsible for what voters see: never hide a ballot option, a
- * notice, or a receipt. No @import, no url() outside this site or https.
+ * notice, or a receipt. Images and fonts must be embedded as data: URLs: on a
+ * ballot page, a request for a file could reveal a choice.
  */
 
 :root {

@@ -29,6 +29,7 @@ import {
   themeWarnings,
   WIDGET_TYPES,
 } from '../layout.mjs';
+import { cssVersion } from '../landing.mjs';
 import { CLIENT_SLOTS, PLUGIN_EVENTS, PLUGIN_PERMISSIONS } from '../plugins/manifest.mjs';
 import { isOfficerRole, isPlatformOperator } from '../roles.mjs';
 import { appendSiteAudit, listSiteAudit } from '../siteAudit.mjs';
@@ -129,10 +130,16 @@ export function layoutPublicRouter(deps) {
     res.set('Cache-Control', 'no-store');
     res.json({ layout: layoutForAudience(layout, viewer), plugins: plugins.clientManifest(req.user), nfp: true });
   });
-  router.get('/layout/theme.css', (_req, res) => {
-    const { layout } = layoutService.effective();
-    res.set({ 'Content-Type': 'text/css; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' });
-    res.send(themeCss(layout));
+  // Pages link theme-<hash>.css, which a browser can keep; theme.css is always the current one.
+  router.get(/^\/layout\/theme(?:-([0-9a-f]{16}))?\.css$/, (req, res) => {
+    const css = themeCss(layoutService.effective().layout);
+    const current = req.params[0] === cssVersion(css);
+    res.set({
+      'Content-Type': 'text/css; charset=utf-8',
+      'Cache-Control': current ? 'public, max-age=31536000, immutable' : 'no-cache',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    res.send(css);
   });
   return router;
 }
@@ -206,6 +213,8 @@ export function siteAdminRouter(deps) {
       codeOverride: layoutService.hasCodeOverride(),
       // What an empty branding field falls back to (BRAND_* env or "ZK-Voting").
       brandingDefaults: { ...brandDefaults(), logoUrl: DEFAULT_LOGO_URL },
+      // CLIENT_BRAND_NAME on a named host: the environment has the last word on the name.
+      nameFromEnv: config.clientBrand?.active ? config.clientBrand.name || null : null,
       schema: {
         regions: REGIONS,
         audiences: AUDIENCES,

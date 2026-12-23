@@ -44,7 +44,7 @@ import {
 import { allowSampleRoll, footerMetaKey, namedVotingHost, paintClientHost, showsDemoChrome } from "./host-chrome.js";
 import { renderAbout, renderFaq, renderOffice, renderPublicHome, renderSignIn } from "./public-pages.js";
 import { renderLandingPage } from "./landing.js";
-import { loadSiteTheme } from "./site-theme.js";
+import { isLandingPreview, isSafeMode, loadSiteTheme } from "./site-theme.js";
 import { civicContestCard, contestGrid } from "./contests.js";
 import { renderPollDetail, renderPollResults, renderPollVote, renderPollsIndex } from "./polls.js";
 import { renderPollPropose } from "./poll-propose.js";
@@ -1248,7 +1248,8 @@ async function renderRoute(route) {
       await renderSetup(main, { ...context, setupStatus, setupExtraSteps: [...entropySetupSteps, ...siteSetupSteps] });
     } else if (route.name === "home") {
       const audience = audienceOf(meHint);
-      if (audience !== "public") {
+      // Someone signed in lands on their desk, unless they came to look at the home page itself.
+      if (audience !== "public" && !isLandingPreview() && !isSafeMode()) {
         navigate("/me", { replace: true });
         return;
       }

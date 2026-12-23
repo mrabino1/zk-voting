@@ -583,6 +583,7 @@ export class Store {
     store.data.meta.version = Math.max(Number(store.data.meta.version || 0), PASSKEY_SCHEMA_VERSION);
     if (store.writerActive) {
       if (store.pg) await store.pg.claimWriter();
+      store.lease?.advancePast(store.data.meta.writerEpoch);
       await store.persist();
       if (imported) {
         await recordImport(config, filePath, {
@@ -628,6 +629,7 @@ export class Store {
     const data = normalizeLoadedData(parsed);
     for (const user of data.users || []) ensurePersonFields(user);
     this.data = data;
+    this.lease?.advancePast(data.meta?.writerEpoch);
     this.ensureJurisdictionIds();
     this.rebuildAllEligibility();
   }

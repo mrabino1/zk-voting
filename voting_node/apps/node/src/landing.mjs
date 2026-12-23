@@ -18,7 +18,7 @@ import fs from 'node:fs';
 
 import { HttpError } from './http.mjs';
 import { AUDIENCES, contrastRatio } from './layout.mjs';
-import { CUSTOM_HTML_MAX, sanitizeCustomHtml, validateCustomCss } from './themeSanitize.mjs';
+import { CUSTOM_HTML_MAX, repairCustomCss, sanitizeCustomHtml, validateCustomCss } from './themeSanitize.mjs';
 import { RESERVED_IDS, safeUrl } from '../public/theme-policy.js';
 
 export const LANDING_VERSION = 1;
@@ -334,6 +334,42 @@ export function validateTheme(input) {
   };
 }
 
+/**
+ * A theme that was valid when it was stored, read by this version (an update, a rollback, or a
+ * database edited by hand). What still fits is used; one part that does not never takes the rest
+ * of the page down with it. `problems` says what was left out.
+ */
+export function repairTheme(input) {
+  const problems = [];
+  const part = (name, read, fallback) => {
+    try {
+      return read();
+    } catch (err) {
+      problems.push(`${name}: ${err.message}`);
+      return fallback;
+    }
+  };
+  const stored = isObject(input) ? input : {};
+  const kept = [];
+  const listed = isObject(stored.landing) && Array.isArray(stored.landing.sections) ? stored.landing.sections : defaultSections();
+  listed.slice(0, MAX_SECTIONS).forEach((section, i) => {
+    const ok = part('home page', () => validateSection(section, i), null);
+    // A second section with the same id or anchor would not validate as a whole.
+    if (ok && part('home page', () => validateLanding({ sections: [...kept, ok] }), null)) kept.push(ok);
+  });
+  const css = part('custom CSS', () => repairCustomCss(stored.css ?? ''), { css: '', removed: [] });
+  for (const why of new Set(css.removed)) problems.push(`custom CSS: ${why}`);
+  return {
+    theme: {
+      landing: { version: LANDING_VERSION, sections: kept },
+      css: css.css,
+      headerHtml: part('header HTML', () => sanitizeCustomHtml(stored.headerHtml ?? '', 'header HTML'), ''),
+      footerHtml: part('footer HTML', () => sanitizeCustomHtml(stored.footerHtml ?? '', 'footer HTML'), ''),
+    },
+    problems,
+  };
+}
+
 /** Today's home page, section by section, in today's order. */
 export function defaultSections() {
   const base = (id, type, props = {}) => ({ id, type, visible: true, audience: 'all', langs: [], cssClass: '', anchor: '', props });
@@ -439,7 +475,14 @@ export function loadForkDefaults(config, log = (msg) => console.error(msg)) {
       const json = JSON.parse(raw);
       return json?.format === THEME_FORMAT ? validateLanding(json.theme?.landing) : validateLanding(json);
     }],
-    ['css', config.customCssFile, (raw) => validateCustomCss(raw)],
+    ['css', config.customCssFile, (raw) => {
+      const { css, removed } = repairCustomCss(raw);
+      for (const why of new Set(removed)) {
+        errors.push({ part: 'css', file: config.customCssFile, error: `custom CSS ${why}` });
+        log(`[landing] ${config.customCssFile}: custom CSS ${why}. That part is left out.`);
+      }
+      return css;
+    }],
     ['headerHtml', config.customHeaderFile, (raw) => sanitizeCustomHtml(raw, 'header HTML')],
     ['footerHtml', config.customFooterFile, (raw) => sanitizeCustomHtml(raw, 'footer HTML')],
   ];
@@ -492,19 +535,20 @@ export function createLandingService({ store, config, log }) {
     return store.data.landing;
   }
 
-  /** A stored theme that no longer validates (hand-edited DB) falls back instead of breaking "/". */
-  function safeStored(theme) {
-    if (!theme) return null;
-    try {
-      return validateTheme(theme);
-    } catch (err) {
-      console.warn(`[landing] stored theme is invalid, ignoring it: ${err.message}`);
-      return null;
+  // Checked once per stored theme: every write stores a new object.
+  const readThemes = new WeakMap();
+  function read(theme) {
+    if (!isObject(theme)) return null;
+    if (!readThemes.has(theme)) {
+      const result = repairTheme(theme);
+      for (const problem of result.problems) console.warn(`[landing] left out of the stored theme: ${problem}`);
+      readThemes.set(theme, result);
     }
+    return readThemes.get(theme);
   }
 
-  const published = () => safeStored(state().published) || structuredClone(fork.theme);
-  const draft = () => safeStored(state().draft) || published();
+  const published = () => structuredClone(read(state().published)?.theme || fork.theme);
+  const draft = () => structuredClone(read(state().draft)?.theme || published());
 
   function checkRevision(baseRevision) {
     if (baseRevision == null || baseRevision === '') return;
@@ -571,6 +615,9 @@ export function createLandingService({ store, config, log }) {
         source: s.published ? 'published' : Object.values(fork.sources).includes('file') ? 'fork-files' : 'builtin',
         forkSources: { ...fork.sources },
         forkErrors: fork.errors.slice(),
+        // What this version left out of the live theme and the draft.
+        publishedProblems: read(s.published)?.problems || [],
+        draftProblems: read(s.draft)?.problems || [],
       };
     },
     checkRevision,
@@ -696,13 +743,13 @@ export function createLandingService({ store, config, log }) {
     /** Copy a published version into the draft (publish it to make it live). */
     async restore(version, { actor, baseRevision } = {}) {
       const h = this.historyEntry(version);
-      return setDraft(h.theme, actor, baseRevision);
+      return setDraft(repairTheme(h.theme).theme, actor, baseRevision);
     },
     async importTheme(file, { actor, baseRevision } = {}) {
       checkRevision(baseRevision);
       const theme = themeFromFile(file);
       return setDraft(theme, actor, null);
     },
-    cssVersion: () => cssVersion(published().css),
+    cssVersion: () => cssVersion((read(state().published)?.theme || fork.theme).css),
   };
 }

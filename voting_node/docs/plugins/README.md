@@ -123,6 +123,17 @@ them. They need a browser session.
 | `layout.updated` | `{ by, reset? }` |
 | `plugin.enabled` / `plugin.disabled` | `{ name, version }` |
 
+A plugin may also be a stylesheet only (`entrypoints.styles`, no `entrypoints.client`).
+
+**Never on a ballot.** Neither a plugin's code nor its styles run on `/vote/…`, whatever its
+slots: code next to a ballot could read the choice before it is encrypted. Opening a ballot from a
+page with plugins, and leaving it, is a full page load.
+
+**Updates.** A plugin in `plugins/` ships with the site, so it stays on when an update of the site
+changes it, as long as it asks for no new permission. An uploaded plugin whose files change is
+turned off until someone enables it again; the Plugins screen says so. `PLUGINS_SAFE_MODE=1` starts
+the server with every plugin off.
+
 ## Client slots
 
 | Slot | Where |
@@ -200,7 +211,8 @@ defaults → saved layout (Site admin, DB) → `apps/node/site/layout.json` (`LA
 → `apps/node/site/layout.override.mjs` (`LAYOUT_OVERRIDE_MODULE`, handwritten,
 full trust) → enabled plugin layout filters. Every layer is re-validated. The
 `*.example.*` files in `apps/node/site/` are inert templates. A file layer replaces
-the whole `nav` and `theme` it defines, plus any non-empty region.
+the whole `nav` it defines, the colours it names and any non-empty region; what it does not
+mention stays as saved in Site admin.
 
 The home page itself (sections, custom CSS, header and footer HTML) is configured separately,
 without plugins: see [Customizing the landing page](../self-hosting/customizing.md).

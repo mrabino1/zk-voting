@@ -205,6 +205,9 @@ async function renderLayout() {
         ? `Leave a field empty to use the default (“${defaults.name}”, logo ${defaults.logoUrl || '/brand-mark.svg'}). The name appears in page titles, headers, emails and PDFs. The logo is a site path (/logo.svg) or an https URL.`
         : `Only a super admin or admin can rename the product (now “${data.effective?.branding?.productName || defaults.name}”).`,
     }),
+    data.nameFromEnv
+      ? h('p', { class: 'sa-warn', role: 'note', text: `Visitors see “${data.nameFromEnv}”: CLIENT_BRAND_NAME is set in this server's environment and wins over the name here. Remove it there to use this one.` })
+      : '',
   );
 
   // Nav items
@@ -460,6 +463,9 @@ async function renderPlugins() {
       ));
     }
     if (p.error) statusCell.push(h('p', { class: 'sa-hint', text: p.error }));
+    if (p.disabledReason === 'files_changed') {
+      statusCell.push(h('p', { class: 'sa-hint', text: 'Turned off because its files changed. Check what is new, then enable it again.' }));
+    }
     return h(
       'tr',
       {},
@@ -733,6 +739,16 @@ async function renderPluginPage(name, page) {
   if (!ok) host.append(h('p', { text: 'The plugin did not render this page.' }));
 }
 
+/** Plugins with a `site-admin.dashboard` slot, on the first screen of Site admin. */
+async function renderDashboardPlugins() {
+  const data = await fetchLayout();
+  for (const plugin of data?.plugins || []) {
+    if (!(plugin.slots || []).includes('site-admin.dashboard')) continue;
+    const host = h('section', { class: 'sa-card', 'data-plugin': plugin.name });
+    if (await renderSlot(plugin, 'site-admin.dashboard', host, data.layout, { user: me.user.handle })) view.prepend(host);
+  }
+}
+
 // --------------------------------------------------------------- landing page builder
 /** What the landing editors (site-admin-landing.js) get from this page. */
 function landingEnv() {
@@ -812,6 +828,7 @@ async function route() {
       return route();
     }
     await VIEWS[name].render();
+    if (!parts.length) await renderDashboardPlugins();
   } catch (err) {
     say(err.message, true);
   }

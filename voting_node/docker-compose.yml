@@ -119,6 +119,42 @@ services:
       CREDENTIAL_PROVIDER_ID: ${CREDENTIAL_PROVIDER_ID:-manual}
       RECEIPT_PDF_SECRET: ${RECEIPT_PDF_SECRET:-}
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
+      # Everything below is optional; empty means the default (docs/self-hosting/configuration.md).
+      # How this site looks (docs/self-hosting/customizing.md). File paths are inside the container.
+      CLIENT_BRAND_NAME: ${CLIENT_BRAND_NAME:-}
+      CLIENT_LOGO_URL: ${CLIENT_LOGO_URL:-}
+      CLIENT_BRAND_URL: ${CLIENT_BRAND_URL:-}
+      CLIENT_BRAND_SUBTITLE: ${CLIENT_BRAND_SUBTITLE:-}
+      LANDING_FILE: ${LANDING_FILE:-}
+      CUSTOM_CSS_FILE: ${CUSTOM_CSS_FILE:-}
+      CUSTOM_HEADER_FILE: ${CUSTOM_HEADER_FILE:-}
+      CUSTOM_FOOTER_FILE: ${CUSTOM_FOOTER_FILE:-}
+      LAYOUT_FILE: ${LAYOUT_FILE:-}
+      LAYOUT_OVERRIDE_MODULE: ${LAYOUT_OVERRIDE_MODULE:-}
+      PLUGINS_ALLOW_UPLOAD: ${PLUGINS_ALLOW_UPLOAD:-}
+      PLUGINS_SAFE_MODE: ${PLUGINS_SAFE_MODE:-}
+      PLUGIN_UPDATE_INTERVAL_MS: ${PLUGIN_UPDATE_INTERVAL_MS:-}
+      # Which other sites may frame these pages or call the API with a session.
+      FRAME_ANCESTORS: ${FRAME_ANCESTORS:-}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-}
+      WEBAUTHN_HOST_SUFFIXES: ${WEBAUTHN_HOST_SUFFIXES:-}
+      # Voter privacy and voting rules.
+      RESULTS_MIN_VOTES: ${RESULTS_MIN_VOTES:-}
+      DISCLOSURE_DELAY_SECONDS: ${DISCLOSURE_DELAY_SECONDS:-}
+      DISCLOSURE_MIN_BLOCK_VOTES: ${DISCLOSURE_MIN_BLOCK_VOTES:-}
+      TALLY_CHALLENGE_SECONDS: ${TALLY_CHALLENGE_SECONDS:-}
+      ALLOW_REVOTE: ${ALLOW_REVOTE:-}
+      # Notification email, operator alerts, token-poll tallies, Postgres client.
+      NOTIFY_SCAN_SECONDS: ${NOTIFY_SCAN_SECONDS:-}
+      NOTIFY_DIGEST_MINUTES: ${NOTIFY_DIGEST_MINUTES:-}
+      NOTIFY_EMAIL_PER_MINUTE: ${NOTIFY_EMAIL_PER_MINUTE:-}
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+      ALERT_WEBHOOK_SECRET: ${ALERT_WEBHOOK_SECRET:-}
+      POLL_MAX_OPTIONS: ${POLL_MAX_OPTIONS:-}
+      POLL_AUTO_TALLY: ${POLL_AUTO_TALLY:-}
+      POLL_TALLY_TICK_SECONDS: ${POLL_TALLY_TICK_SECONDS:-}
+      PGSSLMODE: ${PGSSLMODE:-}
+      PG_POOL_MAX: ${PG_POOL_MAX:-}
       # ZkVotingRollup (smart-contracts/docs/ROLLUP.md). The node account is the
       # jurisdiction's clerk on L1: it publishes, closes and finalizes civic votes.
       L1_RPC: ${L1_RPC:-http://l1:8545}

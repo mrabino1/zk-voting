@@ -23,6 +23,7 @@ import {
   isSafeBrandText,
 } from './branding.mjs';
 import { HttpError } from './http.mjs';
+import { completePalette, contrast, derivedTokens, parseColor } from './palette.mjs';
 
 export const LAYOUT_VERSION = 1;
 /**
@@ -304,7 +305,12 @@ function readFileLayer(file) {
     return null;
   }
   try {
-    return validateLayout(JSON.parse(raw));
+    const written = JSON.parse(raw);
+    const layer = validateLayout(written);
+    // What the file does not mention is left to the database (validateLayout fills it in).
+    if (!written.nav) delete layer.nav;
+    else if (!written.nav.placement) delete layer.nav.placement;
+    return layer;
   } catch (err) {
     console.warn(`[layout] ignoring invalid layout file: ${err.message}`);
     return null;
@@ -400,24 +406,33 @@ export async function createLayoutService({ store, config }) {
 
 /** Theme tokens as an external stylesheet (CSP-safe: no inline styles). */
 export function themeCss(layout) {
-  const block = (tokens) =>
-    Object.entries(tokens || {})
-      .filter(([k, v]) => THEME_TOKENS[k] && (() => {
+  const valid = (tokens) =>
+    Object.fromEntries(
+      Object.entries(tokens || {}).filter(([k, v]) => {
+        if (!THEME_TOKENS[k]) return false;
         try {
           validateThemeValue(k, v);
           return true;
         } catch {
           return false;
         }
-      })())
-      .map(([k, v]) => `  --${k}: ${v};`)
-      .join('\n');
-  const light = block(layout.theme?.light);
-  const dark = block(layout.theme?.dark);
-  let css = '/* Theme tokens (generated from the site layout). */\n';
-  if (light) css += `:root {\n${light}\n}\n`;
-  if (dark) css += `@media (prefers-color-scheme: dark) {\n  :root {\n${dark.replace(/^/gm, '  ')}\n  }\n}\n`;
-  return css;
+      }),
+    );
+  const block = (tokens, indent) => {
+    const { light, entries } = derivedTokens(tokens);
+    const lines = [...Object.entries(tokens), ...entries].map(([k, v]) => `--${k}: ${v};`);
+    if (light != null) lines.unshift(`color-scheme: ${light ? 'light' : 'dark'};`);
+    return `${indent}:root {\n${lines.map((l) => `${indent}  ${l}`).join('\n')}\n${indent}}\n`;
+  };
+  const light = valid(layout.theme?.light);
+  const dark = valid(layout.theme?.dark);
+  let css = '';
+  // A visitor who asks for more contrast keeps the high-contrast palette of styles.css.
+  if (Object.keys(light).length) css += `@media not (prefers-contrast: more) {\n${block(light, '  ')}}\n`;
+  if (Object.keys(dark).length) {
+    css += `@media (prefers-color-scheme: dark) and (not (prefers-contrast: more)) {\n${block({ ...light, ...dark }, '  ')}}\n`;
+  }
+  return css && `/* Theme tokens (generated from the site layout; src/palette.mjs adds what was not picked). */\n${css}`;
 }
 
 /** Strip widgets/items the viewer's audience should not see. */
@@ -435,35 +450,33 @@ export function layoutForAudience(layout, viewer) {
   return out;
 }
 
-/** WCAG relative-luminance contrast for #rgb/#rrggbb pairs; null when not comparable. */
+/** WCAG contrast of two CSS colours (hex or rgb()); null when not comparable. */
 export function contrastRatio(a, b) {
-  const lum = (hex) => {
-    let h = String(hex || '').replace('#', '');
-    if (h.length === 3) h = h.split('').map((c) => c + c).join('');
-    if (!/^[0-9a-f]{6}$/i.test(h)) return null;
-    const ch = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((c) =>
-      c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4,
-    );
-    return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
-  };
-  const la = lum(a);
-  const lb = lum(b);
-  if (la == null || lb == null) return null;
-  const [hi, lo] = la > lb ? [la, lb] : [lb, la];
-  return (hi + 0.05) / (lo + 0.05);
+  const [x, y] = [parseColor(a), parseColor(b)];
+  return x && y ? contrast(x, y) : null;
 }
 
-/** Warn (not block) when theme tokens drop text contrast below WCAG AA. */
+/** Warn (not block) when picked colours leave text below WCAG AA. */
 export function themeWarnings(layout) {
   const warnings = [];
-  for (const mode of ['light', 'dark']) {
-    const t = layout.theme?.[mode] || {};
-    for (const [fg, bg] of [['fg', 'canvas'], ['fg', 'card'], ['muted', 'card'], ['project-text', 'card']]) {
-      if (!t[fg] || !t[bg]) continue;
-      const ratio = contrastRatio(t[fg], t[bg]);
-      if (ratio != null && ratio < 4.5) {
-        warnings.push(`${mode}: --${fg} on --${bg} contrast ${ratio.toFixed(2)}:1 is below 4.5:1`);
-      }
+  const light = layout.theme?.light || {};
+  const dark = layout.theme?.dark || {};
+  for (const [mode, tokens] of [['light', light], ['dark', Object.keys(dark).length ? { ...light, ...dark } : {}]]) {
+    const palette = completePalette(tokens);
+    if (!palette) continue;
+    const { colors, picked } = palette;
+    for (const [fg, bg] of [
+      ['fg', 'canvas'],
+      ['fg', 'card'],
+      ['muted', 'canvas'],
+      ['muted', 'card'],
+      ['project-text', 'canvas'],
+      ['project-text', 'card'],
+      ['org', 'card'],
+    ]) {
+      if (!colors[fg] || !colors[bg] || !(picked.has(fg) || picked.has(bg))) continue;
+      const ratio = contrast(colors[fg], colors[bg]);
+      if (ratio < 4.5) warnings.push(`${mode}: --${fg} on --${bg} contrast ${ratio.toFixed(2)}:1 is below 4.5:1`);
     }
   }
   return warnings;

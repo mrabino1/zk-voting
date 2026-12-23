@@ -133,6 +133,6 @@ node apps/node/scripts/guardian.mjs verify --partial partials.json --ceremony ce
 
 - The group is NIST P-256 via `@noble/curves`, with WebCrypto for the hybrid envelope and for transport encryption. This is not a formal proof of the implementation.
 - `t` guardians can still read every opened ballot. Threshold decryption removes the single operator key. It does not hide the tally from a quorum.
-- `sum_only` (an operator types the counts in) exists for tests only and is refused unless `ZK_VOTING_ALLOW_MOCK_PROOFS=1`.
+- `sum_only` (an operator types the counts in) exists for the test suite only (`NODE_ENV=test`). Everywhere else the node refuses it.
 - MockVerifier and the missing Groth16 ceremony are unchanged.
 - English UI copy matches this ceremony. Other locale catalogs may still describe the old threshold-1 demo key until they are translated.

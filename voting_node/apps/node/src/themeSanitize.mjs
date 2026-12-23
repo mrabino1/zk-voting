@@ -4,8 +4,8 @@
 // HTML is sanitized on save with sanitize-html and the shared allow-list in
 // public/theme-policy.js; the browser re-walks the stored HTML with the same
 // list (public/safe-html.js) before it reaches the page. CSS is validated, not
-// rewritten: a stylesheet that could run script, load another stylesheet or
-// fetch from a non-https origin is refused with a message that says why.
+// rewritten: a stylesheet that could fetch anything is refused with a message
+// that says why (src/cssPolicy.mjs).
 //
 // No custom JavaScript, ever: ballots are encrypted in the voter's browser, so
 // a script added by a stolen admin account could read choices before they are
@@ -13,6 +13,7 @@
 
 import sanitizeHtmlLib from 'sanitize-html';
 
+import { cssProblems, normalizeCss, withoutCssProblems } from './cssPolicy.mjs';
 import { HttpError } from './http.mjs';
 import {
   HTML_DROP_WITH_CONTENT,
@@ -20,11 +21,11 @@ import {
   HTML_TAG_ATTRS,
   HTML_TAGS,
   cleanAttr,
-  safeUrl,
 } from '../public/theme-policy.js';
 
 export const CUSTOM_HTML_MAX = 50 * 1024;
-export const CUSTOM_CSS_MAX = 200 * 1024;
+/** Room for a font or a few images, which have to be embedded. */
+export const CUSTOM_CSS_MAX = 512 * 1024;
 
 const ALLOWED_ATTRIBUTES = Object.fromEntries([
   ['*', [...HTML_GLOBAL_ATTRS, 'aria-*']],
@@ -82,29 +83,6 @@ export function sanitizeCustomHtml(input, field = 'html') {
   return sanitizeHtmlLib(once, SANITIZE_OPTIONS).trim();
 }
 
-/** Undo CSS escapes (\6a, \000061, \j) so a banned word cannot hide behind them. */
-function decodeCssEscapes(css) {
-  return css.replace(/\\([0-9a-fA-F]{1,6})\s?|\\([^\n0-9a-fA-F])/g, (_m, hex, ch) => {
-    if (hex) {
-      const code = parseInt(hex, 16);
-      if (!code || code > 0x10ffff) return '�';
-      return String.fromCodePoint(code);
-    }
-    return ch;
-  });
-}
-
-const CSS_BANS = [
-  [/<\/?style/i, 'must not contain a <style> tag'],
-  [/<\/?script/i, 'must not contain a <script> tag'],
-  [/expression\s*\(/i, 'must not use expression()'],
-  [/javascript\s*:/i, 'must not contain javascript:'],
-  [/vbscript\s*:/i, 'must not contain vbscript:'],
-  [/-moz-binding/i, 'must not use -moz-binding'],
-  [/behavior\s*:/i, 'must not use behavior:'],
-  [/@import/i, 'must not use @import (put every rule in this one stylesheet)'],
-];
-
 /**
  * Validate operator CSS. Returns the CSS unchanged (trimmed) when it is safe;
  * throws a 400 naming the first problem otherwise.
@@ -112,35 +90,22 @@ const CSS_BANS = [
  * @returns {string}
  */
 export function validateCustomCss(input) {
-  const css = String(input ?? '');
-  if (css.length > CUSTOM_CSS_MAX) {
-    throw new HttpError(400, `custom CSS is larger than ${CUSTOM_CSS_MAX / 1024} KB`, { code: 'LANDING_INVALID', field: 'css' });
-  }
+  const css = normalizeCss(input);
+  const bad = (why) => new HttpError(400, `custom CSS ${why}`, { code: 'LANDING_INVALID', field: 'css' });
+  if (css.length > CUSTOM_CSS_MAX) throw bad(`is larger than ${CUSTOM_CSS_MAX / 1024} KB`);
   // eslint-disable-next-line no-control-regex
-  if (/[\u0000-\u0008\u000b\u000e-\u001f]/.test(css)) {
-    throw new HttpError(400, 'custom CSS contains control characters', { code: 'LANDING_INVALID', field: 'css' });
-  }
-  const plain = decodeCssEscapes(css.replace(/\/\*[\s\S]*?(\*\/|$)/g, ' '));
-  for (const [re, why] of CSS_BANS) {
-    if (re.test(plain)) throw new HttpError(400, `custom CSS ${why}`, { code: 'LANDING_INVALID', field: 'css' });
-  }
-  for (const match of plain.matchAll(/url\s*\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)/gi)) {
-    const value = (match[1] ?? match[2] ?? match[3] ?? '').trim();
-    if (!safeUrl(value)) {
-      throw new HttpError(400, `custom CSS url(${value.slice(0, 60)}) must be a path on this site or an https URL`, {
-        code: 'LANDING_INVALID',
-        field: 'css',
-      });
-    }
-  }
-  // image-set("…") and src: with bare strings fetch without url(); refuse non-https strings there too.
-  for (const match of plain.matchAll(/image-set\s*\(([^)]*)\)/gi)) {
-    for (const str of match[1].matchAll(/"([^"]*)"|'([^']*)'/g)) {
-      const value = (str[1] ?? str[2] ?? '').trim();
-      if (!safeUrl(value)) {
-        throw new HttpError(400, 'custom CSS image-set() must use paths on this site or https URLs', { code: 'LANDING_INVALID', field: 'css' });
-      }
-    }
-  }
+  if (/[\u0000-\u0008\u000b\u000e-\u001f]/.test(css)) throw bad('contains control characters');
+  if (/<\/?(style|script)/i.test(css)) throw bad('must not contain a <style> or <script> tag');
+  const [problem] = cssProblems(css);
+  if (problem) throw bad(problem.why);
   return css.trim();
+}
+
+/**
+ * CSS that was stored or shipped before a rule existed: keep the stylesheet, take out the parts
+ * that are refused now. Returns the CSS and why each part went.
+ */
+export function repairCustomCss(input) {
+  const { css, removed } = withoutCssProblems(normalizeCss(input));
+  return { css: validateCustomCss(css), removed };
 }

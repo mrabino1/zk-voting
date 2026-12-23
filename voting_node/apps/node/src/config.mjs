@@ -60,6 +60,19 @@ function csv(value) {
     .filter(Boolean);
 }
 
+/**
+ * A number of seconds from the environment, at least `min`. "60" and "60s" are the same; anything
+ * else keeps the default with a warning. (A bare Number() made a timer that never rests out of "60s".)
+ */
+export function secondsSetting(name, value, { min, fallback }) {
+  const raw = String(value ?? '').trim();
+  if (!raw) return fallback;
+  const n = Number(/^(\d+(?:\.\d+)?)\s*s?$/i.exec(raw)?.[1]);
+  if (Number.isFinite(n)) return Math.max(min, n);
+  console.warn(`[zk-voting] ${name}=${raw} is not a number of seconds; using ${fallback}`);
+  return fallback;
+}
+
 function envFlag(value, fallback) {
   if (value === undefined || value === null || value === '') return fallback;
   if (typeof value === 'boolean') return value;
@@ -439,7 +452,9 @@ export function getConfig(overrides = {}) {
   // Chain id and NODE_ENV do not enable it.
   const allowMockProofs = Object.prototype.hasOwnProperty.call(overrides, 'allowMockProofs')
     ? Boolean(overrides.allowMockProofs)
-    : envFlag(process.env.ZK_VOTING_ALLOW_MOCK_PROOFS, false);
+    : // The operator reads the same variable (l2/README.md) and one .env often feeds both. Here it
+      // would switch off the vote pass and ballot proofs of polls, so only the test suite can.
+      isTest && envFlag(process.env.ZK_VOTING_ALLOW_MOCK_PROOFS, false);
   const hashScheme =
     overrides.hashScheme ||
     process.env.ZK_VOTING_HASH_SCHEME ||
@@ -739,6 +754,8 @@ export function resolvePluginUpdateIntervalMs(value) {
  * a fresh sign-in (10 min) required to install.
  */
 function applySiteAdminConfig(config, overrides) {
+  // Starts the node with every plugin off, for when one of them breaks the site.
+  config.pluginsSafeMode = envFlag(pick(overrides, 'pluginsSafeMode', process.env.PLUGINS_SAFE_MODE), false);
   config.pluginsAllowUpload = envFlag(pick(overrides, 'pluginsAllowUpload', process.env.PLUGINS_ALLOW_UPLOAD), false);
   config.pluginsBundledDir = String(
     pick(overrides, 'pluginsBundledDir', process.env.PLUGINS_DIR) || path.join(REPO_ROOT, 'plugins'),
