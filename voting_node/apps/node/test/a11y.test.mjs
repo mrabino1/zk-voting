@@ -275,8 +275,13 @@ describe('WCAG 2.2 AA axe', () => {
     ['results', null, 'voter'],
     ['platform admin', '/admin', 'admin'],
     ['back office', '/back-office', 'admin'],
-    ['admin hub', '/office', 'admin'],
+    ['votes of the office', '/office', 'admin'],
+    ['new vote', '/office/new', 'admin'],
+    ['desk of a vote', null, 'admin'],
+    ['change a vote', null, 'admin'],
     ['explorer', '/explorer', 'admin'],
+    ['site admin overview', '/site-admin', 'admin'],
+    ...['settings', 'identity', 'network', 'proofs', 'token', 'email', 'texts', 'mails', 'terms', 'files', 'landing', 'customize', 'backup'].map((view) => [`site admin ${view}`, `/site-admin/${view}`, 'admin']),
     ['site admin roles', '/site-admin/roles', 'admin'],
     ['site admin layout', '/site-admin/layout', 'admin'],
     ['site admin plugins', '/site-admin/plugins', 'admin'],
@@ -301,6 +306,8 @@ describe('WCAG 2.2 AA axe', () => {
             pathname ||
             {
               ballot: `/vote/${electionId}`,
+              'desk of a vote': `/office/votes/${electionId}`,
+              'change a vote': `/office/votes/${electionId}/edit`,
               results: `/elections/${electionId}/results`,
               'ceremony detail (not invited)': `/ceremony/${ceremonyId}`,
               'ceremony detail (invited)': `/ceremony/${ceremonyId}`,

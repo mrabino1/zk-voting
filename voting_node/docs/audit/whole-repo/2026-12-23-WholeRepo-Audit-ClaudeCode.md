@@ -28,11 +28,11 @@
 
 ## 2. The short answer
 
-**Can one person vote once, and can nobody say how they voted?** Before this branch, no: there were several ways to vote more than once, and several ways to learn or link a vote (§3). On this branch both hold **as long as the site is honest**: §7 says exactly what is enforced by whom. The v2 rollup makes them hold against a dishonest site too; it is built now, and needs an audit and the site's pages.
+**Can one person vote once, and can nobody say how they voted?** Before this branch, no: there were several ways to vote more than once, and several ways to learn or link a vote (§3). On this branch both hold **as long as the site is honest**: §7 says exactly what is enforced by whom. The v2 rollup makes them hold against a dishonest site too; it is built now, and needs an audit. The site's pages use it since version 0.2.0 (§13).
 
 **Can the contracts be deployed?** On test chains. v1 has no batch proof and will not get one. v2, rebuilt after this review, has no known hole, and has not been audited by anybody else. Neither is on a public network today, so nothing has to be migrated.
 
-**Can others make it their own, as with Discourse?** The look, yes: one stylesheet restyles every public page, and updates do not touch it. The words, no: most text, all emails and the Terms still need code changes (§9).
+**Can others make it their own, as with Discourse?** The look, yes: one stylesheet restyles every public page, and updates do not touch it. The words, no: most text, all emails and the Terms still need code changes (§9). Since 0.2.0 they do not (§13).
 
 **Is this what Lighter does?** The same pattern, not the same code, and at a very different size (§8). The two lessons to take from Lighter: many voters per proof, and a way to replace a broken verifier.
 
@@ -339,3 +339,32 @@ Real mainnet or hosted RPC providers, hardware wallets, a deployed Safe. A Cooli
 
 - Ethereum Foundation, [A security warning about the BN254 curve](https://blog.ethereum.org/2026/12/06/bn254-security-warning), 2026-12-06 (read).
 - L2BEAT, [Lighter](https://l2beat.com/scaling/projects/lighter) and [Exchange risk and how Lighter escapes it](https://l2beat.com/publications/exchange-risk-and-how-lighter-escapes-it); Lighter, [Technical architecture](https://docs.lighter.xyz/about-lighter/technical-architecture-lighter-core) and [whitepaper](https://assets.lighter.xyz/whitepaper.pdf); The Defiant, [Lighter drops BN254 from its Ethereum proof system](https://thedefiant.io/news/security/lighter-drops-bn254-from-its-ethereum-proof-system). Read through a search tool, since these hosts are not reachable from the review machine. Check them before quoting.
+
+## 13. Since this review: version 0.2.0
+
+What §7 and §9 asked for, and where it stands:
+
+| Asked for | Now |
+|---|---|
+| Civic votes on v2 through the site's own pages | Every new civic vote. Guardians and voters need nothing but a browser. Votes on v1 go on there until they are counted |
+| Text, emails and Terms in the browser, per language | Site admin > Texts, Emails, Terms of Use. All of it in ten languages. What tells voters whether a count is right, or who can see their vote, cannot be reworded, and what explains how to vote cannot change while people vote |
+| One settings table, with a mark on what the environment fixes | Site admin > Settings, 30 settings; `/setup` saves everything that a new site needs |
+| Uploads for logo, icons, pictures and fonts | Site admin > Pictures and files |
+| A version number that moves | Date and commit, with a notice when there is a newer one |
+| An installation for people who are no technicians | `./setup.sh` asks for the address only; HTTPS comes with it. `./update.sh`, with a backup and a way back |
+| Proving on more machines | Site admin > Civic votes: proofs. One line to paste on a Linux machine, which then comes by itself |
+
+**Found on the way, and fixed**
+
+- A driver's licence number alone was enough to sign in on a site without email, and with email the code went to an address that
+  whoever signed in could name. A number is now never enough, and codes go only to an address that the account already has. New sites
+  offer passkeys and email.
+- Result pages said that Ethereum had checked a proof when the contract only believes the site. They now say what is true.
+- Updating a real installation of the version before this review, with votes that were going on, showed that polls without guardians
+  could not be voted in afterwards: they had no key. Those without ballots get one.
+
+**How it was checked.** With real Docker images: a new installation from a clone, set up in the browser; a whole civic vote with two
+guardians and five voters in their own browsers, updated three times while it ran; the old version, filled with a poll, a civic
+vote and three voters with passkeys, updated in place, and both votes finished; a separate machine that alone made the proofs for
+a contract that checks them, five ballots in 15 seconds. All of that ran on one machine with a local chain. Not tried: Sepolia, Hoodi, a
+Coolify server, telephones other than emulated ones, more than one proving machine at a time.
