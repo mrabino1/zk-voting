@@ -151,7 +151,7 @@ const renderers = {
     const p = s.props;
     return h(
       "section",
-      { class: "landing-section landing-faq", ...(p.heading ? {} : { "aria-label": "FAQ" }) },
+      { class: "landing-section landing-faq", ...(p.heading ? {} : { "aria-label": t("chrome.navFaq") }) },
       heading(h, p.heading),
       h(
         "div",

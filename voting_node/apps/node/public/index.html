@@ -36,9 +36,9 @@
             <span class="brand-sub" data-i18n="chrome.brandSub">Office of civic elections</span>
           </span>
         </a>
-        <span class="topbar-chip" id="topbar-demo" hidden>Demo</span>
+        <span class="topbar-chip" id="topbar-demo" data-i18n="chrome.demo" hidden>Demo</span>
         <span class="topbar-sep" aria-hidden="true"></span>
-        <span class="topbar-crumb" id="topbar-crumb" aria-hidden="true">Home</span>
+        <span class="topbar-crumb" id="topbar-crumb" aria-hidden="true" data-i18n="chrome.home">Home</span>
       </div>
       <div class="topbar-actions">
         <div id="lang-switcher"></div>
@@ -47,14 +47,14 @@
     </div>
     <header class="site-header" id="site-header">
       <div class="header-inner">
-        <p class="nav-section-label" aria-hidden="true">Voting</p>
+        <p class="nav-section-label" aria-hidden="true" data-i18n="civicOffice.part.voting">Voting</p>
         <nav class="nav-main" aria-label="Public" data-i18n-aria-label="chrome.navPublic">
           <ul>
-            <li><a href="/elections" data-nav>Results</a></li>
-            <li><a href="/receipt" data-nav>Receipt</a></li>
-            <li><a href="/outcomes" data-nav>Outcomes</a></li>
-            <li><a href="/signin" data-nav>Sign in</a></li>
-            <li><a href="/register" data-nav>Register</a></li>
+            <li><a href="/elections" data-nav data-i18n="chrome.navResults">Results</a></li>
+            <li><a href="/receipt" data-nav data-i18n="chrome.navReceipt">Receipt</a></li>
+            <li><a href="/outcomes" data-nav data-i18n="chrome.navOutcomes">Outcomes</a></li>
+            <li><a href="/signin" data-nav data-i18n="chrome.navSignIn">Sign in</a></li>
+            <li><a href="/register" data-nav data-i18n="chrome.navRegister">Register</a></li>
             <li><a href="https://zk-voting.org">About</a></li>
           </ul>
         </nav>
@@ -68,30 +68,38 @@
         NOT FOR PROFIT — %BRAND_NAME% is a civic public good. Not a commercial product.
       </p>
       <p class="footer-meta" id="footer-meta" data-i18n="chrome.footerMetaHost">
-        Product name %BRAND_NAME%. Voters do not pay gas. Choice is never printed on a receipt.
-        Production identity commitments use Poseidon; this Node may display a keccak256
-        commitment hex only (never a trapdoor or seed phrase).
+        Voters do not pay gas. Choice is never printed on a receipt.
       </p>
-      <p class="footer-meta" id="footer-demo" lang="en" hidden>
-        Voting demo:
-        <a href="/register" data-nav>Register</a>
+      <p class="footer-meta" id="footer-demo" hidden>
+        <span data-i18n="chrome.votingDemo">Voting demo:</span>
+        <a href="/register" data-nav data-i18n="chrome.navRegister">Register</a>
         ·
-        <a href="/elections" data-nav>Vote</a>
+        <a href="/elections" data-nav data-i18n="chrome.demoVote">Vote</a>
         ·
-        <a href="/receipt" data-nav>Receipt</a>
+        <a href="/receipt" data-nav data-i18n="chrome.navReceipt">Receipt</a>
         ·
-        <a href="/outcomes" data-nav>Tally</a>
+        <a href="/outcomes" data-nav data-i18n="chrome.demoTally">Tally</a>
         ·
-        <a href="/terms" data-nav>Terms</a>
+        <a href="/terms" data-nav data-i18n="chrome.navTerms">Terms</a>
         ·
-        <a href="/feedback" data-nav>Feedback</a>
+        <a href="/feedback" data-nav data-i18n="chrome.navFeedback">Feedback</a>
         ·
-        Officials:
-        <a href="/office">admin hub</a>
+        <span data-i18n="chrome.footerOfficials">Officials:</span>
+        <a href="/office" data-i18n="home.adminHubLink">admin hub</a>
         ·
-        <a href="/explorer">block explorer</a>
+        <a href="/explorer" data-i18n="chrome.footerExplorer">block explorer</a>
       </p>
-      <p class="footer-meta" lang="en">
+      <p class="footer-meta footer-links">
+        <a href="/faq" data-nav data-i18n="chrome.navFaq">FAQ</a>
+        ·
+        <a href="/receipt" data-nav data-i18n="receipt.title">Check a receipt</a>
+        ·
+        <a href="/terms" data-nav data-i18n="terms.title">Terms of Use</a>
+        ·
+        <a href="/feedback" data-nav data-i18n="chrome.navFeedback">Feedback</a>
+      </p>
+      <!-- Without marks: src/siteIdentity.mjs finds these words, app.js draws them in the reader's language. -->
+      <p class="footer-meta" id="footer-about" lang="en">
         What ZK Voting is and why it matters:
         <a href="https://zk-voting.org">zk-voting.org</a>
         ·

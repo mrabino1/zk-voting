@@ -43,11 +43,14 @@ const FIXED = [
 ];
 const CARE = [
   /\.care\./,
-  /^vote\.(changeVote|envelopeHelp|receiptHelp|noAnswer|firstArrived)/,
+  /^vote\.(changeVote|envelopeHelp|receiptHelp|noAnswer|firstArrived|swear|undervoteConfirm|pollsClosed|rankedHelp|selectOne|selectUpTo|maxOptions)/,
   /^vote\.device\./,
   /^civicRoll\.(recast|cancelled|stage|stageV2)\./,
   /^civicRoll\.lost\.privacy$/,
-  /^results\.sealed/,
+  /^results\.(sealed|empty|notPosted|rollFrozen|votingOpen)/,
+  /^status\.(election|voter)\./,
+  /^ballot\./,
+  /^register\.commitmentHelp$/,
   /^guardian\.(lede|secretNote)$/,
   /^guardian\.v2\./,
 ];

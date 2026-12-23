@@ -16,6 +16,7 @@ import { getConfig } from './config.mjs';
 import { ELECTION_TYPE_VOTE, electionTypeOf } from './electionType.mjs';
 import { HttpError } from './http.mjs';
 import { pollPhase } from './polls.mjs';
+import { SIGN_IN_WAYS } from './signInWays.mjs';
 
 /** Each in its own words, as in the menu of the pages. */
 export const LANGUAGE_NAMES = Object.freeze({
@@ -268,6 +269,17 @@ export const SETTINGS = Object.freeze(
       default: true,
       title: 'Count token polls by themselves when they end',
       help: 'Off: somebody presses a button for each.',
+    },
+    {
+      name: 'SIGN_IN_METHODS',
+      group: 'accounts',
+      key: 'signInMethods',
+      type: 'several',
+      default: '',
+      options: SIGN_IN_WAYS,
+      owner: true,
+      title: 'Ways to sign in',
+      help: 'What people can register and sign in with. Passkeys always work. Taking a way away keeps out everybody who has no other. None marked: all of them.',
     },
     {
       name: 'REQUIRE_EMAIL_MFA',

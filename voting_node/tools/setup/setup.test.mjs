@@ -17,13 +17,13 @@ after(() => made.forEach((dir) => rmSync(dir, { recursive: true, force: true }))
 function place({ env, docker = '' } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), 'zkv-setup-'));
   made.push(dir);
-  for (const f of ['setup.sh', 'update.sh', 'scripts/lib/site.sh']) cpSync(path.join(HERE, f), path.join(dir, f), { recursive: true });
+  for (const f of ['setup.sh', 'update.sh', 'scripts/lib/site.sh', 'docker-compose.yml']) cpSync(path.join(HERE, f), path.join(dir, f), { recursive: true });
   mkdirSync(path.join(dir, 'bin'));
   writeFileSync(path.join(dir, 'bin/docker'), `#!/usr/bin/env bash\necho "$*" >> "${dir}/asked"\n${docker}\ncase "$1 $2" in "volume inspect") exit 1 ;; "image inspect") [[ -f "${dir}/built" ]]; exit ;; esac\n[[ "$*" == *MemTotal* ]] && echo 4000000000\n[[ "$*" == "compose ps -q"* ]] && echo id\n[[ "$*" == *pg_dump* ]] && echo "-- the database"\nexit 0\n`);
   chmodSync(path.join(dir, 'bin/docker'), 0o755);
   if (env !== undefined) writeFileSync(path.join(dir, '.env'), env);
-  const run = (script, args = [], input = '') => {
-    const r = spawnSync('bash', [path.join(dir, script), ...args], { encoding: 'utf8', input, env: { PATH: `${path.join(dir, 'bin')}:${process.env.PATH}`, HOME: dir } });
+  const run = (script, args = [], input = '', shell = {}) => {
+    const r = spawnSync('bash', [path.join(dir, script), ...args], { encoding: 'utf8', input, env: { ...shell, PATH: `${path.join(dir, 'bin')}:${process.env.PATH}`, HOME: dir } });
     return { code: r.status, out: r.stdout + r.stderr };
   };
   const settings = () =>
@@ -69,6 +69,20 @@ test('only on this computer, and behind a proxy of one\'s own', () => {
   const proxied = place();
   assert.equal(proxied.run('setup.sh', ['-y', '--domain', 'vote.example.org', '--own-proxy']).code, 0);
   assert.deepEqual([proxied.settings().COMPOSE_PROFILES, proxied.settings().TRUST_PROXY], ['', '1']);
+});
+
+test('what somebody has in their own shell stays out of the site', () => {
+  const p = place({ docker: 'echo "sees:${DATABASE_URL:-}${AWS_ACCESS_KEY_ID:-}${POSTGRES_PASSWORD:-}${COMPOSE_PROFILES:-}." >> "$(dirname "$0")/seen"' });
+  const r = p.run('setup.sh', ['-y'], '', { DATABASE_URL: 'postgres://work', AWS_ACCESS_KEY_ID: 'work', POSTGRES_PASSWORD: 'work', COMPOSE_PROFILES: 'work' });
+  assert.equal(r.code, 0, r.out);
+  assert.match(p.settings().POSTGRES_PASSWORD, /^[a-z0-9]{32}$/);
+  assert.deepEqual([...new Set(readFileSync(path.join(p.dir, 'bin/seen'), 'utf8').trim().split('\n'))], ['sees:.']);
+});
+
+test('AWS keys reach the site only together with an address to send from', () => {
+  for (const file of readdirSync(HERE).filter((f) => /^docker-compose.*\.yml$/.test(f))) {
+    for (const [line] of readFileSync(path.join(HERE, file), 'utf8').matchAll(/^ +AWS_[A-Z_]+:.*$/gm)) assert.match(line, /: \$\{SES_FROM_ADDRESS:\+/, `${file}: ${line.trim()}`);
+  }
 });
 
 test('what cannot work is said, and nothing is written', () => {

@@ -94,6 +94,7 @@ Everything here is under Site admin > Settings as well.
 
 | Setting | Variable | Default | Values | What it does |
 | --- | --- | --- | --- | --- |
+| Ways to sign in | `SIGN_IN_METHODS` | all | `passkey`, `email`, `wallet`, `document`, `card`, with commas | What people can register and sign in with. Passkeys always work. Taking a way away keeps out everybody who has no other. None marked: all of them. Super admin only, shortly after signing in. |
 | Signing in also takes a code from an email | `REQUIRE_EMAIL_MFA` | Yes, as soon as this site can send email | empty, `1`, `0` | It protects accounts whose sign-in method somebody else has got hold of. “Yes” without a working mail service locks everybody out, you too. Super admin only, shortly after signing in. |
 
 ### Email

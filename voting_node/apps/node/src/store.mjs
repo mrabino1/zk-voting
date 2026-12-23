@@ -81,6 +81,7 @@ import {
   rollStage,
 } from './civicRoll.mjs';
 import { newRankingId } from './rankedTally.mjs';
+import { tell } from './notify.mjs';
 import {
   defaultSite,
   normalizeKind,
@@ -1674,6 +1675,8 @@ export class Store {
       lateUpdateAllowed: Boolean(params.lateUpdateAllowed),
       sealedRankedChoice: params.sealedRankedChoice === true,
       proxyVoting: params.proxyVoting || null,
+      // The site closes the roll at the start, and counts when the time for objections is over (office.mjs).
+      runsItself: params.runsItself === true,
       tallyScheme,
       tallyPubKey,
       tallyPubKeyX,
@@ -3320,11 +3323,11 @@ export class Store {
 
   /** Tells somebody who is approved already that only their own device is missing. */
   _askToRegister(election, userId) {
-    return this.addNotification({
+    return tell(this, {
       userId,
       type: 'register_again',
-      title: `Please confirm your registration: ${election.title}`,
-      body: `You are approved for ${election.title}. Open its registration page and confirm with your passkey, so that your device can make your entry on the roll. No officer needs to look at it again.`,
+      key: 'confirmAgain',
+      vars: { title: election.title },
       electionId: election.id,
       link: `/register?election=${encodeURIComponent(election.id)}`,
       persist: false,

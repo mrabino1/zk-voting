@@ -33,6 +33,7 @@ import {
 } from '../identity.mjs';
 import { requireAcceptedTerms } from '../terms.mjs';
 import { secretsEqual } from '../secureCompare.mjs';
+import { needWay } from '../signInWays.mjs';
 
 function providerSecretsEqual(expected, provided) {
   return secretsEqual(expected, provided);
@@ -77,6 +78,7 @@ export function identityRouter(deps) {
 
   router.post(
     '/identity/email/start',
+    needWay(config, 'email', { strangersOnly: true }),
     asyncHandler(async (req, res) => {
       const email = normalizeEmail(req.body?.email);
       const handle = String(req.body?.handle || '').trim() || null;
@@ -115,6 +117,7 @@ export function identityRouter(deps) {
 
   router.post(
     '/identity/web3/challenge',
+    needWay(config, 'wallet', { strangersOnly: true }),
     asyncHandler(async (req, res) => {
       const address = normalizeEthAddress(req.body?.address);
       const issued = challenges.issueWeb3({
@@ -128,6 +131,7 @@ export function identityRouter(deps) {
 
   router.post(
     '/identity/web3/verify',
+    needWay(config, 'wallet', { strangersOnly: true }),
     asyncHandler(async (req, res) => {
       const address = normalizeEthAddress(req.body?.address);
       const signature = req.body?.signature;
@@ -194,6 +198,7 @@ export function identityRouter(deps) {
 
   router.post(
     '/identity/smart-card/challenge',
+    needWay(config, 'card', { strangersOnly: true }),
     asyncHandler(async (req, res) => {
       const fingerprint = req.body?.fingerprint
         ? normalizeFingerprint(req.body.fingerprint)
@@ -207,6 +212,7 @@ export function identityRouter(deps) {
 
   router.post(
     '/identity/smart-card/verify',
+    needWay(config, 'card', { strangersOnly: true }),
     asyncHandler(async (req, res) => {
       const nonce = req.body?.nonce;
       const pending = challenges.take(nonce) || (req.body?.fingerprint
@@ -264,6 +270,7 @@ export function identityRouter(deps) {
 
   router.post(
     '/identity/civic-id/verify',
+    needWay(config, 'document', { strangersOnly: true }),
     asyncHandler(async (req, res) => {
       const kind = req.body?.kind;
       if (!isCivicIdKind(kind)) throw new HttpError(400, 'invalid civic id kind');

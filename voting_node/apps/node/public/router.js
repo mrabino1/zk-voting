@@ -3,7 +3,7 @@
  *
  * History router with hash fallback for static hosting.
  * Routes: `/`, `/public`, `/about`, `/faq`, `/p/:slug`, `/signin`, `/me`, `/app`,
- * `/office`, `/office/pages`, `/office/site`,
+ * `/office`, `/office/new`, `/office/votes/:id`, `/office/pages`, `/office/site`,
  * `/register`, `/profile`, `/verify`, `/vote/:id`, `/v/:shortCode`, `/e/:shortCode`,
  * `/setup`, `/elections`, `/elections/:id/results`, `/elections/:id/info`, `/terms`, `/feedback`, `/receipt`,
  * `/outcomes`, `/outcomes/verify`, `/outcomes/:id`, `/monitor`,
@@ -59,6 +59,9 @@ export function parseRoute(loc = window.location) {
   if (path === "/office/pages") return { name: "officePages", path, params: {}, query };
   if (path === "/office/site") return { name: "officeSite", path, params: {}, query };
   if (path === "/office") return { name: "office", path, params: {}, query };
+  if (path === "/office/new") return { name: "officeNewVote", path, params: {}, query };
+  const officeVote = path.match(/^\/office\/votes\/([^/]+)(\/edit)?$/);
+  if (officeVote) return { name: officeVote[2] ? "officeEditVote" : "officeVote", path, params: { id: decodeURIComponent(officeVote[1]) }, query };
   const cmsPage = path.match(/^\/p\/([^/]+)$/);
   if (cmsPage) {
     return {

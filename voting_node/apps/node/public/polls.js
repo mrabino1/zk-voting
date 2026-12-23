@@ -344,11 +344,11 @@ function resultFoot(poll, result) {
   const winner = result.winner;
   if (result.outcome === "WINNER" && winner) {
     const quadratic = (result.weighting || poll.weighting) === "quadratic";
-    const weight = quadratic
-      ? `${countedLabel(result.counts?.[winner], { weighting: "quadratic" })} counted${
-          result.grossCounts ? ` (${weightLabel(result.grossCounts[winner], poll)} gross)` : ""
-        }`
-      : weightLabel(result.counts?.[winner], poll);
+    const counted = countedLabel(result.counts?.[winner], { ...poll, weighting: quadratic ? "quadratic" : "gross" });
+    const weight =
+      quadratic && result.grossCounts
+        ? t("polls.countedAndGross", "{counted} after the square root, {gross} before", { counted, gross: weightLabel(result.grossCounts[winner], poll) })
+        : counted;
     return t("polls.winningLine", { option: optionLabel(poll, winner), weight });
   }
   if (result.outcome === "NO_MAJORITY") {

@@ -424,7 +424,8 @@ export class CivicVotes extends GuardianRoster {
     // After a restart in the middle of this it can be there already. Twice would be two elections.
     const there = await this.client.findElection(e.configHash).catch(asHttp);
     const id = there ?? (await this.client.createElection(e, signs.map((s) => s.signature)).catch(asHttp));
-    Object.assign(r, { electionId: id, configHash: e.configHash, publishedAt: this.now() });
+    // On a practice contract nobody checks a proof; the page of the result must not say that somebody did.
+    Object.assign(r, { electionId: id, configHash: e.configHash, publishedAt: this.now(), believed: await this.client.isMock().catch(() => null) });
     audit(r, 'vote_on_l1', null, { l1ElectionId: id });
     await this.store.persist();
     this.log(`civic vote ${election.id} is election ${id} of L2 ${this.client.l2Id}`);
@@ -575,6 +576,8 @@ export class CivicVotes extends GuardianRoster {
       version: 2,
       stage,
       published: Boolean(r.electionId),
+      practice: Number(place?.chainId ?? this.client?.chainId ?? 0) !== 1,
+      believed: r.electionId ? r.believed ?? (this.client?.address === place?.rollup ? await this.client.isMock().catch(() => null) : null) : null,
       fixed: Boolean(r.plan),
       room: r.room,
       ceremony: r.ceremony ?? null,

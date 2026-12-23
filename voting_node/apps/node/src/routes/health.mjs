@@ -14,6 +14,7 @@ import { SHARED_DEPLOYMENT_NOTE } from '../cms.mjs';
 import { listAggregators } from '../guardians/aggregate.mjs';
 import { pingDatabase } from '../db.mjs';
 import { pollsHealth } from '../pollMonitor.mjs';
+import { offeredWays } from '../signInWays.mjs';
 
 async function l2Probe(deps) {
   const rollup = deps.rollup;
@@ -94,8 +95,9 @@ export function configRouter(deps) {
           origin: deps.config.voteFqdn ? `https://${deps.config.voteFqdn}` : null,
           note: deps.config.voteFqdn
             ? 'VOTE_FQDN is the public voting authority for this Node. Passkeys, the browser origin, and official links use this hostname.'
-            : 'VOTE_FQDN is unset. This process is a local demo on localhost. A jurisdiction sets VOTE_FQDN to its voting subdomain (vote.domain.tld).',
+            : 'This site has no address of its own yet (VOTE_FQDN), so it can be used on this computer only.',
         },
+        isDemo: deps.config.isDemo === true,
         clientBrand: deps.config.clientBrand || { active: false, name: '', logoUrl: '', href: '', subtitle: '' },
         chainId: deps.config.chainId,
         pollsEnabled: Boolean(deps.config.pollsEnabled),
@@ -229,11 +231,7 @@ export function configRouter(deps) {
         },
         auth: {
           allowDevLogin: Boolean(deps.config.allowDevLogin),
-          passkeyLogin: true,
-          web3Login: true,
-          emailLogin: true,
-          smartCardLogin: true,
-          civicIdLogin: true,
+          ...offeredWays(deps.config, { mail: Boolean(deps.mailer?.ready) }),
           requireEmailMfa: Boolean(deps.config.requireEmailMfa),
           emailMfaVendor: mailTransport(deps.config) || 'ses',
           sesConfigured: Boolean(deps.config.sesFromAddress && deps.config.awsRegion),

@@ -52,10 +52,10 @@ describe('civic roll rules (pure)', () => {
     assert.equal(syncedToL1(onL1, '0x05'), true);
   });
 
-  test('a civic vote is never announced as just "registered"', () => {
-    const n = registeredNotice({ title: 'Parks', startTime: 2_000_000_000 }, { isCivicVote: true });
-    assert.match(n.title, /waiting to be sent to L1/);
-    assert.equal(registeredNotice({ title: 'Poll' }).title, 'You are registered');
+  test('somebody who is admitted reads what they may do, when, and where', () => {
+    const n = registeredNotice({ id: 'e1', title: 'Parks', startTime: 2_000_000_000 });
+    assert.deepEqual(n, { key: 'registered', vars: { title: 'Parks', start: '2033-05-18 03:33 UTC' }, link: '/vote/e1' });
+    assert.equal(registeredNotice({ id: 'e1', title: 'Parks' }, { how: 'recovery' }).key, 'newDevice');
   });
 
   test('a civic vote defaults to a start in the future, on the hour', () => {
@@ -205,7 +205,8 @@ describe('civic roll over HTTP', () => {
     let me = (await api('GET', `/api/elections/${id}`, { as: 'early-voter' })).json.me;
     assert.equal(me.rollStage, 'waiting_l1');
     const notice = created.store.listNotifications(early.id)[0];
-    assert.match(notice.title, /waiting to be sent to L1/);
+    assert.match(notice.title, /^You may vote: /);
+    assert.match(notice.body, /Voting opens \d{4}-/);
     created.store.requireElection(id).rollup.synced.commitments.push(String(BigInt(commit(0x50))));
     me = (await api('GET', `/api/elections/${id}`, { as: 'early-voter' })).json.me;
     assert.equal(me.rollStage, 'on_l1');

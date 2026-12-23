@@ -18,6 +18,7 @@ import {
 } from './pdf.mjs';
 import { encodeQr, isQrAlphanumeric } from './qr.mjs';
 import { isoUtc, pdfCreatedDay } from './receipts.mjs';
+import { tell } from './notify.mjs';
 import { buildResults } from './results.mjs';
 import { sha256Hex } from './terms.mjs';
 
@@ -500,13 +501,7 @@ async function deliverToSubscriber(deps, { row, artifact, facts, user, election 
     emailHint: to ? emailHint(to) : null,
     emailed,
   });
-  await deps.store.addNotification({
-    userId: user.id,
-    type: 'outcome_report',
-    title: 'Official outcome report',
-    body: `Voting ended for ${election.title}. The locked official PDF is ready to verify at ${OUTCOME_VERIFY_PATH}.`,
-    electionId: election.id,
-  });
+  await tell(deps.store, { userId: user.id, type: 'outcome_report', key: 'officialResult', vars: { title: election.title }, electionId: election.id, link: `/elections/${encodeURIComponent(election.id)}/results` });
   return { emailed, toHint: to ? emailHint(to) : null };
 }
 

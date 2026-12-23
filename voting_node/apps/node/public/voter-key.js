@@ -13,6 +13,7 @@
 
 import { INTEGRITY } from "../../../packages/ballot/integrity.js";
 import { openClient } from "../../../packages/ballot/wasm.js";
+import { t } from "./i18n.js";
 import { base64urlToBytes, bytesToBase64url, coerceBytes, hkdfSha256Bits, prfOutputsFromCredential, webAuthnErrorMessage } from "./passkey-wallet.js";
 
 const NAME = "zk-voting:voter:v2";
@@ -76,7 +77,7 @@ async function keptHere(credentialId, make) {
  * @returns {Promise<{ credentialId: string, bytes: Uint8Array | null }>}
  */
 function askPasskey(ids = []) {
-  if (!navigator.credentials?.get) return Promise.reject(new Error("This browser has no passkeys. Use a current browser on a device with a screen lock."));
+  if (!navigator.credentials?.get) return Promise.reject(new Error(t("passkey.none", "This browser has no passkeys. Use a current browser on a device with a screen lock.")));
   return navigator.credentials
     .get({
       publicKey: {
@@ -91,7 +92,7 @@ function askPasskey(ids = []) {
     })
     .then(
       (answer) => {
-        if (!answer) throw new Error("Passkey sign-in was cancelled.");
+        if (!answer) throw new Error(t("passkey.blocked", "It was stopped or closed. Click this page and try again."));
         return { credentialId: bytesToBase64url(new Uint8Array(answer.rawId)), bytes: prfOutputsFromCredential(answer).first };
       },
       (err) => {
@@ -136,7 +137,7 @@ export async function voterKeys(electionId, { passkeys = [], make = false } = {}
       if (kept) seeds.push({ seed: kept, onlyHere: true });
     }
     if (!seeds.length) {
-      throw Object.assign(new Error("Your key for this vote is in the browser that you registered with. Vote from there."), { code: "KEY_ELSEWHERE" });
+      throw Object.assign(new Error(t("vote.device.keyElsewhere", "Your key for this vote is in the browser that you registered with. Vote from there.")), { code: "KEY_ELSEWHERE" });
     }
     const { call } = await client();
     const keys = seeds.map(({ seed, onlyHere }) => ({ ...call("voterFromSeed", { seed: hex(seed), context: contextOf(electionId) }), onlyHere }));

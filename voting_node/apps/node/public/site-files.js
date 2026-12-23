@@ -6,6 +6,8 @@
  * was taken, turns an SVG into a picture that cannot do anything, and makes it no larger than needed.
  */
 
+import { present } from "./nodes.js";
+
 const load = (src) =>
   new Promise((resolve, reject) => {
     const img = new Image();
@@ -128,7 +130,7 @@ export async function renderFilesView(env) {
     },
     onRemove: () => {},
   });
-  view.replaceChildren(
+  view.replaceChildren(...present(
     h("section", { class: "sa-card" }, add, h("p", { class: "sa-hint", text: `${size(data.room.used)} of ${size(data.room.all)} in use.` })),
     data.files.length
       ? h(
@@ -161,5 +163,5 @@ export async function renderFilesView(env) {
           )
         )
       : h("p", { text: "Nothing is uploaded yet." })
-  );
+  ));
 }

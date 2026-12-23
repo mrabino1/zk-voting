@@ -1321,3 +1321,61 @@
 
   /* Motion is opt-out: styles.css turns transitions off for prefers-reduced-motion. */
 }
+
+/* Forms of the setup and of the office: the label above its field, buttons in a row with room. */
+.setup-page .field > .field-label, .office-form .field > .field-label, .office-desk .field > .field-label { display: block; margin-bottom: 0.35rem; }
+.setup-page .actions, .office-form .actions, .office-desk .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
+.office-form .field input:not([type="number"]), .office-form .field select { width: 100%; max-width: 34rem; }
+.setup-page details, .office-form details, .office-desk details { margin-top: 0.75rem; }
+
+/* First-run setup: nothing to leave the path for. */
+html[data-route="setup"] .nav-main, html[data-route="setup"] .nav-menu-toggle { display: none; }
+.app-shell .site-main .setup-step > h2:first-child { margin-top: 0; }
+.setup-logo-now { max-height: 3rem; max-width: 12rem; }
+.setup-colour input[type="text"] { width: 8rem; }
+
+/* The office in plain words (office-votes.js). */
+.form-grid { display: grid; gap: 1rem; }
+.grid-2 { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); }
+.office-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; }
+.office-votes, .office-people, .office-answers, .office-more ul { list-style: none; margin: 0.75rem 0 2rem; padding: 0; }
+.office-votes { display: grid; gap: 0.75rem; }
+.office-vote { position: relative; padding: 1.1rem 1.4rem; border: 1px solid var(--line); border-left: 4px solid var(--line); border-radius: 1rem; background: var(--card); }
+.office-vote[data-tone="action"] { border-left-color: var(--warn); }
+.office-vote[data-tone="urgent"] { border-left-color: var(--danger, var(--err)); }
+.office-vote:hover { border-color: var(--focus); }
+.office-vote h3 { margin: 0 0 0.25rem; font-size: 1.15rem; }
+.office-vote h3 a::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+.office-vote p { margin: 0.25rem 0 0; }
+.office-vote-meta { color: var(--muted); font-size: 0.9rem; }
+.office-kind { display: inline-block; padding: 0.05rem 0.6rem; border: 1px solid var(--line); border-radius: 999px; font-size: 0.8rem; font-weight: 600; }
+.office-over > summary { cursor: pointer; padding: 0.55rem 0; font-weight: 700; }
+.office-more { margin-top: 2.5rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+.office-more ul { display: flex; flex-wrap: wrap; gap: 0.5rem 1.75rem; }
+.office-more a { display: inline-flex; align-items: center; min-height: var(--target); }
+.office-form, .office-desk { max-width: 52rem; }
+.office-form fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+.office-question { padding-top: 1.25rem !important; border-top: 1px solid var(--line) !important; }
+.office-answers { display: grid; gap: 0.75rem; margin: 1rem 0; }
+.office-answer { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.35rem 0.75rem; align-items: center; }
+.office-answer > details { grid-column: 1 / -1; }
+.office-answer > details > summary { cursor: pointer; color: var(--muted); font-size: 0.9rem; min-height: 1.75rem; }
+.office-answer input, .office-form textarea, .office-desk textarea, .office-link input { width: 100%; max-width: none; }
+.office-desk { display: grid; gap: 1.25rem; }
+.office-desk > * { margin: 0; }
+.office-desk .panel h2, .office-form .panel h2 { margin-top: 0; }
+.office-link { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; }
+.office-link input { flex: 1 1 18rem; }
+.office-people li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1rem; padding: 0.7rem 0; border-top: 1px solid var(--line); }
+.office-people .field-hint { display: block; }
+.office-people .actions { margin: 0; }
+.office-desk details > summary { cursor: pointer; padding: 0.55rem 0; font-weight: 600; }
+.office-civic code { overflow-wrap: anywhere; }
+.guardian-fingerprint { display: inline-block; padding: 0.4rem 0.75rem; border: 1px solid var(--line); border-radius: 0.5rem; font-size: 1.1rem; letter-spacing: 0.06em; }
+.guardian-check { overflow-x: auto; padding: 0.75rem; border: 1px solid var(--line); border-radius: 0.5rem; }
+
+/* Messages of the site on My desk (messages.js). */
+.messages { list-style: none; margin: 0.75rem 0; padding: 0; display: grid; gap: 0.75rem; }
+.message { padding: 1rem 1.25rem; border: 1px solid var(--line); border-radius: 1rem; }
+.message.is-new { border-left: 4px solid var(--focus); background: var(--card); }
+.message p { margin: 0 0 0.35rem; }

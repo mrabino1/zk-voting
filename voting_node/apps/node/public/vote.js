@@ -19,7 +19,7 @@ import { copyText, rememberProof } from "./receipt.js";
 import { renderPinPad, STANDARD_PAD } from "./pin-pad.js";
 import { verifyVotePin } from "./identity-methods.js";
 import { castSlot, obtainVotePass } from "./vote-pass.js";
-import { contestFacts, contestPhaseStrip, contestPlace, contestTags } from "./contests.js";
+import { contestFacts, contestPhaseStrip, contestPlace, contestTags, practiceNotice } from "./contests.js";
 import { electionTypeLabel, electionTypeNameOf, resultsAreSealed, sealedUntilLabel } from "./election-type-ui.js";
 import { freshChoiceRandomness } from "./aggregate-ballot.js";
 import {
@@ -44,27 +44,27 @@ import { proxyBallotBanner, proxyErrorText, proxyNullifierScope } from "./proxy-
 function notOpenMessage(election, formatTime, now = Date.now() / 1000) {
   const opens = formatTime(election.startTime);
   if (now < Number(election.rollClosesAt)) {
-    return `Voting opens ${opens}. You can register until ${formatTime(election.rollClosesAt)}, and read the questions now.`;
+    return t("vote.care.opensRegister", "Voting opens {start}. You can register until {until}, and read the questions now.", { start: opens, until: formatTime(election.rollClosesAt) });
   }
   if (election.state === 1) {
-    return `Voting opens ${opens}. The voter roll is final. You can read the questions now and come back then.`;
+    return t("vote.care.opensRollFinal", "Voting opens {start}. Registration is closed. You can read the questions now.", { start: opens });
   }
   if (now < Number(election.startTime)) {
-    return `Voting opens ${opens}. Until then you can register and read the questions.`;
+    return t("vote.care.opensLater", "Voting opens {start}. Until then you can register and read the questions.", { start: opens });
   }
-  return `Voting was scheduled to open ${opens}, but the election office has not opened it yet. There is nothing you need to do; check back soon.`;
+  return t("vote.care.opensLate", "Voting should have opened {start}, but the election office has not opened it yet. You need not do anything. Look again soon.", { start: opens });
 }
 import { SEALED_RANKED_DISCLOSURE_KEY } from "./sealed-ranked-disclosure.js";
 
 function tallyEncryptionBlurb(election) {
   const ceremony = election.tallyCeremony;
-  if (ceremony?.siteHeld) return "P-256 aggregate ElGamal to a key this site holds. Only the summed totals are opened, with a proof anyone can check.";
-  const t = ceremony?.threshold;
-  const n = ceremony?.guardians;
-  if (t > 1 && n >= t) {
-    return `P-256 aggregate ElGamal to a ${t}-of-${n} Feldman guardian key (NON-PRODUCTION). Guardians decrypt only the summed totals.`;
+  if (ceremony?.siteHeld) return t("vote.care.keyHere", "Ballots are closed with a key that this site holds (P-256, ElGamal). Only the totals are opened, with a proof that everybody can check.");
+  const needed = ceremony?.threshold;
+  const total = ceremony?.guardians;
+  if (needed > 1 && total >= needed) {
+    return t("vote.care.keyOfGuardians", "Ballots are closed with a key that {total} guardians hold; {needed} of them together open only the totals (P-256, ElGamal). For trying out, not for a vote that matters.", { needed, total });
   }
-  return "P-256 aggregate ElGamal. Guardians decrypt only the summed totals (NON-PRODUCTION).";
+  return t("vote.care.keyPlain", "Ballots are closed with a key that guardians hold; they open only the totals (P-256, ElGamal). For trying out, not for a vote that matters.");
 }
 
 export const SAMPLE_QUESTIONS = [
@@ -181,8 +181,8 @@ export async function renderVote(main, ctx) {
 
   if (!election) {
     main.replaceChildren(
-      h("div", { class: "page-head" }, h("h1", { text: "Election not found" }), h("p", { text: `No election ${electionId} on this Node.` })),
-      h("p", {}, h("a", { class: "btn", href: "/", "data-nav": "", text: "Back to elections" }))
+      h("div", { class: "page-head" }, h("h1", { text: t("common.electionNotFound") }), h("p", { text: t("common.noElectionOnNode", { id: electionId }) })),
+      h("p", {}, h("a", { class: "btn", href: "/", "data-nav": "", text: t("common.backToElections") }))
     );
     return;
   }
@@ -241,6 +241,16 @@ export async function renderVote(main, ctx) {
   const root = h("div", { class: "ballot-page" });
   main.replaceChildren(root);
 
+  // Somebody who waits here for the start need not load the page anew.
+  const untilOpen = Number(election.startTime) * 1000 - Date.now();
+  if (source === "api" && Number(election.state) < 2 && untilOpen < 24 * 3600_000 && untilOpen > -30 * 60_000) {
+    setTimeout(() => {
+      if (!root.isConnected) return;
+      if (!root.querySelector("input:checked")) return void renderVote(main, ctx);
+      root.prepend(h("div", { class: "notice notice-ok", role: "status" }, h("p", { text: t("vote.openNow", "Voting has started.") }), h("button", { class: "btn", type: "button", onClick: () => renderVote(main, ctx), text: t("vote.toBallot", "To the ballot") })));
+    }, Math.max(untilOpen + 2000, 15_000));
+  }
+
   // The voter's own device makes the ballot. It gets ready while they read the questions. What it
   // says goes into a place of its own: the marks on the ballot must not be drawn anew.
   let device = null;
@@ -273,18 +283,20 @@ export async function renderVote(main, ctx) {
       contestTags(h, [
         { text: st.label, accent: Number(election.state) === 2 },
         { text: electionTypeLabel(election), accent: true },
-        { text: "One person, one vote" },
-        source === "sample" ? { text: "Sample ballot" } : null,
+        { text: t("contest.oneVote", "One person, one vote") },
+        election.practice ? { text: t("contest.care.practice", "Practice") } : null,
+        source === "sample" ? { text: t("vote.sampleBallot") } : null,
       ]),
       contestPhaseStrip(h, election, { tabs: true }),
       state.step === "receipt"
-        ? h("p", { class: "lede", text: "Your ballot was accepted. The receipt below cannot prove how you voted." })
+        ? h("p", { class: "lede", text: t("vote.care.accepted", "Your ballot is accepted. The receipt below does not show how you voted.") })
         : null,
       contestFacts(h, [
-        { label: "Opens", value: formatTime(election.startTime) },
-        { label: "Closes", value: formatTime(election.cutoffTime) },
-        election.shortCode ? { label: "Short link", value: `/v/${election.shortCode}` } : null,
+        { label: t("polls.opens"), value: formatTime(election.startTime) },
+        { label: t("polls.closes"), value: formatTime(election.cutoffTime) },
+        election.shortCode ? { label: t("vote.shortLink"), value: `/v/${election.shortCode}` } : null,
       ]),
+      practiceNotice(h, election),
       resultsAreSealed(election) ? h("p", { class: "notice", text: sealedUntilLabel(election, formatTime) }) : null,
       h(
         "p",
@@ -292,10 +304,10 @@ export async function renderVote(main, ctx) {
         h("a", {
           href: `/elections/${encodeURIComponent(election.id)}/info`,
           "data-nav": "",
-          text: "Read candidate and measure information",
+          text: t("vote.readAbout", "Read about the choices"),
         }),
         " · ",
-        h("a", { href: `/elections/${encodeURIComponent(election.id)}/results`, "data-nav": "", text: "Results" })
+        h("a", { href: `/elections/${encodeURIComponent(election.id)}/results`, "data-nav": "", text: t("vote.results") })
       ),
       howCounted()
     );
@@ -306,21 +318,21 @@ export async function renderVote(main, ctx) {
     const path = ballotPath(election, source);
     const facts = contestFacts(h, [
       isRollupVote(election)
-        ? { label: "Runs on", value: isDeviceVote(election) ? `Ethereum, election ${election.rollupElectionId}` : `ZkVotingRollup on L1, election ${election.rollupElectionId}` }
+        ? { label: t("outcomes.runsOn", "Counted on"), value: isDeviceVote(election) ? t("vote.onEthereum", "On Ethereum, vote {id}", { id: election.rollupElectionId }) : t("vote.onRollup", "On Ethereum (first contract), vote {id}", { id: election.rollupElectionId }) }
         : null,
       isRollupVote(election) && !isDeviceVote(election)
         ? {
-            label: "Encryption",
-            value: "Encrypted in your browser to the guardians' joint key. Only the final sum is decrypted, after the cutoff, and L1 checks it.",
+            label: t("vote.encryption", "How it is closed"),
+            value: t("vote.care.encryption", "Your browser closes the ballot with the key that the guardians hold together. After the end they open only the total, and Ethereum checks it."),
           }
         : election.tallyPubKey
-          ? { label: "Tally encryption", value: tallyEncryptionBlurb(election) }
+          ? { label: t("vote.tallyEncryptionLabel"), value: tallyEncryptionBlurb(election) }
           : null,
     ]);
     return h(
       "details",
       { class: "how-counted" },
-      h("summary", { text: "How this is counted" }),
+      h("summary", { text: t("vote.howCounted", "How this is counted") }),
       path.kind === "sample" ? null : h("p", {}, h("strong", { text: path.title }), ` ${path.body}`),
       isDeviceVote(election)
         ? h("p", { text: t("vote.device.noPin") })
@@ -389,11 +401,11 @@ export async function renderVote(main, ctx) {
         h(
           "label",
           { class: "rank-number" },
-          h("span", { class: "visually-hidden", text: `Rank for ${opt.label}` }),
+          h("span", { class: "visually-hidden", text: t("vote.rankFor", { label: opt.label }) }),
           h(
             "select",
             {
-              "aria-label": `Rank for ${opt.label}`,
+              "aria-label": t("vote.rankFor", { label: opt.label }),
               value: String(rankIndex + 1),
               onChange: (ev) => applyRankNumber(opt.id, ev.target.value),
             },
@@ -409,8 +421,8 @@ export async function renderVote(main, ctx) {
           h("button", {
             type: "button",
             class: "btn btn-secondary rank-btn",
-            text: "Up",
-            "aria-label": `Move ${opt.label} up`,
+            text: t("vote.up"),
+            "aria-label": t("vote.moveUp", "Move {label} up", { label: opt.label }),
             disabled: rankIndex === 0,
             onClick: () => {
               const list = [...(rankingState.get(question.id) || [])];
@@ -422,8 +434,8 @@ export async function renderVote(main, ctx) {
           h("button", {
             type: "button",
             class: "btn btn-secondary rank-btn",
-            text: "Down",
-            "aria-label": `Move ${opt.label} down`,
+            text: t("vote.down"),
+            "aria-label": t("vote.moveDown", "Move {label} down", { label: opt.label }),
             disabled: rankIndex === total - 1,
             onClick: () => {
               const list = [...(rankingState.get(question.id) || [])];
@@ -435,8 +447,8 @@ export async function renderVote(main, ctx) {
           h("button", {
             type: "button",
             class: "btn btn-secondary rank-btn",
-            text: "Remove",
-            "aria-label": `Remove ${opt.label} from the ranking`,
+            text: t("vote.remove"),
+            "aria-label": t("vote.removeRank", "Take {label} out of your order", { label: opt.label }),
             onClick: () =>
               setRanking(
                 question,
@@ -453,20 +465,20 @@ export async function renderVote(main, ctx) {
       { class: "rank-list-wrap" },
       h("p", {
         class: "field-hint",
-        text: "Rank in order of preference (1 = first choice). Drag to reorder, use rank numbers, or move names from the unranked list. Leaving a name unranked is an undervote on that candidate. Instant-runoff (IRV) eliminates last place until a majority.",
+        text: t("vote.rankedHelp"),
       }),
       rankedIds.length
         ? h(
             "ol",
-            { class: "rank-list", "aria-label": "Your ranking" },
+            { class: "rank-list", "aria-label": t("vote.yourRanking") },
             ...rankedIds.map((id, i) => rankRow(optionById(question, id) || { id, label: id }, i, rankedIds.length))
           )
-        : h("p", { class: "field-hint", text: "No candidates ranked yet." }),
+        : h("p", { class: "field-hint", text: t("vote.noneRanked") }),
       unranked.length
         ? h(
             "div",
             { class: "unranked-list" },
-            h("p", { class: "field-hint", text: "Not ranked" }),
+            h("p", { class: "field-hint", text: t("vote.notRanked") }),
             ...unranked.map((opt) =>
               h(
                 "div",
@@ -474,11 +486,11 @@ export async function renderVote(main, ctx) {
                 h(
                   "label",
                   { class: "rank-number" },
-                  h("span", { class: "visually-hidden", text: `Assign rank for ${opt.label}` }),
+                  h("span", { class: "visually-hidden", text: t("vote.assignRank", { label: opt.label }) }),
                   h(
                     "select",
                     {
-                      "aria-label": `Rank for ${opt.label}`,
+                      "aria-label": t("vote.rankFor", { label: opt.label }),
                       onChange: (ev) => applyRankNumber(opt.id, ev.target.value),
                     },
                     h("option", { value: "", text: "—" }),
@@ -489,8 +501,8 @@ export async function renderVote(main, ctx) {
                 h("button", {
                   type: "button",
                   class: "btn btn-secondary rank-btn",
-                  text: "Add next",
-                  "aria-label": `Add ${opt.label} to the ranking`,
+                  text: t("vote.addNext"),
+                  "aria-label": t("vote.addRank", "Put {label} into your order", { label: opt.label }),
                   onClick: () => setRanking(question, [...(rankingState.get(question.id) || []), opt.id], index),
                 })
               )
@@ -510,7 +522,7 @@ export async function renderVote(main, ctx) {
       h(
         "legend",
         {},
-        h("span", { class: "aspect-kicker", text: `Question ${index + 1} of ${questions.length} · ${typeLabel(question.type)}` }),
+        h("span", { class: "aspect-kicker", text: t("vote.questionKicker", { index: index + 1, total: questions.length, type: typeLabel(question.type) }) }),
         h("span", { class: "aspect-prompt", text: question.prompt })
       ),
       question.description ? h("p", { class: "field-hint", text: question.description }) : null,
@@ -519,7 +531,7 @@ export async function renderVote(main, ctx) {
         : null,
       ranked
         ? rankedField(question, index)
-        : h("p", { class: "field-hint", text: multi ? `Select up to ${question.maxSelections}.` : isRollupVote(election) ? "Select one." : "Select one. Leaving this blank is an undervote." }),
+        : h("p", { class: "field-hint", text: multi ? t("vote.selectUpTo", { count: question.maxSelections }) : isRollupVote(election) ? t("vote.care.selectOne", "Choose one.") : t("vote.selectOne") }),
       ranked
         ? null
         : h(
@@ -552,8 +564,8 @@ export async function renderVote(main, ctx) {
                       class: "choice-info",
                       href: `/elections/${encodeURIComponent(election.id)}/info/${encodeURIComponent(question.id)}/${encodeURIComponent(opt.id)}`,
                       "data-nav": "",
-                      text: "About",
-                      "aria-label": `About ${opt.label}`,
+                      text: t("vote.about"),
+                      "aria-label": t("vote.aboutOption", "About {label}", { label: opt.label }),
                     })
               )
             )
@@ -568,7 +580,7 @@ export async function renderVote(main, ctx) {
     const checked = boxes.filter((b) => b.checked);
     if (checked.length > question.maxSelections) {
       event.target.checked = false;
-      announce(`You may choose at most ${question.maxSelections} options.`);
+      announce(t("vote.maxOptions", { count: question.maxSelections }));
     }
   }
 
@@ -602,7 +614,7 @@ export async function renderVote(main, ctx) {
       { class: "vote-flow" },
       h(
         "ol",
-        { class: "vote-steps", "aria-label": "Voting steps" },
+        { class: "vote-steps", "aria-label": t("vote.steps", "Voting steps") },
         ...steps.map((s) =>
           h("li", { class: `vote-step is-${s.state}`, ...(s.state === "current" ? { "aria-current": "step" } : {}), text: s.label })
         )
@@ -640,7 +652,7 @@ export async function renderVote(main, ctx) {
           state.pinKeypad = issued;
         })
         .catch((err) => {
-          state.error = err.message || "Could not load the vote keypad.";
+          state.error = err.message || t("vote.noKeypad", "The keypad could not be loaded.");
         })
         .finally(() => {
           state.busy = false;
@@ -650,9 +662,9 @@ export async function renderVote(main, ctx) {
     return h(
       "section",
       { class: "panel pin-panel", "aria-labelledby": "vote-pin-final-heading" },
-      h("h2", { id: "vote-pin-final-heading", text: "Enter your vote PIN" }),
+      h("h2", { id: "vote-pin-final-heading", text: t("vote.enterPin", "Enter your vote PIN") }),
       h("p", {
-        text: "Tap your PIN on this scrambled phone keypad. Keyboard typing is disabled so a watcher cannot copy a keystroke pattern. Then confirm your passkey. The receipt will not list your choices.",
+        text: t("vote.enterPinHelp", "The digits change places each time, so that nobody who looks on can copy where you tap. After that you confirm with your passkey."),
       }),
       renderPinPad(h, {
         layout: state.pinKeypad?.layout || STANDARD_PAD,
@@ -660,7 +672,7 @@ export async function renderVote(main, ctx) {
         value: state.pinDigits,
         disabled: Boolean(state.busy || !state.pinKeypad),
         labelledBy: "vote-pin-final-heading",
-        confirmText: state.busy ? "Checking PIN…" : "Confirm PIN and continue",
+        confirmText: state.busy ? t("vote.checkingPin", "Checking PIN…") : t("vote.confirmPin", "Go on"),
         onChange: (next) => {
           state.pinDigits = next;
         },
@@ -672,14 +684,14 @@ export async function renderVote(main, ctx) {
         h("button", {
           type: "button",
           class: "btn btn-secondary",
-          text: "Back to ballot",
+          text: t("vote.backToBallot", "Back to the ballot"),
           onClick: () => {
             state.step = "ballot";
             state.pinDigits = "";
             paint();
           },
         }),
-        h("a", { href: "/register", "data-nav": "", text: "Forgot PIN" })
+        h("a", { href: "/register", "data-nav": "", text: t("vote.forgotPin", "I forgot my PIN") })
       )
     );
   }
@@ -695,7 +707,7 @@ export async function renderVote(main, ctx) {
       state.pinDigits = "";
       await submitBallot(state.pendingAnswers);
     } catch (err) {
-      state.error = err.message || "PIN is incorrect.";
+      state.error = err.message || t("vote.wrongPin", "That is not your PIN.");
       announce(state.error);
       state.busy = false;
       paint();
@@ -730,15 +742,15 @@ export async function renderVote(main, ctx) {
         h(
           "p",
           { class: "cluster" },
-          h("a", { class: "btn", href: "/", "data-nav": "", text: "Return to elections" }),
+          h("a", { class: "btn", href: "/", "data-nav": "", text: t("common.returnElections") }),
           h("a", {
             class: "btn btn-secondary",
             href: `/receipt`,
             "data-nav": "",
-            text: "Check this proof",
+            text: t("receipt.check", "Check it"),
             onClick: () => state.receipt.device && rememberProof(receiptText(state.receipt)),
           }),
-          h("a", { class: "btn btn-secondary", href: `/elections/${encodeURIComponent(election.id)}/results`, "data-nav": "", text: "Results" })
+          h("a", { class: "btn btn-secondary", href: `/elections/${encodeURIComponent(election.id)}/results`, "data-nav": "", text: t("vote.results") })
         )
       );
       fill(root, ...children);
@@ -750,8 +762,8 @@ export async function renderVote(main, ctx) {
         h(
           "div",
           { class: "notice notice-warn", role: "status" },
-          h("p", { text: "Polls are closed for this election. You can review the questions; the Node will not accept a new ballot." }),
-          h("a", { class: "btn", href: `/elections/${encodeURIComponent(election.id)}/results`, "data-nav": "", text: "Final tally" })
+          h("p", { text: t("vote.pollsClosed") }),
+          h("a", { class: "btn", href: `/elections/${encodeURIComponent(election.id)}/results`, "data-nav": "", text: t("vote.certifiedResults") })
         )
       );
     } else if (notOpen) {
@@ -765,7 +777,7 @@ export async function renderVote(main, ctx) {
                 class: "btn btn-secondary",
                 href: `/register?election=${encodeURIComponent(election.id)}`,
                 "data-nav": "",
-                text: "Register for this election",
+                text: t("vote.registerHere", "Register for this vote"),
               })
             : null
         )
@@ -778,13 +790,13 @@ export async function renderVote(main, ctx) {
         h(
           "section",
           { class: "notice notice-warn vote-blockers", "aria-labelledby": "vote-blockers-heading" },
-          h("h2", { id: "vote-blockers-heading", text: "Before you can cast this ballot" }),
+          h("h2", { id: "vote-blockers-heading", text: t("vote.before", "Before you can vote") }),
           h(
             "ol",
             {},
             ...blockers.map((b) => h("li", {}, `${b.text} `, h("a", { href: b.href, "data-nav": "", text: b.cta })))
           ),
-          h("p", { text: "You can mark the ballot now; it is sent only when you cast it." })
+          h("p", { text: t("vote.markNow", "You can choose already. Nothing is sent before you hand in the ballot.") })
         )
       );
     }
@@ -794,7 +806,7 @@ export async function renderVote(main, ctx) {
         h(
           "div",
           { class: "notice notice-error", role: "alert" },
-          h("p", { text: "This election has no published questions. The clerk must author at least one aspect." })
+          h("p", { text: t("vote.noQuestions") })
         )
       );
       fill(root, ...children);
@@ -807,7 +819,7 @@ export async function renderVote(main, ctx) {
       h(
         "form",
         { class: "ballot", id: "ballot-form", autocomplete: "off", onSubmit: onSubmit },
-        h("h2", { text: `Official ballot · ${questions.length} question${questions.length === 1 ? "" : "s"}` }),
+        h("h2", { text: t("vote.officialBallot", { count: questions.length }) }),
         ...questions.map((q, i) => questionField(q, i)),
         h(
           "label",
@@ -816,7 +828,7 @@ export async function renderVote(main, ctx) {
           h(
             "span",
             {
-              text: "I am eligible to mark this ballot, I am not submitting it under coercion that I wish to report to the clerk, and I understand the receipt will not list my choices.",
+              text: t("vote.swear"),
             }
           )
         ),
@@ -833,15 +845,15 @@ export async function renderVote(main, ctx) {
               text: isDeviceVote(election) && source !== "sample"
                 ? t(state.busy ? "vote.device.working" : "vote.device.cast")
                 : state.busy
-                ? "Waiting for your passkey…"
+                ? t("vote.waitingPasskey", "Waiting for your passkey…")
                 : needsVotePin()
-                  ? "Next: vote PIN"
+                  ? t("vote.nextPin", "Next: your PIN")
                   : source === "sample"
-                    ? "Try it with your passkey"
-                    : "Cast with your passkey",
+                    ? t("vote.trySample", "Try it with your passkey")
+                    : t("vote.cast", "Vote with your passkey"),
             }
           ),
-          h("a", { class: "btn btn-secondary", href: "/", "data-nav": "", text: "Cancel" })
+          h("a", { class: "btn btn-secondary", href: "/", "data-nav": "", text: t("common.cancel") })
         )
       )
     );
@@ -856,9 +868,9 @@ export async function renderVote(main, ctx) {
     const answers = collectAnswers(form, questions);
     if (device) return submitDeviceBallot(answers, form.querySelector("button[type=submit]"));
     const blank = answers.every((a) => (a.ranking ? a.ranking.length === 0 : (a.optionIds || []).length === 0));
-    if (blank && !window.confirm("Every question is blank. Submit an undervote?")) return;
+    if (blank && !window.confirm(t("vote.undervoteConfirm"))) return;
     if (election.state !== 2 && source !== "sample") {
-      state.error = "This election is not open for ballots.";
+      state.error = t("vote.notOpenNow", "This vote takes no ballots now.");
       paint();
       return;
     }
@@ -924,7 +936,7 @@ export async function renderVote(main, ctx) {
     state.error = "";
     state.info = "";
     paint();
-    announce("Confirm your passkey. Your choice is encrypted in this browser.");
+    announce(t("vote.confirmEncrypted", "Confirm with your passkey. This browser then closes your ballot."));
     try {
       const context = await loadBallotContext(api, election.id);
       const choices = rollupChoices(answers, context);
@@ -971,9 +983,9 @@ export async function renderVote(main, ctx) {
         message: res?.message || "",
       };
       state.recastSecret = null;
-      acceptReceipt(receipt, "Ballot cast. The receipt does not include your choice.");
+      acceptReceipt(receipt, t("vote.castDone", "You have voted. The receipt does not show how."));
     } catch (err) {
-      state.error = rollErrorText(err) || "The ballot was not accepted.";
+      state.error = rollErrorText(err) || t("vote.notAccepted", "The ballot was not accepted.");
       announce(state.error);
     } finally {
       state.busy = false;
@@ -1013,7 +1025,7 @@ export async function renderVote(main, ctx) {
     state.info = "";
     state.answersPreview = answers;
     paint();
-    announce("Confirm your passkey. Your choices will not appear on the receipt.");
+    announce(t("vote.confirmPasskey"));
 
     // Sealed ranked-choice: the full ranking is encrypted to the guardian
     // key; the one-hot ciphertext below carries the first choice only.
@@ -1112,7 +1124,7 @@ export async function renderVote(main, ctx) {
         const answer = await api(`/api/elections/${encodeURIComponent(election.id)}/vote`, { method: "POST", body, credentials: "omit" }).catch((err) => ({ message: err.message }));
         receipt = {
           ...draft,
-          message: `Passkey signature stored locally. The Node has no matching live election (${answer?.message || "sample"}). This receipt does not list your choices.`,
+          message: t("vote.sampleAccept", { error: answer?.message || t("vote.sampleAnswer", "sample") }),
         };
       } else {
         const { res, earlier } = await sendBallot(body, draft);
@@ -1128,14 +1140,14 @@ export async function renderVote(main, ctx) {
           pdfSha256: fromNode.pdfSha256 || null,
           pdfProtected: fromNode.pdfProtected !== false,
           integrity: fromNode.integrity || null,
-          message: res?.message || "The Node accepted the ballot for relay.",
+          message: res?.message || t("vote.accepted"),
         };
       }
       if (receipt.proofText) rememberProof(receipt.proofText);
       state.recastSecret = null;
-      acceptReceipt(receipt, "Ballot submitted. Receipt does not include your choices.");
+      acceptReceipt(receipt, t("vote.submitted"));
     } catch (err) {
-      state.error = onBehalfOf ? proxyErrorText(err) : err.message || "The relay rejected this ballot.";
+      state.error = onBehalfOf ? proxyErrorText(err) : err.message || t("vote.rejected");
       announce(state.error);
     } finally {
       state.busy = false;
@@ -1177,7 +1189,7 @@ function renderRollupReceipt(state, { h, api, announce, election, paint, recordV
       recordVoteReceipt(election.id, receipt);
       announce(describeRollupReceipt(receipt));
     } catch (err) {
-      state.error = err.message || "Could not check the ballot status.";
+      state.error = err.message || t("vote.statusFailed", "It could not be checked where your ballot stands.");
       announce(state.error);
     } finally {
       state.receiptBusy = false;
@@ -1191,9 +1203,9 @@ function renderRollupReceipt(state, { h, api, announce, election, paint, recordV
   return h(
     "section",
     { class: "receipt", "aria-labelledby": "receipt-heading" },
-    h("h2", { id: "receipt-heading", text: "Ballot receipt" }),
+    h("h2", { id: "receipt-heading", text: t("vote.receiptTitle") }),
     h("p", {
-      text: "Your ballot was encrypted in this browser and sent to the rollup. Only the final sum of all ballots is ever decrypted, by the guardians together. This receipt shows that your ballot is in that sum. It cannot show how you voted.",
+      text: t("vote.care.rollupReceipt", "Your ballot was closed in this browser and is on its way to Ethereum. Only the total of all ballots is ever opened, by the guardians together. This receipt shows that your ballot is in that total. It does not show how you voted."),
     }),
     receipt.mismatch ? h("div", { class: "notice notice-error", role: "alert" }, h("p", { text: t("vote.receiptMismatch") })) : null,
     h("p", { class: "notice", role: "status", text: canRecast(receipt) ? rejectedReceiptText(receipt) : describeRollupReceipt(receipt) }),
@@ -1218,25 +1230,25 @@ function renderRollupReceipt(state, { h, api, announce, election, paint, recordV
     h(
       "ul",
       { class: "meta-list" },
-      row("Cast", receipt.at),
-      row("L1 election", receipt.l1ElectionId),
-      row("Nullifier", receipt.nullifier, true),
-      row("Ballot commitment", receipt.commitment, true),
-      receipt.passKeyHash ? row("Vote pass key", receipt.passKeyHash, true) : null,
-      receipt.batchNumber != null ? row("Batch", String(receipt.batchNumber)) : null,
-      receipt.l1Tx ? row("L1 transaction", receipt.l1Tx, true) : null
+      row(t("vote.castAt", "Handed in"), receipt.at),
+      row(t("results.l1Election", "Number on Ethereum"), receipt.l1ElectionId),
+      row(t("vote.nullifier"), receipt.nullifier, true),
+      row(t("vote.commitment", "Number of the ballot"), receipt.commitment, true),
+      receipt.passKeyHash ? row(t("vote.passKey", "Key of the voting pass"), receipt.passKeyHash, true) : null,
+      receipt.batchNumber != null ? row(t("vote.batch", "Batch"), String(receipt.batchNumber)) : null,
+      receipt.l1Tx ? row(t("vote.l1Transaction", "Transaction on Ethereum"), receipt.l1Tx, true) : null
     ),
-    h("label", { class: "field", for: "receipt-proof-copy" }, "Copy-paste receipt"),
+    h("label", { class: "field", for: "receipt-proof-copy" }, t("vote.receiptToCopy", "Receipt to copy")),
     h("textarea", { id: "receipt-proof-copy", class: "proof-paste", readOnly: true, rows: 7, value: proof }),
     h(
       "div",
       { class: "cluster" },
-      h("button", { class: "btn", type: "button", text: "Copy receipt", onClick: () => copyText(proof, announce) }),
+      h("button", { class: "btn", type: "button", text: t("vote.device.copy"), onClick: () => copyText(proof, announce) }),
       h("button", {
         class: "btn btn-secondary",
         type: "button",
         disabled: Boolean(state.receiptBusy),
-        text: state.receiptBusy ? "Checking…" : "Check status",
+        text: state.receiptBusy ? t("common.checking") : t("vote.checkStatus", "Look again"),
         onClick: refresh,
       })
     )
@@ -1263,7 +1275,7 @@ function renderReceipt(state, { h, api, announce, election, paint, voteCopy, for
     event.preventDefault();
     if (state.emailBusy) return;
     if (!receipt.token) {
-      state.error = "This device only has a local receipt. The Node token is required to email a copy.";
+      state.error = t("vote.noTokenEmail", "This receipt is only on this device and cannot be sent by email.");
       announce(state.error);
       paintFromReceipt();
       return;
@@ -1273,8 +1285,8 @@ function renderReceipt(state, { h, api, announce, election, paint, voteCopy, for
     paintFromReceipt();
     try {
       const to = String(state.emailTo || "").trim();
-      if (!to) throw new Error("Type the address to send this receipt to.");
-      if (!state.emailOptIn) throw new Error("Tick the box to confirm you want a copy by email.");
+      if (!to) throw new Error(t("vote.typeAddress", "Which email address shall it go to?"));
+      if (!state.emailOptIn) throw new Error(t("vote.tickBox", "Tick the box to confirm you want a copy by email."));
       const res = await api("/api/receipts/email", {
         method: "POST",
         // Cookie-less: the send is not tied to the signed-in account.
@@ -1282,11 +1294,11 @@ function renderReceipt(state, { h, api, announce, election, paint, voteCopy, for
         body: { token: receipt.token, email: to, optIn: true },
       });
       state.info = res?.toHint
-        ? `Receipt token emailed to ${res.toHint}. The message does not list your choices or the nullifier.`
-        : "Receipt token emailed. The message does not list your choices or the nullifier.";
+        ? t("vote.emailedTo", "The receipt is on its way to {email}. It does not say how you voted.", { email: res.toHint })
+        : t("vote.emailed", "The receipt is on its way. It does not say how you voted.");
       announce(state.info);
     } catch (err) {
-      state.error = err.message || "Could not email this receipt.";
+      state.error = err.message || t("vote.emailFailed", "The receipt could not be sent.");
       announce(state.error);
     } finally {
       state.emailBusy = false;
@@ -1297,7 +1309,7 @@ function renderReceipt(state, { h, api, announce, election, paint, voteCopy, for
   async function onDownload() {
     if (state.downloadBusy) return;
     if (!receipt.token) {
-      state.error = "This device only has a local receipt. The Node token is required to download the PDF.";
+      state.error = t("vote.noTokenPdf", "This receipt is only on this device, and there is no PDF of it.");
       announce(state.error);
       paintFromReceipt();
       return;
@@ -1320,7 +1332,7 @@ function renderReceipt(state, { h, api, announce, election, paint, voteCopy, for
         } catch {
           data = null;
         }
-        throw new Error(data?.error || res.statusText || "PDF download failed");
+        throw new Error(data?.error || res.statusText || t("vote.pdfFailed", "The PDF could not be downloaded."));
       }
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
@@ -1331,9 +1343,9 @@ function renderReceipt(state, { h, api, announce, election, paint, voteCopy, for
       URL.revokeObjectURL(url);
       const sha = res.headers.get("x-pdf-sha256");
       if (sha) receipt.pdfSha256 = sha;
-      announce("Locked PDF downloaded. It cannot be edited and does not list your choices.");
+      announce(t("vote.pdfDone", "The PDF is downloaded. It does not say how you voted."));
     } catch (err) {
-      state.error = err.message || "Could not download the PDF.";
+      state.error = err.message || t("vote.pdfNotDownloaded", "The PDF could not be downloaded.");
       announce(state.error);
     } finally {
       state.downloadBusy = false;
@@ -1348,7 +1360,7 @@ function renderReceipt(state, { h, api, announce, election, paint, voteCopy, for
   return h(
     "section",
     { class: "receipt", "aria-labelledby": "receipt-heading" },
-    h("h2", { id: "receipt-heading", text: "Ballot receipt" }),
+    h("h2", { id: "receipt-heading", text: t("vote.receiptTitle") }),
     h(
       "p",
       {
@@ -1357,7 +1369,7 @@ function renderReceipt(state, { h, api, announce, election, paint, voteCopy, for
     ),
     h("p", {
       class: "field-hint",
-      text: "The PDF is encrypted and locked against modification. Printing and copying are allowed; editing is not. A changed file will not match the SHA-256 the Node recorded.",
+      text: t("vote.care.pdfLocked", "The PDF can be printed and copied, but not changed: the site knows its fingerprint, and a changed file no longer fits."),
     }),
     receipt.message ? h("p", { text: receipt.message }) : null,
     receipt.mismatch ? h("div", { class: "notice notice-error", role: "alert" }, h("p", { text: t("vote.receiptMismatch") })) : null,
@@ -1382,26 +1394,26 @@ function renderReceipt(state, { h, api, announce, election, paint, voteCopy, for
     h(
       "ul",
       { class: "meta-list" },
-      h("li", {}, h("span", { class: "lbl", text: "Recorded" }), h("span", { text: receipt.at || receipt.acceptedAtIso || "—" })),
-      h("li", {}, h("span", { class: "lbl", text: "Ballot hash" }), h("span", { class: "hex", text: receipt.ballotHash || "—" })),
-      h("li", {}, h("span", { class: "lbl", text: "Nullifier" }), h("span", { class: "hex", text: receipt.nullifier || "—" })),
-      h("li", {}, h("span", { class: "lbl", text: "PDF" }), h("span", { text: "Locked against modification" })),
+      h("li", {}, h("span", { class: "lbl", text: t("vote.recorded") }), h("span", { text: receipt.at || receipt.acceptedAtIso || "—" })),
+      h("li", {}, h("span", { class: "lbl", text: t("vote.ballotHash") }), h("span", { class: "hex", text: receipt.ballotHash || "—" })),
+      h("li", {}, h("span", { class: "lbl", text: t("vote.nullifier") }), h("span", { class: "hex", text: receipt.nullifier || "—" })),
+      h("li", {}, h("span", { class: "lbl", text: "PDF" }), h("span", { text: t("receipt.fixed.locked", "Protected against changes") })),
       receipt.pdfSha256
         ? h("li", {}, h("span", { class: "lbl", text: "PDF SHA-256" }), h("span", { class: "hex", text: receipt.pdfSha256 }))
         : null,
       receipt.passKeyHash
-        ? h("li", {}, h("span", { class: "lbl", text: "Vote pass key" }), h("span", { class: "hex", text: receipt.passKeyHash }))
+        ? h("li", {}, h("span", { class: "lbl", text: t("vote.passKey", "Key of the voting pass") }), h("span", { class: "hex", text: receipt.passKeyHash }))
         : null,
       resultsAreSealed(election)
         ? h("li", {}, h("span", { text: sealedUntilLabel(election, formatTime) }))
         : null,
       receipt.published === false
-        ? h("li", {}, h("span", { class: "lbl", text: "Public proof" }), h("span", { text: "Pending hour close" }))
+        ? h("li", {}, h("span", { class: "lbl", text: t("vote.publicProof", "Public proof") }), h("span", { text: t("receipt.fixed.hourOpen", "After the end of this hour") }))
         : receipt.published
-          ? h("li", {}, h("span", { class: "lbl", text: "Public proof" }), h("span", { text: "Disclosed" }))
+          ? h("li", {}, h("span", { class: "lbl", text: t("vote.publicProof", "Public proof") }), h("span", { text: t("vote.disclosed", "Made public") }))
           : null
     ),
-    h("label", { class: "field", for: "receipt-proof-copy" }, "Copy-paste proof"),
+    h("label", { class: "field", for: "receipt-proof-copy" }, t("vote.proofToCopy", "Proof to copy")),
     h("textarea", {
       id: "receipt-proof-copy",
       class: "proof-paste",
@@ -1415,7 +1427,7 @@ function renderReceipt(state, { h, api, announce, election, paint, voteCopy, for
       h("button", {
         class: "btn",
         type: "button",
-        text: "Copy proof",
+        text: t("vote.copyProof", "Copy proof"),
         onClick: () => {
           rememberProof(proof);
           return copyText(proof, announce);
@@ -1425,32 +1437,32 @@ function renderReceipt(state, { h, api, announce, election, paint, voteCopy, for
         class: "btn btn-secondary",
         type: "button",
         disabled: state.downloadBusy || !receipt.token,
-        text: state.downloadBusy ? "Preparing locked PDF…" : "Download locked PDF",
+        text: state.downloadBusy ? t("vote.preparingPdf", "Making the PDF…") : t("vote.downloadPdf", "Download as a PDF"),
         onClick: onDownload,
       }),
       h("a", {
         class: "btn btn-secondary",
         href: "/receipt",
         "data-nav": "",
-        text: "Open receipt check",
+        text: t("vote.openReceiptCheck", "Check a receipt"),
         onClick: () => rememberProof(proof),
       })
     ),
     h(
       "details",
       { class: "receipt-email-optin" },
-      h("summary", { text: "Optional: email a copy (off by default)" }),
+      h("summary", { text: t("vote.emailCopy", "Send me a copy by email (only if you want)") }),
       h(
         "form",
         { class: "stack receipt-email-form", onSubmit: onEmail },
         h("p", {
           class: "field-hint",
-          text: "Downloading the locked PDF or copying the proof keeps the receipt on this device only. An email puts the receipt token in your inbox and with your mail provider; anyone holding it can look this ballot up at /receipt. The message lists the election and the token only: no choices, no nullifier, no attachment. Nothing about the send is stored with the ballot.",
+          text: t("vote.care.emailWhat", "A receipt that you download or copy stays on this device. By email it also lies in your mailbox and with your mail provider, and whoever has it can look up at /receipt that this ballot counts. The email names the vote and the receipt, not how you voted. The site does not write down with the ballot that it was sent."),
         }),
         h(
           "label",
           { class: "field", for: "receipt-email" },
-          "Email address",
+          t("vote.emailAddress", "Email address"),
           h("input", {
             id: "receipt-email",
             name: "email",
@@ -1474,13 +1486,13 @@ function renderReceipt(state, { h, api, announce, election, paint, voteCopy, for
               state.emailOptIn = event.target.checked;
             },
           }),
-          " I understand, and want this receipt token emailed."
+          ` ${t("vote.emailAgree", "I understand that, and want the receipt by email.")}`
         ),
         h("button", {
           class: "btn btn-secondary",
           type: "submit",
           disabled: state.emailBusy || !receipt.token,
-          text: state.emailBusy ? "Sending…" : "Email me the receipt token",
+          text: state.emailBusy ? t("feedback.submitting") : t("vote.emailMe", "Send me the receipt"),
         })
       )
     )

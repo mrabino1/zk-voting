@@ -79,6 +79,16 @@ export class Rollups {
     const bal = await this.first.client?.accountBalance();
     return bal ? { account: this.first.client.account, ...lastsOnFirst(bal) } : null;
   }
+  /**
+   * Is this vote only for trying it out? True on every network but Ethereum itself, and for all votes
+   * on the first contract, which believes its operator. The voter has to know that before they vote.
+   */
+  practiceOf(election) {
+    if (!election?.rollup) return false;
+    if (!isV2(election)) return true;
+    const plan = election.rollup.plan ? JSON.parse(election.rollup.plan) : null;
+    return Number(plan?.chainId ?? this.second.client?.chainId ?? 0) !== 1;
+  }
   rollSummary(election) {
     return this.of(election).rollSummary(election);
   }

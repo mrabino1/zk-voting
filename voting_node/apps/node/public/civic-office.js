@@ -67,6 +67,7 @@ export function nextInOffice(view, election, now = Date.now() / 1000) {
     case "opening":
       return wait("opening", { done: view.guardians.filter((g) => g.sharesPosted).length, needed: view.threshold });
     default:
+      if (view.stage === "counted" && view.believed) return { tone: "done", text: t("civicOffice.care.countedPractice", "It is counted. The contract on this network believed this site without a proof, which is good for practice only.") };
       return { tone: OVER.has(view.stage) ? "done" : "wait", text: text(`next.${view.stage}`, { least: view.minBallots }) };
   }
 }

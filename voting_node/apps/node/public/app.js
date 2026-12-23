@@ -4,12 +4,14 @@
  */
 
 import { brandName } from "./brand.js";
-import { LOCALE_EVENT, t } from "./i18n.js";
+import { getLocale, LOCALE_EVENT, parts, t } from "./i18n.js";
 import { electionTypeLabel, resultsAreSealed, sealedUntilLabel } from "./election-type-ui.js";
 import { fetchWithStandbyRetry } from "./standby-retry.js";
 import { startRouter, navigate, currentRoute } from "./router.js";
 import * as wallet from "./passkey-wallet.js";
 import { renderRegister } from "./register.js";
+import { isDeviceVote } from "./ballot-v2.js";
+import { renderMessages } from "./messages.js";
 import { renderVote, SAMPLE_QUESTIONS } from "./vote.js";
 import { questionsOf, typeLabel } from "./ballot.js";
 import { renderElectionInfo, renderOptionInfo } from "./info.js";
@@ -37,12 +39,14 @@ import { renderEmailVerifyPage, renderProfilePage } from "./person-pages.js";
 import { renderPinManager } from "./pin-pad.js";
 import { renderApiKeysSection } from "./api-keys.js";
 import {
+  COMMUNITY_URL,
   applyAudienceChrome,
   audienceOf,
   homeDestination,
 } from "./audience.js";
-import { allowSampleRoll, footerMetaKey, namedVotingHost, paintClientHost, showsDemoChrome } from "./host-chrome.js";
-import { renderAbout, renderFaq, renderOffice, renderPublicHome, renderSignIn } from "./public-pages.js";
+import { allowSampleRoll, footerMetaKey, namedVotingHost, ownSite, paintClientHost, showsDemoChrome } from "./host-chrome.js";
+import { renderVoteDesk, renderVoteForm, renderVotes } from "./office-votes.js";
+import { renderAbout, renderFaq, renderPublicHome, renderSignIn } from "./public-pages.js";
 import { renderLandingPage } from "./landing.js";
 import { isLandingPreview, isSafeMode, loadSiteTheme } from "./site-theme.js";
 import { civicContestCard, contestGrid } from "./contests.js";
@@ -64,12 +68,12 @@ import {
 
 const VOTER_STORE_KEY = "zk-voting.voter.v1";
 
-const STATE_LABELS = {
-  0: "Created",
-  1: "Roll frozen",
-  2: "Open",
-  3: "Closed",
-  4: "Tallied",
+const STATE_KEYS = {
+  0: "status.election.created",
+  1: "status.election.rollFrozen",
+  2: "status.election.open",
+  3: "status.election.closed",
+  4: "status.election.tallied",
 };
 
 const STATE_CLASS = {
@@ -128,6 +132,8 @@ export function fill(node, ...children) {
 export async function api(path, options = {}) {
   const headers = {
     Accept: "application/json",
+    // What the site then sends by email is in the language of the page.
+    "X-Site-Language": getLocale(),
     ...(options.body != null ? { "Content-Type": "application/json" } : {}),
     ...(options.headers || {}),
   };
@@ -151,7 +157,7 @@ export async function api(path, options = {}) {
   }
   if (!res.ok) {
     const err = new Error(
-      data?.error || data?.message || data?.detail || res.statusText || "Request failed"
+      data?.error || data?.message || data?.detail || res.statusText || t("common.requestFailed")
     );
     err.status = res.status;
     err.data = data;
@@ -172,7 +178,7 @@ export function electionStateInfo(state) {
   const n = Number(state);
   return {
     code: Number.isFinite(n) ? n : 0,
-    label: STATE_LABELS[n] || `State ${state}`,
+    label: STATE_KEYS[n] ? t(STATE_KEYS[n]) : t("status.election.state", { state }),
     className: STATE_CLASS[n] || "status-created",
   };
 }
@@ -265,12 +271,12 @@ export function normalizeElection(raw, now = Math.floor(Date.now() / 1000)) {
           : null,
     aliases: Array.isArray(raw.aliases) ? raw.aliases.map((a) => String(a)) : [],
     links: raw.links || null,
-    title: raw.title || params.title || `Election ${id}`,
+    title: raw.title || params.title || t("sample.electionFallback", { id }),
     jurisdiction:
       raw.jurisdiction ||
       raw.jurisdictionName ||
       raw.jurisdictionLabel ||
-      (raw.jurisdictionId ? String(raw.jurisdictionId) : "Jurisdiction"),
+      (raw.jurisdictionId ? String(raw.jurisdictionId) : t("sample.jurisdictionFallback")),
     jurisdictionId: raw.jurisdictionId || params.jurisdictionId || null,
     state,
     startTime,
@@ -461,16 +467,20 @@ export function announce(message) {
 export function setTitle(page) {
   const named = page && page !== brandName();
   const clientHost = typeof document !== "undefined" && document.documentElement?.dataset?.clientHost === "1";
-  document.title = named ? `${page} — ${brandName()}` : clientHost ? brandName() : `${brandName()} — civic elections`;
+  document.title = named ? `${page} — ${brandName()}` : clientHost ? brandName() : t("chrome.titleHome");
   // Decorative top-bar breadcrumb (aria-hidden); the document title stays the accessible source.
   const crumb = typeof document.getElementById === "function" ? document.getElementById("topbar-crumb") : null;
-  if (crumb) crumb.textContent = named ? page : "Home";
+  // From here on both name this page, so another language must not bring back the words of index.html.
+  if (typeof document.querySelector === "function") document.querySelector("title")?.removeAttribute("data-i18n");
+  if (crumb) {
+    crumb.removeAttribute("data-i18n");
+    crumb.textContent = named ? page : t("chrome.home", "Home");
+  }
 }
 
 export function reasonLabel(code) {
   if (code == null || code === "") return null;
-  const n = Number(code);
-  return REASON_CODES[n] || String(code);
+  return REASON_CODES[Number(code)] ? t(`reasons.${REASON_CODES[Number(code)]}`) : String(code);
 }
 
 function voterKeys(election) {
@@ -483,29 +493,31 @@ function voterKeys(election) {
 
 function voterStatusForElection(election, me, store) {
   const keys = voterKeys(election);
-  if (keys.some((k) => store.votes[k])) return { key: "recorded", label: "Ballot recorded", className: "status-recorded" };
+  if (keys.some((k) => store.votes[k])) return { key: "recorded", label: t("status.voter.recorded"), className: "status-recorded" };
   const remote = keys.map((k) => me?.elections?.[k] || me?.statuses?.[k]).find(Boolean);
   if (remote) {
     const status = String(remote.status || remote).toLowerCase();
     if (status.includes("disqual")) {
       return {
         key: "disqualified",
-        label: `Disqualified${remote.reasonCode ? " · " + reasonLabel(remote.reasonCode) : ""}`,
+        label: remote.reasonCode
+          ? t("status.voter.disqualifiedReason", { reason: reasonLabel(remote.reasonCode) })
+          : t("status.voter.disqualified"),
         className: "status-disqualified",
       };
     }
-    if (status.includes("pending")) return { key: "pending", label: "Pending review", className: "status-pending" };
-    if (status.includes("eligible")) return { key: "eligible", label: "Eligible", className: "status-eligible" };
-    if (status.includes("register")) return { key: "registered", label: "Registered", className: "status-eligible" };
+    if (status.includes("pending")) return { key: "pending", label: t("status.voter.pending"), className: "status-pending" };
+    if (status.includes("eligible")) return { key: "eligible", label: t("status.voter.eligible"), className: "status-eligible" };
+    if (status.includes("register")) return { key: "registered", label: t("status.voter.registered"), className: "status-eligible" };
   }
   if (me?.disqualified || me?.isDisqualified) {
-    return { key: "disqualified", label: "Disqualified", className: "status-disqualified" };
+    return { key: "disqualified", label: t("status.voter.disqualified"), className: "status-disqualified" };
   }
   if (keys.some((k) => store.registrations[k])) {
-    if (election.state === 2) return { key: "eligible", label: "Eligible on this device", className: "status-eligible" };
-    return { key: "registered", label: "Registered on this device", className: "status-eligible" };
+    if (election.state === 2) return { key: "eligible", label: t("status.voter.eligibleDevice"), className: "status-eligible" };
+    return { key: "registered", label: t("status.voter.registeredDevice"), className: "status-eligible" };
   }
-  return { key: "not_registered", label: "Not registered", className: "status-created" };
+  return { key: "not_registered", label: t("status.voter.notRegistered"), className: "status-created" };
 }
 
 export async function loadElections() {
@@ -579,7 +591,28 @@ function applyHostChrome(config) {
     meta.setAttribute("data-i18n", key);
     meta.textContent = t(key);
   }
+  paintFooterAbout();
   paintClientHost(document, chromeHostConfig);
+}
+
+/**
+ * "What ZK Voting is…" in the footer. The server finds these links by the exact words around them
+ * in index.html, and may take one out (src/siteIdentity.mjs), so they cannot have marks there.
+ */
+function paintFooterAbout() {
+  const about = document.getElementById("footer-about");
+  if (!about) return;
+  const links = [...about.querySelectorAll("a")];
+  const forum = links.find((a) => a.getAttribute("href") === COMMUNITY_URL);
+  const site = links.find((a) => a !== forum);
+  if (forum) forum.textContent = t("chrome.forum", "community forum");
+  fill(
+    about,
+    site ? parts(t("chrome.whatIsThis", "What ZK Voting is and why it matters: {site}"), { site }) : null,
+    site && forum ? " · " : null,
+    forum ? parts(t("chrome.discuss", "Discuss it on the {forum}"), { forum }) : null
+  );
+  about.removeAttribute("lang");
 }
 
 function updateNav(route, me, extraNav = [], pollsEnabled = false) {
@@ -636,9 +669,9 @@ function electionCard(election, me, store) {
     election.state === 0 ||
     (election.state === 1 && election.electionTypeName === "vote" && Date.now() / 1000 < Number(election.startTime));
   const canRegister = rollOpen && vs.key === "not_registered";
-  const roll = `${election.participantCount} registered${
-    election.maxParticipants ? ` / cap ${election.maxParticipants}` : " (unlimited)"
-  }`;
+  const roll = election.maxParticipants
+    ? t("desk.rollCap", "{count} registered, at most {cap}", { count: election.participantCount, cap: election.maxParticipants })
+    : t("desk.rollUnlimited", "{count} registered", { count: election.participantCount });
   const card = civicContestCard(h, election, {
     formatTime,
     state: st,
@@ -646,27 +679,27 @@ function electionCard(election, me, store) {
     href: `/vote/${encodeURIComponent(election.id)}`,
     sealedText: resultsAreSealed(election) ? sealedUntilLabel(election, formatTime) : "",
     roll,
-    foot: canVote ? "Open · mark a ballot" : vs.label,
+    foot: canVote ? t("desk.openMark", "Open: you can vote") : vs.label,
     actions: [
       canVote
-        ? h("a", { class: "btn", href: `/vote/${encodeURIComponent(election.id)}`, "data-nav": "", text: "Mark ballot" })
+        ? h("a", { class: "btn", href: `/vote/${encodeURIComponent(election.id)}`, "data-nav": "", text: t("desk.markBallot", "Vote") })
         : vs.key === "recorded"
-          ? h("a", { class: "btn btn-secondary", href: `/vote/${encodeURIComponent(election.id)}`, "data-nav": "", text: "View receipt" })
-          : h("a", { class: "btn btn-secondary", href: `/vote/${encodeURIComponent(election.id)}`, "data-nav": "", text: election.state === 2 ? "Open ballot" : "Election detail" }),
+          ? h("a", { class: "btn btn-secondary", href: `/vote/${encodeURIComponent(election.id)}`, "data-nav": "", text: t("desk.viewReceipt", "See my receipt") })
+          : h("a", { class: "btn btn-secondary", href: `/vote/${encodeURIComponent(election.id)}`, "data-nav": "", text: election.state === 2 ? t("desk.openBallot", "Open the ballot") : t("desk.electionDetail", "More about it") }),
       canRegister
-        ? h("a", { class: "btn btn-secondary", href: `/register?election=${encodeURIComponent(election.id)}`, "data-nav": "", text: "Register" })
+        ? h("a", { class: "btn btn-secondary", href: `/register?election=${encodeURIComponent(election.id)}`, "data-nav": "", text: t("chrome.navRegister") })
         : null,
       h("a", {
         class: election.state >= 4 ? "btn" : "btn btn-secondary",
         href: `/elections/${encodeURIComponent(election.id)}/results`,
         "data-nav": "",
-        text: resultsAreSealed(election) ? t("results.sealedStatus") : election.state >= 4 ? "Results" : "Results status",
+        text: resultsAreSealed(election) ? t("results.sealedStatus") : election.state >= 4 ? t("vote.results") : t("results.resultsStatus"),
       }),
       h("a", {
         class: "btn btn-secondary",
         href: `/elections/${encodeURIComponent(election.id)}/info`,
         "data-nav": "",
-        text: "Info",
+        text: t("elections.info", "Info"),
       }),
     ],
   });
@@ -682,6 +715,10 @@ function electionGrid(elections, me, store, emptyText) {
   return contestGrid(h, elections.map((election) => electionCard(election, me, store)));
 }
 
+/** What this site offers (src/signInWays.mjs), and whether one of these votes asks for a PIN. */
+const offers = (way) => chromeHostConfig?.auth?.[way] !== false;
+const wantsPin = (elections) => elections.some((e) => Number(e.state) < 3 && !isDeviceVote(e));
+
 /**
  * The voter's to-do list, in the order they do it. Each item is done or not, with
  * one link to where it gets done. Mirrors what the ballot page checks before casting.
@@ -694,50 +731,55 @@ function readinessSteps({ me, walletRecord, yours, store }) {
   const onRoll = yours.length > 0;
   const openForMe = yours.filter((e) => e.state === 2 && !["disqualified", "recorded"].includes(voterStatusForElection(e, me, store).key));
   const steps = [
-    {
+    offers("emailLogin") && {
       id: "email",
       done: emailOk,
-      text: emailOk ? `Email verified (${identity.primaryEmail || "on file"}).` : "Verify your email. Sign-in codes and receipts go there.",
+      text: emailOk ? t("desk.emailVerified", "Your email address is confirmed ({email}).", { email: identity.primaryEmail || t("desk.onFile", "on file") }) : t("desk.verifyEmail", "Confirm your email address. Codes and receipts go there."),
       href: "/verify",
-      cta: "Verify email",
+      cta: t("chrome.navVerify"),
     },
     {
       id: "passkey",
       done: passkeyOk,
       text: passkeyOk
-        ? "Passkey ready on this device."
+        ? t("desk.passkeyReady", "This device has your passkey.")
         : walletRecord?.staleWrap
-          ? "This device has an old passkey. Reset it and create a new one."
-          : "Create a passkey on this device. It keeps your ballot secret and proves it is yours.",
+          ? t("desk.passkeyOld", "The passkey on this device is from an old version. Make a new one.")
+          : t("desk.care.createPasskey", "Make a passkey on this device. It keeps your ballot secret and shows that it is valid."),
       href: "/register",
-      cta: walletRecord?.staleWrap ? "Reset passkey" : "Create passkey",
+      cta: walletRecord?.staleWrap ? t("passkey.reset", "Make a new passkey") : t("register.createPasskey"),
     },
-    {
+    wantsPin(yours) && {
       id: "pin",
       done: pinOk,
-      text: pinOk ? "Vote PIN set." : "Set a 4–8 digit vote PIN. You tap it on a shuffled keypad when you cast.",
+      text: pinOk ? t("desk.pinSet", "Your vote PIN is set.") : t("desk.setPin", "Set a vote PIN of 4 to 8 digits. For some polls you tap it when you hand in your ballot."),
       href: "#vote-pin",
-      cta: "Set PIN",
+      cta: t("desk.setPinButton", "Set a PIN"),
     },
     {
       id: "register",
       done: onRoll,
       text: onRoll
-        ? `On the roll for ${yours.length} election${yours.length === 1 ? "" : "s"}.`
-        : "Register for an election so you are on its voter roll.",
+        ? (yours.length === 1
+            ? t("desk.onOneRoll", "You are on the roll of one vote.")
+            : t("desk.onRolls", "You are on the roll of {count} votes.", { count: yours.length }))
+        : t("desk.registerFirst", "Register for a vote, so that you are on its roll."),
       href: "#more-heading",
-      cta: "Find an election",
+      cta: t("desk.findElection", "Find a vote"),
     },
-  ];
+  ].filter(Boolean);
   const ready = steps.every((st) => st.done);
   let vote;
   if (openForMe.length) {
+    const titles = openForMe.map((e) => e.title).join(", ");
     vote = {
       id: "vote",
       done: false,
-      text: `${openForMe.length} ballot${openForMe.length === 1 ? " is" : "s are"} open for you: ${openForMe.map((e) => e.title).join(", ")}.`,
+      text: openForMe.length === 1
+        ? t("desk.oneBallotOpen", "You can vote now: {titles}.", { titles })
+        : t("desk.ballotsOpen", "You can vote now, in {count} votes: {titles}.", { count: openForMe.length, titles }),
       href: `/vote/${encodeURIComponent(openForMe[0].id)}`,
-      cta: "Vote now",
+      cta: t("desk.voteNow", "Vote now"),
       primary: true,
     };
   } else {
@@ -748,8 +790,8 @@ function readinessSteps({ me, walletRecord, yours, store }) {
       id: "vote",
       done: false,
       text: upcoming
-        ? `No ballot is open for you right now. Next: ${upcoming.title} opens ${formatTime(upcoming.startTime)}.`
-        : "No ballot is open for you right now.",
+        ? t("desk.noneOpenNext", "You cannot vote on anything right now. Next: {title}, from {when}.", { title: upcoming.title, when: formatTime(upcoming.startTime) })
+        : t("desk.noneOpen", "You cannot vote on anything right now."),
       href: null,
       cta: null,
     };
@@ -768,7 +810,7 @@ function renderReadiness(bundle, yours) {
       h(
         "span",
         { class: "ready-text" },
-        h("span", { class: "visually-hidden", text: st.done ? "Done: " : st.href ? "To do: " : "Status: " }),
+        h("span", { class: "visually-hidden", text: `${st.done ? t("desk.stepDone", "Done:") : st.href ? t("desk.stepTodo", "To do:") : t("desk.stepStatus", "Status:")} ` }),
         st.text
       ),
       !st.done && st.href
@@ -783,6 +825,7 @@ function renderReadiness(bundle, yours) {
                     event.preventDefault();
                     const target = document.getElementById(st.href.slice(1));
                     if (!target) return;
+                    if (target.closest("details")) target.closest("details").open = true;
                     target.scrollIntoView({ block: "start", behavior: "smooth" });
                     target.focus({ preventScroll: true });
                   },
@@ -794,14 +837,17 @@ function renderReadiness(bundle, yours) {
   return h(
     "section",
     { class: "panel ready-panel", "aria-labelledby": "ready-heading" },
-    h("h2", { id: "ready-heading", text: ready ? "You are ready to vote" : "Get ready to vote" }),
+    h("h2", { id: "ready-heading", text: ready ? t("desk.ready", "You are ready to vote") : t("desk.getReady", "Before you can vote") }),
     h("p", {
       class: "field-hint",
-      text: ready ? "Everything is set up on this device." : `${done} of ${steps.length} done. Do these once; then voting takes about a minute.`,
+      text: ready ? t("desk.readyText", "Everything is set up on this device.") : t("desk.progress", "{done} of {total} done. You do this once; then voting takes about a minute.", { done, total: steps.length }),
     }),
     h("ol", { class: "ready-list" }, ...steps.map((st, i) => (ready ? null : item(st, i + 1))).filter(Boolean), item(vote, steps.length + 1))
   );
 }
+
+/** Whether the reader has unfolded their account; it stays so when the page is drawn anew. */
+let accountOpen = false;
 
 function renderDesk(main, route, bundle) {
   const { elections, source, me, walletRecord, store, outcomeSubscriptions } = bundle;
@@ -818,21 +864,21 @@ function renderDesk(main, route, bundle) {
     h(
       "div",
       { class: "page-head" },
-      h("p", { class: "kicker", text: "My desk" }),
-      h("h1", { text: signedIn ? "Your elections" : "Sign in to your desk" }),
+      h("p", { class: "kicker", text: t("chrome.navDesk") }),
+      h("h1", { text: signedIn ? t("desk.title", "Your votes") : t("desk.signInTitle", "Sign in to see your votes") }),
       h(
         "p",
         { class: "lede" },
         signedIn
-          ? `Signed in as ${me.user.handle}. Get set up once, then vote in the elections you are registered for. Your choices are never shown here or on any receipt.`
-          : "Sign in to see the elections you are registered for, your ballots and your receipts."
+          ? t("desk.care.lede", "You are signed in as {handle}. Nobody can see here, or on a receipt, how you voted.", { handle: me.user.handle })
+          : t("desk.signInLede", "Then you see what you can vote on, and your receipts.")
       ),
       source === "sample"
         ? h(
             "div",
             { class: "notice", role: "status" },
             h("p", {
-              text: "Showing the built-in sample roll because /api/elections is not available. When the Node API is up, this list is the live calendar.",
+              text: t("desk.sampleRoll", "These votes are made up: this demo has none of its own right now."),
             })
           )
         : null,
@@ -840,16 +886,16 @@ function renderDesk(main, route, bundle) {
         ? h(
             "div",
             { class: "cta-row" },
-            h("a", { class: "btn btn-secondary", href: "/receipt", "data-nav": "", text: "Check a receipt" }),
-            h("a", { class: "btn btn-secondary", href: "/elections", "data-nav": "", text: "All results" }),
-            h("a", { class: "btn btn-secondary", href: "/outcomes", "data-nav": "", text: "Outcomes monitor" }),
+            h("a", { class: "btn btn-secondary", href: "/receipt", "data-nav": "", text: t("home.checkReceipt", "Check a receipt") }),
+            h("a", { class: "btn btn-secondary", href: "/elections", "data-nav": "", text: t("desk.allResults", "All results") }),
+            h("a", { class: "btn btn-secondary", href: "/outcomes", "data-nav": "", text: t("outcomes.monitor", "Results that were checked") }),
             audienceOf(me) === "officer"
-              ? h("a", { class: "btn btn-secondary", href: "/office", "data-nav": "", text: "Admin hub" })
+              ? h("a", { class: "btn btn-secondary", href: "/office", "data-nav": "", text: t("home.adminHub", "Votes and polls") })
               : null,
             h("button", {
               class: "btn btn-secondary",
               type: "button",
-              text: "Sign out",
+              text: t("signin.signOut"),
               onClick: async () => {
                 await logout();
                 navigate("/");
@@ -859,52 +905,57 @@ function renderDesk(main, route, bundle) {
         : null
     ),
     signedIn ? null : h("div", { id: "sign-in-root" }),
+    signedIn ? renderMessages(h, { api, notices: bundle.notices, prefs: bundle.messagePrefs, onRefresh: refresh }) : null,
     signedIn ? renderReadiness(bundle, yours) : null,
     h(
       "section",
       { "aria-labelledby": "yours-heading" },
-      h("h2", { id: "yours-heading", text: "Elections you are on" }),
+      h("h2", { id: "yours-heading", text: t("desk.yours", "Votes that you are registered for") }),
       electionGrid(
         yours,
         me,
         store,
         signedIn
-          ? "You are not on a roll for any published election yet. Register for one below."
-          : "Sign in to see elections you are registered or eligible for."
+          ? t("desk.noneYours", "You are not registered for a vote yet. You can register for one below.")
+          : t("desk.signInYours", "Sign in to see the votes that you are registered for.")
       )
     ),
     h(
       "section",
       { "aria-labelledby": "more-heading" },
-      h("h2", { id: "more-heading", tabindex: "-1", text: "Other elections you can join" }),
-      electionGrid(others, me, store, "No other published elections on this Node.")
-    ),
-    h(
-      "section",
-      { "aria-labelledby": "identity-heading" },
-      h("h2", { id: "identity-heading", text: "Your identity and sign-in methods" }),
-      renderDeviceStatus(walletRecord, me, store, { api, onRefresh: refresh })
-    ),
-    h(
-      "section",
-      { "aria-labelledby": "outcome-sub-heading" },
-      h("h2", { id: "outcome-sub-heading", text: "Official outcome reports" }),
-      h("p", {
-        text: "Optional. Get the official results PDF by email once voting has ended and the final tally is posted. Voting never subscribes you.",
-      }),
-      renderOutcomeSubscriptions(outcomeSubscriptions, { h, api, onRefresh: refresh })
+      h("h2", { id: "more-heading", tabindex: "-1", text: t("desk.others", "Other votes that you can register for") }),
+      electionGrid(others, me, store, t("desk.noOthers", "There are no other votes here."))
     ),
     signedIn
       ? h(
           "details",
+          { class: "desk-advanced", id: "account", open: accountOpen, onToggle: (event) => (accountOpen = event.target.open) },
+          h("summary", {}, h("h2", { text: t("desk.identity", "Your account and how you sign in") })),
+          renderDeviceStatus(walletRecord, me, store, { api, onRefresh: refresh, pin: wantsPin(yours) })
+        )
+      : null,
+    offers("emailLogin")
+      ? h(
+          "details",
           { class: "desk-advanced" },
-          h("summary", { text: "Advanced: API keys for bots and integrations" }),
+          h("summary", {}, h("h2", { text: t("desk.reports", "Official results by email") })),
+          h("p", {
+            text: t("desk.reportsText", "If you want, you get the official result as a PDF when a vote is counted. Voting alone never signs you up for it."),
+          }),
+          renderOutcomeSubscriptions(outcomeSubscriptions, { h, api, onRefresh: refresh })
+        )
+      : null,
+    signedIn
+      ? h(
+          "details",
+          { class: "desk-advanced" },
+          h("summary", {}, h("h2", { text: t("desk.advanced", "For programs: API keys") })),
           renderApiKeysSection(h, { api, keys: bundle.apiKeys, onRefresh: refresh })
         )
       : null,
     h("p", {
       class: "field-hint",
-      text: "Public turnout and vote proofs publish once an hour, after that hour closes, so nobody can match a person leaving a voting place to a ballot.",
+      text: t("desk.care.hourly", "How many have voted in a poll is published once an hour, when the hour is over. So nobody who sees you leave can tell which ballot is yours."),
     }),
     ].filter(Boolean)
   );
@@ -912,7 +963,7 @@ function renderDesk(main, route, bundle) {
   if (signInRoot) {
     signInRoot.setAttribute(
       "data-lede",
-      "Returning users: any bound email or passkey, Ethereum, a smart-card reader, or a license/passport. MFA codes go to your primary email unless you sign in with a specific address. First-time registration is on Identify yourself."
+      t("desk.signInPanel", "Use the way that you registered with.")
     );
     mountSignInPanel(signInRoot);
   }
@@ -925,12 +976,12 @@ function renderOutcomeSubscriptions(payload, { h, api, onRefresh } = {}) {
       ? payload
       : [];
   if (!payload) {
-    return h("p", { class: "field-hint", text: "Sign in to manage official outcome PDFs for contests you vote in." });
+    return h("p", { class: "field-hint", text: t("desk.reportsSignIn", "Sign in to choose the votes whose official result you want.") });
   }
   if (!rows.length) {
     return h("p", {
       class: "field-hint",
-      text: "No outcome subscriptions yet. Voting does not subscribe you; subscribe to a contest here if you want its official PDF. You can also verify a PDF at /outcomes/verify.",
+      text: t("desk.noReports", "You have not asked for any result yet. Voting alone does not sign you up. You can check a PDF that you have at /outcomes/verify."),
     });
   }
   return h(
@@ -943,7 +994,7 @@ function renderOutcomeSubscriptions(payload, { h, api, onRefresh } = {}) {
         h("p", { text: row.electionTitle || row.electionId }),
         h(
           "p",
-          { class: "field-hint", text: row.subscribed ? "Subscribed." : "Unsubscribed — you will not be emailed this official PDF." }
+          { class: "field-hint", text: row.subscribed ? t("desk.subscribed", "You get the result by email.") : t("desk.unsubscribed", "You do not get this result by email any more.") }
         ),
         h(
           "div",
@@ -951,7 +1002,7 @@ function renderOutcomeSubscriptions(payload, { h, api, onRefresh } = {}) {
           h("button", {
             class: "btn btn-secondary",
             type: "button",
-            text: row.subscribed ? "Unsubscribe" : "Subscribe",
+            text: row.subscribed ? t("desk.unsubscribe", "Do not send it") : t("desk.subscribe", "Send me the result"),
             onClick: async () => {
               try {
                 await api(`/api/me/outcome-subscriptions/${encodeURIComponent(row.electionId)}`, {
@@ -960,7 +1011,7 @@ function renderOutcomeSubscriptions(payload, { h, api, onRefresh } = {}) {
                 });
                 await onRefresh?.();
               } catch (err) {
-                announce(err.message || "Could not update subscription.");
+                announce(err.message || t("desk.subscriptionFailed", "That could not be changed."));
               }
             },
           }),
@@ -968,14 +1019,14 @@ function renderOutcomeSubscriptions(payload, { h, api, onRefresh } = {}) {
             ? h("a", {
                 class: "btn",
                 href: `/api/outcomes/reports/${encodeURIComponent(row.electionId)}/pdf`,
-                text: "Download official PDF",
+                text: t("outcomes.downloadPdf", "Download the official PDF"),
               })
             : null,
           h("a", {
             class: "btn btn-secondary",
             href: "/outcomes/verify",
             "data-nav": "",
-            text: "Verify a PDF",
+            text: t("desk.verifyPdf", "Check a PDF"),
           })
         )
       )
@@ -995,26 +1046,31 @@ function aspectPreview(election, h) {
   );
 }
 
-function renderDeviceStatus(walletRecord, me, store, { api, onRefresh } = {}) {
+function renderDeviceStatus(walletRecord, me, store, { api, onRefresh, pin = true } = {}) {
   const nReg = Object.keys(store.registrations).length;
   const nVote = Object.keys(store.votes).length;
   const identity = me?.identity;
   const signedIn = Boolean(me?.user);
+  const used = identity?.passkeyCount || 0;
+  const cap = identity?.caps?.passkeys || 5;
   const rows = [
-    h("dt", { text: "Passkeys" }),
+    h("dt", { text: t("identity.passkeys", "Passkeys") }),
     h("dd", {
       text: identity
-        ? `${identity.passkeyCount || 0}/${identity.caps?.passkeys || 5} on this person` +
-          (walletRecord?.staleWrap ? " · this device has a v1 wrap — reset required" : walletRecord ? " · this device has a wrap" : "")
-        : walletRecord?.staleWrap
-          ? "v1 wrap — reset required"
+        ? walletRecord?.staleWrap
+          ? t("desk.passkeysOldWrap", "{used} of {cap}; the one on this device is from an old version, make a new one", { used, cap })
           : walletRecord
-            ? "Present on this device"
-            : "Not created",
+            ? t("desk.passkeysWrap", "{used} of {cap}; one is on this device", { used, cap })
+            : t("desk.passkeysUsed", "{used} of {cap}", { used, cap })
+        : walletRecord?.staleWrap
+          ? t("desk.oldWrap", "From an old version: make a new one")
+          : walletRecord
+            ? t("desk.wrapHere", "On this device")
+            : t("desk.noWrap", "None"),
     }),
-    h("dt", { text: "Identity commitment" }),
+    h("dt", { "data-technical": "", text: t("register.identityCommitment") }),
     h("dd", { class: walletRecord ? "hex" : "", text: walletRecord?.identityCommitment || "—" }),
-    h("dt", { text: "Local address" }),
+    h("dt", { "data-technical": "", text: t("desk.localAddress", "Address of this device") }),
     h(
       "dd",
       {},
@@ -1022,28 +1078,28 @@ function renderDeviceStatus(walletRecord, me, store, { api, onRefresh } = {}) {
         ? [h("code", { text: walletRecord.address }), " ", h("span", { class: "field-hint", text: `(${walletRecord.addressScheme})` })]
         : "—"
     ),
-    h("dt", { text: "Active Ethereum address" }),
-    h("dd", { class: me?.identity?.activeEthAddress ? "hex" : "", text: me?.identity?.activeEthAddress || "—" }),
-    h("dt", { text: "Primary email" }),
+    ...(offers("web3Login") || me?.identity?.activeEthAddress
+      ? [h("dt", { text: t("register.activeEthTitle") }), h("dd", { class: me?.identity?.activeEthAddress ? "hex" : "", text: me?.identity?.activeEthAddress || "—" })]
+      : []),
+    h("dt", { text: t("verifyEmail.primary", "Main email address") }),
     h("dd", { text: identity?.primaryEmail || "—" }),
-    h("dt", { text: "Vote PIN" }),
-    h("dd", { text: identity?.pinBound ? "Set — scrambled keypad at ballot submit" : "Not set — required before you vote" }),
-    h("dt", { text: "Verified methods" }),
+    ...(pin || identity?.pinBound ? [h("dt", { text: t("pin.title", "Vote PIN") }), h("dd", { text: identity?.pinBound ? t("desk.pinIsSet", "Set") : t("desk.pinNotSet", "Not set; some polls ask for it") })] : []),
+    h("dt", { text: t("desk.methods", "Ways to sign in that are confirmed") }),
     h(
       "dd",
       {
         text: me?.identity?.authMethods?.length
-          ? me.identity.authMethods.map((m) => (m.type === "email" && m.primary ? "email (primary)" : m.type)).join(", ")
+          ? me.identity.authMethods.map((m) => (m.type === "email" && m.primary ? t("desk.emailPrimary", "email (main address)") : m.type)).join(", ")
           : "—",
       }
     ),
-    h("dt", { text: "Local roll receipts" }),
+    h("dt", { "data-technical": "", text: t("desk.rollReceipts", "Registrations kept on this device") }),
     h("dd", { text: String(nReg) }),
-    h("dt", { text: "Local ballot receipts" }),
+    h("dt", { "data-technical": "", text: t("desk.ballotReceipts", "Receipts kept on this device") }),
     h("dd", { text: String(nVote) }),
   ];
   if (me?.status) {
-    rows.push(h("dt", { text: "Node /api/me" }), h("dd", { text: String(me.status) }));
+    rows.push(h("dt", { "data-technical": "", text: t("desk.nodeStatus", "Answer of the server (/api/me)") }), h("dd", { text: String(me.status) }));
   }
 
   const ui = deskIdentityUi;
@@ -1055,19 +1111,18 @@ function renderDeviceStatus(walletRecord, me, store, { api, onRefresh } = {}) {
     try {
       await fn();
     } catch (err) {
-      ui.error = err.message || "Request failed.";
+      ui.error = err.message || t("desk.requestFailed", "That did not work.");
     } finally {
       ui.busy = false;
       if (onRefresh) await onRefresh();
     }
   }
 
-  // Everyday facts first; commitments, local addresses and counters are for the curious.
-  const TECH = new Set(["Identity commitment", "Local address", "Local roll receipts", "Local ballot receipts", "Node /api/me"]);
+  // Everyday facts first; commitments, local addresses and counters (data-technical) are for the curious.
   const everyday = [];
   const technical = [];
   for (let i = 0; i < rows.length; i += 2) {
-    (TECH.has(rows[i].textContent) ? technical : everyday).push(rows[i], rows[i + 1]);
+    (rows[i].hasAttribute("data-technical") ? technical : everyday).push(rows[i], rows[i + 1]);
   }
   return h(
     "div",
@@ -1076,17 +1131,17 @@ function renderDeviceStatus(walletRecord, me, store, { api, onRefresh } = {}) {
     h(
       "details",
       { class: "tech-details" },
-      h("summary", { text: "Technical details" }),
+      h("summary", { text: t("desk.technical", "Technical details") }),
       h("dl", { class: "status-dl" }, ...technical),
       h("p", { class: "field-hint", text: identityCapNote(identity) }),
-      h("p", { class: "field-hint", text: wallet.PRODUCTION_ADDRESS_NOTE })
+      h("p", { class: "field-hint", text: wallet.productionAddressNote() })
     ),
     signedIn
       ? [
-          h("h3", { text: "Emails" }),
+          h("h3", { text: t("identity.emails", "Email addresses") }),
           h("p", {
             class: "field-hint",
-            text: "Green means verified. Red means the address is not verified yet. Add an address on Profile, then enter the code on Verify email.",
+            text: t("desk.emailsHelp", "Green: confirmed. Red: not confirmed yet. You add an address under Profile and confirm it with a code."),
           }),
           renderEmailAccounts(h, identity, {
             busy: ui.busy,
@@ -1096,48 +1151,55 @@ function renderDeviceStatus(walletRecord, me, store, { api, onRefresh } = {}) {
           h(
             "div",
             { class: "toolbar" },
-            h("a", { class: "btn btn-secondary", href: "/profile", "data-nav": "", text: "Profile" }),
-            h("a", { class: "btn", href: "/verify", "data-nav": "", text: "Verify email" })
+            h("a", { class: "btn btn-secondary", href: "/profile", "data-nav": "", text: t("chrome.navProfile") }),
+            h("a", { class: "btn", href: "/verify", "data-nav": "", text: t("chrome.navVerify") })
           ),
-          h("h3", { text: "Passkeys" }),
+          h("h3", { text: t("identity.passkeys", "Passkeys") }),
           renderPasskeyAccounts(h, identity, {
             busy: ui.busy,
             onRemove: (row) => run(() => removePasskey(api, row.credentialId || row.id)),
           }),
           atPasskeyCap(identity)
-            ? h("p", { class: "notice notice-warn", text: "Passkey cap reached (5). Remove one before registering another." })
-            : h("p", { class: "field-hint", text: "Add another passkey on Identify yourself. Any of your passkeys can sign in." }),
-          h("h3", { text: "Ethereum addresses" }),
-          h("p", {
-            class: "field-hint",
-            text: "Each extra wallet must sign a challenge. Exactly one address is active for gasless ops. The vote leaf is still the identity commitment.",
-          }),
-          renderEthAccounts(h, identity, {
-            busy: ui.busy,
-            onActive: (row) => run(() => setActiveEthAddress(api, row.address)),
-          }),
-          h(
+            ? h("p", { class: "notice notice-warn", text: t("desk.passkeyCap", "You have 5 passkeys, and more are not possible. Remove one to add another.") })
+            : h("p", { class: "field-hint", text: t("desk.addPasskey", "You can sign in with any of your passkeys. Add one on another device, so that you are not locked out when this one is lost.") }),
+          // What the site does not offer is shown only to somebody who has it already.
+          offers("web3Login") || identity?.ethAccounts?.length ? h("h3", { text: t("identity.addresses", "Ethereum addresses") }) : null,
+          offers("web3Login") || identity?.ethAccounts?.length
+            ? h("p", {
+                class: "field-hint",
+                text: t("desk.addressesHelp", "Each address was confirmed with a signature of its wallet. One of them is in use. None of them has anything to do with your ballot."),
+              })
+            : null,
+          offers("web3Login") || identity?.ethAccounts?.length
+            ? renderEthAccounts(h, identity, {
+                busy: ui.busy,
+                onActive: (row) => run(() => setActiveEthAddress(api, row.address)),
+              })
+            : null,
+          offers("web3Login") && h(
             "div",
             { class: "toolbar" },
             h("button", {
               class: "btn btn-secondary",
               type: "button",
               disabled: Boolean(ui.busy),
-              text: "Verify another wallet",
+              text: t("desk.verifyWallet", "Add a wallet"),
               onClick: () =>
                 run(async () => {
                   await registerEthAccount(api, { source: "web3" });
-                  ui.info = "Wallet verified.";
+                  ui.info = t("desk.walletVerified", "The wallet is on your account now.");
                 }),
             })
           ),
-          h("h3", { text: "Smart cards and driver’s licenses" }),
-          h("p", {
-            class: "field-hint",
-            text: "Civil officers may revoke a card or license when that registration has expired. Bind additional IDs on Identify yourself.",
-          }),
-          renderCivicCredentials(h, identity, { busy: ui.busy }),
-          h(
+          identity?.smartCardCount || identity?.civicIdCount ? h("h3", { text: t("identity.cardsHeading", "Cards, licences and passports") }) : null,
+          identity?.smartCardCount || identity?.civicIdCount
+            ? h("p", {
+                class: "field-hint",
+                text: t("desk.cardsHelp", "The election office can refuse a card or licence that has expired."),
+              })
+            : null,
+          identity?.smartCardCount || identity?.civicIdCount ? renderCivicCredentials(h, identity, { busy: ui.busy }) : null,
+          (pin || identity?.pinBound) && h(
             "div",
             { id: "vote-pin", tabindex: "-1" },
             renderPinManager(h, {
@@ -1158,7 +1220,7 @@ function renderDeviceStatus(walletRecord, me, store, { api, onRefresh } = {}) {
     h(
       "div",
       { class: "toolbar" },
-      h("a", { class: "btn", href: "/register", "data-nav": "", text: walletRecord ? "Review identity" : "Identify yourself" })
+      h("a", { class: "btn", href: "/register", "data-nav": "", text: walletRecord ? t("desk.reviewIdentity", "Look at my account") : t("register.title") })
     )
   );
 }
@@ -1168,8 +1230,8 @@ const deskIdentityUi = { error: "", info: "", busy: false };
 function renderNotFound(main, route, me) {
   const home = homeDestination(audienceOf(me));
   main.replaceChildren(
-    h("div", { class: "page-head" }, h("h1", { text: "Page not found" }), h("p", { text: `No voter page at ${route.path}.` })),
-    h("p", {}, h("a", { class: "btn", href: home, "data-nav": "", text: "Return home" }))
+    h("div", { class: "page-head" }, h("h1", { text: t("common.pageNotFound") }), h("p", { text: t("common.noPageAt", { path: route.path }) })),
+    h("p", {}, h("a", { class: "btn", href: home, "data-nav": "", text: t("common.returnHome", "To the front page") }))
   );
 }
 
@@ -1181,7 +1243,13 @@ async function loadDeskBundle() {
   ]);
   let outcomeSubscriptions = null;
   let apiKeys = { apiKeys: [] };
+  let notices = [];
+  let messagePrefs = null;
   if (me?.user) {
+    [notices, messagePrefs] = await Promise.all([
+      api("/api/notifications").then((r) => r.notifications || [], () => []),
+      api("/api/me/notification-prefs").catch(() => null),
+    ]);
     try {
       outcomeSubscriptions = await api("/api/me/outcome-subscriptions");
     } catch {
@@ -1200,6 +1268,8 @@ async function loadDeskBundle() {
     walletRecord,
     outcomeSubscriptions,
     apiKeys,
+    notices,
+    messagePrefs,
     store: readVoterStore(),
   };
 }
@@ -1217,10 +1287,19 @@ async function renderHome(main, context, bundle) {
   renderPublicHome(main, context, bundle);
 }
 
+/** Pages for whoever runs the site: in English only, and a screen reader has to know. */
+const ENGLISH_ONLY = new Set(["setup", "officePages", "officePageNew", "officePageEdit", "officeSite"]);
+
+let drawing = 0;
+
 async function renderRoute(route) {
   const main = document.getElementById("main");
   if (!main) return;
-  main.replaceChildren(h("p", { class: "loading-msg", text: "Loading…" }));
+  const mine = (drawing += 1);
+  document.documentElement.dataset.route = route.name;
+  if (ENGLISH_ONLY.has(route.name)) main.lang = "en";
+  else main.removeAttribute("lang");
+  main.replaceChildren(h("p", { class: "loading-msg", text: t("common.loading") }));
   try {
     const [meHint, setupStatus] = await Promise.all([loadMe(), loadSetupStatus(api)]);
     const setupTarget = setupRedirectFor(setupStatus, route.name);
@@ -1237,6 +1316,8 @@ async function renderRoute(route) {
     } catch {
       pollsEnabled = false;
     }
+    // Somebody has gone on to another page meanwhile, or to another language.
+    if (mine !== drawing) return;
     applyHostChrome(hostConfig);
     updateNav(route, meHint, cms.nav || [], pollsEnabled);
     const context = {
@@ -1246,7 +1327,7 @@ async function renderRoute(route) {
       cms,
       pollsEnabled,
       hostConfig,
-      namedHost: namedVotingHost(hostConfig),
+      namedHost: ownSite(hostConfig),
     };
 
     if (route.name === "setup") {
@@ -1265,18 +1346,20 @@ async function renderRoute(route) {
       const bundle = await loadDeskBundle();
       await renderHome(main, { ...context, me: bundle.me }, { ...bundle, audience: audienceOf(bundle.me), cms });
     } else if (route.name === "desk") {
-      setTitle("My desk");
+      setTitle(t("chrome.navDesk"));
       const bundle = await loadDeskBundle();
       renderDesk(main, route, bundle);
+      // Emails lead to #messages.
+      if (window.location.hash === "#messages") document.getElementById("messages")?.scrollIntoView();
     } else if (route.name === "profile") {
-      setTitle("Profile");
+      setTitle(t("chrome.navProfile"));
       await renderProfilePage(main, {
         ...context,
         me: meHint,
         onRefresh: () => renderRoute(route),
       });
     } else if (route.name === "emailVerify") {
-      setTitle("Verify email");
+      setTitle(t("chrome.navVerify"));
       await renderEmailVerifyPage(main, {
         ...context,
         me: meHint,
@@ -1287,7 +1370,7 @@ async function renderRoute(route) {
     } else if (route.name === "faq") {
       renderFaq(main, context);
     } else if (route.name === "terms") {
-      setTitle("Terms of Use");
+      setTitle(t("terms.title", "Terms of Use"));
       await renderTerms(main, context);
     } else if (route.name === "feedback") {
       await renderFeedback(main, context);
@@ -1298,7 +1381,7 @@ async function renderRoute(route) {
     } else if (route.name === "outcomes") {
       await renderOutcomesIndex(main, context);
     } else if (route.name === "outcome") {
-      setTitle("Election outcome");
+      setTitle(t("outcomes.oneTitle", "Result of a vote"));
       await renderOutcomesDetail(main, { ...context, electionId: route.params.id });
     } else if (route.name === "cmsPage") {
       let page = (cms.pages || []).find((p) => p.slug === route.params.slug) || null;
@@ -1314,7 +1397,14 @@ async function renderRoute(route) {
     } else if (route.name === "signin") {
       await renderSignIn(main, context);
     } else if (route.name === "office") {
-      renderOffice(main, context, { me: meHint });
+      setTitle(t("officeVotes.title", "Votes and polls"));
+      await renderVotes(main, context);
+    } else if (route.name === "officeNewVote" || route.name === "officeEditVote") {
+      setTitle(route.params.id ? t("officeVotes.form.editTitle", "Change this vote") : t("officeVotes.new", "New vote"));
+      await renderVoteForm(main, context, route.params.id || null);
+    } else if (route.name === "officeVote") {
+      setTitle(t("officeVotes.title", "Votes and polls"));
+      await renderVoteDesk(main, context, route.params.id);
     } else if (route.name === "officePages") {
       await renderOfficePages(main, context, { me: meHint });
     } else if (route.name === "officePageNew") {
@@ -1324,22 +1414,22 @@ async function renderRoute(route) {
     } else if (route.name === "officeSite") {
       await renderOfficeSite(main, context, { me: meHint });
     } else if (route.name === "register") {
-      setTitle("Register");
+      setTitle(t("chrome.titleRegister"));
       await renderRegister(main, context);
     } else if (route.name === "vote") {
-      setTitle("Ballot");
+      setTitle(t("chrome.titleBallot"));
       await renderVote(main, { ...context, electionId: route.params.id });
     } else if (route.name === "results") {
-      setTitle("Results");
+      setTitle(t("chrome.titleResults"));
       await renderResults(main, { ...context, electionId: route.params.id });
     } else if (route.name === "resultsIndex") {
-      setTitle("Results");
+      setTitle(t("chrome.titleResults"));
       await renderResultsIndex(main, context);
     } else if (route.name === "election-info") {
-      setTitle("Ballot information");
+      setTitle(t("chrome.titleInfo"));
       await renderElectionInfo(main, { ...context, electionId: route.params.id });
     } else if (route.name === "option-info") {
-      setTitle("Option information");
+      setTitle(t("chrome.titleOption"));
       await renderOptionInfo(main, {
         ...context,
         electionId: route.params.id,
@@ -1348,7 +1438,7 @@ async function renderRoute(route) {
       });
     } else if (route.name === "delegates" || route.name === "delegate") {
       if (!pollsEnabled) {
-        setTitle("Not found");
+        setTitle(t("chrome.titleNotFound"));
         renderNotFound(main, route, meHint);
       } else if (route.name === "delegates") {
         await renderDelegatesIndex(main, context);
@@ -1363,7 +1453,7 @@ async function renderRoute(route) {
       route.name === "pollPropose"
     ) {
       if (!pollsEnabled) {
-        setTitle("Not found");
+        setTitle(t("chrome.titleNotFound"));
         renderNotFound(main, route, meHint);
       } else if (route.name === "polls") {
         await renderPollsIndex(main, context);
@@ -1377,7 +1467,7 @@ async function renderRoute(route) {
         await renderPollResults(main, context);
       }
     } else {
-      setTitle("Not found");
+      setTitle(t("chrome.titleNotFound"));
       renderNotFound(main, route, meHint);
     }
   } catch (err) {
@@ -1385,9 +1475,9 @@ async function renderRoute(route) {
       h(
         "div",
         { class: "notice notice-error", role: "alert" },
-        h("p", { text: err.message || "Something went wrong loading this page." })
+        h("p", { text: err.message || t("common.loadError") })
       ),
-      h("p", {}, h("a", { class: "btn", href: "/", "data-nav": "", text: "Return home" }))
+      h("p", {}, h("a", { class: "btn", href: "/", "data-nav": "", text: t("common.returnHome", "To the front page") }))
     );
   }
   const active = document.activeElement;
@@ -1401,13 +1491,24 @@ async function renderRoute(route) {
   if (focusIdle) main.focus({ preventScroll: true });
 }
 
+/** A ballot with marks on it, or on its way, or one that waits for the PIN: drawn anew it would be empty. */
+function ballotInHand() {
+  const main = document.getElementById("main");
+  if (!main) return false;
+  const marks = [".ballot input:checked", ".ballot .rank-list", ".ballot [aria-busy=true]", ".ballot-page [data-pin-pad]", "#poll-ballot input:checked", "#poll-ballot .rank-list"];
+  return Boolean(main.querySelector(marks.join(", "))) || [...main.querySelectorAll("#poll-ballot .poll-share-input")].some((box) => Number(box.value) > 0);
+}
+
 if (typeof document !== "undefined") {
   startRouter(renderRoute);
   window.addEventListener(SESSION_EVENT, () => {
     renderRoute(currentRoute());
   });
   window.addEventListener(LOCALE_EVENT, () => {
+    const route = currentRoute();
     applyHostChrome();
-    updateNav(currentRoute(), chromeMe, chromeExtra, chromePollsEnabled);
+    updateNav(route, chromeMe, chromeExtra, chromePollsEnabled);
+    // The feedback form draws itself anew and keeps what is typed in it.
+    if (route.name !== "feedback" && !ENGLISH_ONLY.has(route.name) && !ballotInHand()) renderRoute(route);
   });
 }

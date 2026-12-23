@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { bindHostConfig, fill, h, loadElection, loadElections } from '../public/app.js';
-import { allowSampleRoll, footerMetaKey, namedVotingHost, showsDemoChrome } from '../public/host-chrome.js';
+import { allowSampleRoll, footerMetaKey, namedVotingHost, ownSite, showsDemoChrome } from '../public/host-chrome.js';
 import { resolveClientBrand } from '../src/branding.mjs';
 import { applyClientHostHtml, renderPublicHtml, rewriteModuleSpecifiers } from '../src/publicAssets.mjs';
 import { webAuthnErrorMessage } from '../public/passkey-wallet.js';
@@ -18,19 +18,21 @@ import { mountSignInPanel, passkeyLoginControl } from '../public/signin.js';
 
 const publicDir = join(dirname(fileURLToPath(import.meta.url)), '../public');
 
-test('VOTE_FQDN hides the Demo chrome; an unnamed host keeps it', () => {
+test('only a demo without an address looks like one; every other installation is somebody\'s own site', () => {
   const named = { vote: { fqdn: 'vote.nuursha.com' } };
+  const fresh = { vote: { fqdn: null }, isDemo: false };
+  assert.deepEqual([ownSite(fresh), showsDemoChrome(fresh), allowSampleRoll(fresh), footerMetaKey(fresh)], [true, false, false, 'chrome.footerMetaHost']);
   assert.equal(namedVotingHost(named), true);
   assert.equal(showsDemoChrome(named), false);
   assert.equal(namedVotingHost({ vote: { fqdn: '  ' } }), false);
-  assert.equal(showsDemoChrome({ vote: { fqdn: '' } }), true);
-  assert.equal(showsDemoChrome({}), true);
+  assert.equal(showsDemoChrome({ vote: { fqdn: '' }, isDemo: true }), true);
+  assert.equal(showsDemoChrome({ ...named, isDemo: true }), false);
   assert.equal(showsDemoChrome(null), false);
   assert.equal(footerMetaKey(named), 'chrome.footerMetaHost');
-  assert.equal(footerMetaKey({}), 'chrome.footerMeta');
+  assert.equal(footerMetaKey({ isDemo: true }), 'chrome.footerMeta');
   assert.equal(allowSampleRoll(named), false);
-  assert.equal(allowSampleRoll({ vote: { fqdn: '' } }), true);
-  assert.equal(allowSampleRoll(null), true);
+  assert.equal(allowSampleRoll({ vote: { fqdn: '' }, isDemo: true }), true);
+  assert.equal(allowSampleRoll(null), false, 'nothing invented while the site has not answered');
   assert.doesNotMatch(
     readFileSync(join(publicDir, 'locales/en.js'), 'utf8').match(/footerMetaHost:\s*\n\s*"([^"]+)"/)[1],
     /demo/i,
@@ -54,7 +56,7 @@ test('a named host does not fall back to the sample roll', async () => {
     assert.equal(sampleId.election, null);
     assert.equal(sampleId.source, 'missing');
 
-    bindHostConfig({ vote: { fqdn: '' } });
+    bindHostConfig({ vote: { fqdn: '' }, isDemo: true });
     globalThis.fetch = async () => json({ elections: [] });
     const demo = await loadElections();
     assert.equal(demo.source, 'sample');
@@ -70,7 +72,8 @@ test('a named host response omits the Demo chip instead of hiding it', () => {
   const named = renderPublicHtml(html, { voteFqdn: 'vote.nuursha.com', assetVersion: 'abc123' });
   assert.doesNotMatch(named, /topbar-demo|footer-demo|>Demo</);
   assert.match(named, /src="\/app\.js\?v=abc123"/);
-  const demo = renderPublicHtml(html, { assetVersion: 'abc123' });
+  assert.doesNotMatch(renderPublicHtml(html, {}), /topbar-demo|footer-demo/, 'nor does a site that is only tried out yet have one');
+  const demo = renderPublicHtml(html, { assetVersion: 'abc123', isDemo: true });
   assert.match(demo, /id="topbar-demo"/);
   assert.equal(
     rewriteModuleSpecifiers('import { renderSetup } from "./setup.js";\nimport "./i18n.js";', 'abc123'),
@@ -329,7 +332,7 @@ test('setup shows the real prepare error and does not open a passkey until it is
 
   const alert = query(main, '.notice-error');
   assert.ok(alert, 'prepare failure is shown');
-  assert.match(textOf(alert), /setup token/i);
+  assert.match(textOf(alert), /setup code/i);
   assert.doesNotMatch(textOf(alert), /not ready/i);
   assert.equal(button().disabled, false);
 
@@ -407,7 +410,7 @@ test('a focus refusal leaves the setup passkey button ready for another click', 
   const button = () => document.getElementById('setup-passkey-btn');
   assert.equal(button().disabled, false);
   fire(form, 'submit');
-  assert.match(textOf(query(main, '.notice-error')), /not focused/i);
+  assert.match(textOf(query(main, '.notice-error')), /another window was in front/i);
   assert.equal(button().disabled, false);
   assert.equal(button().textContent, 'Make my passkey');
   delete globalThis.document;

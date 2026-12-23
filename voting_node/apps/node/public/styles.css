@@ -4223,9 +4223,13 @@ html[data-client-host="1"] .site-footer {
 .desk-advanced > summary {
   cursor: pointer;
   font-weight: 600;
-  min-height: 44px;
-  display: flex;
-  align-items: center;
+  padding: 0.7rem 0;
+}
+
+.desk-advanced > summary > h2 {
+  display: inline;
+  margin: 0;
+  font-size: 1.15rem;
 }
 
 #vote-pin:focus,

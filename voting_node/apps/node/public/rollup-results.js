@@ -10,7 +10,7 @@
  * the ballot count (every ballot chooses one option per question).
  */
 
-import { contestPhaseStrip, contestPlace } from "./contests.js";
+import { contestPhaseStrip, contestPlace, practiceNotice } from "./contests.js";
 import { t } from "./i18n.js";
 import { present } from "./nodes.js";
 
@@ -20,13 +20,17 @@ function questionModel(question, counts) {
   const total = counts.reduce((a, b) => a + b, 0);
   const rows = counts.map((count, i) => ({
     id: options[i]?.id ?? String(i),
-    label: options[i]?.label ?? options[i]?.text ?? `Option ${i + 1}`,
+    label: options[i]?.label ?? options[i]?.text ?? t("info.optionFallback", { n: i + 1 }),
     count,
     share: total > 0 ? count / total : null,
   }));
   const top = Math.max(0, ...counts);
   const winners = top > 0 ? rows.filter((r) => r.count === top).map((r) => r.label) : [];
-  const headline = winners.length > 1 ? `Tie: ${winners.join(", ")}` : winners[0] ? `${winners[0]} wins` : "No votes";
+  const headline = winners.length > 1
+    ? t("results.tieBetween", "Tie: {names}", { names: winners.join(", ") })
+    : winners[0]
+      ? t("results.wins", "{name} wins", { name: winners[0] })
+      : t("results.nobodyVoted", "No votes");
   return { id: question?.id ?? null, prompt: question?.prompt || question?.text || "", rows, winners, headline };
 }
 
@@ -65,24 +69,24 @@ export function rollupResultsModel(view, election) {
 
   switch (status) {
     case "draft":
-      model.headline = "Not on L1 yet";
-      model.detail = "The election office has not published this vote to the rollup.";
+      model.headline = t("results.care.draft", "Being prepared");
+      model.detail = t("results.care.draftDetail", "The election office is still preparing this vote.");
       break;
     case "keygen":
-      model.headline = "Guardians are making the election key";
-      model.detail = `Each guardian commits to a share of the key on L1. ${model.guardianCount} guardians; any ${threshold ?? "k"} of them can decrypt the final sum, and no smaller group can.`;
+      model.headline = t("results.care.keygen", "The guardians make the key");
+      model.detail = t("results.care.keygenDetail", "Each of the {total} guardians makes a part of the key. {needed} of them together can open the total, and no fewer.", { total: model.guardianCount, needed: threshold ?? "k" });
       break;
     case "scheduled":
-      model.headline = "Voting";
-      model.detail = "Ballots are encrypted in voters' browsers and added to an encrypted sum on L1. Nothing is decrypted until the cutoff, and then only the total.";
+      model.headline = t("civicOffice.part.voting");
+      model.detail = t("results.care.votingDetail", "Ballots are closed in the voters’ browsers and added up while they are closed. Nothing is opened before the end, and then only the total.");
       break;
     case "closing":
-      model.headline = "Closing";
-      model.detail = "The operator is settling the last batches on L1.";
+      model.headline = t("results.care.closing", "Ending");
+      model.detail = t("results.care.closingDetail", "The last ballots are on their way to Ethereum.");
       break;
     case "closed":
-      model.headline = "Waiting for the guardians";
-      model.detail = `${sharesPosted} of ${threshold ?? "?"} required guardians have posted their decryption share of the final sum.`;
+      model.headline = t("results.care.opening", "Waiting for the guardians");
+      model.detail = t("results.care.openingDetail", "{done} of the {needed} guardians that are needed have opened their part of the total.", { done: sharesPosted, needed: threshold ?? "?" });
       break;
     case "finalized": {
       const counts = (view?.result?.counts || []).map(Number);
@@ -99,22 +103,24 @@ export function rollupResultsModel(view, election) {
         model.winners = model.questions[0].winners;
         model.headline = model.questions[0].headline;
       } else {
-        model.headline = `Results of ${model.questions.length} questions`;
+        model.headline = t("results.care.manyQuestions", "Results of {count} questions", { count: model.questions.length });
       }
-      model.detail = "Certified on L1: the guardians' shares open only the final sum, and the contract checked these totals against it.";
+      model.detail = t("results.care.certified", "Checked by Ethereum: the guardians opened only the total, and these are its numbers.");
       break;
     }
     case "withheld":
-      model.headline = "Withheld";
-      model.detail = `Fewer than ${model.minBallots ?? "the minimum number of"} ballots were cast, so no totals are published. A total over so few ballots could reveal how individuals voted.`;
+      model.headline = t("results.care.withheld", "No result");
+      model.detail = model.minBallots == null
+        ? t("results.care.withheldFew", "Too few people voted. A total of so few ballots could show how somebody voted, so it stays closed.")
+        : t("results.care.withheldDetail", "Fewer than {least} people voted. A total of so few ballots could show how somebody voted, so it stays closed.", { least: model.minBallots });
       break;
     case "halted":
-      model.headline = "Halted";
-      model.detail = "This vote was halted on L1 and will not produce a result.";
+      model.headline = t("results.care.halted", "Stopped");
+      model.detail = t("results.care.haltedDetail", "This vote was stopped on Ethereum. There will be no result.");
       break;
     default:
-      model.headline = "Status unknown";
-      model.detail = "The node could not read this vote from L1.";
+      model.headline = t("results.care.unknown", "Not known");
+      model.detail = t("results.care.unknownDetail", "This site could not ask Ethereum about this vote.");
   }
   if (view?.version === 2) {
     // A vote on ZkVotingRollupV2 goes other ways, and L1 checks more of it.
@@ -122,6 +128,7 @@ export function rollupResultsModel(view, election) {
     const vars = { done: view.stage === "opening" ? sharesPosted : guardians.filter((g) => g.signed).length, total: model.guardianCount, needed: threshold, least: model.minBallots };
     if (key !== "counted") model.headline = t(`results.device.${key}`);
     model.detail = t(`results.device.${key}Detail`, vars);
+    if (key === "counted" && view.believed) model.detail = t("results.care.believed", "These are the sums that this site gave. The contract on this network believed it without a proof. That is good enough for practice, and for nothing else.");
     if (view.late) model.detail = t("results.device.lateDetail");
   }
   return model;
@@ -138,7 +145,7 @@ export async function renderRollupResults(main, ctx, election) {
   try {
     view = await api(`/api/elections/${encodeURIComponent(election.id)}/rollup`);
   } catch (err) {
-    error = err.message || "Could not read this vote from L1.";
+    error = err.message || t("results.care.unreadable", "This site could not ask Ethereum about this vote.");
   }
   const m = rollupResultsModel(view, election);
   const st = electionStateInfo(election.state);
@@ -150,14 +157,15 @@ export async function renderRollupResults(main, ctx, election) {
       "div",
       { class: "page-head" },
       h("p", { class: "kicker", text: contestPlace(election) }),
-      h("h1", { text: election.title || "Election results" }),
+      h("h1", { text: election.title || t("results.title") }),
       h(
         "p",
         { class: "cluster" },
         h("span", { class: `status-pill ${st.className}`, text: st.label }),
-        h("span", { class: "status-pill status-created", text: "Civic vote on L1" })
+        h("span", { class: "status-pill status-created", text: t("results.civicOnL1", "Civic vote on Ethereum") })
       ),
       contestPhaseStrip(h, election, { tabs: true, l1: view?.l1 || (view && !view.published ? { status: "draft" } : null) }),
+      practiceNotice(h, { practice: view?.practice ?? election.practice }),
       m.prompt ? h("p", { class: "lede", text: m.prompt }) : null
     ),
     error ? h("div", { class: "notice notice-error", role: "alert" }, h("p", { text: error })) : null,
@@ -170,8 +178,8 @@ export async function renderRollupResults(main, ctx, election) {
         h(
           "table",
           { class: "results-table" },
-          m.questions.length > 1 ? h("caption", { text: `${i + 1}. ${q.prompt || `Question ${i + 1}`}: ${q.headline}` }) : null,
-          h("thead", {}, h("tr", {}, h("th", { scope: "col", text: "Option" }), h("th", { scope: "col", text: "Votes" }), h("th", { scope: "col", text: "Share" }))),
+          m.questions.length > 1 ? h("caption", { text: `${i + 1}. ${q.prompt || t("info.questionFallback", { n: i + 1 })}: ${q.headline}` }) : null,
+          h("thead", {}, h("tr", {}, h("th", { scope: "col", text: t("results.option") }), h("th", { scope: "col", text: t("results.votes", "Votes") }), h("th", { scope: "col", text: t("results.share") }))),
           h(
             "tbody",
             {},
@@ -191,24 +199,32 @@ export async function renderRollupResults(main, ctx, election) {
     h(
       "section",
       { class: "panel", "aria-labelledby": "rollup-record-h" },
-      h("h2", { id: "rollup-record-h", text: "Public record" }),
+      h("h2", { id: "rollup-record-h", text: t("common.publicRecord", "Public record") }),
       h(
         "ul",
         { class: "meta-list" },
-        row("Voting closes", election.cutoffTime ? formatTime(election.cutoffTime) : null),
-        row("Ballots cast", m.ballotCount),
-        row("Anonymity floor", m.minBallots != null ? `${m.minBallots} ballots` : null),
-        row("Guardians", m.guardianCount ? `${m.guardianCount} (any ${m.threshold ?? "?"} decrypt the sum)` : null),
-        row("L1 election", m.l1ElectionId),
-        row("Rollup contract", m.rollup ? `${m.rollup} (chain ${m.chainId}${view?.l1?.l2Id ? `, L2 ${view.l1.l2Id}` : ""})` : null, true),
-        row(view?.version === 2 ? t("results.device.transaction") : "Result hash", m.resultHash, true)
+        row(t("guardian.v2.closes"), election.cutoffTime ? formatTime(election.cutoffTime) : null),
+        row(t("results.cast", "Ballots"), m.ballotCount),
+        row(t("results.floor", "Ballots needed for a result"), m.minBallots != null ? t("results.blockBallots", { count: m.minBallots }) : null),
+        row(t("guardian.v2.guardians"), m.guardianCount ? t("results.anyOpen", "{total} ({needed} of them open the total)", { total: m.guardianCount, needed: m.threshold ?? "?" }) : null),
+        row(t("results.l1Election", "Number on Ethereum"), m.l1ElectionId),
+        row(
+          t("results.contract", "Contract"),
+          !m.rollup
+            ? null
+            : view?.l1?.l2Id
+              ? t("results.contractOnL2", "{address} (network {chain}, L2 {l2})", { address: m.rollup, chain: m.chainId, l2: view.l1.l2Id })
+              : t("results.contractOnChain", "{address} (network {chain})", { address: m.rollup, chain: m.chainId }),
+          true
+        ),
+        row(view?.version === 2 ? t("results.device.transaction") : t("results.hash", "Fingerprint of the result"), m.resultHash, true)
       )
     ),
     h(
       "div",
       { class: "toolbar" },
-      h("a", { class: "btn btn-secondary", href: "/", "data-nav": "", text: "Elections" }),
-      h("a", { class: "btn btn-secondary", href: `/vote/${encodeURIComponent(election.id)}`, "data-nav": "", text: "Ballot" })
+      h("a", { class: "btn btn-secondary", href: "/", "data-nav": "", text: t("chrome.navElections") }),
+      h("a", { class: "btn btn-secondary", href: `/vote/${encodeURIComponent(election.id)}`, "data-nav": "", text: t("results.ballot") })
     )
   ));
 }

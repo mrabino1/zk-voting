@@ -13,6 +13,8 @@
  * the key is fetched without cookies and refused unless it is the published one.
  */
 
+import { t } from "./i18n.js";
+
 export const VOTE_PASS_DOMAIN = "zk-voting.vote-pass.v1";
 
 function hexToBigInt(h) {
@@ -97,12 +99,12 @@ export async function votePassKeyHash(key) {
 export async function assertPublishedKey(key, publishedHash) {
   const n = hexToBigInt(key?.n);
   if (n.toString(2).length < 2048 || hexToBigInt(key?.e) !== 65537n) {
-    throw Object.assign(new Error("The vote pass key is not a 2048-bit RSA key."), { code: "VOTE_PASS_KEY_MISMATCH" });
+    throw Object.assign(new Error(t("votePass.fixed.weakKey", "The key of this poll is not strong enough. Do not vote; tell the election office.")), { code: "VOTE_PASS_KEY_MISMATCH" });
   }
   const hash = await votePassKeyHash(key);
   if (!publishedHash || hash !== String(publishedHash).toLowerCase()) {
     throw Object.assign(
-      new Error("The vote pass key does not match this election's public record. Do not vote until the election office explains why."),
+      new Error(t("votePass.fixed.otherKey", "The key of this poll is not the one on the public record. Do not vote until the election office explains why.")),
       { code: "VOTE_PASS_KEY_MISMATCH" }
     );
   }
@@ -166,7 +168,7 @@ export async function unblindVotePass(key, electionId, pending, blindSignatureHe
   const e = hexToBigInt(key.e);
   const s = (hexToBigInt(blindSignatureHex) * modInverse(hexToBigInt(pending.r), n)) % n;
   const m = await fdh(key.n, electionId, pending.token);
-  if (modPow(s, e, n) !== m) throw new Error("vote pass signature did not verify");
+  if (modPow(s, e, n) !== m) throw new Error(t("votePass.fixed.badSignature", "The site’s signature on your voting pass is wrong. Do not vote; tell the election office."));
   return { token: pending.token, signature: bigIntToHex(s) };
 }
 

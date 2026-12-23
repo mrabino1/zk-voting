@@ -40,7 +40,8 @@ function mintCode() {
 export function mfaRequiredFor(config, factor) {
   const kind = String(factor || '');
   if (kind === 'dev') return false;
-  if (kind === 'email') return true;
+  // The number of a licence or passport is no secret: it says who, and never proves it.
+  if (kind === 'email' || kind === 'civic_id') return true;
   return Boolean(config.requireEmailMfa);
 }
 

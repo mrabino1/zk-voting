@@ -4,7 +4,6 @@
  * metrics only — never a candidate or option.
  */
 
-import { brandName } from "./brand.js";
 import { resultsAreSealed, sealedUntilLabel } from "./election-type-ui.js";
 import { t } from "./i18n.js";
 import { isCounted, readReceipt } from "./device-vote.js";
@@ -43,9 +42,9 @@ async function copyText(text, announce) {
   if (!value) return;
   try {
     await navigator.clipboard.writeText(value);
-    announce?.("Copied. This proof does not list your choices.");
+    announce?.(t("receipt.copied", "Copied. It does not say how you voted."));
   } catch {
-    announce?.("Copy failed. Select the proof text and copy it yourself.");
+    announce?.(t("receipt.copyFailed", "That did not work. Mark the text and copy it yourself."));
   }
 }
 
@@ -57,14 +56,14 @@ function fileToBase64(file) {
       const comma = raw.indexOf(",");
       resolve(comma >= 0 ? raw.slice(comma + 1) : raw);
     };
-    reader.onerror = () => reject(new Error("Could not read that PDF."));
+    reader.onerror = () => reject(new Error(t("receipt.pdfUnreadable", "Could not read that PDF.")));
     reader.readAsDataURL(file);
   });
 }
 
 export async function renderReceiptPortal(main, ctx) {
   const { h, api, fill, announce, setTitle, formatTime } = ctx;
-  setTitle("Check a vote receipt");
+  setTitle(t("receipt.title", "Check a receipt"));
   const state = {
     busy: false,
     error: "",
@@ -90,7 +89,7 @@ export async function renderReceiptPortal(main, ctx) {
       state.metrics = await api(`/api/receipts/metrics${q}`);
     } catch (err) {
       state.metrics = null;
-      if (electionId) state.error = err.message || "Could not load turnout metrics.";
+      if (electionId) state.error = err.message || t("receipt.metricsNotLoaded", "The numbers of voters could not be loaded.");
     }
   }
 
@@ -107,7 +106,7 @@ export async function renderReceiptPortal(main, ctx) {
     rememberProof(proof);
     if (!proof && !state.pdfFile) {
       state.busy = false;
-      state.error = "Paste a receipt or drop the emailed PDF.";
+      state.error = t("receipt.pasteFirst", "Paste a receipt first, or choose the PDF from your email.");
       paint();
       return;
     }
@@ -131,7 +130,7 @@ export async function renderReceiptPortal(main, ctx) {
         body.pdf = await fileToBase64(state.pdfFile);
       } catch (err) {
         state.busy = false;
-        state.error = err.message || "Could not read that PDF.";
+        state.error = err.message || t("receipt.pdfUnreadable", "Could not read that PDF.");
         paint();
         return;
       }
@@ -143,12 +142,12 @@ export async function renderReceiptPortal(main, ctx) {
       await loadMetrics(state.electionId);
       state.info = result.counted
         ? result.pdfUnmodified === false
-          ? "This ballot was accepted, but that PDF does not match the locked file the Node issued."
+          ? t("receipt.fixed.pdfDiffers", "This ballot was accepted, but the PDF is not the one that the site made.")
           : result.note
-        : "This proof did not match an accepted ballot.";
+        : t("receipt.fixed.noMatch", "There is no accepted ballot with this receipt.");
       announce(state.info);
     } catch (err) {
-      state.error = err.message || "Receipt not found.";
+      state.error = err.message || t("receipt.unknown", "There is no such receipt.");
       announce(state.error);
     } finally {
       state.busy = false;
@@ -163,7 +162,7 @@ export async function renderReceiptPortal(main, ctx) {
         "p",
         {
           class: "field-hint",
-          text: "Choose an election or paste a receipt to see how many ballots have been disclosed, and when each hour closed. Counts are never by candidate or option.",
+          text: t("receipt.chooseElection", "Choose a vote or paste a receipt to see how many have voted. It never shows how."),
         }
       );
     }
@@ -171,29 +170,29 @@ export async function renderReceiptPortal(main, ctx) {
     return h(
       "div",
       { class: "stack" },
-      h("p", { text: m.note || "Hourly snapshots of accepted ballots. Not a count by candidate or option." }),
+      h("p", { text: m.note || t("receipt.metricsNote", "Counted once an hour. It never shows who chose what.") }),
       resultsAreSealed(m) ? h("p", { text: sealedUntilLabel(m, formatTime) }) : null,
       resultsAreSealed(m) ? h("p", { class: "field-hint", text: t("results.sealedBody") }) : null,
       h(
         "ul",
         { class: "meta-list" },
         m.electionTitle
-          ? h("li", {}, h("span", { class: "lbl", text: "Election" }), h("span", { text: m.electionTitle }))
+          ? h("li", {}, h("span", { class: "lbl", text: t("explorer.election") }), h("span", { text: m.electionTitle }))
           : null,
         h(
           "li",
           {},
-          h("span", { class: "lbl", text: "Ballots disclosed" }),
+          h("span", { class: "lbl", text: t("disclosure.ballots") }),
           h("span", { text: String(m.acceptedBallotsDisclosed ?? "—") })
         ),
         m.participantCount != null
-          ? h("li", {}, h("span", { class: "lbl", text: "Registered on the roll" }), h("span", { text: String(m.participantCount) }))
+          ? h("li", {}, h("span", { class: "lbl", text: t("receipt.onRoll", "Registered") }), h("span", { text: String(m.participantCount) }))
           : null,
         m.disclosure?.lastClosedHourAt != null
           ? h(
               "li",
               {},
-              h("span", { class: "lbl", text: "Last closed hour" }),
+              h("span", { class: "lbl", text: t("disclosure.lastClosed") }),
               h("span", { text: formatTime ? formatTime(m.disclosure.lastClosedHourAt) : fmtTime(m.disclosure.lastClosedHourAt) })
             )
           : null,
@@ -201,7 +200,7 @@ export async function renderReceiptPortal(main, ctx) {
           ? h(
               "li",
               {},
-              h("span", { class: "lbl", text: "Next disclosure" }),
+              h("span", { class: "lbl", text: t("disclosure.next") }),
               h("span", { text: formatTime ? formatTime(m.disclosure.nextPublishAt) : fmtTime(m.disclosure.nextPublishAt) })
             )
           : null
@@ -210,11 +209,11 @@ export async function renderReceiptPortal(main, ctx) {
         ? h(
             "table",
             { class: "receipt-hours" },
-            h("caption", { text: "When ballots became public (hour closed, UTC). Original intra-hour times are not published." }),
+            h("caption", { text: t("receipt.hoursCaption", "When ballots became public (end of the hour, UTC). When exactly within the hour is not published.") }),
             h(
               "thead",
               {},
-              h("tr", {}, h("th", { text: "Hour closed" }), h("th", { text: "Ballots" }))
+              h("tr", {}, h("th", { text: t("receipt.hourClosed", "End of the hour") }), h("th", { text: t("receipt.ballots", "Ballots") }))
             ),
             h(
               "tbody",
@@ -229,7 +228,7 @@ export async function renderReceiptPortal(main, ctx) {
               )
             )
           )
-        : h("p", { class: "field-hint", text: "No ballots have been disclosed for this contest yet." })
+        : h("p", { class: "field-hint", text: t("receipt.noneDisclosed", "No ballots have been made public for this vote yet.") })
     );
   }
 
@@ -239,40 +238,40 @@ export async function renderReceiptPortal(main, ctx) {
     return h(
       "section",
       { class: "receipt", "aria-labelledby": "verify-result-heading" },
-      h("h2", { id: "verify-result-heading", text: r.counted ? "This ballot counted" : "Not found" }),
+      h("h2", { id: "verify-result-heading", text: r.counted ? t("receipt.fixed.countedTitle", "This ballot counts") : t("receipt.fixed.notFound", "Not found") }),
       h("p", {
-        text: r.note || `A ${brandName()} receipt lists hashes only. It cannot prove which option was marked.`,
+        text: r.note || t("receipt.care.hashesOnly", "A receipt of {brand} holds only fingerprints. It cannot show how somebody voted."),
       }),
       h(
         "ul",
         { class: "meta-list" },
-        h("li", {}, h("span", { class: "lbl", text: "Counted" }), h("span", { text: r.counted ? "Yes" : "No" })),
-        h("li", {}, h("span", { class: "lbl", text: "Publicly disclosed" }), h("span", { text: r.published ? "Yes" : "Pending hour close" })),
+        h("li", {}, h("span", { class: "lbl", text: t("receipt.fixed.counted", "Counted") }), h("span", { text: r.counted ? t("common.fixed.yes", "Yes") : t("common.fixed.no", "No") })),
+        h("li", {}, h("span", { class: "lbl", text: t("receipt.fixed.disclosed", "Made public") }), h("span", { text: r.published ? t("common.fixed.yes", "Yes") : t("receipt.fixed.hourOpen", "After the end of this hour") })),
         r.electionTitle
-          ? h("li", {}, h("span", { class: "lbl", text: "Election" }), h("span", { text: r.electionTitle }))
+          ? h("li", {}, h("span", { class: "lbl", text: t("explorer.election") }), h("span", { text: r.electionTitle }))
           : null,
-        h("li", {}, h("span", { class: "lbl", text: "Ballot hash" }), h("span", { class: "hex", text: r.ballotHash || "—" })),
-        h("li", {}, h("span", { class: "lbl", text: "Nullifier" }), h("span", { class: "hex", text: r.nullifier || "—" })),
+        h("li", {}, h("span", { class: "lbl", text: t("vote.ballotHash") }), h("span", { class: "hex", text: r.ballotHash || "—" })),
+        h("li", {}, h("span", { class: "lbl", text: t("vote.nullifier") }), h("span", { class: "hex", text: r.nullifier || "—" })),
         r.acceptedAtIso
-          ? h("li", {}, h("span", { class: "lbl", text: "Accepted (holder copy)" }), h("span", { text: r.acceptedAtIso }))
+          ? h("li", {}, h("span", { class: "lbl", text: t("receipt.accepted", "Accepted (from your receipt)") }), h("span", { text: r.acceptedAtIso }))
           : null,
         r.disclosureHourClosedAtIso
-          ? h("li", {}, h("span", { class: "lbl", text: "Disclosure hour closed" }), h("span", { text: r.disclosureHourClosedAtIso }))
+          ? h("li", {}, h("span", { class: "lbl", text: t("receipt.disclosureHour", "Made public at the end of the hour") }), h("span", { text: r.disclosureHourClosedAtIso }))
           : null,
         r.pdfProtected
-          ? h("li", {}, h("span", { class: "lbl", text: "PDF" }), h("span", { text: "Locked against modification" }))
+          ? h("li", {}, h("span", { class: "lbl", text: "PDF" }), h("span", { text: t("receipt.fixed.locked", "Protected against changes") }))
           : null,
         r.pdfUnmodified === true
-          ? h("li", {}, h("span", { class: "lbl", text: "PDF bytes" }), h("span", { text: "Unmodified — matches the Node fingerprint" }))
+          ? h("li", {}, h("span", { class: "lbl", text: t("receipt.fixed.pdfBytes", "The file") }), h("span", { text: t("receipt.fixed.unmodified", "Unchanged: it is the one that the site made") }))
           : r.pdfUnmodified === false
-            ? h("li", {}, h("span", { class: "lbl", text: "PDF bytes" }), h("span", { text: "Changed — does not match the issued file" }))
+            ? h("li", {}, h("span", { class: "lbl", text: t("receipt.fixed.pdfBytes", "The file") }), h("span", { text: t("receipt.fixed.changed", "Changed: this is not the file that the site made") }))
             : null,
         r.pdfSha256
           ? h("li", {}, h("span", { class: "lbl", text: "PDF SHA-256" }), h("span", { class: "hex", text: r.pdfSha256 }))
           : null
       ),
       r.explorerUrl
-        ? h("p", {}, h("a", { href: r.explorerUrl, text: "Open in the explorer" }))
+        ? h("p", {}, h("a", { href: r.explorerUrl, text: t("receipt.openExplorer", "See it in the public record") }))
         : null
     );
   }
@@ -283,11 +282,11 @@ export async function renderReceiptPortal(main, ctx) {
       h(
         "div",
         { class: "page-head" },
-        h("p", { class: "kicker", text: "Public record" }),
-        h("h1", { text: "Check a vote receipt" }),
+        h("p", { class: "kicker", text: t("common.publicRecord", "Public record") }),
+        h("h1", { text: t("receipt.title", "Check a receipt") }),
         h("p", {
           class: "lede",
-          text: `Paste the proof from your emailed receipt or the ballot screen, or drop the locked PDF. ${brandName()} will tell you whether that ballot was accepted and whether the PDF still matches the issued bytes. This page never shows a candidate or an option.`,
+          text: t("receipt.lede", "Paste the receipt from the ballot page or from your email, or choose the PDF. {brand} then says whether that ballot counts. It never says how you voted."),
         })
       ),
       state.error ? h("div", { class: "notice notice-error", role: "alert" }, h("p", { text: state.error })) : null,
@@ -310,10 +309,10 @@ export async function renderReceiptPortal(main, ctx) {
         h(
           "label",
           { class: "field", for: "receipt-proof" },
-          "Receipt proof",
+          t("receipt.proof", "Receipt"),
           h("span", {
             class: "field-hint",
-            text: "Copy the block that starts with BEGIN ZK-VOTING VOTE RECEIPT, or drop the emailed PDF. Do not paste a screenshot of your marked ballot.",
+            text: t("receipt.proofHelp", "Copy everything from BEGIN ZK-VOTING VOTE RECEIPT to the end. Never paste a picture of your ballot."),
           })
         ),
         h("textarea", {
@@ -331,10 +330,10 @@ export async function renderReceiptPortal(main, ctx) {
         h(
           "label",
           { class: "field", for: "receipt-pdf-file" },
-          "Locked PDF (optional)",
+          t("receipt.pdf", "PDF (if you have it)"),
           h("span", {
             class: "field-hint",
-            text: "Drop the emailed zk-voting-vote-receipt.pdf. The Node hashes the exact bytes. A modified file will not match.",
+            text: t("receipt.pdfHelp", "The PDF of your receipt. The site compares it with the one that it made."),
           }),
           h("input", {
             id: "receipt-pdf-file",
@@ -350,11 +349,11 @@ export async function renderReceiptPortal(main, ctx) {
         h(
           "div",
           { class: "cluster" },
-          h("button", { class: "btn", type: "submit", disabled: state.busy, text: state.busy ? "Checking…" : "Check this proof" }),
+          h("button", { class: "btn", type: "submit", disabled: state.busy, text: state.busy ? t("common.checking") : t("receipt.check", "Check it") }),
           h("button", {
             class: "btn btn-secondary",
             type: "button",
-            text: "Copy from this box",
+            text: t("receipt.copyBox", "Copy it from here"),
             onClick: () => copyText(state.proof, announce),
           })
         )
@@ -363,15 +362,15 @@ export async function renderReceiptPortal(main, ctx) {
       h(
         "section",
         { class: "panel", "aria-labelledby": "turnout-heading" },
-        h("h2", { id: "turnout-heading", text: "When and how many people voted" }),
+        h("h2", { id: "turnout-heading", text: t("receipt.turnout", "When and how many people voted") }),
         h("p", {
-          text: "Public turnout is published after each UTC hour closes. A person leaving a voting office cannot be matched to a live jurisdiction tick. These numbers are not a tally by candidate or option.",
+          text: t("receipt.turnoutHelp", "How many have voted is published when an hour is over. So nobody who sees somebody leave can tell which ballot is theirs. These numbers do not say what people chose."),
         }),
         state.elections.length
           ? h(
               "label",
               { class: "field", for: "receipt-election" },
-              "Election",
+              t("explorer.election"),
                   h(
                     "select",
                     {
@@ -383,7 +382,7 @@ export async function renderReceiptPortal(main, ctx) {
                         paint();
                       },
                     },
-                    h("option", { value: "", selected: !state.electionId, text: "All disclosed ballots on this Node" }),
+                    h("option", { value: "", selected: !state.electionId, text: t("receipt.allBallots", "All ballots on this site that are public") }),
                     ...state.elections.map((el) =>
                       h("option", {
                         value: String(el.id),

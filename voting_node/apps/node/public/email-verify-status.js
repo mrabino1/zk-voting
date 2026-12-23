@@ -4,6 +4,8 @@
  * Green = verified. Red = unverified. Blue = a code was sent. Gold = still in progress.
  */
 
+import { t } from "./i18n.js";
+
 function norm(value) {
   return String(value || "").trim().toLowerCase();
 }
@@ -35,7 +37,7 @@ export function emailVerificationStatus(identity, challenge) {
       ? {
           email: pendingEmail,
           emailHint: pendingHint,
-          label: pendingEmail || pendingHint || "Pending address",
+          label: pendingEmail || pendingHint || t("profile.pendingAddress", "Address that is not confirmed yet"),
           codeSent: Boolean(challenge.codeSent) || Boolean(challenge.sentAt),
           sentAt: challenge.sentAt || null,
           expiresAt: challenge.expiresAt || null,

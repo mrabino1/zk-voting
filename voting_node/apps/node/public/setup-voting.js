@@ -97,7 +97,8 @@ export function votingStep(ctx) {
     try {
       const [voting, rollup] = await Promise.all([get("/api/setup/voting"), get("/api/setup/rollup")]);
       Object.assign(state, { voting, rollup, votingError: "" });
-      mine.choice ??= voting.next ? "shared" : voting.mode && voting.mode !== "environment" ? voting.mode : "polls";
+      // On a new site the practice chain is chosen: nobody has to decide anything to hold a first vote.
+      mine.choice ??= voting.next ? "shared" : voting.mode && voting.mode !== "environment" ? voting.mode : voting.networks?.some((n) => n.builtIn) ? "local-test" : "polls";
       mine.network ||= voting.next?.network || (voting.mode === "shared" ? voting.network : "");
       if (voting.mode === "shared") {
         mine.relay ||= voting.relay || "";
@@ -132,7 +133,7 @@ export function votingStep(ctx) {
     Object.assign(state, { info: text, next: null });
     paint();
     const back = await waitForRestart();
-    Object.assign(state, { info: back ? "Saved, and in use." : "Saved, but the site has not come back yet. Load this page again in a minute.", voting: undefined, rollup: undefined, votingForm: null });
+    Object.assign(state, { rollupLooks: 0, info: back ? "Saved, and in use." : "Saved, but the site has not come back yet. Load this page again in a minute.", voting: undefined, rollup: undefined, votingForm: null });
     paint();
   };
 
@@ -142,6 +143,20 @@ export function votingStep(ctx) {
   }
 
   const r = state.rollup;
+  // The L2 operator starts a little later than the site: the page looks again by itself.
+  if (r?.problems?.length && v?.mode && v.mode !== "polls" && !v.next && !(state.rollupLooks > 40)) {
+    clearTimeout(state.rollupTimer);
+    const again = async () => {
+      if (!document.getElementById("setup-rollup-status")) return;
+      state.rollupLooks = (state.rollupLooks || 0) + 1;
+      const seenNow = await get("/api/setup/rollup").catch(() => null);
+      if (seenNow && JSON.stringify(seenNow.problems) !== JSON.stringify(state.rollup?.problems)) {
+        state.rollup = seenNow;
+        paint();
+      } else if (state.rollupLooks <= 40) state.rollupTimer = setTimeout(again, WORK_MS);
+    };
+    state.rollupTimer = setTimeout(again, WORK_MS);
+  }
   const done = Boolean(v?.mode && (v.mode !== "environment" || (r?.configured && !r.problems?.length)));
   const head = h("h2", { id: "setup-rollup-h" }, stepBadge(done), " How civic votes are counted");
   const section = (...body) => h("section", { class: `panel setup-step${done ? " is-done" : ""}`, "aria-labelledby": "setup-rollup-h" }, head, ...body);

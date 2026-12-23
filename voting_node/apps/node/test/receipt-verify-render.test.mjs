@@ -9,7 +9,7 @@ import { renderReceiptPortal } from '../public/receipt.js';
 const SERVER_NOTE =
   'Your replacement ballot is counted in the final tally. The receipt still cannot prove which option was marked.';
 const MISMATCH =
-  'This ballot was accepted, but that PDF does not match the locked file the Node issued.';
+  'This ballot was accepted, but the PDF is not the one that the site made.';
 
 function h(tag, attrs = {}, ...children) {
   return { tag, attrs: attrs || {}, children: children.flat() };

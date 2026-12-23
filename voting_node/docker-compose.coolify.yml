@@ -110,9 +110,11 @@ services:
       PG_POOL_MAX: ${PG_POOL_MAX:-}
       # Email (sign-in codes, receipts). Optional; see docs/self-hosting/configuration.md.
       SES_FROM_ADDRESS: ${SES_FROM_ADDRESS:-}
-      AWS_REGION: ${AWS_REGION:-}
-      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
-      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      # Only together with SES_FROM_ADDRESS: Compose would otherwise hand over the keys that
+      # somebody has in their own shell for something else.
+      AWS_REGION: ${SES_FROM_ADDRESS:+${AWS_REGION:-}}
+      AWS_ACCESS_KEY_ID: ${SES_FROM_ADDRESS:+${AWS_ACCESS_KEY_ID:-}}
+      AWS_SECRET_ACCESS_KEY: ${SES_FROM_ADDRESS:+${AWS_SECRET_ACCESS_KEY:-}}
       # Or any SMTP server. Usually chosen on /setup (step 8) instead.
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-}

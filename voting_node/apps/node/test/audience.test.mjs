@@ -82,13 +82,14 @@ describe('audience helpers and FAQ', () => {
       assert.ok(topics.has(topic), `missing FAQ topic ${topic}`);
     }
     const corpus = faqCorpus();
-    assert.match(corpus, /MockVerifier/);
+    // For voters: no words that only somebody who has built it knows.
+    assert.doesNotMatch(corpus, /MockVerifier|Merkle|nullifier|keccak|SIWE|Poseidon|ALLOW_[A-Z]+|WebAuthn|\bNode\b/);
+    assert.match(corpus, /not been audited/);
     assert.match(corpus, /AGPL/);
     assert.match(corpus, /passkey/i);
-    assert.match(corpus, /ranked/i);
+    assert.match(corpus, /in order/i);
     assert.match(corpus, /hour/i);
     assert.match(corpus, /not for profit/i);
-    assert.match(corpus, /court-ready/i);
     assert.ok(FAQ_ENTRIES.every((e) => e.q && String(e.a || '').length + (Array.isArray(e.a) ? e.a.join('').length : 0) > 40));
   });
 

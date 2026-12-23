@@ -15,6 +15,7 @@
  */
 
 import * as bc from "./ballot-crypto.js";
+import { t } from "./i18n.js";
 
 /** True when this election's ballots go to the rollup instead of the node. */
 export function isRollupVote(election) {
@@ -70,10 +71,10 @@ export function rollupQuestionSizes(questions) {
 export async function loadBallotContext(api, electionId) {
   const ctx = await api(`/api/elections/${encodeURIComponent(electionId)}/rollup/ballot-context`);
   if (!ctx || ctx.electionId == null || !Array.isArray(ctx.questions) || !ctx.questions.length) {
-    throw new Error("The node did not return a ballot context for this vote.");
+    throw new Error(t("vote.noContext", "The site did not say what your ballot needs. Load the page again."));
   }
   if (ctx.status !== "scheduled") {
-    throw new Error(`This vote is ${ctx.status} on L1 and does not take ballots.`);
+    throw new Error(t("vote.statusOnL1", "On Ethereum this vote is “{status}”, and it takes no ballots now.", { status: ctx.status }));
   }
   return ctx;
 }
@@ -89,21 +90,25 @@ export function rollupChoices(answers, context) {
   const questions = context.questions;
   const sizes = (context.questionSizes || []).map(Number);
   if (sizes.length !== questions.length || questions.some((q, i) => q.options.length !== sizes[i])) {
-    throw new Error("The ballot and the L1 election disagree on the questions.");
+    throw new Error(t("vote.fixed.otherLayout", "The questions here are not the ones on Ethereum. Do not vote; tell the election office."));
   }
   if (list.length !== questions.length) {
-    throw new Error(`Answer every question (this ballot has ${questions.length}).`);
+    throw new Error(t("vote.answerEvery", "Answer every question. This ballot has {count}.", { count: questions.length }));
   }
   const byId = new Map(list.filter((a) => a?.questionId != null).map((a) => [String(a.questionId), a]));
   return questions.map((q, i) => {
     const a = (byId.size ? byId.get(String(q.id)) : list[i]) || {};
-    const which = questions.length > 1 ? ` for question ${i + 1}` : "";
-    if (Array.isArray(a.ranking) && a.ranking.length > 1) throw new Error(`Choose exactly one option${which}.`);
-    if (Array.isArray(a.optionIds) && a.optionIds.length > 1) throw new Error(`Choose exactly one option${which}.`);
+    const several = questions.length > 1;
+    const n = i + 1;
+    if ([a.ranking, a.optionIds].some((picked) => Array.isArray(picked) && picked.length > 1)) {
+      throw new Error(several ? t("vote.oneOptionFor", "Choose one answer to question {n}.", { n }) : t("vote.oneOption", "Choose one answer."));
+    }
     const selected = a.ranking?.[0] ?? a.optionIds?.[0] ?? a.optionId ?? a.choice;
-    if (selected == null || selected === "") throw new Error(`Choose an option${which} before casting your ballot.`);
+    if (selected == null || selected === "") {
+      throw new Error(several ? t("vote.anOptionFor", "Choose an answer to question {n} first.", { n }) : t("vote.anOption", "Choose an answer first."));
+    }
     const index = q.options.findIndex((o) => String(o.id) === String(selected));
-    if (index < 0) throw new Error(`That option is not on this ballot${which}.`);
+    if (index < 0) throw new Error(several ? t("vote.noOptionFor", "That answer is not on this ballot, in question {n}.", { n }) : t("vote.noOption", "That answer is not on this ballot."));
     return index;
   });
 }
@@ -144,19 +149,21 @@ export async function fetchRollupReceipt(api, electionId, nullifier) {
 
 /** Plain-language status of a rollup receipt. Never mentions the choice. */
 export function describeRollupReceipt(r) {
-  if (!r) return "The operator has no record of this ballot yet.";
+  if (!r) return t("vote.care.noRecord", "Nothing is known about this ballot yet.");
   switch (r.status) {
     case "pending":
-      return "Received by the operator. It goes into the next batch on L1; batches are grouped to save gas, so this can take up to about ten minutes, and always happens before the vote closes.";
+      return t("vote.care.pending", "Your ballot has arrived. It goes to Ethereum together with others, which can take about ten minutes, and always happens before the vote closes.");
     case "committed":
-      return `In batch ${r.batchNumber}, committed to L1${r.l1Tx ? ` (transaction ${short(r.l1Tx)})` : ""}. Awaiting execution.`;
+      return r.l1Tx
+        ? t("vote.care.committedIn", "Your ballot is on Ethereum, in batch {batch} (transaction {transaction}). It still has to be processed.", { batch: r.batchNumber, transaction: short(r.l1Tx) })
+        : t("vote.care.committed", "Your ballot is on Ethereum, in batch {batch}. It still has to be processed.", { batch: r.batchNumber });
     case "executed":
     case "settled":
-      return `Settled on L1 in batch ${r.batchNumber}. It is in the encrypted sum.`;
+      return t("vote.care.settled", "Your ballot counts. It is on Ethereum, in batch {batch}.", { batch: r.batchNumber });
     case "rejected":
-      return `Rejected by the batch: ${r.reason || "no reason given"}. This ballot is not counted. You can cast your ballot again.`;
+      return t("civicRoll.recast.rejected", { reason: r.reason || t("civicRoll.recast.noReason") });
     default:
-      return `Status: ${r.status}.`;
+      return t("vote.care.status", "It stands at: {status}.", { status: r.status });
   }
 }
 

@@ -239,6 +239,7 @@ export function presentElection(election, deps, opts = {}) {
     resultsSealed: policy.resultsSealed,
   });
   dto.disclosure = withDisclosedCount(dto.disclosure, publishedAcceptedBallots);
+  dto.practice = Boolean(deps.rollup?.practiceOf?.(election));
   if (
     !dto.resultsSealed &&
     opts.user &&
@@ -270,6 +271,7 @@ export function presentResults(election, deps, opts = {}) {
       ballotMethod: election.ballotMethod || 'plurality',
       electionType: dto.electionType,
       electionTypeName: dto.electionTypeName,
+      practice: dto.practice,
       resultsSealed: true,
       sealed: true,
       sealedUntil: dto.sealedUntil,
@@ -294,6 +296,7 @@ export function presentResults(election, deps, opts = {}) {
     ballotMethod: election.ballotMethod || 'plurality',
     electionType: dto.electionType,
     electionTypeName: dto.electionTypeName,
+    practice: dto.practice,
     resultsSealed: false,
   };
 }

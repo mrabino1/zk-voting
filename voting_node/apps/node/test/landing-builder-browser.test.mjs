@@ -146,7 +146,7 @@ describe('landing page builder in the browser', () => {
     const headings = await live.page.$$eval('#main h1, #main h2', (els) => els.map((e) => `${e.tagName}:${e.textContent}`));
     assert.equal(headings.filter((x) => x.startsWith('H1')).length, 1);
     assert.ok(headings.includes('H2:How a vote works'));
-    assert.ok(headings.includes('H2:Open elections calendar'));
+    assert.ok(headings.includes('H2:Open votes'));
     assert.deepEqual(live.errors, []);
     await live.page.close();
     await builtin.page.close();

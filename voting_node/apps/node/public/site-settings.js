@@ -5,6 +5,8 @@
  * (src/settings.mjs). A change is saved by itself, one at a time, and is in use at once.
  */
 
+import { present } from "./nodes.js";
+
 const UNITS = {
   seconds: [[1, "seconds"], [60, "minutes"], [3600, "hours"], [86400, "days"]],
   milliseconds: [[1, "milliseconds"], [1000, "seconds"], [60_000, "minutes"], [3_600_000, "hours"], [86_400_000, "days"]],
@@ -143,7 +145,7 @@ export async function renderSettingsView({ h, view, call, say, isOwner, signInAg
   }
 
   const check = (key, text) => h("label", { class: "sa-field sa-check" }, h("input", { type: "checkbox", onchange: (e) => { state[key] = e.target.checked; paint(); } }), text);
-  view.replaceChildren(
+  view.replaceChildren(...present(
     h("p", { class: "sa-hint", text: "A change is in use as soon as it is saved, and is written into the audit log. An update of the software never changes it." }),
     h(
       "div",
@@ -153,6 +155,6 @@ export async function renderSettingsView({ h, view, call, say, isOwner, signInAg
       check("everything", "Also the rarely needed ones")
     ),
     list
-  );
+  ));
   paint();
 }

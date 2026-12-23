@@ -3,7 +3,7 @@
  * Public /terms page: canonical copy, SHA-256 of PDF bytes, accept + email PDF.
  */
 
-import { brandName } from "./brand.js";
+import { parts, t } from "./i18n.js";
 
 function blockNodes(h, block, i) {
   if (!block) return null;
@@ -29,7 +29,7 @@ export async function renderTerms(main, ctx) {
   try {
     data = await api("/api/terms");
   } catch (err) {
-    error = err.message || "Could not load Terms of Use.";
+    error = err.message || t("terms.notLoaded", "The Terms of Use could not be loaded.");
   }
 
   if (me?.user) {
@@ -45,12 +45,12 @@ export async function renderTerms(main, ctx) {
         h(
           "div",
           { class: "page-head" },
-          h("p", { class: "kicker", text: "Legal" }),
-          h("h1", { text: data?.title || `${brandName()} Terms of Use` }),
+          h("p", { class: "kicker", text: t("terms.kicker", "The rules of this site") }),
+          h("h1", { text: data?.title || t("terms.titleOf", "{brand} Terms of Use") }),
           h(
             "p",
             { class: "lede" },
-            "NOT FOR PROFIT — civic public good. Not a commercial product. The fingerprint stored on accept is SHA-256 of the exact PDF bytes (the file SES emails). Markdown SHA-256 is published next to it."
+            t("terms.lede", "What you agree to when you make an account.")
           )
         ),
         error ? h("div", { class: "notice notice-error", role: "alert" }, h("p", { text: error })) : null,
@@ -59,19 +59,19 @@ export async function renderTerms(main, ctx) {
           ? h(
               "section",
               { class: "panel terms-meta", "aria-labelledby": "terms-hash-heading" },
-              h("h2", { id: "terms-hash-heading", text: "Content hashes" }),
-              h("p", { class: "field-hint", text: `Version ${data.version} · Last updated ${data.lastUpdated}` }),
-              h("p", {}, h("strong", { text: "PDF SHA-256 (stored on accept): " }), h("code", { class: "hex", text: hash })),
+              h("h2", { id: "terms-hash-heading", text: t("terms.hashes", "This version") }),
+              h("p", { class: "field-hint", text: t("terms.version", "Version {version} of {when}", { version: data.version, when: data.lastUpdated }) }),
+              h("p", {}, h("strong", { text: `${t("terms.pdfHash", "Fingerprint of the file (SHA-256), kept when you agree:")} ` }), h("code", { class: "hex", text: hash })),
               h(
                 "p",
                 {},
-                h("strong", { text: "Markdown SHA-256: " }),
+                h("strong", { text: `${t("terms.markdownHash", "Fingerprint of the text (SHA-256):")} ` }),
                 h("code", { class: "hex", text: data.markdownSha256 || "—" })
               ),
               h(
                 "div",
                 { class: "toolbar" },
-                h("a", { class: "btn", href: "/terms.pdf", text: "Download PDF" }),
+                h("a", { class: "btn", href: "/terms.pdf", text: t("terms.download", "Download the file") }),
                 signedIn && !accepted
                   ? h(
                       "button",
@@ -79,7 +79,7 @@ export async function renderTerms(main, ctx) {
                         class: "btn btn-secondary",
                         type: "button",
                         disabled: busy,
-                        text: busy ? "Recording…" : "I agree — email me the PDF",
+                        text: busy ? t("terms.recording", "Saving…") : t("terms.agree", "I agree"),
                         onClick: onAccept,
                       }
                     )
@@ -88,28 +88,32 @@ export async function renderTerms(main, ctx) {
               accepted
                 ? h(
                     "p",
-                    { class: "field-hint", text: `You accepted this hash${data.acceptance?.createdAt ? ` at ${data.acceptance.createdAt}` : ""}.` }
+                    {
+                      class: "field-hint",
+                      text: data.acceptance?.createdAt
+                        ? t("terms.acceptedAt", "You agreed to this version {when}.", { when: data.acceptance.createdAt })
+                        : t("terms.accepted", "You have agreed to this version."),
+                    }
                   )
                 : signedIn
-                  ? h("p", { class: "field-hint", text: "Accepting records this PDF SHA-256 on your person. If this site sends email, you get the PDF by email." })
+                  ? h("p", { class: "field-hint", text: t("terms.acceptWhat", "The site writes down that you agree to this very text. If it sends email, you get a copy.") })
                   : h(
                       "p",
                       { class: "field-hint" },
-                      "Registration requires agreeing to these Terms. ",
-                      h("a", { href: "/register", "data-nav": "", text: "Register" }),
-                      " or ",
-                      h("a", { href: "/signin", "data-nav": "", text: "sign in" }),
-                      " to store an acceptance and receive the PDF."
+                      parts(t("terms.registerOrSignIn", "You agree to them when you {register}. If you have an account, {signIn}."), {
+                        register: h("a", { href: "/register", "data-nav": "", text: t("chrome.navRegister") }),
+                        signIn: h("a", { href: "/signin", "data-nav": "", text: t("terms.signIn", "sign in") }),
+                      })
                     )
             )
           : null,
         data
           ? h(
               "article",
-              { class: "panel terms-doc prose", "aria-label": "Terms of Use" },
+              { class: "panel terms-doc prose", "aria-label": t("terms.title", "Terms of Use") },
               ...(data.blocks || []).map((block, i) => blockNodes(h, block, i))
             )
-          : h("p", { class: "loading-msg", text: "Loading Terms…" }),
+          : h("p", { class: "loading-msg", text: t("terms.loading", "Loading…") }),
       ].filter((node) => node != null)
     );
   }
@@ -123,19 +127,19 @@ export async function renderTerms(main, ctx) {
     try {
       const result = await api("/api/terms/accept", {
         method: "POST",
-        body: { acceptedTerms: true, source: "page" },
+        body: { acceptedTerms: true, source: "page", plainTextSha256: data.plainTextSha256 },
       });
       data = { ...data, accepted: true, acceptance: result.acceptance };
       info = result.emailed
-        ? "Accepted. A PDF copy was emailed (captured or sent via SES)."
+        ? t("terms.acceptedEmailed", "Thank you. A copy is on its way by email.")
         : result.emailSkipped === "already_sent_this_hash"
-          ? "Accepted. A PDF of this hash was already emailed."
+          ? t("terms.acceptedBefore", "Thank you. You have a copy of this version already.")
           : result.emailSkipped === "no_email"
-            ? "Accepted. Add an email to this person to receive the PDF."
-            : "Accepted. PDF email was recorded without SES (set SES_FROM_ADDRESS and AWS_REGION to send).";
+            ? t("terms.acceptedNoEmail", "Thank you. Add an email address to your account if you want a copy.")
+            : t("terms.acceptedNoMailer", "Thank you. This site cannot send email yet; you can download the file above.");
       announce(info);
     } catch (err) {
-      error = err.message || "Could not record acceptance.";
+      error = err.message || t("terms.acceptFailed", "That could not be saved. Try again.");
       announce(error);
     } finally {
       busy = false;

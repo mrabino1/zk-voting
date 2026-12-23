@@ -131,10 +131,10 @@ export async function personIn(browser, base, clock = { ahead: 0 }, { prf = true
       assert.equal(await page.$eval('#election-select', (e) => e.value), electionId, 'still the election from the link');
       if (!pin) {
         await person.tick('#attest');
-        await person.click('#main button', 'Request registration (civil review)');
-        return person.reads('Registration submitted for civil review.');
+        await person.click('#main button', 'Ask for my place on the roll');
+        return person.reads('You have asked for a place on the roll.');
       }
-      await person.reads('Set a 4–8 digit PIN now.');
+      await person.reads('Set a PIN of 4 to 8 digits now.');
       await person.tapPin();
       await person.click('#main button', 'Continue');
       await person.reads('Enter the same PIN again to confirm.');
@@ -142,8 +142,8 @@ export async function personIn(browser, base, clock = { ahead: 0 }, { prf = true
       await person.click('#main button', 'Save PIN');
       await person.reads('Your vote PIN is set.');
       await person.tick('#attest');
-      await person.click('#main button', 'Request registration (civil review)');
-      await person.reads('Registration submitted for civil review.');
+      await person.click('#main button', 'Ask for my place on the roll');
+      await person.reads('You have asked for a place on the roll.');
     },
 
     /** The same where the voter's own device makes the ballot and proves it. */
@@ -163,10 +163,10 @@ export async function personIn(browser, base, clock = { ahead: 0 }, { prf = true
       await person.go(`/vote/${electionId}`);
       for (const option of options) await person.click('#main label', option);
       await person.tick('#swear');
-      await person.click('#main button', 'Next: vote PIN');
+      await person.click('#main button', 'Next: your PIN');
       await person.tapPin();
-      await person.click('#main button', 'Confirm PIN and continue');
-      await person.reads('Your ballot was accepted.');
+      await person.click('#main button', 'Go on');
+      await person.reads('Your ballot is accepted.');
       return words();
     },
   };

@@ -8,6 +8,7 @@
 //     host.slot('banner', (el, ctx) => { el.append(...); });
 //   }
 
+import { onLocaleChange, t } from './i18n.js';
 import { isBallotPath } from './router.js';
 import { isSafeMode } from './safe-mode.js';
 
@@ -159,7 +160,11 @@ function regionHost(region) {
   const host = document.createElement(region === 'sidebar' ? 'aside' : 'div');
   host.className = `layout-region layout-region-${region}`;
   host.dataset.layoutRegion = region;
-  if (region === 'sidebar') host.setAttribute('aria-label', 'More');
+  if (region === 'sidebar') {
+    const name = () => host.setAttribute('aria-label', t("layout.more", "More"));
+    name();
+    onLocaleChange(name);
+  }
   return host;
 }
 

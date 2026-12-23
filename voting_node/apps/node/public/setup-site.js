@@ -2,9 +2,9 @@
  * NOT FOR PROFIT — ZK-Voting is a civic public good. Not a commercial product.
  *
  * Steps of the first-run setup (setup.js); what stays changeable is in Site admin as well.
- *   Your site: the host name, public URL and database this deployment
- *      runs with, and where each came from (the hosting platform, e.g. Coolify's
- *      domain, or an environment variable), plus the product name (saved in the app).
+ *   Your site: name, contact, logo, main colour and first language; folded away, the host name,
+ *      public URL and database it runs with, and where each came from (the hosting platform,
+ *      e.g. Coolify's domain, or an environment variable).
  *   Civic votes: setup-voting.js.
  *   Token polls (ERC-20): GET/PUT /api/setup/polls, live checks and a
  *      "find the start block" lookup (src/pollsSetup.mjs).
@@ -14,6 +14,7 @@
  */
 
 import { votingStep, waitForRestart } from "./setup-voting.js";
+import { uploadPicture } from "./site-files.js";
 
 const RERUN = "./setup.sh";
 
@@ -21,29 +22,59 @@ function row(h, label, value) {
   return [h("dt", { text: label }), h("dd", {}, value == null || value === "" ? h("span", { class: "muted", text: "not set" }) : value)];
 }
 
+/** Uploads for this step go where Site admin's do, which wants a token with every change. */
+async function siteAdminCall(method, url, body, headers = {}) {
+  const me = await (await fetch("/api/site-admin/me", { credentials: "same-origin" })).json();
+  const res = await fetch(url, { method, body, credentials: "same-origin", headers: { ...headers, "x-csrf-token": me.csrfToken || "" } });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
 function siteStep(ctx) {
-  const { h, state, isSuper, run, api, stepBadge } = ctx;
+  const { h, state, isSuper, run, api, paint, goTo, stepBadge } = ctx;
   const s = state.status;
   const site = s?.site;
   const locked = !isSuper() || s?.setupComplete;
   const head = h("h2", { id: "setup-site-h" }, stepBadge(Boolean(site?.productNameSaved || s?.setupComplete)), " Your site");
-  if (!site) {
-    return h(
-      "section",
-      { class: "panel setup-step", "aria-labelledby": "setup-site-h" },
-      head,
-      h("p", { class: "field-hint", text: s?.setupComplete ? "Setup is finished." : "Create the super admin first." })
-    );
+  if (!site || locked) {
+    return h("section", { class: "panel setup-step", "aria-labelledby": "setup-site-h" }, head, h("p", { class: "field-hint", text: s?.setupComplete ? "Setup is finished. All of this is in Site admin now." : "Create the super admin first." }));
   }
-  if (state.productName == null) state.productName = site.productName;
+  const f = (state.siteForm ??= {
+    name: site.productNameSaved ? site.productName : "",
+    contact: site.identity?.contactEmail || "",
+    colour: site.colour || "",
+    language: site.language?.value || "en",
+    logoUrl: site.logoUrl,
+  });
   const save = (event) => {
     event.preventDefault();
     run(async () => {
-      state.status = await api("/api/setup/site", { method: "PUT", body: { productName: state.productName } });
-      state.productName = state.status.site.productName;
-      state.info = `Product name ${state.productName} saved.`;
+      const body = { productName: f.name, contactEmail: f.contact, colour: f.colour };
+      if (f.logo !== undefined) body.logo = f.logo;
+      if (site.language && !site.language.fixed) body.language = f.language;
+      await api("/api/setup/site", { method: "PUT", body });
+      goTo("mail");
+      // The new name, logo and colour are on the page from here on.
+      location.reload();
     });
   };
+  const logo = h("input", {
+    id: "setup-logo",
+    type: "file",
+    accept: "image/*",
+    disabled: state.busy,
+    onChange: (event) => {
+      const [file] = event.target.files;
+      if (!file) return;
+      run(async () => {
+        const up = await uploadPicture({ call: siteAdminCall }, file, { max: 512 });
+        Object.assign(f, { logo: up.sha, logoUrl: up.url });
+      });
+    },
+  });
+  const pick = h("input", { type: "color", "aria-label": "Pick the main colour", value: f.colour || "#6034fd", onInput: (e) => (text.value = f.colour = e.target.value) });
+  const text = h("input", { id: "setup-colour", type: "text", value: f.colour, placeholder: "as it is", maxlength: "7", onInput: (e) => ((f.colour = e.target.value.trim()), /^#[0-9a-f]{6}$/i.test(f.colour) && (pick.value = f.colour)) });
   return h(
     "section",
     { class: `panel setup-step${site.productNameSaved ? " is-done" : ""}`, "aria-labelledby": "setup-site-h" },
@@ -55,41 +86,49 @@ function siteStep(ctx) {
           h("p", {}, h("strong", { text: "This site is on plain http. " }), "Passkeys (how voters and officials sign in) only work over https. In Coolify, open the node service, set ", h("strong", { text: "Domains" }), " to your own address with https, for example ", h("code", { text: "https://vote.example.org" }), ", and redeploy. Do this before anyone registers: passkeys are tied to the address.")
         )
       : null,
-    h("p", {}, addressHelp(h, site)),
     h(
-      "dl",
-      { class: "status-dl", id: "setup-site-env" },
-      ...row(h, "Public hostname", site.voteFqdn ? [h("code", { text: site.voteFqdn }), sourceTag(h, site.sources?.voteFqdn)] : null),
-      ...row(h, "Public URL", site.publicOrigin ? h("code", { text: site.publicOrigin }) : null),
-      ...row(h, "Passkey RP ID", site.rpId ? h("code", { text: site.rpId }) : null),
-      ...row(h, "Behind a proxy", site.trustProxy ? [`yes (TRUST_PROXY=${site.trustProxy})`, sourceTag(h, site.sources?.trustProxy)] : "no"),
-      ...row(h, "App port (in the container)", String(site.port ?? "")),
-      ...row(h, "Database", site.database === "postgres" ? ["Postgres (connection not shown)", sourceTag(h, site.sources?.database)] : "JSON files in the data volume"),
-      ...row(h, "Setup token", site.setupTokenSet ? "set (not shown)" : "not set")
+      "form",
+      { class: "stack", onSubmit: save, id: "setup-site-form" },
+      field(h, { id: "setup-product-name", label: "Name of your site", hint: `On top of every page, in emails and on receipts. Empty: ${site.productNameDefault}.`, value: f.name, placeholder: "Springfield votes", onInput: (v) => (f.name = v) }),
+      field(h, { id: "setup-contact", label: "Email address for questions", type: "email", hint: "At the bottom of every page, so that people know whom to ask. Empty: none.", value: f.contact, placeholder: "clerk@example.org", onInput: (v) => (f.contact = v) }),
+      h(
+        "div",
+        { class: "field" },
+        h("label", { class: "field-label", for: "setup-logo", text: "Logo" }),
+        f.logoUrl
+          ? h("div", { class: "actions" }, h("img", { src: f.logoUrl, alt: "Your logo", class: "setup-logo-now" }), h("button", { type: "button", class: "btn btn-secondary btn-inline", text: "Remove", onClick: () => (Object.assign(f, { logo: "", logoUrl: null }), paint()) }))
+          : null,
+        logo,
+        h("span", { class: "field-hint", text: "SVG, PNG or JPEG. It is shown small, next to the name." })
+      ),
+      h("div", { class: "field" }, h("label", { class: "field-label", for: "setup-colour", text: "Main colour" }), h("div", { class: "actions setup-colour" }, pick, text), h("span", { class: "field-hint", text: "For buttons and links. The rest is matched to it so that everything stays readable. Site admin has every colour, fonts, and your own CSS." })),
+      site.language
+        ? h(
+            "div",
+            { class: "field" },
+            h("label", { class: "field-label", for: "setup-language", text: "First language" }),
+            h("select", { id: "setup-language", disabled: site.language.fixed, onChange: (e) => (f.language = e.target.value) }, ...site.language.options.map(([code, name]) => h("option", { value: code, selected: code === f.language, text: name }))),
+            h("span", { class: "field-hint", text: "What visitors see first. They can choose another." })
+          )
+        : null,
+      h("div", { class: "actions" }, h("button", { class: "btn", type: "submit", disabled: state.busy, text: state.busy ? "Saving\u2026" : "Save and go on" }))
     ),
-    locked
-      ? h("p", {}, "Product name: ", h("strong", { text: site.productName }))
-      : h(
-          "form",
-          { class: "stack", onSubmit: save },
-          h(
-            "label",
-            { class: "field", for: "setup-product-name" },
-            h("span", { class: "field-label", text: "Product name" }),
-            h("input", {
-              id: "setup-product-name",
-              maxlength: "60",
-              value: state.productName,
-              placeholder: site.productNameDefault,
-              onInput: (e) => {
-                state.productName = e.target.value;
-              },
-            }),
-            h("span", { class: "field-hint", text: `Shown in the header, emails and receipts. Empty = ${site.productNameDefault} (BRAND_NAME or the default). The header logo stays the built-in mark until Site admin > Layout & appearance > Branding sets another. Site admin can change the name later too.` })
-          ),
-          h("div", { class: "actions" }, h("button", { class: "btn", type: "submit", disabled: state.busy, text: "Save product name" }))
-        ),
-    identityForm(h, ctx)
+    h(
+      "details",
+      { class: "setup-advanced" },
+      h("summary", { text: "How people reach this site" }),
+      h("p", {}, addressHelp(h, site)),
+      h(
+        "dl",
+        { class: "status-dl", id: "setup-site-env" },
+        ...row(h, "Public hostname", site.voteFqdn ? [h("code", { text: site.voteFqdn }), sourceTag(h, site.sources?.voteFqdn)] : null),
+        ...row(h, "Public URL", site.publicOrigin ? h("code", { text: site.publicOrigin }) : null),
+        ...row(h, "Passkeys belong to", site.rpId ? h("code", { text: site.rpId }) : null),
+        ...row(h, "Behind a proxy", site.trustProxy ? [`yes (TRUST_PROXY=${site.trustProxy})`, sourceTag(h, site.sources?.trustProxy)] : "no"),
+        ...row(h, "Database", site.database === "postgres" ? "Postgres (connection not shown)" : "JSON files in the data volume"),
+        ...row(h, "Setup token", site.setupTokenSet ? "set (not shown)" : "not set")
+      )
+    )
   );
 }
 
@@ -114,13 +153,7 @@ function addressHelp(h, site) {
       " in Coolify's Environment Variables.",
     ];
   }
-  return [
-    "These come from environment variables. In Coolify, edit them under Environment Variables and redeploy. On your own server, run ",
-    h("code", { text: RERUN }),
-    " (it rewrites ",
-    h("code", { text: "voting_node/.env" }),
-    ") and restart.",
-  ];
+  return ["To give this site another address, run ", h("code", { text: RERUN }), " again on the server. In Coolify: the domain of the node service. Everybody who has registered by then has to do it again, because passkeys belong to the address."];
 }
 
 /**

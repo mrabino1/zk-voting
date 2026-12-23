@@ -171,7 +171,7 @@ describe('first-run setup steps 5–6', () => {
     const bad = await api('PUT', '/api/setup/site', { jar, body: { productName: 'a<b>' } });
     assert.equal(bad.status, 400);
     assert.equal(bad.json.code, 'SETUP_BAD_NAME');
-    assert.equal((await api('PUT', '/api/setup/site', { jar, body: {} })).json.code, 'SETUP_BAD_NAME');
+    assert.equal((await api('PUT', '/api/setup/site', { jar, body: {} })).status, 200, 'what is not sent stays');
 
     let r = await api('PUT', '/api/setup/site', { jar, body: { productName: '  Springfield Votes ' } });
     assert.equal(r.status, 200, r.text);

@@ -79,6 +79,9 @@ import { layoutPublicRouter, siteAdminRouter } from './routes/siteAdmin.mjs';
 import { siteSettingsRouter } from './routes/siteSettings.mjs';
 import { siteTextsRouter } from './routes/siteTexts.mjs';
 import { filesRouter, publicFiles } from './routes/files.mjs';
+import { createOffice } from './office.mjs';
+import { createSiteTally } from './siteTally.mjs';
+import { officeRouter } from './routes/office.mjs';
 import { siteTermsRouter } from './routes/siteTerms.mjs';
 import { createFiles } from './files.mjs';
 import { backupRouter } from './routes/backup.mjs';
@@ -448,6 +451,7 @@ function spaFallback(config, layoutService, store, landingService = null, siteTe
             landingService,
           }), {
             voteFqdn: config.voteFqdn,
+            isDemo: config.isDemo === true,
             assetVersion: config.assetVersion,
             clientBrand: config.clientBrand,
             logoUrl: branding.logoUrl,
@@ -585,6 +589,8 @@ export async function createApp(overrides = {}) {
     store,
     ...(typeof config.ceremonyNowMs === 'function' ? { now: config.ceremonyNowMs } : {}),
   });
+  deps.siteTally = createSiteTally(config, { store });
+  deps.office = createOffice(deps);
   const layoutService = await createLayoutService({ store, config, files });
   const plugins = await createPluginManager({ store, config, layout: layoutService });
   deps.layoutService = layoutService;
@@ -672,6 +678,7 @@ export async function createApp(overrides = {}) {
   app.use('/api/setup', setupRouter(deps));
   app.use('/api/auth', authRouter(deps));
   app.use('/api/elections/:id/rollup', rollupRouter(deps));
+  app.use('/api/office', officeRouter(deps));
   app.use('/api', civicRollRouter(deps));
   app.use('/api/elections', electionsRouter(deps));
   if (config.pollsReady) {
@@ -765,7 +772,7 @@ export async function createApp(overrides = {}) {
   });
 
   app.use(errorHandler);
-  return { app, store, settings, siteTexts, files, layoutService, termsVersions, explorer, rollup, config, mailer, mfa, terms, pin, votePass, writer, plugins, ceremonies: deps.ceremonies, events, notifier, lifecycle, alerts, pollTally: deps.pollTally };
+  return { app, store, office: deps.office, settings, siteTexts, files, layoutService, termsVersions, explorer, rollup, config, mailer, mfa, terms, pin, votePass, writer, plugins, ceremonies: deps.ceremonies, events, notifier, lifecycle, alerts, pollTally: deps.pollTally };
 }
 
 export async function startServer(overrides = {}) {
@@ -813,7 +820,7 @@ export async function startServer(overrides = {}) {
     if (opsTimer || created.config.writerActive === false || !created.lifecycle) return;
     const seconds = secondsSetting('NOTIFY_SCAN_SECONDS', process.env.NOTIFY_SCAN_SECONDS, { min: 15, fallback: 60 });
     const run = async () => {
-      for (const step of [() => created.alerts.check(), () => created.lifecycle.scan(), () => created.notifier.flush()]) {
+      for (const step of [() => created.alerts.check(), () => created.office.tick(), () => created.lifecycle.scan(), () => created.notifier.flush()]) {
         await step().catch((err) => console.warn(`ops timer: ${err?.message || err}`));
       }
     };

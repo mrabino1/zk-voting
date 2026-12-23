@@ -7,9 +7,11 @@
  * operator documentation stay English.
  *
  * Every text has a key: t("home.checkReceipt", "Check a receipt"). The English next to the key is
- * for texts that are not in locales/en.js. A site can have its own words for any of them, and a
- * first language of its own (Site admin > Texts, src/siteTexts.mjs): the server puts them into the
- * page as a block of JSON, so they are there before anything is drawn.
+ * for texts that are not in locales/en.js; in HTML it is what stands in the element with data-i18n.
+ * A site can have its own words for any of them, and a first language of its own (Site admin >
+ * Texts, src/siteTexts.mjs): the server puts them into the page as a block of JSON, so they are
+ * there before anything is drawn. What an election, a person or the Node says has no key and never
+ * passes through t(): whoever may reword a text must not be able to change what is voted on.
  */
 
 import { brandName } from "./brand.js";
@@ -153,18 +155,25 @@ export function t(key, english, vars) {
   return interpolate(template, { brand: brandName(), ...(vars || {}) });
 }
 
+/**
+ * A text with elements in it: parts("I agree to the {terms}.", { terms: link }) gives the words
+ * before {terms}, the link, and the words after it, wherever a language puts them.
+ * @param {string} text
+ * @param {Record<string, Node>} nodes
+ * @returns {(string | Node)[]}
+ */
+export function parts(text, nodes) {
+  return String(text)
+    .split(/(\{\w+\})/)
+    .filter(Boolean)
+    .map((piece) => nodes[/^\{(\w+)\}$/.exec(piece)?.[1]] ?? piece);
+}
+
 export function applyDocumentLang(locale = getLocale()) {
   if (typeof document === "undefined") return;
   const code = isSupportedLocale(locale) ? locale : DEFAULT_LOCALE;
   document.documentElement.lang = localeTag(code);
   document.documentElement.dir = RTL_LOCALES.includes(code) ? "rtl" : "ltr";
-  // Route bodies are still English. Mark them so a screen reader does not
-  // pronounce that copy with the chrome language. Header and footer use t().
-  const main = document.getElementById("main");
-  if (main) {
-    if (code === DEFAULT_LOCALE) main.removeAttribute("lang");
-    else main.setAttribute("lang", DEFAULT_LOCALE);
-  }
 }
 
 const ATTR_MAP = [
@@ -175,6 +184,15 @@ const ATTR_MAP = [
   ["data-i18n-content", "content"],
 ];
 
+/** The English that stands in a page, for marks whose key is in no catalog. */
+const written = new WeakMap();
+function writtenIn(el, where, now) {
+  const words = written.get(el) || {};
+  words[where] ??= now;
+  written.set(el, words);
+  return words[where];
+}
+
 export function applyStatic(root) {
   if (typeof document === "undefined") return;
   const scope = root || document;
@@ -182,12 +200,12 @@ export function applyStatic(root) {
   scope.querySelectorAll("[data-i18n]").forEach((el) => {
     const key = el.getAttribute("data-i18n");
     if (!key) return;
-    el.textContent = t(key);
+    el.textContent = t(key, writtenIn(el, "text", el.textContent));
   });
   for (const [dataAttr, attr] of ATTR_MAP) {
     scope.querySelectorAll(`[${dataAttr}]`).forEach((el) => {
       const key = el.getAttribute(dataAttr);
-      if (key) el.setAttribute(attr, t(key));
+      if (key) el.setAttribute(attr, t(key, writtenIn(el, attr, el.getAttribute(attr) || "")));
     });
   }
 }

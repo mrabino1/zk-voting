@@ -75,7 +75,9 @@ import { forgetNext, nextStatus, saveVotingMode, startNext, votingSetupStatus } 
 import { checkTokenSetup, findTokenStartBlock, pollsSetupStatus, savePollsSetup } from '../pollsSetup.mjs';
 import { mailSetupStatus, saveMailSetup, sendSetupTestMail } from '../mailSetup.mjs';
 import { insecurePublicUrl, settingSource } from '../platformEnv.mjs';
+import { LANGUAGE_NAMES } from '../settings.mjs';
 import { parseIdentityInput, resolveSiteIdentity } from '../siteIdentity.mjs';
+import { NEW_SITE_WAYS } from '../signInWays.mjs';
 import { requireAcceptedTerms } from '../terms.mjs';
 import {
   ENTROPY_MODES,
@@ -91,9 +93,11 @@ import {
  * setup token as set / not set.
  */
 export function siteInfo(deps) {
-  const { config, layoutService } = deps;
-  const branding = layoutService?.effective().layout.branding || {};
+  const { config, layoutService, settings } = deps;
+  const look = layoutService?.effective().layout || {};
+  const branding = look.branding || {};
   const saved = layoutService?.saved().branding || {};
+  const language = settings?.view('DEFAULT_LANGUAGE');
   return {
     voteFqdn: config.voteFqdn || null,
     publicOrigin: config.origins?.[0] || null,
@@ -105,6 +109,9 @@ export function siteInfo(deps) {
     productName: branding.productName || brandDefaults().name,
     productNameDefault: brandDefaults().name,
     productNameSaved: Boolean(saved.productName),
+    logoUrl: saved.logoUrl || null,
+    colour: look.theme?.light?.project || null,
+    language: language ? { value: language.value, fixed: language.fixed, options: Object.entries(LANGUAGE_NAMES) } : null,
     env: 'VOTE_FQDN, ZK_VOTING_PORT, TRUST_PROXY, DATABASE_URL, BRAND_NAME',
     // Where each value came from: "environment" (typed by the operator), "platform"
     // (derived from the hosting platform, e.g. Coolify's domain), or "unset".
@@ -252,6 +259,8 @@ export function setupRouter(deps) {
       setup.adminCreatedAt = new Date().toISOString();
       setup.adminUserId = account.id;
       await store.persist();
+      // Wallets, cards and document numbers are for sites that ask for them.
+      if (deps.settings && !deps.settings.view('SIGN_IN_METHODS').fixed) await deps.settings.save('SIGN_IN_METHODS', NEW_SITE_WAYS, account);
       if (config.setupTokenGenerated) config.setupTokenConsumed = true;
       if (!config.quiet) console.info('[zk-voting] first-run setup: platform super admin created');
       const payload = await mfa.completeFactor(res, {
@@ -567,40 +576,64 @@ export function setupRouter(deps) {
     }),
   );
 
+  // The site's name, contact, logo, main colour and first language, in one go. Afterwards each has
+  // its page in Site admin.
   router.put(
     '/site',
     requireSuperAdmin,
     asyncHandler(async (req, res) => {
       if (readSetup(store).completedAt) {
-        throw new HttpError(409, 'setup is finished; rename the product in Site admin > Layout', {
-          code: 'SETUP_COMPLETE',
-        });
+        throw new HttpError(409, 'setup is finished; change this in Site admin', { code: 'SETUP_COMPLETE' });
       }
-      const { layoutService } = deps;
+      const { layoutService, settings, files } = deps;
       if (!layoutService) throw new HttpError(503, 'layout service unavailable');
-      const raw = req.body?.productName;
-      if (typeof raw !== 'string') {
-        throw new HttpError(400, 'productName must be a string ("" = default)', { code: 'SETUP_BAD_NAME' });
-      }
-      let name = cleanBrandText(raw, BRAND_NAME_MAX);
-      if (raw.trim() && (!name || !isSafeBrandText(raw.trim(), BRAND_NAME_MAX))) {
-        throw new HttpError(400, `product name must be 1–${BRAND_NAME_MAX} plain characters`, { code: 'SETUP_BAD_NAME' });
-      }
-      // Same rule as Site admin > Layout: the env / built-in default is saved
-      // as "" (inherit), so a later BRAND_NAME change still applies.
-      if (name === brandDefaults().name) name = '';
+      const body = req.body || {};
+      const bad = (text, code = 'SETUP_BAD_SITE') => new HttpError(400, text, { code });
       const before = layoutService.saved();
-      if ((before.branding?.productName || '') !== name) {
-        await layoutService.save({ ...before, branding: { ...before.branding, productName: name } });
-        await appendSiteAudit(store, {
-          actor: req.user,
-          area: 'layout',
-          action: 'layout.update',
-          method: req.method,
-          path: req.originalUrl,
-          before: { productName: before.branding?.productName || null },
-          after: { productName: name || null },
-        });
+      const next = structuredClone(before);
+      if (body.productName !== undefined) {
+        const raw = body.productName;
+        if (typeof raw !== 'string') throw bad('productName must be a string ("" = default)', 'SETUP_BAD_NAME');
+        let name = cleanBrandText(raw, BRAND_NAME_MAX);
+        if (raw.trim() && (!name || !isSafeBrandText(raw.trim(), BRAND_NAME_MAX))) {
+          throw bad(`The name must be 1 to ${BRAND_NAME_MAX} plain characters.`, 'SETUP_BAD_NAME');
+        }
+        // Same rule as Site admin: the env / built-in default is saved as "" (inherit), so a
+        // later BRAND_NAME change still applies.
+        if (name === brandDefaults().name) name = '';
+        next.branding = { ...next.branding, productName: name };
+      }
+      if (body.logo !== undefined) {
+        const url = body.logo ? files?.url(String(body.logo)) : '';
+        if (body.logo && !url) throw bad('The logo is not there any more; choose it again.');
+        next.branding = { ...next.branding, logoUrl: url };
+      }
+      if (body.colour !== undefined) {
+        const colour = String(body.colour || '').trim();
+        if (colour && !/^#[0-9a-f]{6}$/i.test(colour)) throw bad('The colour must look like #1d4ed8.');
+        const light = { ...next.theme?.light };
+        if (colour) light.project = colour;
+        else delete light.project;
+        next.theme = { ...next.theme, light };
+      }
+      let contact = null;
+      if (body.contactEmail !== undefined) {
+        try {
+          contact = parseIdentityInput({ contactEmail: body.contactEmail });
+        } catch (err) {
+          throw bad(err.message, 'SETUP_BAD_IDENTITY');
+        }
+      }
+      if (body.language !== undefined && !settings?.view('DEFAULT_LANGUAGE').fixed) await settings.save('DEFAULT_LANGUAGE', body.language, req.user);
+      if (JSON.stringify(next) !== JSON.stringify(before)) {
+        await layoutService.save(next);
+        const seen = ({ branding, theme }) => ({ productName: branding?.productName || null, logoUrl: branding?.logoUrl || null, colour: theme?.light?.project || null });
+        await appendSiteAudit(store, { actor: req.user, area: 'layout', action: 'layout.update', method: req.method, path: req.originalUrl, before: seen(before), after: seen(next) });
+      }
+      if (contact && contact.contactEmail !== (store.data.siteIdentity?.contactEmail || '')) {
+        const was = { ...(store.data.siteIdentity || {}) };
+        store.data.siteIdentity = { ...was, ...contact };
+        await appendSiteAudit(store, { actor: req.user, method: req.method, path: req.originalUrl, area: 'setup', action: 'site identity saved', before: was, after: store.data.siteIdentity });
       }
       res.json(setupStatus(deps, req));
     }),

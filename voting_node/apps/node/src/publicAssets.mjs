@@ -55,6 +55,11 @@ function clientContact({ contactEmail = '', contractingCta = false } = {}) {
   return html;
 }
 
+/** What people look for at the bottom of a page, on every site. */
+const SITE_LINKS =
+  '<p class="footer-meta footer-links"><a href="/faq" data-nav data-i18n="chrome.navFaq">FAQ</a> · <a href="/receipt" data-nav data-i18n="receipt.title">Check a receipt</a> · ' +
+  '<a href="/terms" data-nav data-i18n="terms.title">Terms of Use</a> · <a href="/feedback" data-nav data-i18n="chrome.navFeedback">Feedback</a></p>';
+
 /** AGPL-3.0: whoever uses the site over a network must be offered its source. Always shown. */
 function sourceLink(sourceUrl) {
   if (!sourceUrl) return '';
@@ -120,7 +125,7 @@ export function applyClientHostHtml(html, clientBrand) {
     const withClass = /\bsite-footer-client\b/.test(attrs)
       ? attrs
       : attrs.replace(/\bclass="([^"]*)"/, 'class="$1 site-footer-client"');
-    return `<footer${withClass}>${clientContact(clientBrand)}${sourceLink(clientBrand.sourceUrl)}${poweredBy(clientBrand.projectUrl)}</footer>`;
+    return `<footer${withClass}>${SITE_LINKS}${clientContact(clientBrand)}${sourceLink(clientBrand.sourceUrl)}${poweredBy(clientBrand.projectUrl)}</footer>`;
   });
   out = out.replace(/\sdata-i18n="chrome\.titleHome"/g, '');
   out = out.replace(/\sdata-i18n-content="chrome\.metaDescription"/g, '');
@@ -151,7 +156,7 @@ export function rewriteModuleSpecifiers(source, version) {
 
 /**
  * @param {string} html
- * @param {{ voteFqdn?: string, assetVersion?: string }} [opts]
+ * @param {{ voteFqdn?: string, isDemo?: boolean, assetVersion?: string }} [opts]
  */
 /** Replace the header mark. An empty URL keeps the built-in /brand-mark.svg. */
 export function applyHeaderLogo(html, logoUrl) {
@@ -164,10 +169,10 @@ export function applyHeaderLogo(html, logoUrl) {
   );
 }
 
-export function renderPublicHtml(html, { voteFqdn = '', assetVersion: version = '', clientBrand = null, logoUrl = '', sourceUrl = '', projectUrl, contactEmail = '', contractingCta = false } = {}) {
+export function renderPublicHtml(html, { voteFqdn = '', isDemo = false, assetVersion: version = '', clientBrand = null, logoUrl = '', sourceUrl = '', projectUrl, contactEmail = '', contractingCta = false } = {}) {
   let out = String(html || '');
+  if (!isDemo || String(voteFqdn || '').trim()) out = stripNamedHostDemo(out);
   if (String(voteFqdn || '').trim()) {
-    out = stripNamedHostDemo(out);
     const brand = clientBrand?.active ? clientBrand : { active: true };
     out = applyClientHostHtml(out, { ...brand, ...(projectUrl === undefined ? {} : { projectUrl }), sourceUrl, contactEmail, contractingCta });
   }

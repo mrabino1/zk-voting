@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { brandName, resolveClientBrand } from './branding.mjs';
+import { SIGN_IN_WAYS } from './signInWays.mjs';
 import {
   resolveDisclosureDelaySeconds,
   resolveDisclosureIntervalSeconds,
@@ -502,6 +503,7 @@ export function getConfig(overrides = {}, env = process.env) {
   );
 
   const provingPath = envFlag(overrides.provingPath ?? env.ZK_VOTING_PROVING_PATH, false);
+  const mocksAllowed = env.NODE_ENV !== 'production' || parseIsDemo(Object.prototype.hasOwnProperty.call(overrides, 'isDemo') ? overrides.isDemo : env.IS_DEMO);
   const useMockVerifier = provingPath
     ? false
     : envFlag(overrides.useMockVerifier ?? env.ZK_VOTING_USE_MOCK_VERIFIER, false);
@@ -559,6 +561,9 @@ export function getConfig(overrides = {}, env = process.env) {
     // The language for whoever has not chosen one, and those that the site offers (empty: all).
     defaultLanguage: LANGUAGES.includes(overrides.defaultLanguage ?? env.DEFAULT_LANGUAGE) ? (overrides.defaultLanguage ?? env.DEFAULT_LANGUAGE) : 'en',
     languages: csv(overrides.languages ?? env.LANGUAGES).filter((code) => LANGUAGES.includes(code)),
+    production: env.NODE_ENV === 'production',
+    // Empty: every way there is (signInWays.mjs).
+    signInMethods: csv(overrides.signInMethods ?? env.SIGN_IN_METHODS).filter((way) => SIGN_IN_WAYS.some(([id]) => id === way)),
     // Notices by email: at most one message to a person in so many minutes, and so many a minute.
     notifyDigestMinutes: overrides.notifyDigestMinutes ?? (isTest ? 15 : Number(env.NOTIFY_DIGEST_MINUTES || 15)),
     notifyEmailPerMinute: overrides.notifyEmailPerMinute ?? (isTest ? 60 : Number(env.NOTIFY_EMAIL_PER_MINUTE || 60)),
@@ -580,12 +585,10 @@ export function getConfig(overrides = {}, env = process.env) {
       if (overrides.allowDevLogin !== undefined) return Boolean(overrides.allowDevLogin);
       return env.NODE_ENV === 'test' || env.ALLOW_DEV_LOGIN === '1';
     })(),
-    allowSmartCardMock:
-      env.NODE_ENV === 'test' || env.ALLOW_SMART_CARD_MOCK === '1',
-    allowCivicIdMock:
-      env.NODE_ENV === 'test' ||
-      env.ALLOW_CIVIC_ID_MOCK === '1' ||
-      env.ALLOW_SMART_CARD_MOCK === '1',
+    // Whoever types a number is believed: for tests, a developer's machine and a public demo, never
+    // for a site that holds real votes.
+    allowSmartCardMock: env.NODE_ENV === 'test' || (mocksAllowed && env.ALLOW_SMART_CARD_MOCK === '1'),
+    allowCivicIdMock: env.NODE_ENV === 'test' || (mocksAllowed && (env.ALLOW_CIVIC_ID_MOCK === '1' || env.ALLOW_SMART_CARD_MOCK === '1')),
     sesFromAddress: String(
       overrides.sesFromAddress ?? env.SES_FROM_ADDRESS ?? env.AWS_SES_FROM ?? '',
     ).trim(),

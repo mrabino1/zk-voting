@@ -5,6 +5,8 @@
  * with the software (src/termsVersions.mjs). Publishing makes a new version; every version stays.
  */
 
+import { present } from "./nodes.js";
+
 /** "[OPERATOR LEGAL NAME]" as a label: "Operator legal name". */
 export function blankLabel(blank) {
   const text = blank.slice(1, -1);
@@ -69,7 +71,7 @@ export async function renderTermsView(env) {
   async function look() {
     try {
       const seen = await call("POST", "/api/site-admin/terms/look", input());
-      preview.replaceChildren(...blockNodes(h, seen.blocks));
+      preview.replaceChildren(...present(...blockNodes(h, seen.blocks)));
       note.textContent = seen.printable ? "People get it as a PDF by email, and find it at /terms." : "The built-in PDF font does not have all of these letters, so people get the text as a text file.";
       const key = seen.blanks.join("\n");
       if (key !== shownBlanks) paintBlanks(seen.blanks);
@@ -123,7 +125,7 @@ export async function renderTermsView(env) {
     }
   };
 
-  view.replaceChildren(
+  view.replaceChildren(...present(
     data.template
       ? h("p", { class: "sa-warn", role: "note", text: "Your site still shows the template that comes with the software, gaps included, and everybody who registers agrees to that. Write your own before you let people in." })
       : h("p", { class: "sa-hint" }, `Version ${data.current.version} of ${data.current.date} counts now. `, h("a", { href: "/terms", text: "See it" })),
@@ -151,6 +153,6 @@ export async function renderTermsView(env) {
           h("ul", { class: "sa-history" }, data.versions.map((v) => h("li", {}, h("a", { href: `/api/terms/versions/${v.version}.file`, text: `Version ${v.version}` }), ` of ${v.date}${v.publishedBy ? `, published by ${v.publishedBy}` : ""}${v.askAgain ? "" : ", a correction"}${v.changes ? `: ${v.changes}` : ""}`)))
         )
       : null
-  );
+  ));
   await look();
 }

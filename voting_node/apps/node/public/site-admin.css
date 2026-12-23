@@ -1,6 +1,6 @@
 /* NOT FOR PROFIT — Site admin screen (roles, layout, plugins, audit). */
 .sa-shell { display: grid; grid-template-columns: 14rem minmax(0, 1fr); gap: 1rem 2rem; max-width: 84rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; align-items: start; }
-.sa-main { max-width: none; margin: 0; padding: 0; }
+.sa-main { grid-area: auto; max-width: none; margin: 0; padding: 0; }
 .sa-side { position: sticky; top: 1rem; font-size: 0.95rem; }
 .sa-side h2 { margin: 1rem 0 0.25rem; font-size: 0.8rem; font-weight: 700; color: var(--muted); }
 .sa-side ul { list-style: none; margin: 0; padding: 0; }

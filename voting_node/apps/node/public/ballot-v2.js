@@ -4,6 +4,8 @@
  * for the server.
  */
 
+import { t } from "./i18n.js";
+
 /** True when voters' own devices make the ballots of this vote. */
 export const isDeviceVote = (election) => Number(election?.rollupVersion ?? election?.rollup?.version) === 2;
 
@@ -35,10 +37,12 @@ export function choicesOf(answers, questions) {
   return questions.map((q, i) => {
     const a = byId.get(String(q.id)) || answers?.[i] || {};
     const chosen = a.optionIds ?? (a.optionId != null ? [a.optionId] : a.ranking) ?? [];
-    const which = questions.length > 1 ? ` for question ${i + 1}` : "";
-    if (chosen.length !== 1) throw new Error(`Choose ${chosen.length ? "only one" : "an"} option${which}.`);
+    const several = questions.length > 1;
+    const n = i + 1;
+    if (chosen.length > 1) throw new Error(several ? t("vote.oneOptionFor", "Choose one answer to question {n}.", { n }) : t("vote.oneOption", "Choose one answer."));
+    if (!chosen.length) throw new Error(several ? t("vote.anOptionFor", "Choose an answer to question {n} first.", { n }) : t("vote.anOption", "Choose an answer first."));
     const at = q.options.findIndex((o) => String(o.id) === String(chosen[0]));
-    if (at < 0) throw new Error(`That option is not on this ballot${which}.`);
+    if (at < 0) throw new Error(several ? t("vote.noOptionFor", "That answer is not on this ballot, in question {n}.", { n }) : t("vote.noOption", "That answer is not on this ballot."));
     return at;
   });
 }

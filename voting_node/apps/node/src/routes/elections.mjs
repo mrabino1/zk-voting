@@ -4,27 +4,19 @@ import { Router } from 'express';
 
 import { requireAuth, requireElectionRole, requireJurisdictionRoleFromBody, requirePlatformOperator } from '../auth.mjs';
 import { assertExternalClearance } from '../voteGate.mjs';
-import {
-  electionHasRanked,
-  payloadsFromEnvelopes,
-  tallyBallots,
-  normalizeBallotMethod,
-  parseTallyCounts,
-  withQuestionMethods,
-} from '../ballot.mjs';
+import { electionHasRanked, normalizeBallotMethod, withQuestionMethods } from '../ballot.mjs';
 import {
   normalizeQuestions,
   presentPublicBallotInfo,
   presentPublicOptionInfo,
   resolveBallotSpecHash,
 } from '../ballotSpec.mjs';
-import { presentElection, electionState, publishDue, electionDisclosure } from '../electionState.mjs';
+import { presentElection, publishDue, electionDisclosure } from '../electionState.mjs';
 import { asyncHandler, HttpError, sanitizeVoteBody } from '../http.mjs';
 import { emptyTree } from '../merkle.mjs';
 import { presentResults } from '../results.mjs';
 import { reasonName } from '../reasonCodes.mjs';
 import { relayVote } from '../relay.mjs';
-import { tallyAllowedAt } from '../supplementaryBatch.mjs';
 import { uuidParam } from '../recordIds.mjs';
 import { electionDisclosurePolicy, publicVoteRecord } from '../store.mjs';
 import {
@@ -35,20 +27,10 @@ import {
   sealedResultsMessage,
 } from '../electionType.mjs';
 import { acceptChoiceBlockPartials, acceptDeal, acceptPartials, enrollGuardian } from '../guardianFlow.mjs';
-import {
-  RANKED_VERIFICATION,
-  assertSealedRankingAllowed,
-  firstChoiceMatches,
-  openRankedTally,
-  rankingSetHash,
-  roundsHash,
-  sealedRankedChoiceFromCreateBody,
-  splitRankingsForGuardians,
-} from '../rankedTally.mjs';
-import { isOpensBallots, openBallots, rejectInventedCounts, withoutExcludedEnvelopes } from '../tallyOpen.mjs';
+import { sealedRankedChoiceFromCreateBody, splitRankingsForGuardians } from '../rankedTally.mjs';
+import { withoutExcludedEnvelopes } from '../tallyOpen.mjs';
 import { publicCeremonyView } from '../tallyCrypto.mjs';
 import { buildAuditorPack } from '../auditorPack.mjs';
-import { dispatchOfficialOutcomeReports } from '../outcomeReports.mjs';
 import { createSiteTally, siteHeld } from '../siteTally.mjs';
 import { createVotePassService } from '../votePass.mjs';
 import { partiesRouter } from './parties.mjs';
@@ -61,12 +43,14 @@ import {
   proxyRollupError,
   proxyVotingEnabled,
 } from '../proxyVoting.mjs';
-import { tallyCountsHash } from '../results.mjs';
 import { isRollupElection } from '../rollup/service.mjs';
 import { publicUser } from '../roles.mjs';
 import { deliverRolePromotion } from '../promotionMail.mjs';
 import { cancelledError, registeredNotice } from '../civicRoll.mjs';
-import { announceApproval, registerEvent } from './civicRoll.mjs';
+import { countPoll } from '../countPoll.mjs';
+import { closeRoll } from '../office.mjs';
+import { announceApproval, registerEvent, tellDenied } from './civicRoll.mjs';
+import { tell, translate } from '../notify.mjs';
 
 const RECEIPT_TAIL = 'Download the receipt or paste it at /receipt — it cannot prove how you voted.';
 const REVOTE_SENTENCE = 'A later ballot before the deadline updates the final tally only. A published block keeps the first ballot.';
@@ -179,6 +163,14 @@ export function electionsRouter(deps) {
   router.post(
     '/',
     requireAuth,
+    // Nobody has to say whose vote it is where there is only one body, or none yet.
+    asyncHandler(async (req, _res, next) => {
+      if (!req.body?.jurisdictionId && !store.getJurisdiction('demo')) {
+        const jurisdictionId = await deps.office?.bodyFor(req.user);
+        if (jurisdictionId) req.body = { ...req.body, jurisdictionId };
+      }
+      next();
+    }),
     requireJurisdictionRoleFromBody(store, 'clerk'),
     asyncHandler(async (req, res) => {
       const body = req.body || {};
@@ -253,6 +245,7 @@ export function electionsRouter(deps) {
         guardianCount: body.guardianCount,
         aggregation: body.aggregation,
         settlesOnL1: Boolean(rollup?.enabled) && electionType === ELECTION_TYPE_VOTE,
+        runsItself: body.runsItself !== false,
         createdBy: req.user.id,
       });
       // A vote on ZkVotingRollupV2 needs neither a tally key nor vote passes: the voter's device
@@ -659,18 +652,12 @@ export function electionsRouter(deps) {
             identityCommitment: result.identityCommitment,
             me: store.voterStatus(election.id, userId),
             request: store.publicRegistrationRequest(result.request),
-            message: registeredNotice(election, { how: 'eligibility_list', isCivicVote: electionTypeOf(election) === ELECTION_TYPE_VOTE }).body,
+            message: translate('en', 'notify.registeredBody', registeredNotice(election).vars),
           });
           return;
         }
         if (created) {
-          await store.addNotification({
-            userId,
-            type: 'registration_pending',
-            title: 'Registration pending civil review',
-            body: `A registrar or clerk of this election must approve before you are on the roll for ${election.title}. Choice is never shown here.`,
-            electionId: election.id,
-          });
+          await tell(store, { userId, type: 'registration_pending', key: 'registrationAsked', vars: { title: election.title }, electionId: election.id });
         }
         res.status(202).json({
           ok: true,
@@ -693,12 +680,7 @@ export function electionsRouter(deps) {
         await store.persist();
       }
       await explorer.append('register', registerEvent(result.election, result));
-      await store.addNotification({
-        userId,
-        type: 'registered',
-        ...registeredNotice(result.election, { isCivicVote: electionTypeOf(result.election) === ELECTION_TYPE_VOTE }),
-        electionId: result.election.id,
-      });
+      await tell(store, { userId, type: 'registered', ...registeredNotice(result.election), electionId: result.election.id });
       res.status(201).json({
         ok: true,
         status: 'registered',
@@ -743,13 +725,7 @@ export function electionsRouter(deps) {
         reviewer: req.user,
         reason: req.body?.reason,
       });
-      await store.addNotification({
-        userId: result.request.userId,
-        type: 'registration_denied',
-        title: 'Registration not approved',
-        body: `A civil officer declined your registration for ${result.election.title}. You may bind another credential and request again.`,
-        electionId: result.election.id,
-      });
+      await tellDenied(store, result.election, result.request);
       res.json({
         ok: true,
         nfp: true,
@@ -765,16 +741,7 @@ export function electionsRouter(deps) {
     requireAuth,
     requireElectionRole(store, 'clerk'),
     asyncHandler(async (req, res) => {
-      const election = await store.freezeElection(req.params.id);
-      await explorer.append('roll_frozen', {
-        electionId: String(election.id),
-        eligibleRoot: election.eligibleRoot,
-        disqualificationRoot: election.disqualificationRoot,
-        frozenEligibleRoot: election.frozenEligibleRoot,
-        frozenDisqualificationRoot: election.frozenDisqualificationRoot,
-        participantCount: election.participantCount,
-        eligibleCount: election.eligibleCount,
-      });
+      const election = await closeRoll(deps, req.params.id);
       res.json({ ok: true, election: presentElection(election, deps), nfp: true });
     }),
   );
@@ -1010,13 +977,7 @@ export function electionsRouter(deps) {
         eligibleCount: election.eligibleCount,
       });
       const linked = store.findUserIdForCommitment(election.id, record.identityCommitment);
-      await store.addNotification({
-        userId: linked,
-        type: 'disqualified',
-        title: 'Disqualified',
-        body: `Reason code ${record.reasonCode} (${reasonName(record.reasonCode)}).`,
-        electionId: election.id,
-      });
+      await tell(store, { userId: linked, type: 'disqualified', key: 'takenOff', vars: { title: election.title, reasonKey: `reasons.${reasonName(record.reasonCode) || 'OTHER'}` }, electionId: election.id });
       res.status(201).json({
         ok: true,
         disqualification: {
@@ -1179,137 +1140,12 @@ export function electionsRouter(deps) {
           code: 'ROLLUP_TALLY',
         });
       }
-      const now = config.nowFn();
-      const state = electionState(election, now);
-      const countFrom = tallyAllowedAt(election, config.tallyChallengeSeconds);
-      if (now < countFrom) {
-        const from = new Date(countFrom * 1000).toISOString();
-        const why = now < Number(election.cutoffTime) ? 'election still open' : 'voting has ended, but objections come before the count';
-        throw new HttpError(400, `${why}; it can be counted from ${from} on`, { code: 'NOT_CLOSED', state, countFrom });
-      }
-      let nums;
-      let source = 'sum_only';
-      let openedBallots = null;
-      let opened = null;
-      let irv = null;
-      const countedBallots = Math.max(
-        0,
-        Number(election.acceptedBallots) - store.hiddenVoteCount(election.id) - store.liveExcludedCount(election.id),
-      );
-
-      if (isOpensBallots(election)) {
-        assertSealedRankingAllowed(election);
-        const bucket = store.guardianMaterial(election.id);
-        const listed = store.listEnvelopes(election.id, { includeDeleted: true });
-        const split = withoutExcludedEnvelopes(listed, store.excludedNullifiers(election.id));
-        // A poll without guardians: this node is the one key holder, and proves its share too.
-        const site = siteHeld(election) ? await siteTally.partials(election, split.envelopes) : null;
-        opened = await openBallots(
-          election,
-          split.envelopes,
-          site?.sum || bucket?.partials || [],
-          election.questions,
-          split.excludedLive,
-        );
-        if (Array.isArray(req.body?.counts) && req.body.counts.length > 0) {
-          const submitted = req.body.counts.map((n) => Number(n));
-          if (submitted.some((n) => !Number.isInteger(n) || n < 0)) {
-            throw new HttpError(400, 'counts must be non-negative integers');
-          }
-          rejectInventedCounts(submitted, opened.counts);
-        }
-        nums = opened.counts;
-        source = 'opens_ballots';
-        openedBallots = null;
-        if (electionHasRanked(election)) {
-          // Sealed ranked-choice: guardians opened each ranking envelope; IRV
-          // runs here and is recomputable from the published ranking set.
-          // Ranking hashes were already bound at cast time (AG tag).
-          irv = await openRankedTally(election, split.envelopes.filter((env) => env?.is_deleted !== true), site?.rankings || bucket?.rankingPartials || []);
-          irv.aggregateFirstRoundMatches = firstChoiceMatches(election, nums, irv.counts);
-        }
-      } else if (!config.allowMockProofs) {
-        // Counts come from the ballots or not at all: nobody types a result in.
-        throw new HttpError(409, 'this poll has no tally key, so its ballots cannot be counted', {
-          code: 'TALLY_SCHEME_UNVERIFIABLE',
-        });
-      } else {
-        if (!electionHasRanked(election)) {
-          nums = parseTallyCounts(
-            req.body || {},
-            election.questions || [],
-            countedBallots,
-            election.ballotMethod,
-          );
-        } else {
-          // Fixture / sum-only ranked elections: rankings were validated as
-          // plaintext payloads at intake, so IRV runs on them directly.
-          const listed = store.listEnvelopes(election.id);
-          const live = withoutExcludedEnvelopes(listed, store.excludedNullifiers(election.id)).envelopes;
-          const ballots = payloadsFromEnvelopes(live);
-          const ran = tallyBallots(election, ballots);
-          const rankedQuestions = ran.questions.filter((q) => q.ballotMethod === 'ranked_choice');
-          irv = {
-            ...ran,
-            rankedBallots: ballots.length,
-            invalidRankings: 0,
-            rankingSetHash: rankingSetHash(ballots),
-            roundsHash: roundsHash(rankedQuestions),
-            verification: RANKED_VERIFICATION,
-          };
-          // Counts are derived from the rankings (first-round for ranked
-          // questions), never typed in by the operator.
-          nums = ran.counts;
-        }
-      }
-
-      const countsHash = tallyCountsHash(nums);
-      const extras = {
-        countsHash,
-        ballotMethod: irv?.ballotMethod || (source === 'opens_ballots' ? 'plurality' : election.ballotMethod || 'plurality'),
-        source,
-        openedBallots,
-        aggregation: opened?.aggregation || null,
-        guardianThreshold: election.tallyCeremony?.threshold ?? null,
-        proof: opened?.proof || null,
-      };
-      if (irv?.questions?.length) extras.questions = irv.questions;
-      if (irv?.rankingSetHash) {
-        extras.ranked = {
-          rankingSetHash: irv.rankingSetHash,
-          roundsHash: irv.roundsHash,
-          rankedBallots: irv.rankedBallots,
-          invalidRankings: irv.invalidRankings,
-          swappedRankings: irv.swappedRankings ?? 0,
-          firstChoiceMismatches: irv.firstChoiceMismatches ?? 0,
-          unboundRankings: irv.unboundRankings ?? 0,
-          firstChoiceConsistent: irv.firstChoiceConsistent,
-          aggregateFirstRoundMatches: irv.aggregateFirstRoundMatches ?? null,
-          openedRankings: irv.openedRankings || null,
-          rankingHashes: irv.rankingHashes || null,
-          verification: irv.verification,
-        };
-      }
-      const tallied = await store.setTally(election.id, nums, extras);
-      await explorer.append('tally', {
-        electionId: String(tallied.id),
-        counts: nums,
-        acceptedBallots: tallied.acceptedBallots,
-        countedBallots,
-        source,
-        production: false,
-        countsHash,
-        ballotMethod: tallied.tally?.ballotMethod,
-        winners: (tallied.tally?.questions || []).map((q) => q.winner).filter(Boolean),
-        ...(extras.ranked ? { ranked: extras.ranked } : {}),
-      });
-      const fresh = store.requireElection(tallied.id);
-      await dispatchOfficialOutcomeReports(deps, { electionId: fresh.id });
+      const { election: fresh, counts, source, openedBallots } = await countPoll({ ...deps, siteTally }, election, req.body);
       res.json({
         ok: true,
         election: presentElection(fresh, deps),
         tally: {
-          counts: nums,
+          counts,
           source,
           production: false,
           openedBallots,

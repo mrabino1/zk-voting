@@ -3,6 +3,14 @@
 
 ENV_FILE="$DIR/.env"
 
+# Compose lets a variable of the shell win over the same one in .env. A DATABASE_URL or an AWS key
+# that somebody has there for something else has no business in this site: only .env counts.
+own_settings_only() {
+  local name
+  for name in $(grep -ohE '\$\{[A-Z][A-Z0-9_]*' "$DIR"/docker-compose*.yml | tr -d '${' | sort -u) COMPOSE_PROFILES; do unset "$name"; done
+}
+own_settings_only
+
 say() { printf '%s\n' "$*"; }
 fail() { printf '\n%s\n' "$*" >&2; exit 1; }
 

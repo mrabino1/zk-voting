@@ -404,7 +404,7 @@ describe('WCAG 2.2 AA axe', () => {
       }));
       assert.equal(rtl.lang, 'ar');
       assert.equal(rtl.dir, 'rtl');
-      assert.equal(rtl.mainLang, 'en');
+      assert.equal(rtl.mainLang, null, 'the page itself is in the language of the document');
       assert.match(rtl.skip, /المحتوى/);
       assert.equal(rtl.about, 'حول');
       assert.equal(rtl.overflow, false);

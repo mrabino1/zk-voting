@@ -39,7 +39,7 @@ export const DEFAULT_NOTIFY_PREFS = Object.freeze({ voting: 'email', duties: 'em
 /** Notice types that already send their own email (role promotion, API key, outcome PDF). */
 const MAILED_ELSEWHERE = new Set(['role_promoted', 'api_key_created', 'outcome_report']);
 /** Older notice types with no category: what the voter sees about their own registration. */
-const VOTER_TYPES = new Set(['registration_pending', 'registered', 'registration_denied', 'disqualified']);
+const VOTER_TYPES = new Set(['registration_pending', 'registered', 'registration_denied', 'disqualified', 'recovery_pending', 'recovery_approved', 'election_cancelled', 'register_again']);
 
 const MAX_QUEUED_PER_RECIPIENT = 100;
 const DIGEST_LIST_LIMIT = 20;
@@ -67,6 +67,20 @@ export function translate(locale, key, vars = {}) {
   if (template == null) return key;
   const all = { brand: brandName(), ...(vars || {}) };
   return template.replace(/\{(\w+)\}/g, (match, name) => (all[name] == null ? match : String(all[name])));
+}
+
+/**
+ * A notice to one person about their own registration, in their language. It keeps `key` and
+ * `vars`, so that a page can write it anew for somebody who reads the site in another one. A var
+ * named `reasonKey` is the key of a text, which stands for {reason}.
+ */
+export function tell(store, { userId, key, vars = {}, type, electionId = null, link = '', category = 'voting', persist = true }) {
+  const user = store.getUser(userId);
+  if (!user) return null;
+  const { locale } = notificationPrefs(user);
+  const words = Object.fromEntries(Object.entries(vars).map(([k, v]) => (k.endsWith('Key') ? [k.slice(0, -3), translate(locale, v)] : [k, v])));
+  const text = (part) => translate(locale, `notify.${key}${part}`, words);
+  return store.addNotification({ userId, type, title: text('Title'), body: text('Body'), electionId, key, vars, category, link, persist });
 }
 
 /** Seconds → "2026-12-11 17:00 UTC". Plain and the same in every language. */
@@ -268,7 +282,7 @@ export function createNotifier({ store, mailer, config = {}, events = null, log 
   function renderMail(locale, items) {
     const footer = translate(locale, 'notify.emailFooter');
     const cta = translate(locale, 'notify.emailOpen');
-    const link = publicLink('/back-office#notices');
+    const link = publicLink('/me#messages');
     if (items.length === 1) {
       const [item] = items;
       return {

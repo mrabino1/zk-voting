@@ -6,6 +6,7 @@
 
 import { contestFacts, contestPanel, contestPlace, contestSplit, contestTags } from "./contests.js";
 import { electionTypeLabel, resultsAreSealed, sealedUntilLabel } from "./election-type-ui.js";
+import { t } from "./i18n.js";
 
 function publicOption(raw, index = 0) {
   if (typeof raw === "string" || typeof raw === "number") {
@@ -16,7 +17,7 @@ function publicOption(raw, index = 0) {
     ? obj.links
         .map((link, i) =>
           typeof link === "string"
-            ? { label: `Link ${i + 1}`, url: link }
+            ? { label: t("info.linkN", { n: i + 1 }), url: link }
             : { label: String(link.label || link.title || link.url || ""), url: String(link.url || link.href || "") }
         )
         .filter((link) => /^https?:\/\//i.test(link.url))
@@ -24,7 +25,7 @@ function publicOption(raw, index = 0) {
   const imageUrl = String(obj.imageUrl || obj.image || "");
   return {
     id: String(obj.id ?? obj.value ?? `o${index + 1}`),
-    label: String(obj.label || obj.name || `Option ${index + 1}`),
+    label: String(obj.label || obj.name || t("info.optionFallback", { n: index + 1 })),
     summary: String(obj.summary || obj.blurb || ""),
     body: String(obj.body || obj.description || obj.text || ""),
     imageUrl: /^https?:\/\//i.test(imageUrl) ? imageUrl : "",
@@ -43,7 +44,7 @@ function publicQuestions(election) {
     return {
       id: String(q.id ?? q.questionId ?? `q${i + 1}`),
       type,
-      prompt: q.prompt || q.title || q.text || `Question ${i + 1}`,
+      prompt: q.prompt || q.title || q.text || t("info.questionFallback", { n: i + 1 }),
       options,
     };
   });
@@ -83,10 +84,10 @@ async function loadInfo(api, electionId) {
 function crumb(h, election, extra) {
   return h(
     "nav",
-    { class: "crumbs", "aria-label": "Breadcrumb" },
-    h("a", { href: "/", "data-nav": "", text: "Elections" }),
+    { class: "crumbs", "aria-label": t("info.breadcrumb") },
+    h("a", { href: "/", "data-nav": "", text: t("info.elections") }),
     h("span", { "aria-hidden": "true", text: " / " }),
-    h("a", { href: `/elections/${encodeURIComponent(election.id)}/info`, "data-nav": "", text: election.title || "Ballot information" }),
+    h("a", { href: `/elections/${encodeURIComponent(election.id)}/info`, "data-nav": "", text: election.title || t("chrome.titleInfo") }),
     extra
       ? [
           h("span", { "aria-hidden": "true", text: " / " }),
@@ -105,30 +106,30 @@ function header(h, election, formatTime, electionStateInfo, source, lede) {
       "div",
       { class: "page-head" },
       h("p", { class: "kicker", text: contestPlace(election) }),
-      h("h1", { text: election.title || "Ballot information" }),
+      h("h1", { text: election.title || t("chrome.titleInfo") }),
       h("p", { class: "lede", text: lede })
     ),
     contestSplit(
       h,
       contestPanel(
         h,
-        "About",
+        t("vote.about"),
         contestTags(h, [
           { text: st.label, accent: Number(election.state) === 2 },
           { text: electionTypeLabel(election), accent: true },
-          { text: "One person, one vote" },
-          source === "sample" ? { text: "Sample" } : null,
+          { text: t("contest.oneVote", "One person, one vote") },
+          source === "sample" ? { text: t("info.sample") } : null,
         ]),
-        h("p", { text: "This page is read-only. Opening it does not record a choice." }),
+        h("p", { text: t("info.readOnly", "You can only read here. Opening this page tells nobody what you choose.") }),
         resultsAreSealed(election) ? h("p", { class: "notice", text: sealedUntilLabel(election, formatTime) }) : null
       ),
       contestPanel(
         h,
-        "Stage",
+        t("polls.stage"),
         contestFacts(h, [
-          { label: "Opens", value: election.startTime ? formatTime(election.startTime) : "—" },
-          { label: "Closes", value: election.cutoffTime ? formatTime(election.cutoffTime) : "—" },
-          { label: "Count", value: "One person, one vote" },
+          { label: t("polls.opens"), value: election.startTime ? formatTime(election.startTime) : "—" },
+          { label: t("polls.closes"), value: election.cutoffTime ? formatTime(election.cutoffTime) : "—" },
+          { label: t("polls.countLabel"), value: t("contest.oneVote", "One person, one vote") },
         ])
       )
     )
@@ -140,8 +141,8 @@ export async function renderElectionInfo(main, ctx) {
   const [{ election, source }, infoBundle] = await Promise.all([loadElection(electionId), loadInfo(api, electionId)]);
   if (!election) {
     main.replaceChildren(
-      h("div", { class: "page-head" }, h("h1", { text: "Election not found" })),
-      h("p", {}, h("a", { class: "btn", href: "/", "data-nav": "", text: "Back to elections" }))
+      h("div", { class: "page-head" }, h("h1", { text: t("common.electionNotFound") })),
+      h("p", {}, h("a", { class: "btn", href: "/", "data-nav": "", text: t("common.backToElections") }))
     );
     return;
   }
@@ -158,10 +159,10 @@ export async function renderElectionInfo(main, ctx) {
       formatTime,
       electionStateInfo,
       source,
-      "Read-only supporting information for each option. This is not a ballot and does not record a choice."
+      t("info.lede")
     ),
     qs.length === 0
-      ? h("div", { class: "notice notice-warn" }, h("p", { text: "This election has no published questions yet." }))
+      ? h("div", { class: "notice notice-warn" }, h("p", { text: t("info.noQuestions") }))
       : h(
           "ol",
           { class: "punch-list" },
@@ -183,8 +184,8 @@ export async function renderElectionInfo(main, ctx) {
                       { class: "punch-item-body" },
                       h("h3", { text: opt.label }),
                       optionHasInfo(opt)
-                        ? h("span", { class: "status-pill status-open", text: "Details published" })
-                        : h("span", { class: "status-pill status-created", text: "Name only" }),
+                        ? h("span", { class: "status-pill status-open", text: t("info.detailsPublished") })
+                        : h("span", { class: "status-pill status-created", text: t("info.nameOnly") }),
                       opt.summary ? h("p", { text: opt.summary }) : null,
                       h(
                         "div",
@@ -193,7 +194,7 @@ export async function renderElectionInfo(main, ctx) {
                           class: "btn",
                           href: `/elections/${encodeURIComponent(election.id)}/info/${encodeURIComponent(question.id)}/${encodeURIComponent(opt.id)}`,
                           "data-nav": "",
-                          text: "Open info page",
+                          text: t("info.openInfo"),
                         }),
                         ...(opt.links || []).slice(0, 2).map((link) =>
                           h("a", {
@@ -201,7 +202,7 @@ export async function renderElectionInfo(main, ctx) {
                             href: link.url,
                             target: "_blank",
                             rel: "noopener noreferrer",
-                            text: link.label || "External page",
+                            text: link.label || t("info.externalPage"),
                           })
                         )
                       )
@@ -215,8 +216,8 @@ export async function renderElectionInfo(main, ctx) {
     h(
       "div",
       { class: "toolbar" },
-      h("a", { class: "btn", href: `/vote/${encodeURIComponent(election.id)}`, "data-nav": "", text: "Go to ballot" }),
-      h("a", { class: "btn btn-secondary", href: "/", "data-nav": "", text: "All elections" })
+      h("a", { class: "btn", href: `/vote/${encodeURIComponent(election.id)}`, "data-nav": "", text: t("info.goBallot") }),
+      h("a", { class: "btn btn-secondary", href: "/", "data-nav": "", text: t("common.allElections") })
     )
   );
 }
@@ -226,8 +227,8 @@ export async function renderOptionInfo(main, ctx) {
   const [{ election, source }, infoBundle] = await Promise.all([loadElection(electionId), loadInfo(api, electionId)]);
   if (!election) {
     main.replaceChildren(
-      h("div", { class: "page-head" }, h("h1", { text: "Election not found" })),
-      h("p", {}, h("a", { class: "btn", href: "/", "data-nav": "", text: "Back to elections" }))
+      h("div", { class: "page-head" }, h("h1", { text: t("common.electionNotFound") })),
+      h("p", {}, h("a", { class: "btn", href: "/", "data-nav": "", text: t("common.backToElections") }))
     );
     return;
   }
@@ -254,8 +255,8 @@ export async function renderOptionInfo(main, ctx) {
   if (!question || !option) {
     main.replaceChildren(
       crumb(h, election),
-      h("div", { class: "page-head" }, h("h1", { text: "Option not found" }), h("p", { text: "That candidate or measure choice is not on this ballot." })),
-      h("p", {}, h("a", { class: "btn", href: `/elections/${encodeURIComponent(election.id)}/info`, "data-nav": "", text: "Back to option list" }))
+      h("div", { class: "page-head" }, h("h1", { text: t("info.optionMissing") }), h("p", { text: t("info.optionMissingBody") })),
+      h("p", {}, h("a", { class: "btn", href: `/elections/${encodeURIComponent(election.id)}/info`, "data-nav": "", text: t("info.backList") }))
     );
     return;
   }
@@ -283,17 +284,17 @@ export async function renderOptionInfo(main, ctx) {
             },
           })
         : null,
-      h("p", { class: "kicker", text: "Supporting information" }),
+      h("p", { class: "kicker", text: t("info.supporting") }),
       h("h2", { text: option.label }),
       option.summary ? h("p", { class: "lede", text: option.summary }) : null,
       option.body
         ? h("div", { class: "option-body" }, ...paragraphs(option.body, h))
-        : h("p", { class: "field-hint", text: "The clerk has not published a longer statement for this option." }),
+        : h("p", { class: "field-hint", text: t("info.noStatement") }),
       option.links?.length
         ? h(
             "section",
             { "aria-labelledby": "ext-links" },
-            h("h3", { id: "ext-links", text: "External pages" }),
+            h("h3", { id: "ext-links", text: t("info.external") }),
             h(
               "ul",
               { class: "ext-links" },
@@ -316,8 +317,8 @@ export async function renderOptionInfo(main, ctx) {
     h(
       "div",
       { class: "toolbar" },
-      h("a", { class: "btn btn-secondary", href: `/elections/${encodeURIComponent(election.id)}/info`, "data-nav": "", text: "All options" }),
-      h("a", { class: "btn", href: `/vote/${encodeURIComponent(election.id)}`, "data-nav": "", text: "Go to ballot" })
+      h("a", { class: "btn btn-secondary", href: `/elections/${encodeURIComponent(election.id)}/info`, "data-nav": "", text: t("info.allOptions") }),
+      h("a", { class: "btn", href: `/vote/${encodeURIComponent(election.id)}`, "data-nav": "", text: t("info.goBallot") })
     )
   );
 }

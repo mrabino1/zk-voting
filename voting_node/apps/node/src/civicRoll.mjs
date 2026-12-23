@@ -13,6 +13,7 @@ import { HttpError } from './http.mjs';
 import { personEmailMethods } from './identity.mjs';
 import { renderMail, whenFor } from './mails/index.mjs';
 import { toBytes32 } from './merkle.mjs';
+import { formatWhen } from './notify.mjs';
 
 /** Shortest public reason accepted when an election is cancelled. */
 export const CANCEL_REASON_MIN = 10;
@@ -286,33 +287,7 @@ export const RECOVERY_REASON_CODE = 4; // DUPLICATE_IDENTITY
  * What a voter is told when their commitment goes on the roll. A civic vote is only
  * votable once the node has sent the commitment to L1, so it never says "registered" alone.
  */
-export function registeredNotice(election, { how = 'officer', isCivicVote = false } = {}) {
-  const title = election.title;
-  if (how === 'recovery') {
-    return {
-      title: 'New device approved',
-      body: `Your new passkey replaces the lost one on the roll for ${title}. The old one can no longer vote. Choice is never shown here.`,
-    };
-  }
-  const by =
-    how === 'eligibility_list'
-      ? 'Your email or voter id is on the eligibility list, so your request was approved'
-      : how === 'copied'
-        ? 'Your identity from an earlier election was copied to the roll'
-        : 'A civil officer approved your registration';
-  if (election.rollup?.version === 2) {
-    const [opens, closes] = [election.startTime, rollCloseTime(election)].map((t) => new Date(Number(t) * 1000).toUTCString());
-    return {
-      title: `You may vote in ${title}`,
-      body: `${by} for ${title}. When registration closes (${closes}), your place on the roll goes to Ethereum together with everybody else's. Voting opens ${opens}. Vote with the passkey that you have registered with.`,
-    };
-  }
-  if (isCivicVote) {
-    const opens = Number.isFinite(Number(election.startTime)) ? new Date(Number(election.startTime) * 1000).toUTCString() : 'voting opens';
-    return {
-      title: 'Approved — waiting to be sent to L1',
-      body: `${by} for ${title}. This node sends it to the roll on L1 before voting opens (${opens}). Check your status on the vote page. Choice is never shown here.`,
-    };
-  }
-  return { title: 'You are registered', body: `${by} for ${title}. Choice is never shown here.` };
+export function registeredNotice(election, { how = 'officer' } = {}) {
+  const vars = { title: election.title, start: formatWhen(election.startTime) };
+  return { key: how === 'recovery' ? 'newDevice' : 'registered', vars, link: `/vote/${encodeURIComponent(election.id)}` };
 }

@@ -265,6 +265,7 @@ export async function mountGuardianV2({ root, flash, el, http, electionId, user 
       "div",
       { class: "guardian-papers" },
       el("h3", {}, manifest.title),
+      state.view.practice ? el("p", { class: "notice notice-warn" }, t("vote.care.practice", "This is a practice vote. It is counted on a network for tests, so it is good for trying things out, but it decides nothing.")) : null,
       ...manifest.questions.map((q) => el("section", {}, el("p", {}, el("strong", {}, q.text)), el("ul", {}, q.options.map((o) => el("li", {}, o))))),
       el(
         "ul",

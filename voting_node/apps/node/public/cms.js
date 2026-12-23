@@ -103,8 +103,8 @@ function gateScreen(h, me, kind) {
   const title = kind === "officer" ? "Officer access required" : "Clerk access required";
   const copy =
     kind === "officer"
-      ? `Signed in as ${me.user.handle} (${me.user.role}). This hub is for election officials.`
-      : `Signed in as ${me.user.handle} (${me.user.role}). Pages are edited by clerks and the Node host. Registrars and tally operators use the back office for the roll and counts.`;
+      ? `You are signed in as ${me.user.handle}. This page is for people who run votes on this site.`
+      : `You are signed in as ${me.user.handle}. Pages are written by clerks and by whoever runs the site.`;
   return h(
     "div",
     { class: "page-head audience-gate", id: "officer-gate" },

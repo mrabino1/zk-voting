@@ -80,9 +80,11 @@ services:
       ALLOW_SMART_CARD_MOCK: ${ALLOW_SMART_CARD_MOCK:-}
       ALLOW_CIVIC_ID_MOCK: ${ALLOW_CIVIC_ID_MOCK:-}
       SES_FROM_ADDRESS: ${SES_FROM_ADDRESS:-}
-      AWS_REGION: ${AWS_REGION:-}
-      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
-      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      # Only together with SES_FROM_ADDRESS: Compose would otherwise hand over the keys that
+      # somebody has in their own shell for something else.
+      AWS_REGION: ${SES_FROM_ADDRESS:+${AWS_REGION:-}}
+      AWS_ACCESS_KEY_ID: ${SES_FROM_ADDRESS:+${AWS_ACCESS_KEY_ID:-}}
+      AWS_SECRET_ACCESS_KEY: ${SES_FROM_ADDRESS:+${AWS_SECRET_ACCESS_KEY:-}}
       SES_CONFIGURATION_SET: ${SES_CONFIGURATION_SET:-}
       SES_ENDPOINT: ${SES_ENDPOINT:-}
       SES_DRY_RUN: ${SES_DRY_RUN:-}

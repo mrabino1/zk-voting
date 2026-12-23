@@ -12,6 +12,7 @@ import { todoList } from '/site-overview.js';
 import { renderSettingsView } from '/site-settings.js';
 import { renderTermsView } from '/site-terms.js';
 import { renderMailsView, renderTextsView } from '/site-texts.js';
+import { roleWords } from '/audience.js';
 import { present } from '/nodes.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -81,20 +82,20 @@ async function renderOverview() {
   titleEl.textContent = 'Overview';
   const data = await call('GET', '/api/site-admin/overview');
   const open = data.todo.filter((t) => t.ok === false).length;
-  view.replaceChildren(
+  view.replaceChildren(...present(
     h(
       'section',
       { class: 'sa-card' },
       h('h2', { text: open ? 'Still to do' : 'All set' }),
       open ? null : h('p', { text: 'Nothing is missing. You can hold votes and polls.' }),
       todoList(h, data),
-      h('p', {}, h('a', { href: '/office', text: 'Create a vote or a poll' }), ' \u00b7 ', h('a', { href: '/', text: 'See the site' })),
+      h('div', { class: 'sa-actions' }, h('a', { class: 'btn btn-primary', href: '/office/new', text: 'New vote' }), h('a', { class: 'btn btn-secondary', href: '/office', text: 'All votes and polls' }), h('a', { class: 'btn btn-secondary', href: '/public', text: 'See the site' })),
     ),
     data.alerts
       ? h('section', { class: 'sa-card' }, h('h2', { text: 'Something needs attention' }), h('p', {}, `${data.alerts} open alert${data.alerts === 1 ? '' : 's'}. `, h('a', { href: '/admin', text: 'Look at them' })))
       : null,
     h('p', { class: 'sa-hint', text: `Version ${data.version || 'unknown'}. Updates: run ./update.sh on the server, or press Redeploy in Coolify.` }),
-  );
+  ));
 }
 
 function renderSettings() {
@@ -1007,7 +1008,7 @@ async function refreshMe() {
   for (const m of me.menu || []) {
     $('#sa-nav-system').append(h('li', { 'data-plugin-menu': m.plugin }, h('a', { href: `/site-admin/plugin/${m.plugin}/${m.page}`, text: m.label })));
   }
-  $('#sa-session').textContent = `${me.user.handle} · ${me.user.role}`;
+  $('#sa-session').textContent = [me.user.handle, roleWords(me.user.role)].filter(Boolean).join(' · ');
 }
 
 async function route() {
@@ -1060,7 +1061,7 @@ window.addEventListener('popstate', () => route());
   if (!can('access_site_admin')) {
     titleEl.textContent = 'Site admin';
     $('#sa-nav').hidden = true;
-    view.replaceChildren(h('p', { text: `Signed in as ${me.user.handle} (${me.user.role}). Site admin needs a role with site-admin access. Ask a super admin.` }));
+    view.replaceChildren(h('p', { text: `Signed in as ${me.user.handle}. Site admin needs a role with site-admin access. Ask a super admin.` }));
     return;
   }
   await route();

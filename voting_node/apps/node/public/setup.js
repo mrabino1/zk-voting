@@ -374,12 +374,12 @@ export async function renderSetup(main, ctx) {
     });
   }
 
-  async function finish() {
+  /** Where to go from here: to the first vote, or to Site admin (a page of its own). */
+  async function finish(next) {
     await run(async () => {
       state.status = await api("/api/setup/complete", { method: "POST", body: {} });
       state.info = "Setup finished.";
-      // Site admin is a page of its own, with stricter rules for scripts.
-      location.assign("/site-admin");
+      location.assign(next);
     });
   }
 
@@ -616,7 +616,7 @@ export async function renderSetup(main, ctx) {
 
   // -------------------------------------------------------------- the path
   const parts = ctx.setupSteps || {};
-  const part = (f) => f?.({ h, state, isSuper, run, api, paint, refresh, stepBadge });
+  const part = (f) => f?.({ h, state, isSuper, run, api, paint, refresh, goTo, stepBadge });
   const STEPS = [
     { id: "admin", title: "You", show: adminStep, done: () => !state.status.needsAdmin },
     { id: "site", title: "Your site", show: () => part(parts.site), done: () => Boolean(state.status.site?.productNameSaved || state.status.site?.identity?.contactEmail) },
@@ -686,7 +686,7 @@ export async function renderSetup(main, ctx) {
       "div",
       { class: "setup-nav" },
       back ? h("button", { class: "btn btn-secondary", type: "button", onClick: () => goTo(back.id), text: "Back" }) : h("span"),
-      next ? h("button", { class: "btn", type: "button", id: "setup-next", disabled: state.busy, onClick: () => goTo(next.id), text: now.done() ? `Next: ${next.title}` : `Later. Next: ${next.title}` }) : null
+      next ? h("button", { class: now.done() ? "btn" : "btn btn-secondary", type: "button", id: "setup-next", disabled: state.busy, onClick: () => goTo(next.id), text: now.done() ? `Next: ${next.title}` : `Later. Next: ${next.title}` }) : null
     );
   }
 
@@ -718,9 +718,12 @@ export async function renderSetup(main, ctx) {
       h(
         "div",
         { class: "actions" },
-        s?.setupComplete
-          ? h("a", { class: "btn", href: "/site-admin", text: "Open Site admin" })
-          : h("button", { class: "btn", type: "button", id: "setup-finish", onClick: finish, disabled: state.busy || !isSuper(), text: "Finish setup" })
+        ...(s?.setupComplete
+          ? [h("a", { class: "btn", href: "/site-admin", text: "Open Site admin" })]
+          : [
+              h("button", { class: "btn", type: "button", id: "setup-finish", onClick: () => finish("/office/new"), disabled: state.busy || !isSuper(), text: "Finish, and make the first vote" }),
+              h("button", { class: "btn btn-secondary", type: "button", onClick: () => finish("/site-admin"), disabled: state.busy || !isSuper(), text: "Finish, and look around in Site admin" }),
+            ])
       )
     );
   }

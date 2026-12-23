@@ -65,12 +65,13 @@ after(async () => {
 test('somebody who cannot sign in reads why', { timeout: 60_000 }, async () => {
   const stranger = await personIn(browser, base, clock);
   await stranger.go('/signin');
+  await stranger.click('#main [role=tab]', 'Email');
   await stranger.page.type('#signin-email', 'nobody@example.org');
-  await stranger.click('#main button', 'Email me a sign-in code');
-  await stranger.reads('unknown credential');
+  await stranger.click('#main button', 'Send me a code');
+  await stranger.reads('Nobody has registered here with that.');
   // It stays there: the page looks again who is signed in, and must not wipe the reason.
   await stranger.page.waitForNetworkIdle();
-  await stranger.reads('unknown credential');
+  await stranger.reads('Nobody has registered here with that.');
   assert.equal(stranger.problems.length, 1, 'asked once, not again and again');
   await stranger.close();
 });

@@ -5,6 +5,8 @@
  * language (src/siteTexts.mjs). A change is in use as soon as it is saved.
  */
 
+import { present } from "./nodes.js";
+
 const SHOW = 40;
 
 /** What a page's file name is called in the list. */
@@ -116,7 +118,7 @@ export async function renderTextsView(env) {
     rows = new Map(data.texts.map((r) => [r.key, r]));
     const places = [...new Set(data.texts.filter((r) => r.kind !== "mail").flatMap((r) => r.pages.map(placeOf)))].sort();
     const again = (key) => (e) => { state[key] = e.target.value; state.shown = SHOW; paint(); };
-    view.replaceChildren(
+    view.replaceChildren(...present(
       h("p", { class: "sa-hint", text: "Search for words as you see them on the site, and write your own. Leave a field empty for the original. Words in curly brackets, like {name}, are filled in by the site." }),
       h(
         "div",
@@ -127,7 +129,7 @@ export async function renderTextsView(env) {
         h("label", { class: "sa-field", for: "sa-texts-only" }, "Show", h("select", { id: "sa-texts-only", onchange: again("only") }, [["", "All"], ["changed", "Those we have changed"], ["outdated", "Those to look at after an update"], ["missing", "Not translated"]].map(([value, text]) => h("option", { value, text, selected: value === state.only }))))
       ),
       list
-    );
+    ));
     paint();
   }
   await load(state.language);
@@ -182,7 +184,7 @@ export async function renderMailsView(env) {
       }
     };
     const change = (key) => (e) => { if (key === "id") id = e.target.value; else language = e.target.value; say(""); paint().catch((err) => say(err.message, true)); };
-    view.replaceChildren(
+    view.replaceChildren(...present(
       h("p", { class: "sa-hint", text: "The frame, the code or button that makes an email useful, and a few sentences that protect voters are added by the site itself." }),
       h(
         "div",
@@ -222,7 +224,7 @@ export async function renderMailsView(env) {
         ),
         h("section", { class: "sa-card" }, h("h2", { text: "How it looks" }), head, frame)
       )
-    );
+    ));
     await look();
   }
   await paint();

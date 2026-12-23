@@ -63,8 +63,8 @@ export function cleanPublicUrl(value) {
 }
 
 /**
- * Face of a deployed client. Ignored unless VOTE_FQDN is set, so a demo keeps
- * the ZK-Voting mark and "Office of civic elections".
+ * Face of a deployed client. Ignored unless VOTE_FQDN is set: until a site has an address of its
+ * own, it keeps the ZK-Voting mark and "Office of civic elections".
  *
  * CLIENT_BRAND_NAME   header and product display name (optional)
  * CLIENT_LOGO_URL     header mark: site path or https URL (optional)
