@@ -1,0 +1,263 @@
+# Whole-repository review — 2026-12-23 (Claude Code)
+
+**NOT FOR PROFIT** — civic public good, not a commercial product.
+
+> **Disclaimer.** This is an AI-assisted review. It is **not** a substitute for an audit by a professional security firm. It does not certify the code, give legal assurance, or approve the system for a binding election. Findings may be incomplete, and some severities are judgement calls. Have every Critical and High finding confirmed by someone else.
+
+## 1. Scope
+
+| Item | Value |
+|---|---|
+| Repository | `mrabino1/zk-voting` |
+| Commit reviewed | `63ad5c9` (`test/unstable`). Line numbers of open findings refer to it |
+| Fixes | Branch `claude/sleepy-knuth-0zvkwi`, [PR #217](https://github.com/mrabino1/zk-voting/pull/217) |
+| Reviewed | `smart-contracts/` (v1, v2, FRI verifiers, tokens, deploy scripts), `voting_node/` (node app, L2 operator v1 and v2, Rust prover and circuits, auditor, setup, Compose), `zk-entropy/`, `scripts/ceremony/`, `site/` (deployment only) |
+| Not changed | **No `.sol` file and no circuit.** Contract code is maintained by hand by the owner. What should change there is listed as proposals (§5, §6) |
+
+**How.** Five separate review passes (node app; token polls; prover and v2 operator; customization; ceremonies and operations), plus my own pass over the contracts and the voting path. Findings marked *run* were reproduced on the original code with a script or test; the others were found by reading. The fixes of Critical and High findings have regression tests.
+
+**Tools.** Foundry 1.8, solc 0.8.24, Node 24, PostgreSQL 16, Anvil, Chromium with axe-core, Rust (the pinned nightly) with Plonky2, `npm audit`.
+
+**Severity.** As in the [October contract audit](../smart-contracts/2026-10-24-SmartContract-Audit-GrokBot.md): Critical = a forged or readable vote, or control, without special privilege. High = integrity, secrecy or liveness broken under a realistic setup or by one role. Medium = conditional. Low = hardening.
+
+## 2. The short answer
+
+**Can one person vote once, and can nobody say how they voted?** Before this branch, no: there were several ways to vote more than once, and several ways to learn or link a vote (§3). On this branch both hold **as long as the site is honest**: §7 says exactly what is enforced by whom. Making them hold against a dishonest site needs the v2 rollup, which is well built but not ready.
+
+**Can the contracts be deployed?** Not yet. v1 has no batch proof, so it only settles on a test chain. I found no hole in v2's proof system, but one voter can freeze the rollup for everyone (§6). Neither is on a public network today, so nothing has to be migrated.
+
+**Can others make it their own, as with Discourse?** The look, yes: one stylesheet restyles every public page, and updates do not touch it. The words, no: most text, all emails and the Terms still need code changes (§9).
+
+**Is this what Lighter does?** The same pattern, not the same code, and at a very different size (§8). The two lessons to take from Lighter: many voters per proof, and a way to replace a broken verifier.
+
+| Area | Critical | High | Medium and Low | Status |
+|---|---:|---:|---:|---|
+| Votes and polls (§3.1) | 6 | 6 | 3 | Fixed |
+| Secrecy (§3.2) | 1 | 2 | 3 | Fixed |
+| Sign-in, pages, dependencies (§3.3) | – | 2 | 5 | Fixed |
+| Token polls (§3.4) | 1 | 5 | 14 | Fixed |
+| Customization, updates, recovery (§3.5) | – | 8 | 14 | Fixed |
+| v1 contracts (§5) | – | 4 | 7 | **Open: needs the owner** |
+| v2 rollup (§6) | 1 | 6 | 7 | 2 High and 4 others fixed in the service; **the rest is open** |
+| Smaller items (§10) | – | – | 12 | Open |
+
+## 3. Found and fixed
+
+### 3.1 Votes and polls
+
+| ID | Severity | What was wrong | Now |
+|---|---|---|---|
+| V-01 | Critical, *run* | One signing key for vote passes served every election, and passes for polls needed no sign-in. A pass from any open poll, unblinded for another election, was valid there: **anyone could vote in a civic election, as often as they liked** | A key per election; a pass always needs sign-in, the roll and the PIN |
+| V-02 | Critical, *run* | One pass sent in ten parallel requests cast **ten civic ballots**. The pass was marked as used only after the operator had answered | The pass is written down as used, on disk, before the ballot leaves the node |
+| V-03 | Critical, *run* | The v1 operator applied **forced ballots** from L1 without checking that the sender is on the roll, and let them replace ballots under nullifiers that are public | Recorded as rejected. The contract still queues them (C-02) |
+| V-04 | Critical, *run* | The default poll encrypted ballots to a key nobody kept, and **an operator typed the result in** | Outside test mode the node (`site_key`) or guardians hold the key; only the total is opened, with a published proof that the results page and the auditor check |
+| V-05 | Critical, *run* | Polls with guardians accepted ballots **without any proof that they are valid**: one voter could add a thousand votes to one option and take them from another | Every ballot proves that each option is 0 or 1 and each question is within its limit, for this poll and this nullifier |
+| V-06 | Critical, *run* | A civic ballot with a small-order point in its second half was accepted, and made the **whole result impossible to open** | Refused by the operator and the browser code |
+| V-07 | High, *run* | A blank poll ballot counted as a vote, and ballots with several questions or choices lost all but one | Every answer counts, and a blank one counts for nobody |
+| V-08 | High, *run* | With real settings (no test shortcuts) a poll could not accept any ballot | Works, and has a test that runs without shortcuts |
+| V-09 | High, *run* | With `ALLOW_REVOTE`, any voter could overwrite anyone's ballot, because nullifiers are public | A replacement must show the secret of the ballot it replaces |
+| V-10 | High, *run* | In a poll where all guardians are needed (2 of 2, 3 of 3), the last one to deal could cancel out the others and **hold the whole key alone** | Each deal proves that its guardian knows their own part; checked by the node and by every guardian |
+| V-11 | High | A guardian could not see whether the key on L1 was theirs. A hostile site could register its own keys and open the result alone | The page and the tool compare with L1 and raise an alarm; `rollup-guardian check` asks L1 without the site |
+| V-12 | High, *run* | The page said "accepted" when the connection had failed, and a pass whose answer was lost was a lost vote | The browser keeps the ballot and sends the same one again |
+| V-13 | Medium | A ballot's proof was not tied to its nullifier, so ballots could be copied | Tied |
+| V-14 | Medium | Moving a site from files to PostgreSQL left the keys of running polls behind (new on this branch, found in testing) | Keys move along on first use |
+| V-15 | Medium | `POST /v1/ballots` on the operator was open when no token was set | Refused, except on this machine with the local test chain |
+
+### 3.2 Secrecy
+
+| ID | Severity | What was wrong | Now |
+|---|---|---|---|
+| P-01 | Critical, *run* | **Custom CSS could report votes and PINs**: `.choice:has(:checked){background:url(…)}` makes the browser ask for a file when a box is ticked. The check could be dodged with a comment mark inside a string | A stylesheet may load nothing at all; images and fonts are embedded. The check reads CSS as a browser does |
+| P-02 | High | Requests about a ballot or receipt carried the session cookie, and the access log kept the nullifier, the time and the address | No cookie, no log line |
+| P-03 | High, *run* | The time of every civic ballot was stored, and ballots were kept in order of arrival, next to a log of who asked for a pass when | No time, sorted by nullifier |
+| P-04 | Medium | A node could give each voter a pass key of their own and recognise their ballot by it | The key's fingerprint is on the public record; the browser refuses another one and the receipt prints it |
+| P-05 | Medium | Plugins ran on ballot pages; lazy images in custom HTML leaked like P-01 | Neither happens |
+| P-06 | Medium | The secrets a passkey derives for the voter could be sent to the server by some password managers | Removed before sending |
+
+### 3.3 Sign-in, pages, dependencies
+
+| ID | Severity | What was wrong | Now |
+|---|---|---|---|
+| S-01 | High, *run* | Choosing an officer's public wallet address as a handle gave you **that officer's role** (clerk, registrar, tally operator) | A grant matches the account it was made for, or a proved address. Such handles are refused |
+| S-02 | High | 27 production packages with known holes (1 critical) | 1 left, which no shipped code loads |
+| S-03 | Medium, *run* | Session cookies were not `Secure` behind https | `Secure` |
+| S-04 | Medium, *run* | Anyone could send unlimited sign-in codes to anyone | 8 an hour per visitor, 40 per address |
+| S-05 | Medium | No content security policy, and any site could frame the ballot | A policy on every page; no framing, except public pages for sites you name |
+| S-06 | Medium | Returning voters kept old ballot code after an update: only 7 files changed the version | Every script does |
+| S-07 | Medium | A handle could contain invisible characters and look exactly like someone else's | Refused |
+
+### 3.4 Token polls (ERC-20)
+
+| ID | Severity | What was wrong | Now |
+|---|---|---|---|
+| T-01 | Critical, *run* | The filter for token events was never sent. `erc20_votes` polls **failed on every real network**, and holding polls read the whole token's history. All tests used a simulated chain | Raw `eth_getLogs`, tested against a real node |
+| T-02 | High, *run* | Whoever proposed a poll chose the option ids. With ids `1` and `0`, everyone who clicked **No was counted as Yes**, and the auditor agreed | Ids are assigned or checked, looked up exactly, and the wallet shows the title and the chosen words |
+| T-03 | High, *run* | **The auditor accepted forged results** (swapped labels, missing ballots, another close block, no quorum) | It recomputes everything, and with `--rpc` asks the chain |
+| T-04 | High, *run* | Ranking Abstain first gave the full weight to the next option | Abstain stands alone; ranking only some options is possible |
+| T-05 | High, *run* | After an RPC error, anyone could read the operator's RPC address **with its secret key** | Only a code is public |
+| T-06 | High, *run* | One anonymous request rebuilt the snapshot tree and froze the node (15 s for 3,000 delegates) | Built once, in slices; a proof takes 3 ms |
+| T-07 | Medium, *run* | Tokens borrowed for the last block decided a poll | New rule: only tokens held since before the start count (`holdFrom: "start"`) |
+| T-08…20 | Medium/Low, *run* | A late ballot could block the count; proposal limits could be raced; quadratic weighting rewards splitting (documented as the opposite); no rate limits; MKR, UNI and COMP refused; a late start block silently left delegates out; a second RPC one block behind refused votes; the RPC's chain was never checked; a refused edit changed the poll anyway; honest results failed the audit; a precompile address could vote; replaced delegations stayed usable; the first option was preselected | Fixed, each with a test |
+
+### 3.5 Customization, updates, recovery
+
+| ID | Severity | What was wrong | Now |
+|---|---|---|---|
+| D-01 | High, *run* | A light palette made ballots unreadable (white on white) | Missing colours are worked out; every palette tried passes contrast |
+| D-02 | High, *run* | A backup restored on a new host refused every write until restarted many times | Accepts writes at once |
+| D-03 | High, *run* | "José García" printed as "Jos? Garc?a" in official PDFs | Correct for Latin names |
+| D-04 | High, *run* | One theme part this version did not know (after a rollback) dropped the whole theme | Every other part is kept |
+| D-05 | High, *run* | Safe mode left broken colours and plugins on, with no way back | Covers everything; `PLUGINS_SAFE_MODE=1` starts without plugins |
+| D-06 | High, *run* | Docker ignored 31 documented settings | Passed on |
+| D-07 | High, *run* | The AGPL source link vanished on every real host | Shown |
+| D-08 | High, *run* | The custom header appeared below the footer on wide screens | In its place |
+| D-09…22 | Medium/Low | Preview, renaming, menus lost from a layout file, plugins switched off by an update, unsaved text lost on publish, high contrast overridden, and others | Fixed |
+
+## 4. How this was checked
+
+| Suite | Result on this branch |
+|---|---|
+| Node app | 1,149 of 1,149 pass on files. Run again with **every site under test in its own PostgreSQL 16 database**, 1,137 pass; the other 12 open the JSON file that only exists in file mode. The tests that need PostgreSQL pass too. One browser test (`landing-builder-browser`) failed once in five full runs under load and passed in 15 repeats; I did not find the cause |
+| L2 operator v1 and v2 | 84: 82 pass, 2 need the prover. One of these was run with it (next line); the other needs more than the 15 GB of memory here |
+| Rust prover | unit and batch tests pass; one election with **real proofs** end to end through the service (4 min) |
+| Voter browser + node + operator + Anvil (`test:fullstack`) | passes |
+| Auditor, packages, docs, setup | 12, 24, 12, 20 pass |
+| Contracts (`forge test`, unchanged code) | 161 pass, 1 skipped |
+
+The attacks of §6 were replayed against the fixed service with real proofs and an L1 on Anvil: crafted ballots are dropped, honest ones after them settle, and a restart works.
+
+## 5. v1 contracts: open, for the owner to decide
+
+`ZkVotingRollup.sol` and `libraries/Guardians.sol`. The proofs of concept are Foundry tests, quoted in [the appendix](./2026-12-23-WholeRepo-Audit-ClaudeCode-PoC.md).
+
+**C-01 High, *run*. One late guardian can hold the result hostage.** `Guardians.finalize` (`:211`) accepts a key when everyone has committed and an hour has passed, **or** when a day has passed since the start. The second case skips the hour in which recipients can complain. A guardian who commits just after the deadline and finalizes in the same block never has to send anyone their share, and nobody can complain. In a 2-of-3 committee the two honest guardians then cannot open the result without the share the third kept back.
+*Fix:* accept commitments only before the timeout, and require the quiet hour in both cases: `quiet && (everyone || timedOut)`.
+
+**C-02 High, *run*. Anyone can fill the queue that every election shares.** `forceBallot` (`:337`) checks only sizes and times. A garbage ballot costs about 54,000 gas, needs no place on the roll, and the operator must process it in order. If anything waits longer than three days, anyone can call `activateDesertMode` (`:460`), which stops **all** elections of **all** jurisdictions, for good.
+*Fix:* the per-L2 isolation of [PER-L2-ROLLUP](../../../../docs/proposals/PER-L2-ROLLUP.md), and forced ballots that carry an eligibility proof (v2 has this) or a deposit.
+
+**C-03 High, *run*. An answered dispute can be sent again.** The signature for `openDispute` (`:170`) covers only the dealer. After the dealer has answered, any outsider can send the same transaction again. If nobody reveals the share again within the hour, an honest dealer is excluded.
+*Fix:* remember answered disputes (one per dealer and recipient), or put a counter in the signed message.
+
+**C-04 High. There is no way out if the proof system breaks.** The verifier is fixed when the contract is deployed. That is a strength: nobody can swap it. But BN254 was declared insecure on 6 December 2026, and Lighter could react within days only because its verifier can be replaced. An immutable contract with a broken verifier accepts forged results forever.
+*Fix:* let a new verifier be proposed with a long delay (30 days or more), during which every L2 can finish or leave, and which no key can shorten. Or keep the contract immutable and add a permanent stop that anyone can trigger with a proof that the verifier accepts something false.
+
+| ID | Severity | Finding | Proposed fix |
+|---|---|---|---|
+| C-05 | Medium, *run* | `minBallots = 1` and a 1-of-1 committee are accepted: one official alone can open a single ballot | Floors, for example `minBallots >= 10`, `k >= 2`; higher ones per jurisdiction |
+| C-06 | Medium, *run* | A decryption share may contain a point of low order. It passes the proof (after a few tries) and spoils every combination it is in; shares cannot be posted twice | `inSubgroup(D)` in `_chaumPedersen` (`:331`) |
+| C-07 | Medium | Any operator can roll back another operator's committed batches (`revertBatches`, `:443`), and operators are added by one governor key without delay | Per-L2 operators (PER-L2-ROLLUP §3) |
+| C-08 | Low | The batch commitment (`:378`) does not contain the chain id or the contract address. v2's does | Add them |
+| C-09 | Low | One dispute per dealer at a time: a dishonest recipient can occupy the slot | One per dealer and recipient |
+| C-10 | Low, *run* | `SignalVotesWrapper` mints more than it received for tokens that take a fee, cannot wrap tokens that return nothing (USDT), and locks funds withdrawn to itself | Mint the difference in balance; safe transfer calls; refuse itself |
+| C-11 | Low, *run* | `DeploySignalToken.s.sol:58` overwrites `deployments/<chain>.json`, the rollup's own record | Another file name |
+
+**Checked and sound in v1:** every guardian action is signed or proves itself; dealers prove they know their part; Chaum-Pedersen and Schnorr challenges bind chain, contract, election, option and index; `finalizeResult` checks each question against the ballot count, so no total can be made up; roles; batch chaining and queue order; the governor cannot touch an election.
+
+## 6. v2 rollup and prover
+
+`ZkVotingRollupV2.sol` is marked "not for deployment yet", and that is right. What is there is good: no missing constraint, no usable dummy proof, and both verifying keys in `FriBatchVerifierConstants.sol` match the circuits. All 600 altered proofs were refused. The remaining problems are in the rules around the proof. The tests for R-01 to R-04 are in [the appendix](./2026-12-23-WholeRepo-Audit-ClaudeCode-PoC.md).
+
+| ID | Severity | Finding | Status |
+|---|---|---|---|
+| R-01 | **Critical**, *run* | **One voter can freeze the rollup.** The circuit adds curve points with a formula that has no answer for a point plus itself. Every sum starts at the known point `(G, PK)`. A voter who picks the ElGamal randomness `r = 1` or `-1` and **forces** that ballot on L1 (about 14M gas) puts a request in the queue that can be neither applied nor rejected. After three days anyone can freeze everything | **Open.** Start each sum at points whose discrete log nobody knows (hash to curve) and subtract them in the tally. Changes the circuits and both keys. [ROLLUP-V2 §5](../../../../docs/proposals/ROLLUP-V2.md#5-forced-ballots) said that this cannot happen; corrected |
+| R-02 | High, *run* | **An older ballot can be put back** after the voter has changed it: ballots carry no order. The operator can do it, and for a forced ballot anyone can, by sending its public data again | **Open.** A sequence number in the voter proof, stored with the nullifier, that must grow |
+| R-03 | High, *run* | **A voter struck off on L1 before the start is still counted** if the operator takes ballots before it has processed the strike | **Open.** Refuse ballots until the election's last roll change is applied, or fix the roll with an OPEN operation at the start |
+| R-04 | High, *run* | **A bad joint key stops the queue.** L1 checks only that the numbers are small enough. A point off the curve can never be processed; the point of order 2 makes every ballot fail and readable | **Open.** Check on L1 that the point is on the curve and that `x` is a non-zero square (about 75 multiplications) |
+| R-05 | High, *run* | **An ordinary large roll can freeze it.** At most 2^20 registrations have a proof, but L1 has no cap. Four requests fit in a batch, so three days allow about 4,000 to 12,000, at about 2.7M gas per voter | **Partly.** Checking new entries no longer takes hours. **Open:** register a whole roll by its root, cap it on L1, let the deadline grow with the queue |
+| R-06 | High, *run* | A crafted **ordinary** ballot (as in R-01) stopped the prover for good, also after a restart | Fixed: refused before anything changes; a failed batch is rolled back |
+| R-07 | High, *run* | Four bytes that are not hex ended the prover, and `/health` still said ok | Fixed: refused; a dead prover is reported and restarted |
+| R-08 | Medium | The claimed "128 bits without conjecture" holds only for the last layer's queries. The layers below give 100 bits with, and 58 without, the usual conjecture; the permutation argument about 89 | **Open.** 75 queries and 3 challenges in every layer, or say so in the docs |
+| R-09 | Medium, *run* | An oversized number in a nullifier made the operator settle empty batches forever | Fixed |
+| R-10 | Medium, *run* | Ballots accepted just before the cutoff were dropped; a receipt could say "settled" for a ballot that was not | Fixed |
+| R-11 | Medium | People who are not on the roll can fill the queue with ballots for an invented roll | **Open** (the OPEN operation of R-03 closes it) |
+| R-12 | Medium | Arrival times were public next to nullifiers; the state log was readable by others | Fixed |
+| R-13 | Medium, *run* | The only v2 ballot maker used related randomness: the vote in the repository's own test ballot can be read without a key | Fixed; test-only and refused otherwise |
+| R-14 | Low | A crash between the prover's log and the operator's file needs repair by hand; L1 is read without waiting for finality; the sender of a forced ballot is public next to its nullifier | **Open** |
+
+**Not built yet, so not reviewed:** the guardian ceremony and the tally in v2, and ballots from a browser.
+
+## 7. One person, one vote, and nobody can say who
+
+What happens now when someone votes:
+
+1. **Who are you?** The voter signs in and enters their PIN. The site checks the roll and signs a **blinded** pass, once per person and election. It writes down who took a pass. It cannot see the pass.
+2. **One ballot.** The browser encrypts the ballot, adds the proofs, and sends it with the pass, without cookies. The site checks its own signature and that the pass is unused. It cannot tell whose it is.
+3. **The count.** Only the sum of all ballots is opened, by guardians (or by the site, on a poll without them), and the opening is proved.
+
+| Promise | Who can break it now | What it takes to remove that trust |
+|---|---|---|
+| Nobody votes twice | The site operator, by giving itself passes. Nobody else | A proof in zero knowledge that the voter is on the roll, checked on L1. **v2 has this circuit.** It needs R-01 to R-05, and a prover in the browser |
+| Nobody votes who is not on the roll | The registrar (who is a person?), and the site operator as above | The same; the registrar stays, with every change public |
+| Nobody learns a vote | k guardians together with the operator. On a poll without guardians, the site operator | Guardians who are independent of the site |
+| Nobody learns who cast a ballot | Someone who sees the site's traffic and compares times and addresses | A relay run by someone else that takes ballots and passes them on in batches. Not built; the highest-value next step for secrecy |
+| The page does what it says | The site operator, or whoever breaks into it | Published builds that others compare with what the site serves; a second program for casting |
+| A voter cannot prove their vote to a buyer | A voter who keeps their browser's secrets can | Revoting with sequence numbers (R-02) helps; full protection needs a design such as MACI |
+
+A wallet is not a person. For votes tied to people the site must know who is on the roll, so the blind pass (now) or the zero-knowledge proof (v2) is what separates the person from the ballot. For token polls the address, its weight and its choice are public by design, and the pages say so.
+
+## 8. Lighter, compared
+
+`ZkVotingRollup` follows the pattern of Lighter and zkSync Lite (commit, verify, execute; a queue on L1; desert mode). It is the project's own code, not Lighter's contract. Lighter's numbers below come from public sources (§12), not from tests of mine.
+
+| | Lighter | v1 here (runs today) | v2 here |
+|---|---|---|---|
+| What L1 checks | Plonky2 proofs, wrapped in a small one. The wrap moved from BN254 to BLS12-381 on 10–11 December 2026 | Nothing yet (mock verifier, test chains only) | Plonky2's last layer directly, hashes only. No wrap, no trusted setup |
+| Can the verifier change? | Yes: 21 days' notice, which a multisig can skip | Never | Never |
+| If the operator refuses you | Request on L1; after 14 days anyone can freeze it and users leave with their own proof | 3 days, then all elections stop | Same, with an exit per election |
+| Rollups per contract | One. Other chains have their own deployment | One queue and one operator chain for everyone | Same |
+| Size | About 755 operations a second over a day, a proof about every 4 minutes. I found no source for a sustained 5,000 to 25,000 | – | 32 ballots and 4 requests per batch; 1.5 to 4.5 minutes per batch on 4 cores |
+| Cost on L1 | Spread over the many operations of a batch | – | About 11M gas per batch: 340,000 per ballot when full, 2.7M per registered voter |
+
+What follows for this project:
+
+1. **Speed is not the problem; the size of a batch is.** The proof on L1 costs the same for 32 ballots as for 3,000. Aggregating more chunks (the prover is built for it) and registering a roll by its root would leave little more than each ballot's 70 bytes to pay for, roughly a hundred times less per vote. Beyond a few thousand ballots a batch, those bytes belong in blobs. A country of 10 million voters needs this; it does not need 25,000 a second.
+2. **One contract for many L2s** is the goal of this project and not what Lighter does. The project's own proposal, [PER-L2-ROLLUP](../../../../docs/proposals/PER-L2-ROLLUP.md), is the right design: own queue, own operator, own desert mode, no gatekeeper. I would add three things: a way to replace the verifier (C-04), requests that can always be either applied or rejected (R-01, R-04), and a deadline that grows with the queue (R-05).
+3. **Checking the hash-based proof directly is the more careful choice** after BN254, and it is quantum-resistant. It costs about 30 times more gas than a wrap. The BLS12-381 wrap stays an option for cost ([L1-PROOF-VERIFICATION](../../../../docs/proposals/L1-PROOF-VERIFICATION.md)), and accepting either only when both agree would survive a break of one.
+
+## 9. Making it your own, compared with Discourse
+
+| | Here | Discourse |
+|---|---|---|
+| Colours, fonts, layout | One stylesheet restyles all public pages, and nine colours can be picked in the browser. **Survives updates.** Office pages keep the stock look | Same, plus several themes, components with settings, light and dark |
+| Home page | Builder with 20 kinds of sections, drafts, history, API | Through themes |
+| Header, footer, menus, CMS pages | In the browser, stored in the database | Same |
+| Plugins | Permissions, checksums, own pages, 5 places on public pages, 4 server events | Hundreds of places and events |
+| Text | **1,600 texts in 10 languages, in files.** About 1,100 more are English in the code | Any text, any language, in the browser |
+| Emails, Terms | **In code** | In the browser |
+| Pictures and fonts | Embedded in the stylesheet or on another host | Uploads |
+| Settings | Some in the database, some only in the environment | All in the browser; the environment can fix some |
+| Updates | `git pull`; the database is migrated under a lock; a fork's `site/` folder and plugins never conflict | Button in the browser |
+| Backup | One encrypted file, with theme and settings | Same |
+
+In order of value for people who fork:
+
+1. **Text in the database**, per language, with a default language. Then emails and Terms the same way.
+2. **One settings table with a page in Site admin**, with a mark on every value that the environment fixes. Today rules such as `RESULTS_MIN_VOTES`, `POLL_*` and `NOTIFY_*` need the environment and a restart.
+3. **Uploads** for logo, icons and fonts.
+4. **A version number that moves** (it has been 0.1.0 since the start) and a plugin interface version, so a plugin can say what it works with.
+5. **Themes made of parts**, with settings, and light and dark.
+
+## 10. Smaller open items
+
+- Sign-in says whether an address is known (404 or 200). Documented; a voting site should answer the same either way.
+- Alert and mail webhooks (super admin only) can reach addresses inside the network.
+- The main API relies on `SameSite=Lax` against cross-site requests; only Site admin has a token.
+- Receipts are not signed by the node, so a voter can notice a missing ballot but not prove it.
+- Ties when the last option is eliminated in ranked token polls follow a published rule but are not marked.
+- Contract wallets that do not exist yet (EIP-6492) cannot vote. Token polls accept Ethereum mainnet only, on purpose.
+- **The entropy ceremony protects nothing yet**: no key or proof uses its output. The setup page now says so. Its app also trusts whoever sets the first password when no token is configured, and trusts proxy headers by default.
+- Guardian backups accept a passphrase of 10 characters. The format can move to a stronger key derivation.
+- Every civic ballot rewrites the election's whole record, and the v1 operator its whole state file. Fine for thousands, not for millions.
+- The same roll entry is used in every election, so observers can see which elections a (nameless) voter is registered in. Ballots are not linked.
+- Workflows pin actions by version, not by hash.
+- `apps/node/package-lock.json` is a leftover that no build uses; scanners will report its old packages.
+
+## 11. Not covered
+
+Real mainnet or hosted RPC providers, hardware wallets, a deployed Safe. A full `docker compose up` (no Docker here; the image's files were assembled and started without it). A Coolify server. Screen readers, Firefox, Safari. Load beyond 5,000 delegates. The v1 Circom circuits, which are being retired. `Plonky2Gates.sol` line by line. The `site/` content.
+
+## 12. Sources
+
+- Ethereum Foundation, [A security warning about the BN254 curve](https://blog.ethereum.org/2026/12/06/bn254-security-warning), 2026-12-06 (read).
+- L2BEAT, [Lighter](https://l2beat.com/scaling/projects/lighter) and [Exchange risk and how Lighter escapes it](https://l2beat.com/publications/exchange-risk-and-how-lighter-escapes-it); Lighter, [Technical architecture](https://docs.lighter.xyz/about-lighter/technical-architecture-lighter-core) and [whitepaper](https://assets.lighter.xyz/whitepaper.pdf); The Defiant, [Lighter drops BN254 from its Ethereum proof system](https://thedefiant.io/news/security/lighter-drops-bn254-from-its-ethereum-proof-system). Read through a search tool, since these hosts are not reachable from the review machine. Check them before quoting.

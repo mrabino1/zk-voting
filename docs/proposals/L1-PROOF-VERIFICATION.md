@@ -93,7 +93,7 @@ A phase-2 ceremony is still needed.
 | | A. Direct (FRI, Keccak) | B. BLS12-381 Groth16 |
 | --- | --- | --- |
 | L1 gas per batch | 5–11M (setting-dependent) | ~0.35M |
-| Classical security | 128 bits (Johnson setting), or 128 conjectured with half the proof | ~128 bits |
+| Classical security of this layer | 128 bits (Johnson setting), or 128 conjectured with half the proof. The recursion layers below it are at about 100 conjectured, 58 Johnson, and bound the whole (R-08, [review of 2026-12-23](../../voting_node/docs/audit/whole-repo/2026-12-23-WholeRepo-Audit-ClaudeCode.md#6-v2-rollup-and-prover)) | ~128 bits |
 | Quantum | Hash-based; no known break | Broken by Shor (discrete log, pairings) |
 | Trusted setup | None | Phase-2 ceremony |
 | Extra prover time per batch | 3–22 s | Groth16 prove (BN254 was 36 s) + setup 11 min once |

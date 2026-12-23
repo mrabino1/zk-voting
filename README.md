@@ -91,15 +91,22 @@ published here, in a signed release, and on [zk-voting.org](https://zk-voting.or
 
 Read these before you plan a real election:
 
-- **No batch validity circuit yet.** The circuit that proves each batch (and, recursively, each
-  voter's ballot proof) is specified but not built; the design and options are in
-  [`docs/proposals/batch-validity-circuit.md`](./docs/proposals/batch-validity-circuit.md). Until it is, the rollup settles only against
-  `MockBatchVerifier`, which exists only on the local chain (31337). The operator refuses to start
+- **The rollup that runs today (v1) has no batch proof.** It settles only against
+  `MockBatchVerifier`, on the local chain (31337) and trusted testnets. The operator refuses to start
   against a real verifier, so a public-chain civic vote is not possible yet.
+- **The rollup with real proofs (v2) is in the tree and not ready.** Its circuits and L1 verifiers
+  work and were reviewed, but one voter can still freeze it, and the guardian ceremony, the tally
+  and ballots from a browser are not built. What must change first is in
+  [the review of 2026-12-23](./voting_node/docs/audit/whole-repo/2026-12-23-WholeRepo-Audit-ClaudeCode.md#6-v2-rollup-and-prover).
+- **v1's contract has open findings** that need a decision by the maintainer: see
+  [section 5 of the same review](./voting_node/docs/audit/whole-repo/2026-12-23-WholeRepo-Audit-ClaudeCode.md#5-v1-contracts-open-for-the-owner-to-decide).
 - **Eligibility is gated by the Node, not proven.** Roll membership is not proven in zero
   knowledge. The Node issues one blind vote pass per voter on the roll and records who took a pass
-  (a poll book, never which ballot). The ballot's 0/1 and sum-to-one proofs are real and checked.
-- **Polls are weaker.** A poll is counted by your Node and can disclose interim results.
+  (a poll book, never which ballot). So nobody can vote twice, except a dishonest operator of the
+  site, who could issue extra passes. The ballot's 0/1 and sum-to-one proofs are real and checked.
+- **Polls are weaker.** A poll is counted by your Node and can disclose interim results. Only sums
+  are opened, with a proof, but whoever holds the key (your site, or its guardians) could open a
+  single ballot. It does not say whose it is.
 - **Docker Compose not yet run end to end.** The same processes (Anvil, `deploy.sh`, the L2
   operator and the Node) run one civic vote without Docker in `npm run test:fullstack`, and the
   voter pages are checked in Chrome, but a full `docker compose up` run is still to be done.

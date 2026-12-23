@@ -1,6 +1,6 @@
 # Operator guide
 
-**NOT FOR PROFIT** — civic public good. Not a commercial product. See [`/NOT_FOR_PROFIT.md`](../NOT_FOR_PROFIT.md).
+**NOT FOR PROFIT** — civic public good. Not a commercial product. See [`/NOT_FOR_PROFIT.md`](./NOT_FOR_PROFIT.md).
 
 How to host ZK-Voting: the Node, the L2 rollup operator, ZkVotingRollup on L1, and the split between **`test/unstable`** and **`master`**. Install guides: [`self-hosting/`](./self-hosting/README.md).
 
@@ -532,17 +532,19 @@ Goal: nothing the Node writes, relays, logs or emails ties a ballot (nullifier,
 identity commitment. The Node-side mechanics:
 
 - **Vote pass, then a cookie-less ballot.** Checks that need to know who is
-  voting (session, vote PIN, external-party clearance of an identity
-  commitment) run on `POST /api/elections/:id/vote-pass`. The browser sends only
+  voting (session, a place on the roll, vote PIN, external-party clearance of the
+  identity commitment) run on `POST /api/elections/:id/vote-pass`, for polls and
+  civic votes alike. The browser sends only
   an RSA-blinded value (RSA-FDH, domain `zk-voting.vote-pass.v1`, bound to the
   election id). It unblinds the signature locally and casts on
   `POST /api/elections/:id/vote` with `credentials: "omit"`, sending
   `{ token, signature }`. The Node checks the signature but cannot tell which
   issuance it came from. Spent passes are stored as a hash only, in a
-  collection with no user id or time. The key lives in `$DATA_DIR/vote-pass.key.json`
-  or the `vote-pass-rsa` row in `zkv_secrets`. Its public half is served by
-  `GET /api/elections/:id/vote-pass` and must stay the same for every voter.
-  When external parties are active, a ballot without a pass gets
+  collection with no user id or time, and written before the ballot is relayed. Every
+  election has its own key: a file under `$DATA_DIR/election-keys/vote-pass-rsa/`, or the
+  `vote-pass-rsa:<election id>` row in `zkv_secrets`. `GET /api/elections/:id/vote-pass`
+  serves the public half, and its fingerprint (`votePassKeyHash`) is on the public election
+  record. The browser refuses a key with another fingerprint. A ballot without a pass gets
   `403 VOTE_PASS_REQUIRED`.
   Older backups may still hold `votePassTags` keyed with `receiptPdfSecret`.
   Those tags tie a pass to a nullifier. Purge them. Current data keeps spent
@@ -551,7 +553,8 @@ identity commitment. The Node-side mechanics:
 - **Poll book.** `votePassIssued` holds, per election, sorted hashes of the
   voters who took a vote pass, so a restart cannot issue a second pass. It
   records who took part, never which pass or ballot is theirs (the pass is
-  blind). Deleting it reopens the double-pass gap until the batch circuit
+  blind). It also holds a hash of the blinded value, so that a voter whose
+  answer was lost gets the same signature again instead of losing the vote. Deleting it reopens the double-pass gap until the batch circuit
   proves eligibility.
 - **Proxy voting.** A proxy takes a member's pass with `onBehalfOf`; the poll book entry is the
   member's, so the member and the proxy cannot both take it. The appointment row
@@ -564,8 +567,9 @@ identity commitment. The Node-side mechanics:
 - **No timing or order join.** `acceptedAt` is floored to the disclosure
   interval (hourly by default). Ballot rows are inserted at a random position.
   The Postgres `updated_at` column is floored to the hour for `votes`,
-  `receipts`, `envelopes`, `votePassSpent`, `votePassIssued` and `elections`. The Node's own access log skips
-  `POST /api/elections/:id/vote` entirely: no line, no timestamp.
+  `receipts`, `envelopes`, `votePassSpent`, `votePassIssued` and `elections`. Civic receipts carry no
+  time at all and are kept sorted by nullifier. The Node's own access log skips
+  `POST /api/elections/:id/vote` and every receipt lookup entirely: no line, no timestamp.
 - **No subscription on vote.** Casting never creates an outcome-PDF
   subscription; it is opt-in on `/me`. Legacy `vote-default` rows are relabelled
   `legacy-default` and their timestamps floored to the day on load.
@@ -604,13 +608,12 @@ identity commitment. The Node-side mechanics:
   the pass, so a voter who wants more distance can wait or use another network
   before casting. Tor or a mixnet relay would close this; neither is built.
 - A malicious operator could serve a different vote-pass public key to each
-  voter and tag them. The key is served from one place and is the same for
-  everyone on an honest Node; auditors should compare its fingerprint from
-  several clients.
-- `POST /vote-pass` with an identity commitment and no session (polls with
-  external parties) is unauthenticated, like the old vote path. It is capped
-  once per commitment per election by the poll book. The nullifier still stops
-  a second counted ballot.
+  voter and tag them. The browser compares the key with the fingerprint on the
+  public election record, but the same operator serves that record. So the
+  receipt prints the fingerprint: voters and auditors who compare it from
+  several devices will notice.
+- A malicious operator could change the page itself. See
+  [`how_voters_privacy_is_protected.md`](./how_voters_privacy_is_protected.md#5-honest-limits).
 - A voter who opts into the receipt email gives their mail provider the holder
   token. With the token, `/api/receipts/verify` returns the nullifier. The
   tally does not open that ballot, so the token does not reveal the option.
@@ -626,6 +629,7 @@ identity commitment. The Node-side mechanics:
 - `.env` is gitignored. `./setup.sh` writes it. Do not paste production RPC URLs with credentials into issues.
 - `RECEIPT_PDF_SECRET` (or `$DATA_DIR/receipt-pdf.secret`) is the HMAC / PDF owner-password material for locked vote-receipt PDFs **and** official outcome PDFs. It is not a voter password; readers open the PDF without one. Editing remains forbidden.
 - A civic result is certified on L1; nothing in the Node's store can change it. Do not edit a poll tally in the store after roll freeze.
+- A poll without guardians (`site_key`, the default) has its tally key on this Node: a file under `$DATA_DIR/election-keys/poll-tally-key/`, or the `poll-tally-key:<election id>` row in `zkv_secrets`. Back it up with the rest: without it the poll cannot be counted. Whoever has the key and the ballots can open single ballots, so keep both as private as the database password.
 - `opens_ballots` elections run a **Feldman t-of-n** guardian ceremony (`p256-feldman-dkg-v1`). The Node stores public commitments and shares encrypted to each guardian’s transport key. It does not store a tally private key. After cutoff, `t` guardians decrypt the **summed** option ciphertexts (`aggregate:<option>`), not each ballot. The guardian CLI refuses a per-ballot partial on the AG ciphertext. See [`TALLY_GUARDIANS.md`](./TALLY_GUARDIANS.md). The ceremony is NON-PRODUCTION. Do not use it for a binding election. Ranked questions (polls, or sealed votes with the `sealedRankedChoice` opt-in) also need one `ranking:<rankingId>` partial per sealed `RK` ranking envelope, keyed by a random id; the guardian CLI emits them from the `rankings` list and skips excluded and deleted envelopes. Ranked choice on a sealed vote is an opt-in per-election setting (`sealedRankedChoice`, off by default, bound into `ballotSpecHash`; turning it on requires acknowledging a disclosure that voters also see). Polls always allow it. The voter seals the full ranking in a fixed-size `RK` envelope (one size per election) and its hash is folded into the proven AG tag, so it cannot be swapped after casting. Ranking hashes are published with the poll's hourly disclosure blocks. After cutoff, `t` guardians post `ranking:<rankingId>` partials, keyed by a random per-ballot id (never the nullifier); the opened set is published in sorted order. Trade-off: until a verified shuffle exists, guardians see each individual ranking in plaintext (not who cast it). The opened ranking carries the first-choice tag randomness `r` (needed for the cast-time first-choice check), so whoever opens the rankings (the Node, or `t` colluding guardians) can also match each ranking to its encrypted ballot, and so to that ballot's nullifier and hourly block (not to the voter's identity). `r` itself is never published in the opened set or the results. IRV is recomputable but not ZK-proven. Coercion: a voter who keeps `r` can show a coercer which on-chain ballot is theirs and then point to their ranking in the published set; a distinctive ranking pattern is a further coercion risk.
 
 ## Results on L1

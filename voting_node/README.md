@@ -110,7 +110,7 @@ The creator of each contest picks one:
 | | **Civic vote** | **Poll** |
 | --- | --- | --- |
 | Where it is counted | **ZkVotingRollup** on Ethereum L1, through an L2 operator | On your Node |
-| What is ever decrypted | **Only the final per-option sum**, by k-of-n guardians, checked by L1 | The Node opens ballots for the tally (guardian threshold on `opens_ballots` polls) |
+| What is ever decrypted | **Only the final per-option sum**, by k-of-n guardians, checked by L1 | Only sums, with a proof: by the Node (`site_key`) or by t-of-n guardians (`opens_ballots`). Ranked ballots are opened one by one, without a name |
 | Interim results | None. No partial sum exists in decryptable form. | Hourly disclosure blocks; per-choice counts after a turnout gate |
 | Ballot methods | 1–4 questions, choose exactly one per question (at most 8 options in all; an Abstain option lets voters skip a question) | Plurality, multi-choice, ranked choice (IRV), several questions; token polls also approval and weighted (split) |
 | Anonymity floor | Below `minBallots` the result is **Withheld** | `RESULTS_MIN_VOTES` gate on per-choice counts |
@@ -131,11 +131,11 @@ Polls: [`docs/POLLS.md`](./docs/POLLS.md).
 | --- | --- |
 | `ZkVotingRollup` (L1) | In-tree, tested (`forge test`): jurisdictions, elections, Feldman DKG with Baby Jubjub guardian keys, priority queue, commit/verify/execute/revert, desert mode, threshold decryption of the final sum. **Not deployed on a public chain.** |
 | L2 operator (`l2/rollup`) | In-tree: state tree, pubdata, batches, HTTP API. Settles against `MockBatchVerifier` on the local chain only. |
-| **Batch validity circuit** | **Not built.** Specified in ROLLUP.md; needs recursion over the voters' ballot proofs. Until it exists the operator refuses a real verifier, so **no public-chain civic vote is possible yet**. |
+| **Batch validity circuit** | **None in v1.** The operator refuses a real verifier, so **no public-chain civic vote is possible yet**. v2 (`prover/`, `l2/rollup/v2/`, `ZkVotingRollupV2.sol`) proves real batches but is **not for deployment**: see [the review](./docs/audit/whole-repo/2026-12-23-WholeRepo-Audit-ClaudeCode.md#6-v2-rollup-and-prover). |
 | Ballot proofs | Real: each option ciphertext is 0 or 1 and each question's options sum to one (checked by the operator). |
 | Eligibility | **Not proven in zero knowledge yet.** The Node gates civic ballots with one blind vote pass per voter on the roll, and keeps a poll book of who took a pass (never which ballot). |
 | Node (`apps/node`) | Express API + vanilla JS pages, Postgres (or JSON files without Compose). Voter, back office, site admin, explorer, results, outcomes monitor, bot API. |
-| Polls | Node-side: plurality, IRV, sealed ranked choice, hourly disclosure, `opens_ballots` guardian tally (**NON-PRODUCTION** P-256 Feldman), ERC-20 token polls. |
+| Polls | Node-side: plurality, IRV, sealed ranked choice, hourly disclosure, a proved tally with the site's key (`site_key`) or with guardians (`opens_ballots`, **NON-PRODUCTION** P-256 Feldman), ERC-20 token polls. |
 | Poll circuits (`circuits/`) | Circom vote / tally circuits with **untrusted** local keys; the phase-2 ceremony tooling is in-tree and has **not** been run. |
 | Docker Compose | One command to a full local stack (Node, operator, Postgres, Anvil, deploy). |
 | Accessibility | WCAG 2.2 AA axe checks on the main shells ([`docs/ACCESSIBILITY.md`](./docs/ACCESSIBILITY.md)). |
@@ -146,7 +146,7 @@ Also know:
 
 - Civic ballots appear in L1 batch pubdata as a nullifier and a hiding commitment, so **turnout
   over time is public at batch granularity**, though no choice is.
-- The operator sees ciphertexts and arrival times. A threshold of colluding guardians together
+- The operator sees ciphertexts and, while a ballot waits, when it came in. A threshold of colluding guardians together
   with the operator could decrypt individual ballots; that is the honest-threshold assumption.
 - Civic revoting is off: nothing yet proves the sender owns a nullifier.
 - A civic vote counts one choice per question. Choose-up-to-k (approval, "pick two") and ranked

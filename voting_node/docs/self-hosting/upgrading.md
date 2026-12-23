@@ -50,6 +50,45 @@ There are no `.sql` files and nothing to run by hand.
 
 Because upgrades are additive, an older build can usually read a file written by a newer one. Still, restore the backup when you [roll back](./rollback.md) across many versions.
 
+## Security release of December 2026
+
+This release closes holes that let someone vote more than once or learn a vote. The list is in
+[the review](https://github.com/mrabino1/zk-voting/blob/master/voting_node/docs/audit/whole-repo/2026-12-23-WholeRepo-Audit-ClaudeCode.md).
+Update soon, and read this first.
+
+**Before you update**
+
+- **Let open votes and polls end, and count them.** Every election now has its own vote-pass key,
+  so a pass taken before the update and not used yet stops working. Poll ballots now carry a proof
+  that they are valid; a poll that already holds ballots from an older version may not be countable
+  afterwards. If you cannot wait, cancel the poll and start it again after the update.
+- **Look through your `.env`.** Compose used to ignore 31 settings that the documentation offered
+  (among them `RESULTS_MIN_VOTES`, `DISCLOSURE_*`, `CLIENT_*`, `LANDING_FILE` and `CUSTOM_*_FILE`).
+  They now reach the node, so a value you set long ago takes effect.
+
+**After you update**
+
+- **Back up one more thing.** A new poll without guardians has its tally key on your node: in
+  `zkv_secrets` on Postgres, otherwise in `election-keys/` under `DATA_DIR`. Without the key the
+  poll cannot be counted. A `pg_dump` and the backup from Site admin both contain it.
+- **Custom CSS** may no longer load anything, not even from your own site, because such a request
+  can tell how someone voted. Open Site admin > Custom CSS & HTML once: pictures and fonts are
+  embedded in the stylesheet, and the editor does that for you. Until then the page shows without them.
+- **Plugins** no longer run on pages with a ballot.
+- **Officer roles given to a wallet address** work only for someone who has signed in with that
+  wallet. A handle that is spelled like the address no longer counts.
+- **Poll guardians** need the current `guardian.mjs`: a deal now carries a proof, and a ceremony
+  that was under way has to collect its deals again.
+- **Your own L2 operator:** set the same `L2_BALLOT_TOKEN` for the node and the operator. Without it
+  the operator takes no ballots, except on the local test chain. Compose already asks for it.
+- **Token polls:** `VOTING_TOKEN_START_BLOCK` must be the block in which the token was deployed.
+  New polls sign a message with the title and the chosen words; running ones keep theirs. A script
+  that reads the auditor's answer should accept `consistent` (checked offline) next to `verified`
+  (checked against a chain with `--rpc`).
+- **A site that shows your pages in a frame** has to be named in `FRAME_ANCESTORS`.
+- **https:** the session cookie is now marked `Secure` when `PUBLIC_BASE_URL` starts with `https://`.
+  If you also reach the node by plain http under that setting, sign-in does not stick there.
+
 ## Breaking: legacy name removed (reset test data; rename env vars)
 
 Earlier builds used the legacy product name in identifiers. This release removes it everywhere and uses `zk-voting` / `ZK_VOTING_*` / `ZkVoting*`. It is a **clean break**: there is no fallback that reads the old names, and there is no data migration.

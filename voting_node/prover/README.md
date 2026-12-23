@@ -27,7 +27,7 @@ Lighter's approach, Plonky2 recursion over the Goldilocks field, **all Goldilock
 | `src/commitment.rs` | The final circuit: verifies a batch proof and exposes the L1 commitment |
 | `src/pipeline.rs` | The whole batch with a fixed shape (default: 4 priority ops, 4 chunks of 8 ballots), so one final circuit and one L1 verifying key cover every batch; it also builds the forced-ballot prover |
 | `src/service.rs`, `src/bin/zkv_prover.rs` | The operator's **prover service**: state, queues and the pipeline behind a JSON-lines protocol on stdin/stdout; `l2/rollup/prover.mjs` is its Node client |
-| `src/keccak_wrap.rs` | The **last layer L1 verifies**: re-proves a final proof with Keccak-256 trees and transcript at `johnson128-r8` (128 bits without FRI's conjecture), encodes it for `FriVerifier.sol`, and generates the verifying keys |
+| `src/keccak_wrap.rs` | The **last layer L1 verifies**: re-proves a final proof with Keccak-256 trees and transcript at `johnson128-r8` (its queries give 128 bits without FRI's conjecture; the layers below it use Plonky2's defaults, about 100 bits with the conjecture and 58 without, see R-08 in [the review](../docs/audit/whole-repo/2026-12-23-WholeRepo-Audit-ClaudeCode.md#6-v2-rollup-and-prover)), encodes it for `FriVerifier.sol`, and generates the verifying keys |
 | `src/forced.rs` | **Forced ballots**: re-proves a voter proof to expose one claim value (deployment, election, eligible root, nullifier, commitment, election key) and wraps it in a last layer of the batch's shape, for `FriForcedBallotVerifier.sol` |
 | `src/bin/l1_fixture.rs` | Runs the prover service (default shape) through an election (four batches, one of them applying a forced ballot from L1), and writes `smart-contracts/test/fixtures/l1/` and `FriBatchVerifierConstants.sol`; `--check` only compares the verifying keys |
 | `src/bin/l1_probe.rs` | Measures a Keccak last layer for direct L1 verification at several FRI settings (`docs/proposals/L1-PROOF-VERIFICATION.md`) |
@@ -185,9 +185,9 @@ adding a point to itself or to its negative. A voter can aim for that by choosin
 randomness. The service checks every sum before it accepts a ballot into a batch, drops one that
 cannot be proved ("encrypt it again with fresh randomness") and carries on. It cannot do that for
 a **forced** ballot: L1 has already queued it, and the queue is strict. Until the circuit covers
-that case (a proposal in the audit report below), one crafted forced ballot stops a v2 rollup.
-This is one of the reasons v2 is not for deployment: see
-[`docs/audit/`](../docs/audit/README.md). `l2/rollup/test/prover.test.mjs`
+that case, one crafted forced ballot stops a v2 rollup. This is one of the reasons v2 is not for
+deployment: see R-01 in
+[the review](../docs/audit/whole-repo/2026-12-23-WholeRepo-Audit-ClaudeCode.md#6-v2-rollup-and-prover). `l2/rollup/test/prover.test.mjs`
 runs an election through it (about 2 minutes with a small shape).
 
 ## Run

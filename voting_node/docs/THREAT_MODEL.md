@@ -28,7 +28,6 @@ If this file disagrees with the contracts, the contracts win.
 | --- | --- |
 | Operator invents or alters a result | L1 decrypts only the final accumulator; `finalizeResult` checks every total against k guardians' Chaum-Pedersen shares and that totals sum to the ballot count. |
 | Operator adds, drops or edits a roll entry | Roll changes enter only through the L1 priority queue from the jurisdiction's registrar and officer; each batch must prove it applied them. |
-| Operator censors a ballot | The voter can `forceBallot` through L1; the operator must include priority requests. |
 | Operator stops serving the queue | After 3 days anyone calls `activateDesertMode()`; closed elections finish, open ones can be `desertClose`d from the last proven state. |
 | Ballot that votes twice or for two options | Each option ciphertext carries a 0/1 proof and the vector a sum-to-one proof; one ballot per nullifier. |
 | Partial or interim decryption | There is no entry point for it. Pubdata holds a nullifier and a hiding commitment, never a decryptable ciphertext. |
@@ -45,11 +44,15 @@ If this file disagrees with the contracts, the contracts win.
 | **No batch validity circuit yet** | Only `MockBatchVerifier` exists, on chain 31337 | No public-chain civic vote until the circuit and its ceremony exist. The operator refuses a real verifier. |
 | **Eligibility not proven** | Roll membership is not yet proven in zero knowledge | The Node gates ballots with one blind vote pass per voter on the roll and persists a poll book; a hostile Node operator could still issue extra passes. |
 | k colluding guardians + the operator | The operator sees ciphertexts; with the key it could decrypt them | Choose guardians from independent bodies; k high enough. The honest-threshold assumption of every encrypted-ballot system. |
+| **Operator censors a ballot (v1)** | `forceBallot` queues a ballot on L1, but nothing in a v1 forced ballot proves that its sender is on the roll. The operator therefore records every one as rejected; otherwise anyone could add ballots. | None on v1: a refused voter can only show that they were refused. v2 forced ballots carry an eligibility proof that L1 checks. |
+| **One queue for everyone** | All jurisdictions share one L1 queue, anyone can add forced ballots to it for about 54,000 gas each, and if one request waits longer than 3 days anyone can freeze the whole rollup for good (desert mode) | Watch the queue length, keep the operator running. See the proposals in [the audit report](./audit/README.md). |
+| **A guardian who deals late, or a replayed dispute** | After `KEYGEN_TIMEOUT` the key can be fixed before others had their time to complain, and a signed dispute can be sent again to exclude an honest dealer | Finish the key ceremony well before the timeout. See the proposals in [the audit report](./audit/README.md). |
 | Fewer than k guardians show up | The result cannot be decrypted | Pick n > k; guardians keep their key files backed up. |
 | Turnout timing | Batch pubdata shows how many ballots each batch carried | Public by design; no choice leaks. Voters who worry can cast later or from another network. |
 | Desert mode on an open election | The accumulator is never public, so an open election may stay `Halted` | Secrecy chosen over liveness, on purpose. |
 | Captured clerk key | It can create elections and name officers for its jurisdiction | The jurisdiction admin rotates clerks with `setClerk`; keep the Node key funded but small. |
 | Captured governor | Can add a hostile operator (it still cannot forge a valid batch) or create look-alike jurisdictions | Multisig with two-step handover. |
+| A site that puts its own guardian keys on L1 | Whoever publishes the election picks the keys, and the site's pages would not say so | Each guardian checks on L1, without the site, that their key is there (`rollup-guardian check`), and guardians compare the list. See [`TALLY_GUARDIANS.md`](./TALLY_GUARDIANS.md). |
 | Look-alike contract | Anyone can deploy a copy | Check the address against the root README on `master`, a signed release and zk-voting.org. |
 | Civic revoting off | Nothing yet proves the sender owns a nullifier | A revote could overwrite another voter's ballot, so it is refused (`NULLIFIER_USED`). |
 
@@ -59,8 +62,15 @@ If this file disagrees with the contracts, the contracts win.
 
 | Attack | Control |
 | --- | --- |
-| Link a ballot to a person | The ballot request has no cookie, session or commitment; the vote pass is blind; spent passes and the poll book are unlinked hash sets with coarse timestamps; the vote route is not access-logged. See [`OPERATOR.md`](./OPERATOR.md#ballot-unlinkability). |
+| Link a ballot to a person | The ballot request has no cookie, session or commitment; the vote pass is blind; spent passes and the poll book are unlinked hash sets; receipts carry no time; the vote route and receipt lookups are not access-logged. See [`OPERATOR.md`](./OPERATOR.md#ballot-unlinkability). |
 | Second pass after a restart | The poll book (`votePassIssued`) persists who took a pass. |
+| One pass used for several ballots at once | The pass is recorded as used, on disk, before the ballot leaves the Node. |
+| A pass from an open poll used in a civic vote | Every election has its own signing key, and a pass always needs sign-in, a place on the roll and the vote PIN. |
+| Marking voters with keys of their own | The key's fingerprint is on the public election record; the browser refuses another key and the receipt shows the fingerprint. |
+| Replacing someone else's poll ballot (`ALLOW_REVOTE=1`) | A replacement must show the secret of the ballot it replaces, which only that voter's browser has. |
+| Taking an officer's role by choosing their wallet address as a handle | A grant matches the account it was made for, or an address the person has signed with. Handles that look like an address are refused. |
+| Custom CSS that watches what a voter does | A stylesheet can load a picture when a box is ticked, and so report a choice or the PIN. Custom CSS may therefore load nothing at all, not even from this site (images and fonts are embedded), and office pages do not use it. It can still hide or restyle text, so only the site owner may set it. |
+| Framing the ballot inside another site | No site may frame a page, except the public pages for sites named in `FRAME_ANCESTORS`. |
 | Client-chosen ids | `id`, `uuid` and `localElectionId` in a create request are ignored; UUID v5 binds Node, jurisdiction and local sequence. |
 | Ambiguous `/elections/:ref` | 409 `ELECTION_ID_COLLISION` rather than the first match. |
 | Captured clerk rewrites About / FAQ / home | Unscoped CMS pages and the site title are `platform_admin` only. |
@@ -69,18 +79,25 @@ If this file disagrees with the contracts, the contracts win.
 | Anvil test keys on a public chain | Refused at start off chain 31337 (node and operator). |
 | Mock proofs on a public chain | `ZK_VOTING_ALLOW_MOCK_PROOFS` is refused off chain 31337. |
 
-Residual: a hostile Node operator can lie to its own visitors (pages, receipts it shows) and can
-issue extra vote passes while eligibility is not proven. It cannot change a certified civic result
-on L1. Courts and observers read L1.
+Residual: a hostile Node operator can lie to its own visitors, and that includes the page itself: a
+changed script could report what a voter picks. It can also issue extra vote passes while
+eligibility is not proven. It cannot change a certified civic result on L1. Courts and observers
+read L1.
 
 ---
 
 ## Polls
 
 Polls are counted on the Node; a hostile Node operator can affect a poll in ways it cannot affect a
-civic vote. `opens_ballots` polls need t-of-n guardians to open ballots (**NON-PRODUCTION** P-256
-Feldman). Sealed ranked choice exposes individual rankings (not identities) to the guardians who
-open them ([`POLLS.md`](./POLLS.md)). Polls are labelled as weaker privacy in the app.
+civic vote. Ballots are encrypted in the browser and carry a proof that they are valid; only their
+sum is opened, and the opening is published with a proof that the results page and the auditor
+check. So a wrong count shows. What does not show from outside: ballots the operator added with
+passes it gave to itself, or ballots it refused.
+
+Who holds the key decides who could open a single ballot. On a `site_key` poll (the default) that is
+the site operator. An `opens_ballots` poll needs t of n guardians (**NON-PRODUCTION** P-256 Feldman).
+Sealed ranked choice shows individual rankings, not identities, to whoever opens them (see
+[`OPERATOR.md`](./OPERATOR.md#ballot-unlinkability)). Polls are labelled as weaker privacy in the app.
 
 ---
 

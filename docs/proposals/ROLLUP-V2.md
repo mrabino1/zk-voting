@@ -132,7 +132,11 @@ request's calldata; the record carries its Poseidon digest, which the circuit re
 public value is `sha256(claim) & (2^253 − 1)`, where `claim` is the voter proof's public inputs
 (domain, election, eligible root, nullifier, commitment, election key). L1 verifies it, checks
 the domain is its own, and queues FORCED_BALLOT with the claim and a digest of the ciphertexts.
-Only valid ballots reach the queue, so none can block it. The batch applies the ballot when the
+Only valid ballots reach the queue. ~~So none can block it.~~ **Not true** (found 2026-12-23): a
+valid ballot whose first ciphertext is `±G` can be neither applied nor rejected, because the
+circuit's point addition has no case for it, and then the queue stands still. See R-01 in
+[the review](../../voting_node/docs/audit/whole-repo/2026-12-23-WholeRepo-Audit-ClaudeCode.md#6-v2-rollup-and-prover),
+which also lists what else must change before v2 is deployed. The batch applies the ballot when the
 election is open and the claim matches the leaf (roll, key); otherwise it records
 `accepted = 0`, which the circuit proves from the leaf. Wrapping takes a desktop-class machine
 for a minute or two: helpers or a public proving service can do it without learning anything
