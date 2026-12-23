@@ -44,7 +44,7 @@ services:
       SUPER_ADMIN_EMAIL: ${SUPER_ADMIN_EMAIL:-}
       # Empty or omitted is a real election. Set true or 1 only on the public demo.
       IS_DEMO: ${IS_DEMO:-}
-      DISCLOSURE_INTERVAL_SECONDS: ${DISCLOSURE_INTERVAL_SECONDS:-3600}
+      DISCLOSURE_INTERVAL_SECONDS: ${DISCLOSURE_INTERVAL_SECONDS:-}
       ALLOW_DEV_LOGIN: ${ALLOW_DEV_LOGIN:-}
       # Same rollup settings as the active Node. Standby does not send L1 transactions.
       L1_RPC: ${L1_RPC:-}

@@ -372,7 +372,7 @@ test('a prepared setup ceremony opens the passkey on the click', async () => {
   await beginGate;
   for (let i = 0; i < 6; i += 1) await Promise.resolve();
   assert.equal(button().disabled, false);
-  assert.equal(button().textContent, 'Create super admin passkey');
+  assert.equal(button().textContent, 'Make my passkey');
   fire(form, 'submit');
   assert.equal(prompts.length, 1);
   assert.ok(prompts[0].publicKey);
@@ -409,7 +409,7 @@ test('a focus refusal leaves the setup passkey button ready for another click', 
   fire(form, 'submit');
   assert.match(textOf(query(main, '.notice-error')), /not focused/i);
   assert.equal(button().disabled, false);
-  assert.equal(button().textContent, 'Create super admin passkey');
+  assert.equal(button().textContent, 'Make my passkey');
   delete globalThis.document;
 });
 

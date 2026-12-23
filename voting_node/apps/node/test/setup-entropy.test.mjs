@@ -299,9 +299,9 @@ describe('first-run setup entropy (steps 3–4)', () => {
     assert.equal(mine.json.entropy.value, envValue, 'env wins over the stored value');
   });
 
-  test('setup page wires steps 3–4 and the contribution page has the validated paste field', async () => {
+  test('the setup page has the entropy steps among the rarely needed, and the contribution page has the validated paste field', async () => {
     const app = await readFile(path.join(here, '../public/app.js'), 'utf8');
-    assert.match(app, /setupExtraSteps: \[\.\.\.entropySetupSteps, \.\.\.siteSetupSteps\]/);
+    assert.match(app, /setupSteps: \{ \.\.\.siteSetupSteps, experts: entropySetupSteps \}/);
     const steps = await readFile(path.join(here, '../public/setup-entropy.js'), 'utf8');
     assert.match(steps, /export const entropySetupSteps = \[ceremonyStep, entropyStep\]/);
     const cer = await readFile(path.join(here, '../public/ceremony.js'), 'utf8');

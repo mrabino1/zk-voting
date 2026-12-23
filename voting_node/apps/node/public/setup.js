@@ -1,18 +1,17 @@
 /**
  * NOT FOR PROFIT — ZK-Voting is a civic public good. Not a commercial product.
  *
- * First-run setup (/setup). Shown only while the install has no platform super
- * admin, then to that super admin until they press "Finish setup". Once a
- * super admin exists the server refuses the admin steps (409) and this page
- * only shows a "setup is closed" note.
+ * First-run setup (/setup). Shown only while nobody runs this site, then to its super admin until
+ * they press "Finish setup". Once a super admin exists the server refuses the first step (409) and
+ * others see a "setup is closed" note.
  *
- * Steps: 1. super admin passkey  2. chain id  3–4. entropy ceremony and
- * setup entropy (setup-entropy.js), site and environment, L2 identity and L1
- * funding (setup-site.js), all via ctx.setupExtraSteps  Finish.
+ * A path of a few steps, one at a time: you, your site, email, civic votes, token polls, ready.
+ * Each of them is a page of Site admin as well (site-admin.js); setup-site.js, setup-voting.js.
  */
 
 import { isMfaChallenge, provideMfaEmail, verifyMfaCode } from "./identity-methods.js";
 import { notifySession } from "./signin.js";
+import { todoList } from "./site-overview.js";
 
 export async function loadSetupStatus(api) {
   try {
@@ -45,10 +44,10 @@ export function setupPasskeyControl({
   if (!webAuthn || (!ready && !failed)) {
     return {
       disabled: true,
-      label: preparing ? "Preparing passkey…" : "Create super admin passkey",
+      label: preparing ? "Preparing passkey…" : "Make my passkey",
     };
   }
-  return { disabled: false, label: "Create super admin passkey" };
+  return { disabled: false, label: "Make my passkey" };
 }
 
 export async function renderSetup(main, ctx) {
@@ -72,6 +71,13 @@ export async function renderSetup(main, ctx) {
     chainChoice: null,
     chainCustom: "",
   };
+  // The link that ./setup.sh prints has the setup code in it, behind the #: that part of an
+  // address goes to no server and into no log.
+  const inLink = /^#code=([\w-]{8,200})$/.exec(globalThis.location?.hash || "")?.[1] || "";
+  if (inLink) {
+    state.setupToken = inLink;
+    history.replaceState(history.state, "", location.pathname + location.search);
+  }
   const root = h("div", { class: "setup-page" });
   main.replaceChildren(root);
 
@@ -323,7 +329,7 @@ export async function renderSetup(main, ctx) {
     try {
       const record = await pending;
       if (afterSession(record.finishResult || {})) {
-        state.info = `Super admin ${handle} created. Next: choose the chain id.`;
+        state.info = `You are ${handle}, the administrator of this site.`;
       }
       await refresh();
     } catch (err) {
@@ -350,7 +356,7 @@ export async function renderSetup(main, ctx) {
     const code = new FormData(event.target).get("code");
     await run(async () => {
       if (afterSession(await verifyMfaCode(api, String(code || "")))) {
-        state.info = "Signed in. Next: choose the chain id.";
+        state.info = "Signed in.";
       }
       await refresh();
     });
@@ -372,7 +378,8 @@ export async function renderSetup(main, ctx) {
     await run(async () => {
       state.status = await api("/api/setup/complete", { method: "POST", body: {} });
       state.info = "Setup finished.";
-      navigate("/office", { replace: true });
+      // Site admin is a page of its own, with stricter rules for scripts.
+      location.assign("/site-admin");
     });
   }
 
@@ -394,8 +401,9 @@ export async function renderSetup(main, ctx) {
     prefetchCeremony();
   }
 
-  function stepBadge(n, done) {
-    return h("span", { class: `setup-step-num${done ? " is-done" : ""}`, "aria-hidden": "true", text: done ? "✓" : String(n) });
+  /** The steps have their numbers in the list on top; a step that is done has a tick. */
+  function stepBadge(done) {
+    return done ? h("span", { class: "setup-step-num is-done", "aria-hidden": "true", text: "✓" }) : null;
   }
 
   function adminStep() {
@@ -404,17 +412,17 @@ export async function renderSetup(main, ctx) {
       return h(
         "section",
         { class: "panel setup-step is-done", "aria-labelledby": "setup-admin-h" },
-        h("h2", { id: "setup-admin-h" }, stepBadge(1, true), " Super admin"),
-        h("p", { text: isSuper() ? `Signed in as ${state.me.user.handle}, the platform super admin.` : "A platform super admin exists." })
+        h("h2", { id: "setup-admin-h" }, stepBadge(true), " You"),
+        h("p", { text: isSuper() ? `You are signed in as ${state.me.user.handle}, the administrator of this site.` : "This site has an administrator." })
       );
     }
     if (state.mfa) return mfaStep();
     return h(
       "section",
       { class: "panel setup-step", "aria-labelledby": "setup-admin-h" },
-      h("h2", { id: "setup-admin-h" }, stepBadge(1, false), " Create the super admin"),
+      h("h2", { id: "setup-admin-h" }, stepBadge(false), " Become the administrator"),
       h("p", {
-        text: "This install has no platform super admin yet. The first passkey created here becomes the super admin. After that this step closes for good.",
+        text: "Nobody runs this site yet. Whoever makes a passkey here first, does. Your phone, computer or security key keeps it, and you sign in with it from now on; there is no password. After that this step is closed for good.",
       }),
       !wallet.hasWebAuthn()
         ? h("div", { class: "notice notice-error", role: "alert" }, h("p", { text: wallet.webAuthnUnavailableMessage() }))
@@ -425,7 +433,7 @@ export async function renderSetup(main, ctx) {
         h(
           "label",
           { class: "field", for: "setup-handle" },
-          h("span", { class: "field-label", text: "Admin handle" }),
+          h("span", { class: "field-label", text: "Your user name" }),
           h("input", {
             id: "setup-handle",
             name: "handle",
@@ -436,13 +444,13 @@ export async function renderSetup(main, ctx) {
             onInput: onAdminField,
             onChange: onAdminField,
           }),
-          h("span", { class: "field-hint", text: "2–32 letters, digits, dot, dash or underscore. Default comes from ADMIN_HANDLE." })
+          h("span", { class: "field-hint", text: "2 to 32 letters, digits, dots, dashes or underscores." })
         ),
         s.setupTokenRequired
           ? h(
               "label",
               { class: "field", for: "setup-token" },
-              h("span", { class: "field-label", text: "Setup token" }),
+              h("span", { class: "field-label", text: "Setup code" }),
               h("input", {
                 id: "setup-token",
                 name: "setupToken",
@@ -455,10 +463,11 @@ export async function renderSetup(main, ctx) {
               }),
               h("span", {
                 class: "field-hint",
-                text:
-                  s.setupTokenSource === "generated"
-                    ? "Printed once in the server log for this process. It is not shown here. A restart before you finish this step replaces it."
-                    : "On Coolify: open this resource, go to Environment Variables and copy the value of SERVICE_PASSWORD_SETUP. On your own server: SETUP_TOKEN in voting_node/.env.",
+                text: inLink
+                  ? "Taken from your link."
+                  : s.setupTokenSource === "generated"
+                    ? "It is in the log of the server: docker compose logs node. A restart before you finish this step makes a new one."
+                    : "On your own server it is in the link that ./setup.sh printed, and in voting_node/.env (SETUP_TOKEN). On Coolify: this resource, Environment Variables, SERVICE_PASSWORD_SETUP.",
               })
             )
           : null,
@@ -497,7 +506,7 @@ export async function renderSetup(main, ctx) {
     return h(
       "section",
       { class: "panel setup-step", "aria-labelledby": "setup-mfa-h" },
-      h("h2", { id: "setup-mfa-h" }, stepBadge(1, false), " Email code"),
+      h("h2", { id: "setup-mfa-h" }, stepBadge(false), " Email code"),
       h("p", { text: m.needsEmail ? "Enter the super admin email. A sign-in code goes there." : `Enter the 6-digit code sent to ${m.emailHint || "your email"}.` }),
       m.needsEmail
         ? h(
@@ -523,7 +532,7 @@ export async function renderSetup(main, ctx) {
       return h(
         "section",
         { class: "panel setup-step is-done", "aria-labelledby": "setup-chain-h" },
-        h("h2", { id: "setup-chain-h" }, stepBadge(2, true), " Chain id"),
+        h("h2", { id: "setup-chain-h" }, stepBadge(true), " Chain id"),
         h("p", {}, "Chain id ", h("strong", { class: "mono", text: String(c.value) }), " is fixed by the environment (", h("code", { text: "CHAIN_ID" }), "). Change it there and restart to use another chain.")
       );
     }
@@ -535,7 +544,7 @@ export async function renderSetup(main, ctx) {
     return h(
       "section",
       { class: `panel setup-step${c.source === "setup" ? " is-done" : ""}`, "aria-labelledby": "setup-chain-h" },
-      h("h2", { id: "setup-chain-h" }, stepBadge(2, c.source === "setup"), " Chain id"),
+      h("h2", { id: "setup-chain-h" }, stepBadge(c.source === "setup"), " Chain id"),
       h("p", {
         text: `Current: ${c.value}${c.source === "setup" ? " (saved here)" : " (default)"}. CHAIN_ID is not set in the environment, so choose it here. Setting CHAIN_ID later overrides this choice.`,
       }),
@@ -605,24 +614,114 @@ export async function renderSetup(main, ctx) {
     );
   }
 
-  function extraSteps() {
-    return (ctx.setupExtraSteps || []).map((fn) => fn({ h, state, isSuper, run, api, paint, refresh, stepBadge }));
+  // -------------------------------------------------------------- the path
+  const parts = ctx.setupSteps || {};
+  const part = (f) => f?.({ h, state, isSuper, run, api, paint, refresh, stepBadge });
+  const STEPS = [
+    { id: "admin", title: "You", show: adminStep, done: () => !state.status.needsAdmin },
+    { id: "site", title: "Your site", show: () => part(parts.site), done: () => Boolean(state.status.site?.productNameSaved || state.status.site?.identity?.contactEmail) },
+    { id: "mail", title: "Email", show: () => part(parts.mail), done: () => Boolean(state.mailSetup?.active || state.mailSetup?.saved) },
+    { id: "votes", title: "Civic votes", show: () => part(parts.votes), done: () => Boolean(state.voting?.mode) },
+    { id: "tokens", title: "Token polls", show: () => part(parts.tokens), done: () => Boolean(state.pollsSetup?.saved?.enabled) },
+    { id: "ready", title: "Ready", show: readyStep, done: () => Boolean(state.status.setupComplete) },
+  ].filter((s) => ["admin", "ready"].includes(s.id) || parts[s.id]);
+
+  /** Where somebody was, also after the site has started anew in between. */
+  function here() {
+    if (!isSuper()) return STEPS[0];
+    if (!state.step) {
+      let kept = "";
+      try {
+        kept = sessionStorage.getItem("zk-voting-setup-step") || "";
+      } catch {
+        /* private browsing */
+      }
+      state.step = STEPS.some((s) => s.id === kept) ? kept : STEPS[1].id;
+    }
+    return STEPS.find((s) => s.id === state.step);
   }
 
-  function finishStep() {
+  function goTo(id) {
+    state.step = id;
+    state.error = "";
+    state.info = "";
+    state.overview = null;
+    try {
+      sessionStorage.setItem("zk-voting-setup-step", id);
+    } catch {
+      /* private browsing */
+    }
+    paint();
+    window.scrollTo?.(0, 0);
+    root.querySelector(".setup-step h2")?.setAttribute("tabindex", "-1");
+    root.querySelector(".setup-step h2")?.focus?.();
+  }
+
+  function progress(now) {
+    return h(
+      "ol",
+      { class: "setup-progress", "aria-label": "Steps" },
+      ...STEPS.map((s, i) =>
+        h(
+          "li",
+          {},
+          h("button", {
+            type: "button",
+            id: `setup-go-${s.id}`,
+            "aria-current": s === now ? "step" : null,
+            disabled: !isSuper() && i > 0,
+            onClick: () => goTo(s.id),
+            text: `${s.done() ? "✓" : i + 1} ${s.title}`,
+          })
+        )
+      )
+    );
+  }
+
+  function walk(now) {
+    if (!isSuper()) return null;
+    const i = STEPS.indexOf(now);
+    const [back, next] = [STEPS[i - 1], STEPS[i + 1]];
+    return h(
+      "div",
+      { class: "setup-nav" },
+      back ? h("button", { class: "btn btn-secondary", type: "button", onClick: () => goTo(back.id), text: "Back" }) : h("span"),
+      next ? h("button", { class: "btn", type: "button", id: "setup-next", disabled: state.busy, onClick: () => goTo(next.id), text: now.done() ? `Next: ${next.title}` : `Later. Next: ${next.title}` }) : null
+    );
+  }
+
+  /** What is still to do, and the way into the site. */
+  function readyStep() {
     const s = state.status;
+    if (state.overview == null) {
+      state.overview = false;
+      api("/api/site-admin/overview").then(
+        (data) => {
+          state.overview = data;
+          paint();
+        },
+        () => {}
+      );
+    }
     return h(
       "section",
       { class: "panel setup-step", "aria-labelledby": "setup-finish-h" },
-      h("h2", { id: "setup-finish-h" }, stepBadge(3 + (ctx.setupExtraSteps || []).length, Boolean(s?.setupComplete)), " Finish"),
-      s?.setupComplete
-        ? h("p", { text: "Setup is finished. This screen will not show again." })
-        : h(
-            "div",
-            { class: "stack" },
-            h("p", { text: "Finishing pins the chain id and entropy choices above for this install and stops sending you to this screen." }),
-            h("div", { class: "actions" }, h("button", { class: "btn", type: "button", onClick: finish, disabled: state.busy || !isSuper(), text: "Finish setup" }))
-          )
+      h("h2", { id: "setup-finish-h" }, stepBadge(Boolean(s?.setupComplete)), " Your site is ready to use"),
+      h("p", { text: "Everything here can be changed later in Site admin, and much more: colours, menu, texts, plugins." }),
+      state.overview ? todoList(h, state.overview) : h("p", { class: "muted", text: "Loading…" }),
+      h(
+        "details",
+        { class: "setup-advanced" },
+        h("summary", { text: "Rarely needed" }),
+        h("div", { class: "stack" }, chainStep(), ...(parts.experts || []).map(part))
+      ),
+      h(
+        "div",
+        { class: "actions" },
+        s?.setupComplete
+          ? h("a", { class: "btn", href: "/site-admin", text: "Open Site admin" })
+          : h("button", { class: "btn", type: "button", id: "setup-finish", onClick: finish, disabled: state.busy || !isSuper(), text: "Finish setup" })
+      )
     );
   }
 
@@ -633,15 +732,18 @@ export async function renderSetup(main, ctx) {
       return;
     }
     const closed = !s.needsAdmin && !isSuper();
+    const now = here();
+    const folded = () => Array.from(root.querySelectorAll?.("details") || []);
+    const open = folded().map((d) => d.open);
     fill(
       root,
       h(
         "div",
         { class: "page-head" },
-        h("p", { class: "kicker", text: "First run" }),
-        h("h1", { text: "Set up this install" }),
-        h("p", { class: "lede", text: "A few steps and your site is ready: claim it as the first administrator, check its web address, and choose how civic votes are counted. Everything else has sensible defaults. You can redo any step until you press Finish." })
+        h("h1", { text: "Set up your site" }),
+        closed ? null : h("p", { class: "lede", text: "A few steps, and you can hold your first vote. What you skip can wait." })
       ),
+      closed ? null : progress(now),
       state.error ? h("div", { class: "notice notice-error", role: "alert" }, h("p", { text: state.error })) : null,
       state.info ? h("div", { class: "notice notice-ok", role: "status" }, h("p", { text: state.info })) : null,
       closed
@@ -649,11 +751,13 @@ export async function renderSetup(main, ctx) {
             "section",
             { class: "panel setup-step" },
             h("h2", { text: "Setup is closed" }),
-            h("p", { text: "This install already has a platform super admin." }),
+            h("p", { text: "This site has an administrator already." }),
             h("div", { class: "actions" }, h("a", { class: "btn", href: "/signin", "data-nav": "", text: "Sign in" }))
           )
-        : h("div", { class: "setup-steps stack" }, adminStep(), chainStep(), ...extraSteps(), finishStep())
+        : h("div", { class: "setup-steps stack" }, now.show(), walk(now))
     );
+    // Somebody has opened them; painting anew must not close them.
+    folded().forEach((d, i) => open[i] && (d.open = true));
   }
 
   paint();

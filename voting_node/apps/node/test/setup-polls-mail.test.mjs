@@ -325,7 +325,6 @@ describe('setup API and page', () => {
       await rm(tmp, { recursive: true, force: true });
     }
     const page = await readFile(path.join(here, '../public/setup-site.js'), 'utf8');
-    assert.match(page, /export const siteSetupSteps = \[siteStep, votingStep, pollsStep, mailStep\]/);
     assert.match(page, /\/api\/setup\/polls\/start-block/);
     assert.match(page, /\/api\/setup\/mail\/test/);
     // Token polls do need Ethereum: the page must not say otherwise.

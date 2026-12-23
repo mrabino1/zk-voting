@@ -60,6 +60,8 @@ RUN printf '{"type":"module"}\n' > /apps/node/package.json \
 WORKDIR /l2
 # Stay root so the entrypoint can hand a fresh volume to the node user, then drop it.
 ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
+# ./update.sh removes older images with this label.
+LABEL org.opencontainers.image.title=zk-voting
 EXPOSE 8546
 HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=8 \
     CMD ["node", "-e", "fetch('http://127.0.0.1:'+(process.env.L2_RPC_PORT||8546)+'/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]

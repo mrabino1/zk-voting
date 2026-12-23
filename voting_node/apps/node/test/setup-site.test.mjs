@@ -9,7 +9,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, describe, test } from 'node:test';
 import { createApp } from '../src/server.mjs';
-import { rollupFundingLevel } from '../src/routes/setup.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -212,30 +211,24 @@ describe('first-run setup steps 5–6', () => {
     const r = await api('GET', '/api/setup/rollup', { jar });
     assert.equal(r.status, 200, r.text);
     assert.equal(r.json.configured, true);
-    assert.equal(r.json.keySet, true);
     assert.match(r.json.nodeAccount, /^0x[0-9a-fA-F]{40}$/);
-    assert.equal(r.json.l2Reachable, false);
-    assert.ok(r.json.problems.some((p) => /ROLLUP_JURISDICTION_ID/.test(p)));
-    assert.ok(r.json.problems.some((p) => /L1 unreachable/.test(p)));
+    assert.equal(r.json.l2.status, 'unreachable');
+    assert.ok(r.json.problems.some((p) => /L2 operator is not ready/.test(p)));
+    assert.ok(r.json.problems.some((p) => /Ethereum does not answer/.test(p)));
     assert.ok(!r.text.includes(key.slice(2)), 'node key leaked');
     assert.ok(!r.text.includes('l2-token-secret-value'), 'L2 token leaked');
   });
 
-  test('rollupFundingLevel warns below about 20 L1 calls', () => {
-    const gasPriceWei = 1_000_000_000n; // 1 gwei: 0.0003 ETH a call
-    assert.equal(rollupFundingLevel({ balanceWei: 0n, gasPriceWei }).level, 'empty');
-    assert.equal(rollupFundingLevel({ balanceWei: 300_000n * gasPriceWei * 5n, gasPriceWei }).level, 'low');
-    assert.equal(rollupFundingLevel({ balanceWei: 300_000n * gasPriceWei * 20n, gasPriceWei }).level, 'ok');
-  });
-
-  test('setup page wires steps 5–6 with the rollup connection and low-balance warning', async () => {
+  test('the setup page and Site admin share the steps, and none of them knows a secret', async () => {
     const app = await readFile(path.join(here, '../public/app.js'), 'utf8');
     assert.match(app, /import \{ siteSetupSteps \} from "\.\/setup-site\.js"/);
+    const admin = await readFile(path.join(here, '../public/site-admin.js'), 'utf8');
+    for (const step of ['votes', 'tokens', 'mail']) assert.match(admin, new RegExp(`siteSetupSteps\\.${step}`));
     const steps = await readFile(path.join(here, '../public/setup-site.js'), 'utf8');
-    assert.match(steps, /export const siteSetupSteps = \[siteStep, rollupStep, pollsStep, mailStep\]/);
-    assert.match(steps, /\/api\/setup\/rollup/);
-    assert.match(steps, /Warning: L1 balance/);
-    assert.doesNotMatch(steps, /\/api\/l2\/identity|L2_SALT|adminSecret\b/);
+    assert.match(steps, /siteSetupSteps = \{ site: siteStep, mail: mailStep, votes: votingStep, tokens: pollsStep \}/);
     assert.match(steps, /\/api\/setup\/site/);
+    for (const file of ['setup-site.js', 'setup-voting.js']) {
+      assert.doesNotMatch(await readFile(path.join(here, '../public', file), 'utf8'), /\/api\/l2\/identity|L2_SALT|adminSecret\b|PRIVATE_KEY/);
+    }
   });
 });

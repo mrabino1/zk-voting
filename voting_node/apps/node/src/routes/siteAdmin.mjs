@@ -33,6 +33,7 @@ import { cssVersion } from '../landing.mjs';
 import { CLIENT_SLOTS, PLUGIN_EVENTS, PLUGIN_PERMISSIONS } from '../plugins/manifest.mjs';
 import { isOfficerRole, isPlatformOperator } from '../roles.mjs';
 import { appendSiteAudit, listSiteAudit } from '../siteAudit.mjs';
+import { siteOverview } from '../siteOverview.mjs';
 import { loginAgeMs, requireCsrf, requireRecentLogin, requireSession } from '../siteAdminGuard.mjs';
 
 function liveUsers(store) {
@@ -165,6 +166,12 @@ export function siteAdminRouter(deps) {
       pluginUpdateCount: caps.includes('manage_plugins') ? plugins.pendingUpdateCount() : 0,
       nfp: true,
     });
+  });
+
+  // ---- overview -----------------------------------------------------------
+  router.get('/overview', cap('manage_settings'), (_req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json({ ...siteOverview(deps), nfp: true });
   });
 
   // ---- roles & users ------------------------------------------------------

@@ -143,7 +143,7 @@ export function votingStep(ctx) {
 
   const r = state.rollup;
   const done = Boolean(v?.mode && (v.mode !== "environment" || (r?.configured && !r.problems?.length)));
-  const head = h("h2", { id: "setup-rollup-h" }, stepBadge(6, done), " How civic votes are counted");
+  const head = h("h2", { id: "setup-rollup-h" }, stepBadge(done), " How civic votes are counted");
   const section = (...body) => h("section", { class: `panel setup-step${done ? " is-done" : ""}`, "aria-labelledby": "setup-rollup-h" }, head, ...body);
   if (!isSuper()) return section(h("p", { class: "field-hint", text: state.status?.setupComplete ? "Setup is finished." : "Create the super admin first." }));
 

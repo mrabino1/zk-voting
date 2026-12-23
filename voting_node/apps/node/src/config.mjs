@@ -22,11 +22,10 @@ import { resolveVotingToken, tokenRpcMap } from './tokenSource.mjs';
 const PKG_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 /** POLL_PROPOSERS and the holder-proposal rules. Bad values fall back to the safe default. */
-export function pollProposalConfig(overrides = {}) {
-  const env = process.env;
-  const rawMode = String(overrides.mode ?? env.POLL_PROPOSERS ?? 'super_admin').trim().toLowerCase();
+export function pollProposalConfig(overrides = {}, env = process.env) {
+  const rawMode = String((overrides.mode ?? env.POLL_PROPOSERS) || 'super_admin').trim().toLowerCase();
   const mode = ['super_admin', 'holders', 'both'].includes(rawMode) ? rawMode : 'super_admin';
-  const rawThreshold = String(overrides.threshold ?? env.POLL_PROPOSAL_THRESHOLD ?? '1%').trim();
+  const rawThreshold = String((overrides.threshold ?? env.POLL_PROPOSAL_THRESHOLD) || '1%').trim();
   let threshold = { kind: 'bps_of_supply', value: '100' };
   const pct = rawThreshold.match(/^(\d+(?:\.\d{1,2})?)%$/);
   if (pct) {
@@ -37,7 +36,8 @@ export function pollProposalConfig(overrides = {}) {
   }
   const weight = String(overrides.weight ?? env.POLL_PROPOSAL_WEIGHT ?? 'balance').trim().toLowerCase() === 'votes' ? 'votes' : 'balance';
   const num = (value, fallback, min) => {
-    const n = Number(value);
+    // Compose passes an empty text for what nobody has set, and that is not zero.
+    const n = String(value ?? '').trim() === '' ? NaN : Number(value);
     return Number.isFinite(n) && n >= min ? Math.floor(n) : fallback;
   };
   return {
@@ -54,6 +54,9 @@ export function pollProposalConfig(overrides = {}) {
     maxActive: num(overrides.maxActive ?? env.POLL_PROPOSAL_MAX_TOTAL, 50, 1),
   };
 }
+
+/** What comes with the software (public/locales). */
+export const LANGUAGES = Object.freeze(['en', 'es', 'zh', 'fil', 'vi', 'ar', 'fr', 'ko', 'pt', 'hi']);
 
 function csv(value) {
   return String(value || '')
@@ -235,14 +238,14 @@ function originList(value) {
  * @param {Record<string, unknown>} overrides
  * @param {string[]} defaultOrigins
  */
-function resolveVoteAuthority(overrides, defaultOrigins) {
+function resolveVoteAuthority(overrides, defaultOrigins, env) {
   const voteFqdn = normalizeVoteFqdn(
-    overrides.voteFqdn !== undefined ? overrides.voteFqdn : process.env.VOTE_FQDN,
+    overrides.voteFqdn !== undefined ? overrides.voteFqdn : env.VOTE_FQDN,
   );
-  const rpRaw = String(overrides.rpID !== undefined ? overrides.rpID : process.env.RP_ID || '').trim();
+  const rpRaw = String(overrides.rpID !== undefined ? overrides.rpID : env.RP_ID || '').trim();
   const rpID = isDevHost(rpRaw) ? voteFqdn || rpRaw || 'localhost' : rpRaw;
 
-  const listed = originList(overrides.origins !== undefined ? overrides.origins : process.env.WEBAUTHN_ORIGINS);
+  const listed = originList(overrides.origins !== undefined ? overrides.origins : env.WEBAUTHN_ORIGINS);
   let origins = listed.length ? listed.slice() : voteFqdn ? [] : defaultOrigins.slice();
   if (voteFqdn) {
     const authorityOrigin = `https://${voteFqdn}`;
@@ -250,7 +253,7 @@ function resolveVoteAuthority(overrides, defaultOrigins) {
   }
 
   const publicRaw = String(
-    overrides.publicBaseUrl !== undefined ? overrides.publicBaseUrl : process.env.PUBLIC_BASE_URL || '',
+    overrides.publicBaseUrl !== undefined ? overrides.publicBaseUrl : env.PUBLIC_BASE_URL || '',
   ).trim();
   const publicBaseUrl = publicRaw || (voteFqdn ? `https://${voteFqdn}` : '');
 
@@ -455,35 +458,37 @@ export function resolveOlderRollupConfig(env = process.env) {
 
 /**
  * @param {Record<string, unknown>} [overrides]
+ * @param {Record<string, string | undefined>} [env] with what is saved in the browser filled in
+ *   (settings.mjs); the environment alone before the database is open
  */
-export function getConfig(overrides = {}) {
-  const port = Number(overrides.port ?? process.env.PORT ?? 3000);
+export function getConfig(overrides = {}, env = process.env) {
+  const port = Number(overrides.port ?? env.PORT ?? 3000);
   const defaultOrigins = [
     `http://localhost:${port}`,
     `http://127.0.0.1:${port}`,
     'http://localhost:5173',
     'http://127.0.0.1:5173',
   ];
-  const authority = resolveVoteAuthority(overrides, defaultOrigins);
+  const authority = resolveVoteAuthority(overrides, defaultOrigins, env);
 
-  const isTest = process.env.NODE_ENV === 'test';
+  const isTest = env.NODE_ENV === 'test';
   const chainIdEnv = resolveEnvChainId(
-    Object.prototype.hasOwnProperty.call(overrides, 'chainId') ? overrides.chainId : process.env.CHAIN_ID,
+    Object.prototype.hasOwnProperty.call(overrides, 'chainId') ? overrides.chainId : env.CHAIN_ID,
   );
   const disclosureIntervalSeconds = resolveDisclosureIntervalSeconds(
-    overrides.disclosureIntervalSeconds ?? process.env.DISCLOSURE_INTERVAL_SECONDS,
+    overrides.disclosureIntervalSeconds ?? env.DISCLOSURE_INTERVAL_SECONDS,
     { isTest },
   );
   const disclosureDelaySeconds = resolveDisclosureDelaySeconds(
-    overrides.disclosureDelaySeconds ?? process.env.DISCLOSURE_DELAY_SECONDS,
+    overrides.disclosureDelaySeconds ?? env.DISCLOSURE_DELAY_SECONDS,
     { isTest },
   );
   const resultsMinVotes = resolveResultsMinVotes(
-    overrides.resultsMinVotes ?? process.env.RESULTS_MIN_VOTES,
+    overrides.resultsMinVotes ?? env.RESULTS_MIN_VOTES,
     { isTest },
   );
   const disclosureMinBlockVotes = resolveDisclosureMinBlockVotes(
-    overrides.disclosureMinBlockVotes ?? process.env.DISCLOSURE_MIN_BLOCK_VOTES,
+    overrides.disclosureMinBlockVotes ?? env.DISCLOSURE_MIN_BLOCK_VOTES,
     { isTest },
   );
   // Polls: a later ballot under the same nullifier replaces the earlier one in the
@@ -492,24 +497,24 @@ export function getConfig(overrides = {}) {
   const allowRevote = envFlag(
     Object.prototype.hasOwnProperty.call(overrides, 'allowRevote')
       ? overrides.allowRevote
-      : process.env.ALLOW_REVOTE,
+      : env.ALLOW_REVOTE,
     false,
   );
 
-  const provingPath = envFlag(overrides.provingPath ?? process.env.ZK_VOTING_PROVING_PATH, false);
+  const provingPath = envFlag(overrides.provingPath ?? env.ZK_VOTING_PROVING_PATH, false);
   const useMockVerifier = provingPath
     ? false
-    : envFlag(overrides.useMockVerifier ?? process.env.ZK_VOTING_USE_MOCK_VERIFIER, false);
+    : envFlag(overrides.useMockVerifier ?? env.ZK_VOTING_USE_MOCK_VERIFIER, false);
   // Mock Groth16 (`proof.accept`) runs only when the process opts in.
   // Chain id and NODE_ENV do not enable it.
   const allowMockProofs = Object.prototype.hasOwnProperty.call(overrides, 'allowMockProofs')
     ? Boolean(overrides.allowMockProofs)
     : // The operator reads the same variable (l2/README.md) and one .env often feeds both. Here it
       // would switch off the vote pass and ballot proofs of polls, so only the test suite can.
-      isTest && envFlag(process.env.ZK_VOTING_ALLOW_MOCK_PROOFS, false);
+      isTest && envFlag(env.ZK_VOTING_ALLOW_MOCK_PROOFS, false);
   const hashScheme =
     overrides.hashScheme ||
-    process.env.ZK_VOTING_HASH_SCHEME ||
+    env.ZK_VOTING_HASH_SCHEME ||
     (provingPath ? 'zk-voting.hash.poseidon-bn254-x5-t3-v1' : 'zk-voting.hash.keccak-dev-v1');
 
   const config = {
@@ -517,24 +522,24 @@ export function getConfig(overrides = {}) {
     app: 'zk-voting',
     pkgRoot: PKG_ROOT,
     port,
-    host: String(overrides.host ?? process.env.HOST ?? '0.0.0.0'),
+    host: String(overrides.host ?? env.HOST ?? '0.0.0.0'),
     // CHAIN_ID from the environment. null = not fixed; the first-run setup
     // screen may choose it. Read it through config.chainId (see setup.mjs).
     chainIdEnv,
     chainId: chainIdEnv ?? DEFAULT_CHAIN_ID,
-    setupToken: String(overrides.setupToken ?? process.env.SETUP_TOKEN ?? '').trim(),
+    setupToken: String(overrides.setupToken ?? env.SETUP_TOKEN ?? '').trim(),
     // ENTROPY_CEREMONY_URL (public ceremony origin). ZK_ENTROPY is attached
     // below as a non-enumerable property so it never ends up in a JSON dump.
     // Read both through entropyInfo() in entropy.mjs.
-    entropyCeremonyUrlEnv: resolveEnvCeremonyUrl(overrides.entropyCeremonyUrl ?? process.env.ENTROPY_CEREMONY_URL),
-    firstRunRedirect: envFlag(overrides.firstRunRedirect ?? process.env.FIRST_RUN_REDIRECT, !isTest),
+    entropyCeremonyUrlEnv: resolveEnvCeremonyUrl(overrides.entropyCeremonyUrl ?? env.ENTROPY_CEREMONY_URL),
+    firstRunRedirect: envFlag(overrides.firstRunRedirect ?? env.FIRST_RUN_REDIRECT, !isTest),
     // Disposable public demo only. A clone (unset, false, or garbage) never
     // schedules the monthly soft-delete purge. See src/demoPurge.mjs.
     isDemo: parseIsDemo(
-      Object.prototype.hasOwnProperty.call(overrides, 'isDemo') ? overrides.isDemo : process.env.IS_DEMO,
+      Object.prototype.hasOwnProperty.call(overrides, 'isDemo') ? overrides.isDemo : env.IS_DEMO,
       {
         warn(message) {
-          if (process.env.NODE_ENV === 'test') return;
+          if (env.NODE_ENV === 'test') return;
           console.warn(message);
         },
       },
@@ -548,78 +553,86 @@ export function getConfig(overrides = {}) {
     rpID: authority.rpID,
     voteFqdn: authority.voteFqdn,
     origins: authority.origins,
-    frameAncestors: resolveFrameAncestors(overrides.frameAncestors ?? process.env.FRAME_ANCESTORS),
-    adminHandle: process.env.ADMIN_HANDLE || 'admin',
+    frameAncestors: resolveFrameAncestors(overrides.frameAncestors ?? env.FRAME_ANCESTORS),
+    // Other sites whose pages may call the API as the signed-in visitor (corsPolicy.mjs).
+    corsOrigins: overrides.corsOrigins ?? env.CORS_ALLOWED_ORIGINS ?? '',
+    // The language for whoever has not chosen one, and those that the site offers (empty: all).
+    defaultLanguage: LANGUAGES.includes(overrides.defaultLanguage ?? env.DEFAULT_LANGUAGE) ? (overrides.defaultLanguage ?? env.DEFAULT_LANGUAGE) : 'en',
+    languages: csv(overrides.languages ?? env.LANGUAGES).filter((code) => LANGUAGES.includes(code)),
+    // Notices by email: at most one message to a person in so many minutes, and so many a minute.
+    notifyDigestMinutes: overrides.notifyDigestMinutes ?? (isTest ? 15 : Number(env.NOTIFY_DIGEST_MINUTES || 15)),
+    notifyEmailPerMinute: overrides.notifyEmailPerMinute ?? (isTest ? 60 : Number(env.NOTIFY_EMAIL_PER_MINUTE || 60)),
+    adminHandle: env.ADMIN_HANDLE || 'admin',
     // Optional bearer token for an L1 RPC that requires auth. Blank sends no
     // Authorization header. Tests never inherit an operator token.
-    l1RpcAuthToken: isTest ? '' : String(process.env.L1_RPC_AUTH_TOKEN || '').trim(),
+    l1RpcAuthToken: isTest ? '' : String(env.L1_RPC_AUTH_TOKEN || '').trim(),
     // ZkVotingRollup (smart-contracts/docs/ROLLUP.md). Civic votes run there; polls stay here.
     // NODE_ENV=test connects only when a test passes `overrides.rollup`.
-    rollup: overrides.rollup ?? (isTest ? null : resolveRollupConfig(process.env)),
-    rollupV1: overrides.rollupV1 ?? (isTest ? null : resolveOlderRollupConfig(process.env)),
-    dataDir: process.env.DATA_DIR || path.join(PKG_ROOT, 'data'),
+    rollup: overrides.rollup ?? (isTest ? null : resolveRollupConfig(env)),
+    rollupV1: overrides.rollupV1 ?? (isTest ? null : resolveOlderRollupConfig(env)),
+    dataDir: env.DATA_DIR || path.join(PKG_ROOT, 'data'),
     // Postgres app state. Unset → JSON files in dataDir (dev fallback). The
     // test suite stays on JSON unless TEST_DATABASE_URL points at a scratch DB.
-    databaseUrl: isTest ? process.env.TEST_DATABASE_URL || '' : process.env.DATABASE_URL || '',
-    l2ChainFile: process.env.L2_CHAIN_FILE || '',
+    databaseUrl: isTest ? env.TEST_DATABASE_URL || '' : env.DATABASE_URL || '',
+    l2ChainFile: env.L2_CHAIN_FILE || '',
     allowDevLogin: (() => {
-      if (process.env.NODE_ENV === 'production') return false;
+      if (env.NODE_ENV === 'production') return false;
       if (overrides.allowDevLogin !== undefined) return Boolean(overrides.allowDevLogin);
-      return process.env.NODE_ENV === 'test' || process.env.ALLOW_DEV_LOGIN === '1';
+      return env.NODE_ENV === 'test' || env.ALLOW_DEV_LOGIN === '1';
     })(),
     allowSmartCardMock:
-      process.env.NODE_ENV === 'test' || process.env.ALLOW_SMART_CARD_MOCK === '1',
+      env.NODE_ENV === 'test' || env.ALLOW_SMART_CARD_MOCK === '1',
     allowCivicIdMock:
-      process.env.NODE_ENV === 'test' ||
-      process.env.ALLOW_CIVIC_ID_MOCK === '1' ||
-      process.env.ALLOW_SMART_CARD_MOCK === '1',
+      env.NODE_ENV === 'test' ||
+      env.ALLOW_CIVIC_ID_MOCK === '1' ||
+      env.ALLOW_SMART_CARD_MOCK === '1',
     sesFromAddress: String(
-      overrides.sesFromAddress ?? process.env.SES_FROM_ADDRESS ?? process.env.AWS_SES_FROM ?? '',
+      overrides.sesFromAddress ?? env.SES_FROM_ADDRESS ?? env.AWS_SES_FROM ?? '',
     ).trim(),
-    awsRegion: String(overrides.awsRegion ?? process.env.AWS_REGION ?? process.env.SES_REGION ?? '').trim(),
-    sesConfigurationSet: String(process.env.SES_CONFIGURATION_SET || '').trim(),
-    sesEndpoint: String(process.env.SES_ENDPOINT || '').trim(),
-    sesDryRun: envFlag(process.env.SES_DRY_RUN, false),
+    awsRegion: String(overrides.awsRegion ?? env.AWS_REGION ?? env.SES_REGION ?? '').trim(),
+    sesConfigurationSet: String(env.SES_CONFIGURATION_SET || '').trim(),
+    sesEndpoint: String(env.SES_ENDPOINT || '').trim(),
+    sesDryRun: envFlag(env.SES_DRY_RUN, false),
     // Generic SMTP, used when SES is not configured (src/mailer.mjs). /setup can save these.
-    smtpHost: String(process.env.SMTP_HOST || '').trim(),
-    smtpPort: Number(process.env.SMTP_PORT || 0) || 587,
-    smtpSecure: String(process.env.SMTP_SECURE || '').trim() === '' ? undefined : envFlag(process.env.SMTP_SECURE, false),
-    smtpUser: String(process.env.SMTP_USER || '').trim(),
-    smtpPassword: String(process.env.SMTP_PASSWORD || ''),
-    smtpFrom: String(process.env.SMTP_FROM || '').trim(),
+    smtpHost: String(env.SMTP_HOST || '').trim(),
+    smtpPort: Number(env.SMTP_PORT || 0) || 587,
+    smtpSecure: String(env.SMTP_SECURE || '').trim() === '' ? undefined : envFlag(env.SMTP_SECURE, false),
+    smtpUser: String(env.SMTP_USER || '').trim(),
+    smtpPassword: String(env.SMTP_PASSWORD || ''),
+    smtpFrom: String(env.SMTP_FROM || '').trim(),
     credentialProviderSecret: String(
-      overrides.credentialProviderSecret ?? process.env.CREDENTIAL_PROVIDER_SECRET ?? '',
+      overrides.credentialProviderSecret ?? env.CREDENTIAL_PROVIDER_SECRET ?? '',
     ).trim(),
     credentialProviderId: String(
-      overrides.credentialProviderId ?? process.env.CREDENTIAL_PROVIDER_ID ?? 'manual',
+      overrides.credentialProviderId ?? env.CREDENTIAL_PROVIDER_ID ?? 'manual',
     ).trim() || 'manual',
     requireEmailMfa: (() => {
       if (overrides.requireEmailMfa !== undefined) return Boolean(overrides.requireEmailMfa);
-      if (process.env.REQUIRE_EMAIL_MFA !== undefined && process.env.REQUIRE_EMAIL_MFA !== '') {
-        return envFlag(process.env.REQUIRE_EMAIL_MFA, false);
+      if (env.REQUIRE_EMAIL_MFA !== undefined && env.REQUIRE_EMAIL_MFA !== '') {
+        return envFlag(env.REQUIRE_EMAIL_MFA, false);
       }
       if (isTest) return false;
-      const from = String(process.env.SES_FROM_ADDRESS || process.env.AWS_SES_FROM || '').trim();
-      const region = String(process.env.AWS_REGION || process.env.SES_REGION || '').trim();
-      const smtp = String(process.env.SMTP_HOST || '').trim() && String(process.env.SMTP_FROM || '').trim();
+      const from = String(env.SES_FROM_ADDRESS || env.AWS_SES_FROM || '').trim();
+      const region = String(env.AWS_REGION || env.SES_REGION || '').trim();
+      const smtp = String(env.SMTP_HOST || '').trim() && String(env.SMTP_FROM || '').trim();
       return Boolean((from && region) || smtp);
     })(),
     captureEmail: isTest,
     includeOtpInCapture: isTest,
-    allowCaptureMailer: isTest || envFlag(process.env.ALLOW_CAPTURE_MAILER, false),
-    receiptPdfSecret: String(overrides.receiptPdfSecret ?? process.env.RECEIPT_PDF_SECRET ?? '').trim(),
+    allowCaptureMailer: isTest || envFlag(env.ALLOW_CAPTURE_MAILER, false),
+    receiptPdfSecret: String(overrides.receiptPdfSecret ?? env.RECEIPT_PDF_SECRET ?? '').trim(),
     // NON-PRODUCTION: accept JSON "ciphertext" ballots (plaintext answers). Off by
     // default; the shipped client always encrypts. Only fixtures turn this on.
     allowPlaintextBallots: Boolean(
-      overrides.allowPlaintextBallots ?? envFlag(process.env.ZKV_ALLOW_PLAINTEXT_BALLOTS, false),
+      overrides.allowPlaintextBallots ?? envFlag(env.ZKV_ALLOW_PLAINTEXT_BALLOTS, false),
     ),
     publicBaseUrl: authority.publicBaseUrl,
-    mailWebhookUrl: String(overrides.mailWebhookUrl ?? process.env.MAIL_WEBHOOK_URL ?? '').trim(),
+    mailWebhookUrl: String(overrides.mailWebhookUrl ?? env.MAIL_WEBHOOK_URL ?? '').trim(),
     sessionCookie: 'zk-voting.sid',
     sessionTtlMs: 7 * 24 * 60 * 60 * 1000,
     mfaCookie: 'zk-voting.mfa',
     mfaTtlMs: 10 * 60 * 1000,
-    quiet: process.env.NODE_ENV === 'test',
+    quiet: env.NODE_ENV === 'test',
     publicDir: path.join(PKG_ROOT, 'public'),
     distDir: path.join(PKG_ROOT, 'dist'),
     provingPath,
@@ -629,34 +642,34 @@ export function getConfig(overrides = {}) {
     pollsEnabled:
       overrides.pollsEnabled !== undefined
         ? Boolean(overrides.pollsEnabled)
-        : envFlag(process.env.POLLS_ENABLED, false),
-    pollMaxOptions: Number(process.env.POLL_MAX_OPTIONS || 32),
+        : envFlag(env.POLLS_ENABLED, false),
+    pollMaxOptions: Number(env.POLL_MAX_OPTIONS || 32),
     // Who may create token polls (docs/POLLS.md#who-proposes): super_admin (default),
     // holders (ERC-20 holders over a threshold; the site owner only moderates), or both.
-    pollProposals: pollProposalConfig(overrides.pollProposals || {}),
+    pollProposals: pollProposalConfig(overrides.pollProposals || {}, env),
     // Tally a closed poll by itself once its close block is finalized (docs/POLLS.md#tally).
     pollAutoTally:
       overrides.pollAutoTally !== undefined
         ? Boolean(overrides.pollAutoTally)
-        : envFlag(process.env.POLL_AUTO_TALLY, true),
-    pollTallyTickSeconds: Number(process.env.POLL_TALLY_TICK_SECONDS || 60),
-    pollTallyRpcConcurrency: Math.max(1, Math.min(32, Number(process.env.POLL_TALLY_RPC_CONCURRENCY || 4) || 4)),
-    pollTallyMaxAttempts: Math.max(1, Number(process.env.POLL_TALLY_MAX_ATTEMPTS || 8) || 8),
-    pollTallyBackoffSeconds: Math.max(1, Number(process.env.POLL_TALLY_BACKOFF_SECONDS || 30) || 30),
+        : envFlag(env.POLL_AUTO_TALLY, true),
+    pollTallyTickSeconds: Number(env.POLL_TALLY_TICK_SECONDS || 60),
+    pollTallyRpcConcurrency: Math.max(1, Math.min(32, Number(env.POLL_TALLY_RPC_CONCURRENCY || 4) || 4)),
+    pollTallyMaxAttempts: Math.max(1, Number(env.POLL_TALLY_MAX_ATTEMPTS || 8) || 8),
+    pollTallyBackoffSeconds: Math.max(1, Number(env.POLL_TALLY_BACKOFF_SECONDS || 30) || 30),
     tokenRpcs: tokenRpcMap(),
     // Phase-2 trusted-setup ceremony (docs/ceremony-web.md). Empty dirs mean
     // DATA_DIR/ceremonies and DATA_DIR/ceremony-inputs.
-    ceremonyDir: process.env.CEREMONY_DIR || '',
-    ceremonyInputDir: process.env.CEREMONY_INPUT_DIR || '',
-    ceremonyMaxZkeyBytes: megabytes(process.env.CEREMONY_MAX_ZKEY_MB, 1024),
-    ceremonyMaxInputBytes: megabytes(process.env.CEREMONY_MAX_INPUT_MB, 2048),
+    ceremonyDir: env.CEREMONY_DIR || '',
+    ceremonyInputDir: env.CEREMONY_INPUT_DIR || '',
+    ceremonyMaxZkeyBytes: megabytes(env.CEREMONY_MAX_ZKEY_MB, 1024),
+    ceremonyMaxInputBytes: megabytes(env.CEREMONY_MAX_INPUT_MB, 2048),
     // Beacon = a future Ethereum mainnet block hash, read from this read-only
     // JSON-RPC (comma-separate several to require agreement). Unset fails closed.
-    ceremonyEthRpcUrls: String(process.env.CEREMONY_ETH_RPC_URL || '')
+    ceremonyEthRpcUrls: String(env.CEREMONY_ETH_RPC_URL || '')
       .split(',')
       .map((u) => u.trim())
       .filter(Boolean),
-    ceremonyBeaconMinBlocksAhead: strictPositiveInt(process.env.CEREMONY_BEACON_MIN_BLOCKS_AHEAD, 32),
+    ceremonyBeaconMinBlocksAhead: strictPositiveInt(env.CEREMONY_BEACON_MIN_BLOCKS_AHEAD, 32),
     ...overrides,
   };
   // The spread copies a raw override, including 0. Re-apply the floor after it.
@@ -664,8 +677,8 @@ export function getConfig(overrides = {}) {
   config.tallyChallengeSeconds = resolveTallyChallengeSeconds(
     Object.prototype.hasOwnProperty.call(overrides, 'tallyChallengeSeconds')
       ? overrides.tallyChallengeSeconds
-      : process.env.TALLY_CHALLENGE_SECONDS,
-    { isTest, isProduction: process.env.NODE_ENV === 'production' },
+      : env.TALLY_CHALLENGE_SECONDS,
+    { isTest, isProduction: env.NODE_ENV === 'production' },
   );
   // Display name (site admin > BRAND_NAME > "ZK-Voting"); live, so a rename in
   // site admin reaches mail, PDFs and the WebAuthn rpName without a restart.
@@ -679,10 +692,10 @@ export function getConfig(overrides = {}) {
   config.clientBrand = resolveClientBrand({
     voteFqdn: config.voteFqdn,
     env: {
-      CLIENT_BRAND_NAME: overrides.clientBrandName ?? process.env.CLIENT_BRAND_NAME,
-      CLIENT_LOGO_URL: overrides.clientLogoUrl ?? process.env.CLIENT_LOGO_URL,
-      CLIENT_BRAND_URL: overrides.clientBrandUrl ?? process.env.CLIENT_BRAND_URL,
-      CLIENT_BRAND_SUBTITLE: overrides.clientBrandSubtitle ?? process.env.CLIENT_BRAND_SUBTITLE,
+      CLIENT_BRAND_NAME: overrides.clientBrandName ?? env.CLIENT_BRAND_NAME,
+      CLIENT_LOGO_URL: overrides.clientLogoUrl ?? env.CLIENT_LOGO_URL,
+      CLIENT_BRAND_URL: overrides.clientBrandUrl ?? env.CLIENT_BRAND_URL,
+      CLIENT_BRAND_SUBTITLE: overrides.clientBrandSubtitle ?? env.CLIENT_BRAND_SUBTITLE,
     },
   });
   config.rpID = authority.rpID;
@@ -702,69 +715,69 @@ export function getConfig(overrides = {}) {
   config.webauthnHostSuffixes = parseHostSuffixes(
     Object.prototype.hasOwnProperty.call(overrides, 'webauthnHostSuffixes')
       ? overrides.webauthnHostSuffixes
-      : process.env.WEBAUTHN_HOST_SUFFIXES,
+      : env.WEBAUTHN_HOST_SUFFIXES,
   );
   config.trustProxy = resolveTrustProxy(
-    overrides.trustProxy !== undefined ? overrides.trustProxy : process.env.TRUST_PROXY,
+    overrides.trustProxy !== undefined ? overrides.trustProxy : env.TRUST_PROXY,
   );
   config.feedbackRateWindowSeconds = resolveFeedbackRateWindow(
     overrides.feedbackRateWindowSeconds !== undefined
       ? overrides.feedbackRateWindowSeconds
-      : process.env.FEEDBACK_RATE_WINDOW_SECONDS,
+      : env.FEEDBACK_RATE_WINDOW_SECONDS,
   );
   config.feedbackMinSubmitMs = resolveFeedbackMinSubmitMs(
     overrides.feedbackMinSubmitMs !== undefined
       ? overrides.feedbackMinSubmitMs
-      : process.env.FEEDBACK_MIN_SUBMIT_MS,
+      : env.FEEDBACK_MIN_SUBMIT_MS,
   );
   config.feedbackMaxBodyBytes = resolveFeedbackMaxBodyBytes(
     overrides.feedbackMaxBodyBytes !== undefined
       ? overrides.feedbackMaxBodyBytes
-      : process.env.FEEDBACK_MAX_BODY_BYTES,
+      : env.FEEDBACK_MAX_BODY_BYTES,
   );
-  config.production = process.env.NODE_ENV === 'production';
+  config.production = env.NODE_ENV === 'production';
   config.votingToken = resolveVotingToken({
     address:
       overrides.votingTokenAddress !== undefined
         ? overrides.votingTokenAddress
-        : process.env.VOTING_TOKEN_ADDRESS,
+        : env.VOTING_TOKEN_ADDRESS,
     chainId:
       overrides.votingTokenChainId !== undefined
         ? overrides.votingTokenChainId
-        : process.env.VOTING_TOKEN_CHAIN_ID,
+        : env.VOTING_TOKEN_CHAIN_ID,
     production: config.production,
   });
   config.votingTokenStartBlock = String(
     overrides.votingTokenStartBlock !== undefined
       ? overrides.votingTokenStartBlock
-      : process.env.VOTING_TOKEN_START_BLOCK || '0',
+      : env.VOTING_TOKEN_START_BLOCK || '0',
   );
   config.pollsReady = Boolean(config.pollsEnabled) && config.votingToken.configured;
   // Overrides are merged over the defaults above; normalize the proposal rules after that.
-  config.pollProposals = pollProposalConfig(overrides.pollProposals || {});
+  config.pollProposals = pollProposalConfig(overrides.pollProposals || {}, env);
   config.superAdminEmail = resolveSuperAdminEmail(
     Object.prototype.hasOwnProperty.call(overrides, 'superAdminEmail')
       ? overrides.superAdminEmail
-      : process.env.SUPER_ADMIN_EMAIL,
+      : env.SUPER_ADMIN_EMAIL,
   );
   config.superAdminApiPepper = String(
     Object.prototype.hasOwnProperty.call(overrides, 'superAdminApiPepper')
       ? overrides.superAdminApiPepper
-      : process.env.SUPER_ADMIN_API_PEPPER || '',
+      : env.SUPER_ADMIN_API_PEPPER || '',
   ).trim();
   config.superAdminStepUpMs = resolveStepUpMs(
     Object.prototype.hasOwnProperty.call(overrides, 'superAdminStepUpMs')
       ? overrides.superAdminStepUpMs
-      : process.env.SUPER_ADMIN_STEP_UP_MS,
+      : env.SUPER_ADMIN_STEP_UP_MS,
   );
   config.logLevel = LOG_LEVELS.includes(overrides.logLevel) ? overrides.logLevel : 'info';
-  applySiteAdminConfig(config, overrides);
+  applySiteAdminConfig(config, overrides, env);
   delete config.entropy; // a test override copied by ...overrides; keep it out of dumps
   Object.defineProperty(config, 'entropyEnv', {
     configurable: true,
     enumerable: false,
     writable: true,
-    value: resolveEnvEntropy(Object.prototype.hasOwnProperty.call(overrides, 'entropy') ? overrides.entropy : process.env.ZK_ENTROPY),
+    value: resolveEnvEntropy(Object.prototype.hasOwnProperty.call(overrides, 'entropy') ? overrides.entropy : env.ZK_ENTROPY),
   });
   return config;
 }
@@ -806,48 +819,48 @@ export function resolvePluginUpdateIntervalMs(value) {
  * Site admin: layout and plugins. Safe defaults: zip upload OFF, 1 MiB zip cap,
  * a fresh sign-in (10 min) required to install.
  */
-function applySiteAdminConfig(config, overrides) {
+function applySiteAdminConfig(config, overrides, env) {
   // Starts the node with every plugin off, for when one of them breaks the site.
-  config.pluginsSafeMode = envFlag(pick(overrides, 'pluginsSafeMode', process.env.PLUGINS_SAFE_MODE), false);
-  config.pluginsAllowUpload = envFlag(pick(overrides, 'pluginsAllowUpload', process.env.PLUGINS_ALLOW_UPLOAD), false);
+  config.pluginsSafeMode = envFlag(pick(overrides, 'pluginsSafeMode', env.PLUGINS_SAFE_MODE), false);
+  config.pluginsAllowUpload = envFlag(pick(overrides, 'pluginsAllowUpload', env.PLUGINS_ALLOW_UPLOAD), false);
   config.pluginsBundledDir = String(
-    pick(overrides, 'pluginsBundledDir', process.env.PLUGINS_DIR) || path.join(REPO_ROOT, 'plugins'),
+    pick(overrides, 'pluginsBundledDir', env.PLUGINS_DIR) || path.join(REPO_ROOT, 'plugins'),
   );
   config.pluginsUploadDir = String(
-    pick(overrides, 'pluginsUploadDir', process.env.PLUGINS_UPLOAD_DIR) || path.join(config.dataDir, 'plugins'),
+    pick(overrides, 'pluginsUploadDir', env.PLUGINS_UPLOAD_DIR) || path.join(config.dataDir, 'plugins'),
   );
   config.pluginMaxZipBytes = positiveInt(
-    pick(overrides, 'pluginMaxZipBytes', process.env.PLUGIN_MAX_ZIP_BYTES),
+    pick(overrides, 'pluginMaxZipBytes', env.PLUGIN_MAX_ZIP_BYTES),
     1024 * 1024,
     16 * 1024 * 1024,
   );
   config.pluginReauthMs = positiveInt(
-    pick(overrides, 'pluginReauthMs', process.env.PLUGIN_REAUTH_MS),
+    pick(overrides, 'pluginReauthMs', env.PLUGIN_REAUTH_MS),
     10 * 60 * 1000,
     60 * 60 * 1000,
   );
   config.pluginUpdateIntervalMs = resolvePluginUpdateIntervalMs(
-    pick(overrides, 'pluginUpdateIntervalMs', process.env.PLUGIN_UPDATE_INTERVAL_MS),
+    pick(overrides, 'pluginUpdateIntervalMs', env.PLUGIN_UPDATE_INTERVAL_MS),
   );
   config.layoutFile = String(
-    pick(overrides, 'layoutFile', process.env.LAYOUT_FILE) || path.join(PKG_ROOT, 'site', 'layout.json'),
+    pick(overrides, 'layoutFile', env.LAYOUT_FILE) || path.join(PKG_ROOT, 'site', 'layout.json'),
   );
   config.layoutOverrideModule = String(
-    pick(overrides, 'layoutOverrideModule', process.env.LAYOUT_OVERRIDE_MODULE) ||
+    pick(overrides, 'layoutOverrideModule', env.LAYOUT_OVERRIDE_MODULE) ||
       path.join(PKG_ROOT, 'site', 'layout.override.mjs'),
   );
   // Landing page builder: the fork's committed defaults (docs/self-hosting/customizing.md).
   config.landingFile = String(
-    pick(overrides, 'landingFile', process.env.LANDING_FILE) || path.join(PKG_ROOT, 'site', 'landing.json'),
+    pick(overrides, 'landingFile', env.LANDING_FILE) || path.join(PKG_ROOT, 'site', 'landing.json'),
   );
   config.customCssFile = String(
-    pick(overrides, 'customCssFile', process.env.CUSTOM_CSS_FILE) || path.join(PKG_ROOT, 'site', 'custom.css'),
+    pick(overrides, 'customCssFile', env.CUSTOM_CSS_FILE) || path.join(PKG_ROOT, 'site', 'custom.css'),
   );
   config.customHeaderFile = String(
-    pick(overrides, 'customHeaderFile', process.env.CUSTOM_HEADER_FILE) || path.join(PKG_ROOT, 'site', 'header.html'),
+    pick(overrides, 'customHeaderFile', env.CUSTOM_HEADER_FILE) || path.join(PKG_ROOT, 'site', 'header.html'),
   );
   config.customFooterFile = String(
-    pick(overrides, 'customFooterFile', process.env.CUSTOM_FOOTER_FILE) || path.join(PKG_ROOT, 'site', 'footer.html'),
+    pick(overrides, 'customFooterFile', env.CUSTOM_FOOTER_FILE) || path.join(PKG_ROOT, 'site', 'footer.html'),
   );
   config.appVersion = String(pick(overrides, 'appVersion', '') || readPackageVersion());
 }

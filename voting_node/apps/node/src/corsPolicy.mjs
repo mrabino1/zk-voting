@@ -41,9 +41,9 @@ export function credentialedOrigins(config = {}) {
  * @param {Record<string, any>} config
  */
 export function corsOptionsDelegate(config) {
-  const trusted = credentialedOrigins(config);
   return function delegate(req, callback) {
     const origin = req.header('origin') || '';
+    const trusted = origin ? credentialedOrigins(config) : new Set();
     callback(null, {
       origin: true,
       credentials: Boolean(origin) && trusted.has(origin),

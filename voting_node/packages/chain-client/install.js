@@ -281,6 +281,8 @@ function installEnv(env = process.env, { role = 'l2' } = {}) {
   }
   if (role === 'node') {
     const polls = readJsonFile(dir, FILES.polls);
+    // Older example files had POLLS_ENABLED=0: that is the default, and no choice of anybody.
+    if (polls && /^(0|false|no|off)$/i.test(String(out.POLLS_ENABLED || '').trim())) out.POLLS_ENABLED = '';
     if (polls && typeof polls.enabled === 'boolean') {
       fill('POLLS_ENABLED', polls.enabled ? '1' : '0');
       if (polls.enabled) {

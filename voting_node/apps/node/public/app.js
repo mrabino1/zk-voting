@@ -1251,7 +1251,7 @@ async function renderRoute(route) {
 
     if (route.name === "setup") {
       setTitle("First-run setup");
-      await renderSetup(main, { ...context, setupStatus, setupExtraSteps: [...entropySetupSteps, ...siteSetupSteps] });
+      await renderSetup(main, { ...context, setupStatus, setupSteps: { ...siteSetupSteps, experts: entropySetupSteps } });
     } else if (route.name === "home") {
       const audience = audienceOf(meHint);
       // Someone signed in lands on their desk, unless they came to look at the home page itself.

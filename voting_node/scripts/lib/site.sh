@@ -1,0 +1,43 @@
+# NOT FOR PROFIT — civic public good, not a commercial product.
+# What ./setup.sh and ./update.sh share. Source it with DIR set to voting_node.
+
+ENV_FILE="$DIR/.env"
+
+say() { printf '%s\n' "$*"; }
+fail() { printf '\n%s\n' "$*" >&2; exit 1; }
+
+# One setting in .env: read it, or write it and leave every other line as it is.
+get() { [[ -f "$ENV_FILE" ]] && sed -n "s/^$1=//p" "$ENV_FILE" | tail -n 1 || true; }
+put() {
+  local tmp="$ENV_FILE.new"
+  ( umask 077
+    if [[ -f "$ENV_FILE" ]] && grep -q "^$1=" "$ENV_FILE"; then
+      awk -v k="$1" -v v="$2" 'index($0, k "=") == 1 { if (!done) print k "=" v; done = 1; next } { print }' "$ENV_FILE" > "$tmp"
+    else
+      { if [[ -f "$ENV_FILE" ]]; then cat "$ENV_FILE"; fi; printf '%s=%s\n' "$1" "$2"; } > "$tmp"
+    fi )
+  mv "$tmp" "$ENV_FILE"
+}
+
+need_docker() {
+  command -v docker >/dev/null 2>&1 || fail "Docker is not installed. On Linux:   curl -fsSL https://get.docker.com | sh
+On a Mac or Windows: https://docs.docker.com/desktop/ . Then run this again."
+  docker info >/dev/null 2>&1 || fail "Docker does not answer. Is it running, and may you use it? (On Linux: sudo $0)"
+  docker compose version >/dev/null 2>&1 || fail "Docker Compose is missing: https://docs.docker.com/compose/install/"
+}
+
+# Waits up to six minutes for the site to answer. Dots, so that nobody thinks it hangs.
+site_answers() {
+  local _
+  printf 'Waiting for the site'
+  for _ in $(seq 1 120); do
+    if docker compose exec -T node node -e "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))" >/dev/null 2>&1; then
+      say ""
+      return 0
+    fi
+    printf .
+    sleep 3
+  done
+  say ""
+  return 1
+}

@@ -14,7 +14,7 @@
   "scripts": {
     "build": "npm run build -w apps/node",
     "test": "npm run test:node && npm run test:packages && npm run test:l2 && npm run test:contracts && npm run test:auditor && npm run test:docs && npm run test:setup && npm run test:fullstack",
-    "setup": "node tools/setup/setup.mjs",
+    "setup": "./setup.sh",
     "test:setup": "node --test tools/setup/*.test.mjs",
     "test:fullstack": "node --test --test-timeout=600000 tools/fullstack/*.test.mjs",
     "test:node": "npm run test -w apps/node",

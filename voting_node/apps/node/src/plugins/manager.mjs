@@ -1146,6 +1146,8 @@ export async function createPluginManager({ store, config, layout }) {
     pendingUpdateCount,
     updateCheckActive: () => Boolean(config.pluginUpdateIntervalMs) && hasUpdateSource() && store.writerActive !== false,
     stop: stopUpdates,
+    /** Site admin has changed how often to look for updates. */
+    rearmUpdates: armUpdateTimer,
     emit,
     routeDispatcher,
     assetHandler,

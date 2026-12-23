@@ -515,7 +515,8 @@ export class Store {
     this.pg = null;
   }
 
-  static async open(config) {
+  /** `onLoaded(store)`: the data is there, and nothing has been worked out from it yet. */
+  static async open(config, { onLoaded = null } = {}) {
     await fs.mkdir(config.dataDir, { recursive: true });
     const filePath = path.join(config.dataDir, 'zk-voting.json');
     let data;
@@ -551,6 +552,7 @@ export class Store {
     }
     store.writerActive = config.writerActive !== false;
     if (typeof config.nowFn === 'function') store.nowFn = config.nowFn;
+    onLoaded?.(store);
     store.allowRevote = config.allowRevote === true;
     // Tests and the local dev chain only: counts typed in by an operator (`sum_only`).
     store.mockProofs = config.allowMockProofs === true;

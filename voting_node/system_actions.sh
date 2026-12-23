@@ -10,7 +10,7 @@
 # Usage
 #   ./system_actions.sh              interactive menu
 #   ./system_actions.sh help
-#   ./system_actions.sh setup        guided first-run setup (writes .env)
+#   ./system_actions.sh setup        install the site on this machine (./setup.sh)
 #   ./system_actions.sh 1            launch test system (pull + npm run dev)
 #   ./system_actions.sh 2 my-feature create feature/* from test/unstable
 #   ./system_actions.sh 3            merge feature/* into test/unstable
@@ -270,8 +270,7 @@ Development happens on ${CYN}${DEV_BRANCH}${RST} (feature/* merges here).
 Production is ${CYN}${PROD_BRANCH}${RST} only.
 
 First run
-  setup, --setup  guided setup: writes .env, prints the launch command
-                  (same as ./setup.sh; secrets are never printed)
+  setup, --setup  install the site on this machine (same as ./setup.sh)
 
 Git workflow
   1, launch, --launch-test-system

@@ -75,6 +75,8 @@ RUN node /src/scripts/image-import-smoke.mjs
 # docker-entrypoint.sh drops to the node user before the server.
 USER root
 ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
+# ./update.sh removes older images with this label.
+LABEL org.opencontainers.image.title=zk-voting
 EXPOSE 3000
 # GET /health on PORT (default 3000). HTTP 200 is success for active and standby.
 HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=8 \

@@ -5,7 +5,10 @@
 
 import { applyLayout, fetchLayout, renderSlot } from '/plugin-runtime.js';
 import { brandName } from '/brand.js';
+import { identityForm, siteSetupSteps } from '/setup-site.js';
 import { renderCustomizeView, renderLandingView } from '/site-admin-landing.js';
+import { todoList } from '/site-overview.js';
+import { renderSettingsView } from '/site-settings.js';
 import { present } from '/nodes.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -20,7 +23,8 @@ function h(tag, props = {}, ...kids) {
     if (v == null || v === false) continue;
     if (k === 'class') n.className = v;
     else if (k === 'text') n.textContent = v;
-    else if (k.startsWith('on') && typeof v === 'function') n.addEventListener(k.slice(2), v);
+    else if (k.startsWith('on') && typeof v === 'function') n.addEventListener(k.slice(2).toLowerCase(), v);
+    else if (k === 'value' && n.localName === 'textarea') n.value = v;
     else if (v === true) n.setAttribute(k, '');
     else n.setAttribute(k, String(v));
   }
@@ -68,6 +72,72 @@ function confirmDialog(title, bodyNodes, okLabel = 'Confirm') {
     dlg.showModal();
   });
 }
+
+// ------------------------------------------------- overview, settings, steps of /setup
+async function renderOverview() {
+  titleEl.textContent = 'Overview';
+  const data = await call('GET', '/api/site-admin/overview');
+  const open = data.todo.filter((t) => t.ok === false).length;
+  view.replaceChildren(
+    h(
+      'section',
+      { class: 'sa-card' },
+      h('h2', { text: open ? 'Still to do' : 'All set' }),
+      open ? null : h('p', { text: 'Nothing is missing. You can hold votes and polls.' }),
+      todoList(h, data),
+      h('p', {}, h('a', { href: '/office', text: 'Create a vote or a poll' }), ' \u00b7 ', h('a', { href: '/', text: 'See the site' })),
+    ),
+    data.alerts
+      ? h('section', { class: 'sa-card' }, h('h2', { text: 'Something needs attention' }), h('p', {}, `${data.alerts} open alert${data.alerts === 1 ? '' : 's'}. `, h('a', { href: '/admin', text: 'Look at them' })))
+      : null,
+    h('p', { class: 'sa-hint', text: `Version ${data.version || 'unknown'}. Updates: run ./update.sh on the server, or press Redeploy in Coolify.` }),
+  );
+}
+
+function renderSettings() {
+  titleEl.textContent = 'Settings';
+  return renderSettingsView({ h, view, call, say, isOwner: isOwner(), signInAgain });
+}
+
+const isOwner = () => me?.user?.role === 'platform_super_admin';
+
+/** Some changes need a sign-in of the last few minutes. */
+function signInAgain() {
+  say('For this change, sign in again: whoever finds this browser open should not be able to make it.', true);
+  statusEl.append(' ', h('a', { href: `/signin?next=${encodeURIComponent(location.pathname + location.search)}`, text: 'Sign in' }));
+}
+
+/** A step of the first-run setup, as a page of its own (setup-site.js, setup-voting.js). */
+async function renderStep(title, step) {
+  titleEl.textContent = title;
+  const root = h('div');
+  view.replaceChildren(root);
+  const state = { status: await call('GET', '/api/setup'), busy: false, info: '', error: '' };
+  const api = (path, { method = 'GET', body } = {}) => call(method, path, body);
+  const paint = () => {
+    if (!root.isConnected) return;
+    const open = [...root.querySelectorAll('details')].map((d) => d.open);
+    root.replaceChildren(step(ctx) || '');
+    root.querySelectorAll('details').forEach((d, i) => open[i] && (d.open = true));
+    say(state.error || state.info, Boolean(state.error));
+  };
+  const run = async (fn) => {
+    if (state.busy) return;
+    Object.assign(state, { busy: true, error: '', info: '' });
+    paint();
+    try {
+      await fn();
+    } catch (err) {
+      state.error = err.message;
+    }
+    state.busy = false;
+    paint();
+  };
+  const ctx = { h, state, isSuper: isOwner, run, api, paint, refresh: paint, stepBadge: () => null };
+  paint();
+}
+
+const card = (node) => h('section', { class: 'sa-card' }, node);
 
 // ---------------------------------------------------------------- roles
 async function renderRoles() {
@@ -758,6 +828,13 @@ function landingEnv() {
 
 // --------------------------------------------------------------- router
 const VIEWS = {
+  overview: { cap: 'manage_settings', render: renderOverview },
+  settings: { cap: 'manage_settings', render: renderSettings },
+  // For the super admin alone, like /setup.
+  identity: { cap: 'manage_settings', owner: true, render: () => renderStep('Who runs this site', (ctx) => card(identityForm(ctx.h, ctx))) },
+  network: { cap: 'manage_settings', owner: true, render: () => renderStep('Civic votes', siteSetupSteps.votes) },
+  token: { cap: 'manage_settings', owner: true, render: () => renderStep('Token polls', siteSetupSteps.tokens) },
+  email: { cap: 'manage_settings', owner: true, render: () => renderStep('Mail service', siteSetupSteps.mail) },
   roles: { cap: 'access_site_admin', render: renderRoles },
   layout: { cap: 'edit_layout', render: renderLayout },
   landing: { cap: 'edit_layout', render: () => renderLandingView(landingEnv()) },
@@ -766,6 +843,8 @@ const VIEWS = {
   audit: { cap: 'view_audit', render: renderAudit },
   backup: { cap: 'export_backup', render: renderBackup },
 };
+
+const allowed = (v) => can(v.cap) && (!v.owner || isOwner());
 
 function formatUpdateInterval(ms) {
   const minutes = Math.max(1, Math.round(ms / 60000));
@@ -802,10 +881,15 @@ async function refreshMe() {
   const nav = $('#sa-nav');
   for (const li of [...nav.querySelectorAll('li[data-plugin-menu]')]) li.remove();
   for (const a of nav.querySelectorAll('a[data-view]')) {
-    a.closest('li').hidden = !can(VIEWS[a.dataset.view].cap);
+    a.closest('li').hidden = !allowed(VIEWS[a.dataset.view]);
+  }
+  for (const ul of nav.querySelectorAll('ul')) {
+    const none = [...ul.children].every((li) => li.hidden);
+    ul.hidden = none;
+    if (ul.previousElementSibling?.localName === 'h2') ul.previousElementSibling.hidden = none;
   }
   for (const m of me.menu || []) {
-    nav.append(h('li', { 'data-plugin-menu': m.plugin }, h('a', { href: `/site-admin/plugin/${m.plugin}/${m.page}`, text: m.label })));
+    $('#sa-nav-system').append(h('li', { 'data-plugin-menu': m.plugin }, h('a', { href: `/site-admin/plugin/${m.plugin}/${m.page}`, text: m.label })));
   }
   $('#sa-session').textContent = `${me.user.handle} · ${me.user.role}`;
 }
@@ -819,10 +903,10 @@ async function route() {
   }
   try {
     if (parts[0] === 'plugin' && parts[1] && parts[2]) return await renderPluginPage(parts[1], parts[2]);
-    let name = parts[0] || 'roles';
-    if (!VIEWS[name]) name = 'roles';
-    if (!can(VIEWS[name].cap)) {
-      const first = Object.entries(VIEWS).find(([, v]) => can(v.cap));
+    let name = parts[0] || 'overview';
+    if (!VIEWS[name]) name = 'overview';
+    if (!allowed(VIEWS[name])) {
+      const first = Object.entries(VIEWS).find(([, v]) => allowed(v));
       if (!first) throw new Error('no access');
       name = first[0];
       history.replaceState(null, '', `/site-admin/${name}`);
@@ -859,7 +943,7 @@ window.addEventListener('popstate', () => route());
   applyLayout({ nav: false, regions: false }).catch(() => {});
   if (!can('access_site_admin')) {
     titleEl.textContent = 'Site admin';
-    for (const li of document.querySelectorAll('#sa-nav li')) li.hidden = true;
+    $('#sa-nav').hidden = true;
     view.replaceChildren(h('p', { text: `Signed in as ${me.user.handle} (${me.user.role}). Site admin needs a role with site-admin access. Ask a super admin.` }));
     return;
   }

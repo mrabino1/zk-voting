@@ -25,7 +25,7 @@ import ko from '../public/locales/ko.js';
 import pt from '../public/locales/pt.js';
 import hi from '../public/locales/hi.js';
 
-const CATALOGS = { en, es, zh, fil, vi, ar, fr, ko, pt, hi };
+export const CATALOGS = Object.freeze({ en, es, zh, fil, vi, ar, fr, ko, pt, hi });
 export const NOTIFY_LOCALES = Object.freeze(Object.keys(CATALOGS));
 
 /** voting: elections the person is on the roll for. duties: office work. alerts: node health (super admin). */
@@ -41,6 +41,9 @@ const VOTER_TYPES = new Set(['registration_pending', 'registered', 'registration
 const MAX_QUEUED_PER_RECIPIENT = 100;
 const DIGEST_LIST_LIMIT = 20;
 const MAX_ATTEMPTS = 3;
+
+/** The words that come with the software for a key, or undefined. */
+export const lookupText = (locale, key) => lookup(CATALOGS[locale], key);
 
 function lookup(dict, key) {
   let cur = dict;
@@ -163,9 +166,9 @@ ${link ? `<p><a href="${escapeHtml(link)}">${escapeHtml(cta)}</a></p>` : ''}
  * @param {{ store, mailer, config, events?, log?, nowMs?: () => number }} deps
  */
 export function createNotifier({ store, mailer, config = {}, events = null, log = () => {}, nowMs = () => Date.now() }) {
-  const env = process.env.NODE_ENV === 'test' ? {} : process.env;
-  const digestWindowMs = Math.max(0, Number(config.notifyDigestMinutes ?? (env.NOTIFY_DIGEST_MINUTES || 15)) || 0) * 60_000;
-  const perFlush = Math.max(1, Number(config.notifyEmailPerMinute ?? env.NOTIFY_EMAIL_PER_MINUTE ?? 60) || 60);
+  // Asked each time: both can change in Site admin.
+  const digestWindowMs = () => Math.max(0, Number(config.notifyDigestMinutes ?? 15) || 0) * 60_000;
+  const perFlush = () => Math.max(1, Number(config.notifyEmailPerMinute ?? 60) || 60);
 
   function state() {
     if (!store.data.notifyState || typeof store.data.notifyState !== 'object') store.data.notifyState = {};
@@ -328,7 +331,7 @@ export function createNotifier({ store, mailer, config = {}, events = null, log 
       ([, a], [, b]) => Number(b.some((e) => e.urgent)) - Number(a.some((e) => e.urgent)),
     );
     const done = new Set();
-    let budget = perFlush;
+    let budget = perFlush();
     let lastError = null;
     for (const [key, entries] of ordered) {
       const urgent = entries.some((e) => e.urgent);
@@ -336,7 +339,7 @@ export function createNotifier({ store, mailer, config = {}, events = null, log 
         out.waiting += entries.length;
         continue;
       }
-      if (!urgent && now - Number(s.lastEmailAt[key] || 0) < digestWindowMs) {
+      if (!urgent && now - Number(s.lastEmailAt[key] || 0) < digestWindowMs()) {
         out.waiting += entries.length;
         continue;
       }
@@ -383,7 +386,7 @@ export function createNotifier({ store, mailer, config = {}, events = null, log 
     if (done.size) store.data.notifyQueue = q.filter((e) => !done.has(e.id));
     // Forget digest clocks that cannot matter any more.
     for (const [key, at] of Object.entries(s.lastEmailAt)) {
-      if (now - Number(at) > Math.max(digestWindowMs, 60_000) * 4) delete s.lastEmailAt[key];
+      if (now - Number(at) > Math.max(digestWindowMs(), 60_000) * 4) delete s.lastEmailAt[key];
     }
     if (out.sent || out.failed || done.size) await store.persist();
     if (out.failed) events?.emit('mail.failed', { failed: out.failed, error: String(lastError?.message || lastError || '') });

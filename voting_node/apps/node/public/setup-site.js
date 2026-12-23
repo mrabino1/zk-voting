@@ -1,14 +1,14 @@
 /**
  * NOT FOR PROFIT — ZK-Voting is a civic public good. Not a commercial product.
  *
- * First-run setup steps 5 and 6 (plugged into setup.js via ctx.setupExtraSteps):
- *   5. Website address: the host name, public URL and database this deployment
+ * Steps of the first-run setup (setup.js); what stays changeable is in Site admin as well.
+ *   Your site: the host name, public URL and database this deployment
  *      runs with, and where each came from (the hosting platform, e.g. Coolify's
  *      domain, or an environment variable), plus the product name (saved in the app).
- *   6. How civic votes are counted: setup-voting.js.
- *   7. Token polls (ERC-20): GET/PUT /api/setup/polls, live checks and a
+ *   Civic votes: setup-voting.js.
+ *   Token polls (ERC-20): GET/PUT /api/setup/polls, live checks and a
  *      "find the start block" lookup (src/pollsSetup.mjs).
- *   8. Email: GET/PUT /api/setup/mail and a test email (src/mailSetup.mjs).
+ *   Email: GET/PUT /api/setup/mail and a test email (src/mailSetup.mjs).
  * Secrets (setup token, database URL, private keys, L2_BALLOT_TOKEN) never reach
  * this page. Generated keys stay on the server; only their public addresses show.
  */
@@ -26,7 +26,7 @@ function siteStep(ctx) {
   const s = state.status;
   const site = s?.site;
   const locked = !isSuper() || s?.setupComplete;
-  const head = h("h2", { id: "setup-site-h" }, stepBadge(5, Boolean(site?.productNameSaved || s?.setupComplete)), " Website address");
+  const head = h("h2", { id: "setup-site-h" }, stepBadge(Boolean(site?.productNameSaved || s?.setupComplete)), " Your site");
   if (!site) {
     return h(
       "section",
@@ -273,13 +273,13 @@ function formatUnits(raw, decimals) {
   }
 }
 
-/** Step 7: token polls on one ERC-20 (docs/POLLS.md). */
+/** token polls on one ERC-20 (docs/POLLS.md). */
 function pollsStep(ctx) {
   const { h, state, isSuper, run, api, paint, stepBadge } = ctx;
   loadOnce(ctx, "pollsSetup", "/api/setup/polls");
   const v = state.pollsSetup;
   const done = Boolean(v?.active?.pollsReady || v?.saved);
-  const head = h("h2", { id: "setup-polls-h" }, stepBadge(7, done), " Token polls (ERC-20)");
+  const head = h("h2", { id: "setup-polls-h" }, stepBadge(done), " Token polls (ERC-20)");
   if (!isSuper()) {
     return h("section", { class: "panel setup-step", "aria-labelledby": "setup-polls-h" }, head, h("p", { class: "field-hint", text: "Create the super admin first." }));
   }
@@ -453,13 +453,13 @@ function pollsStep(ctx) {
   );
 }
 
-/** Step 8: how this site sends email (sign-in codes, receipts, notices). */
+/** How this site sends email (sign-in codes, receipts, notices). */
 function mailStep(ctx) {
   const { h, state, isSuper, run, api, paint, stepBadge } = ctx;
   loadOnce(ctx, "mailSetup", "/api/setup/mail");
   const v = state.mailSetup;
   const done = Boolean(v?.active || v?.saved);
-  const head = h("h2", { id: "setup-mail-h" }, stepBadge(8, done), " Email");
+  const head = h("h2", { id: "setup-mail-h" }, stepBadge(done), " Email");
   if (!isSuper()) {
     return h("section", { class: "panel setup-step", "aria-labelledby": "setup-mail-h" }, head, h("p", { class: "field-hint", text: "Create the super admin first." }));
   }
@@ -577,4 +577,6 @@ function mailStep(ctx) {
   );
 }
 
-export const siteSetupSteps = [siteStep, votingStep, pollsStep, mailStep];
+/** Also pages of Site admin (site-admin.js). */
+export const siteSetupSteps = { site: siteStep, mail: mailStep, votes: votingStep, tokens: pollsStep };
+export { identityForm };

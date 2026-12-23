@@ -5,9 +5,14 @@
  * Arabic, French, Korean, Portuguese, Hindi. Fallback is English. Persist only
  * in localStorage (no navigator sniff). Smart-contract code and
  * operator documentation stay English.
+ *
+ * Every text has a key: t("home.checkReceipt", "Check a receipt"). The English next to the key is
+ * for texts that are not in locales/en.js. A site can have its own words for any of them, and a
+ * first language of its own (Site admin > Texts, src/siteTexts.mjs): the server puts them into the
+ * page as a block of JSON, so they are there before anything is drawn.
  */
 
-import { brandName, escapeBrandHtml } from "./brand.js";
+import { brandName } from "./brand.js";
 import en from "./locales/en.js";
 import es from "./locales/es.js";
 import zh from "./locales/zh.js";
@@ -54,6 +59,15 @@ const NAME_KEYS = {
   hi: "lang.hindi",
 };
 
+/** What this site has set: { first?: "es", languages?: ["es", "en"], texts?: { es: { key: text } } } */
+const SITE = (() => {
+  try {
+    return JSON.parse(globalThis.document?.getElementById?.("site-texts")?.textContent || "{}") || {};
+  } catch {
+    return {};
+  }
+})();
+
 let currentLocale = DEFAULT_LOCALE;
 const listeners = new Set();
 
@@ -61,13 +75,24 @@ export function isSupportedLocale(code) {
   return typeof code === "string" && SUPPORTED_LOCALES.includes(code);
 }
 
+/** The languages that this site offers, in its order. */
+export function offeredLocales() {
+  const chosen = (Array.isArray(SITE.languages) ? SITE.languages : []).filter(isSupportedLocale);
+  return chosen.length ? chosen : SUPPORTED_LOCALES;
+}
+
+/** The language for somebody who has not chosen one. */
+export function firstLocale() {
+  if (offeredLocales().includes(SITE.first)) return SITE.first;
+  return offeredLocales().includes(DEFAULT_LOCALE) ? DEFAULT_LOCALE : offeredLocales()[0];
+}
+
 function readStoredLocale() {
   try {
-    if (typeof localStorage === "undefined") return DEFAULT_LOCALE;
-    const stored = localStorage.getItem(STORAGE_KEY);
-    return isSupportedLocale(stored) ? stored : DEFAULT_LOCALE;
+    const stored = typeof localStorage === "undefined" ? null : localStorage.getItem(STORAGE_KEY);
+    return offeredLocales().includes(stored) ? stored : firstLocale();
   } catch {
-    return DEFAULT_LOCALE;
+    return firstLocale();
   }
 }
 
@@ -105,15 +130,24 @@ export function receiptHelpKey(allowRevote) {
   return allowRevote === true ? "vote.receiptHelpRevote" : "vote.receiptHelp";
 }
 
-export function t(key, vars) {
+/** The site's own words, or those that come with the software in that language. */
+const wordsFor = (locale, key) => SITE.texts?.[locale]?.[key] ?? lookup(CATALOGS[locale], key);
+
+/**
+ * The text for a key in the reader's language.
+ * @param {string} key
+ * @param {string} [english] for keys that are not in locales/en.js
+ * @param {Record<string, unknown>} [vars] for its {placeholders}. `count: 1` takes `<key>_one`
+ */
+export function t(key, english, vars) {
+  if (typeof english !== "string") {
+    vars = english;
+    english = undefined;
+  }
   const locale = getLocale();
   let template;
-  if (vars && vars.count === 1) {
-    template = lookup(CATALOGS[locale], `${key}_one`) || lookup(CATALOGS.en, `${key}_one`);
-  }
-  if (template == null) {
-    template = lookup(CATALOGS[locale], key) || lookup(CATALOGS.en, key);
-  }
+  if (vars && vars.count === 1) template = wordsFor(locale, `${key}_one`) ?? wordsFor("en", `${key}_one`);
+  template ??= wordsFor(locale, key) ?? wordsFor("en", key) ?? english;
   if (template == null) return key;
   // `{brand}` is the product name from site admin; callers may override it.
   return interpolate(template, { brand: brandName(), ...(vars || {}) });
@@ -149,11 +183,6 @@ export function applyStatic(root) {
     const key = el.getAttribute("data-i18n");
     if (!key) return;
     el.textContent = t(key);
-  });
-  scope.querySelectorAll("[data-i18n-html]").forEach((el) => {
-    const key = el.getAttribute("data-i18n-html");
-    if (!key) return;
-    el.innerHTML = t(key, { brand: escapeBrandHtml(brandName()) });
   });
   for (const [dataAttr, attr] of ATTR_MAP) {
     scope.querySelectorAll(`[${dataAttr}]`).forEach((el) => {
@@ -519,6 +548,11 @@ export function mountLanguageSwitcher(root) {
   if (typeof document === "undefined") return null;
   const host = root || document.getElementById("lang-switcher");
   if (!host) return null;
+  if (offeredLocales().length < 2) {
+    host.replaceChildren();
+    host.hidden = true;
+    return host;
+  }
   bindSwitcherDismiss();
   const locale = getLocale();
   host.classList.add("lang-switcher");
@@ -544,7 +578,7 @@ export function mountLanguageSwitcher(root) {
   menu.hidden = true;
   menu.setAttribute("role", "listbox");
   menu.setAttribute("aria-label", t("lang.group"));
-  menu.append(...SUPPORTED_LOCALES.map((code) => optionButton(code)));
+  menu.append(...offeredLocales().map((code) => optionButton(code)));
 
   function openMenu() {
     menu.hidden = false;
@@ -607,6 +641,7 @@ export function resetLocaleForTests(locale = DEFAULT_LOCALE) {
 
 export const ZkVotingI18n = {
   SUPPORTED_LOCALES,
+  offeredLocales,
   RTL_LOCALES,
   HTML_LANG,
   DEFAULT_LOCALE,

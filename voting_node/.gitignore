@@ -59,3 +59,6 @@ deployments/*.json
 # Nested tool repos
 
 # vendored forge-std extras (src/ is tracked)
+
+# Made by ./update.sh: keys and voters
+backups/

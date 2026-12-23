@@ -1,6 +1,18 @@
 /* NOT FOR PROFIT — Site admin screen (roles, layout, plugins, audit). */
-.sa-main { max-width: 72rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
-.sa-nav a[aria-current="page"] { font-weight: 700; text-decoration: underline; text-underline-offset: 0.3em; }
+.sa-shell { display: grid; grid-template-columns: 14rem minmax(0, 1fr); gap: 1rem 2rem; max-width: 84rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; align-items: start; }
+.sa-main { max-width: none; margin: 0; padding: 0; }
+.sa-side { position: sticky; top: 1rem; font-size: 0.95rem; }
+.sa-side h2 { margin: 1rem 0 0.25rem; font-size: 0.8rem; font-weight: 700; color: var(--muted); }
+.sa-side ul { list-style: none; margin: 0; padding: 0; }
+.sa-side a { display: block; padding: 0.4rem 0.6rem; border-radius: var(--radius, 4px); color: var(--ink); text-decoration: none; }
+.sa-side a:hover { text-decoration: underline; }
+.sa-side a[aria-current="page"] { background: var(--card); font-weight: 700; box-shadow: inset 3px 0 0 var(--project); }
+@media (max-width: 56rem) {
+  .sa-shell { grid-template-columns: minmax(0, 1fr); }
+  .sa-side { position: static; display: flex; flex-wrap: wrap; gap: 0 0.25rem; border-bottom: 1px solid var(--border); padding-bottom: 0.5rem; }
+  .sa-side h2 { display: none; }
+  .sa-side ul { display: contents; }
+}
 .sa-status:empty { display: none; }
 .sa-status { padding: 0.5rem 0.75rem; border: 1px solid var(--border); border-radius: var(--radius, 4px); background: var(--card); }
 .sa-status.is-error { border-left: 6px solid #b42318; }
@@ -47,3 +59,19 @@
 .sa-code-wrap .sa-code-area { flex: 1; border: 0; min-height: 10rem; font: 0.85rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; padding: 0.4rem 0.5rem; background: transparent; color: var(--fg); resize: vertical; }
 .sa-history { padding-left: 1.4rem; }
 .sa-history li { margin-bottom: 0.4rem; }
+
+/* Settings: one row for each, the explanation below its control. */
+.sa-settings-filter { align-items: center; }
+.sa-settings-filter .sa-field { margin: 0 0.75rem 0.5rem 0; }
+.sa-setting { padding: 0.9rem 0; border-top: 1px solid var(--border); }
+.sa-card > h2 + .sa-setting { border-top: 0; padding-top: 0.25rem; }
+.sa-setting-title { display: block; margin-bottom: 0.35rem; font-weight: 700; }
+.sa-setting.is-changed .sa-setting-title::after { content: " \2022"; color: var(--project); }
+.sa-setting input:not([type="checkbox"]), .sa-setting select, .sa-setting textarea { max-width: 100%; min-height: 2.6rem; padding: 0.4rem 0.6rem; font: inherit; }
+.sa-setting textarea { width: min(100%, 36rem); }
+.sa-setting .sa-hint { max-width: 44rem; margin-bottom: 0; }
+.sa-setting .sa-actions:empty { display: none; }
+
+/* The steps of /setup, shown here one by one. */
+.sa-main .setup-step { max-width: 46rem; }
+.todo-list { max-width: 46rem; }

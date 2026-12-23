@@ -62,11 +62,12 @@ export async function writeConfig(deps, body, { dryRun }) {
     next.logLevel = name;
   }
   if (!dryRun) {
-    config.feedbackRateWindowSeconds = next.feedbackRateWindowSeconds;
+    if (next.feedbackRateWindowSeconds !== before.feedbackRateWindowSeconds) {
+      await deps.settings.save('FEEDBACK_RATE_WINDOW_SECONDS', next.feedbackRateWindowSeconds);
+    }
     config.logLevel = next.logLevel;
     setLogLevel(next.logLevel);
-    deps.store.data.runtime = deps.store.data.runtime || {};
-    Object.assign(deps.store.data.runtime, next);
+    deps.store.data.runtime = { ...deps.store.data.runtime, logLevel: next.logLevel };
     await deps.store.persist();
   }
   return {

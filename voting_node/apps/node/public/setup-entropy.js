@@ -1,7 +1,7 @@
 /**
  * NOT FOR PROFIT — ZK-Voting is a civic public good. Not a commercial product.
  *
- * First-run setup steps 3 and 4 (plugged into setup.js via ctx.setupExtraSteps):
+ * Rarely needed parts of the first-run setup (setup.js shows them folded in the last step):
  *   3. Is there a public entropy ceremony? If so, its host.
  *   4. Setup entropy: paste the closed ceremony's output, generate local
  *      entropy in this tab now, or skip for now.
@@ -24,7 +24,7 @@ function ceremonyStep(ctx) {
     state.ceremonyChoice = c.enabled === true ? "yes" : c.enabled === false ? "no" : null;
     state.ceremonyHost = c.url ? c.url.replace(/^https:\/\//, "") : "";
   }
-  const head = h("h2", { id: "setup-ceremony-h" }, stepBadge(3, done), " Entropy ceremony");
+  const head = h("h2", { id: "setup-ceremony-h" }, stepBadge(done), " Entropy ceremony");
   if (c.source === "env") {
     return h(
       "section",
@@ -111,7 +111,7 @@ function entropyStep(ctx) {
   const hasCeremony = e.ceremony?.enabled === true;
   const locked = !isSuper() || s?.setupComplete;
   const done = e.source !== "none";
-  const head = h("h2", { id: "setup-entropy-h" }, stepBadge(4, done), " Setup entropy");
+  const head = h("h2", { id: "setup-entropy-h" }, stepBadge(done), " Setup entropy");
   if (e.fixed) {
     return h(
       "section",

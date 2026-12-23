@@ -18,7 +18,8 @@ function envKeys(compose) {
 test('docker-compose.tailscale.yml uses every variable docker-compose.yml uses', () => {
   const base = envKeys(read('docker-compose.yml'));
   const ts = envKeys(read('docker-compose.tailscale.yml'));
-  const missing = [...base].filter((k) => !ts.has(k));
+  // There the site's port is always for this machine only.
+  const missing = [...base].filter((k) => !ts.has(k) && k !== 'ZK_VOTING_BIND');
   assert.deepEqual(missing, [], `copy these into docker-compose.tailscale.yml: ${missing.join(', ')}`);
 });
 
@@ -42,16 +43,24 @@ test('settings an operator puts in .env reach the node in every Compose file', (
   assert.deepEqual(wanted.filter((k) => !docs.includes(`\`${k}\``)), [], 'documented in configuration.md');
 });
 
-test('compose bundles postgres alpine and requires the operator to set credentials', () => {
+test('compose needs one setting, the password of its own Postgres, and shows nobody the database', () => {
   for (const file of ['docker-compose.yml', 'docker-compose.tailscale.yml']) {
     const text = read(file);
     assert.match(text, /image: postgres:16-alpine/, file);
-    assert.match(text, /POSTGRES_USER: \$\{POSTGRES_USER:\?/, file);
-    assert.match(text, /POSTGRES_PASSWORD: \$\{POSTGRES_PASSWORD:\?/, file);
-    assert.match(text, /POSTGRES_DB: \$\{POSTGRES_DB:\?/, file);
-    assert.match(text, /DATABASE_URL: \$\{DATABASE_URL:\?/, file);
+    const needed = new Set([...text.matchAll(/\$\{([A-Z0-9_]+):\?/g)].map((m) => m[1]).filter((k) => !k.startsWith('TS_')));
+    assert.deepEqual([...needed], ['POSTGRES_PASSWORD'], file);
     assert.match(text, /postgres-data:\/var\/lib\/postgresql\/data/, file);
-    assert.equal(text.includes('5432:5432'), false, file);
+    assert.equal(/5432:5432|8545:8545|8546:8546/.test(text), false, file);
+  }
+  assert.equal(/\$\{[A-Z0-9_]+:\?/.test(read('docker-compose.coolify.yml')), false, 'Coolify makes the passwords');
+});
+
+test('the node, the l2 and the installer share one settings volume in every Compose file', () => {
+  for (const file of ['docker-compose.yml', 'docker-compose.tailscale.yml', 'docker-compose.coolify.yml']) {
+    const text = read(file);
+    assert.equal(text.match(/INSTALL_DIR: \/install/g)?.length, 2, file);
+    assert.equal(text.match(/- install:\/install/g)?.length, 2, file);
+    assert.match(text, /RESTART_ON_SETUP: "1"/, file);
   }
 });
 

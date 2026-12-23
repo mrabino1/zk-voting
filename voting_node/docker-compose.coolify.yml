@@ -140,7 +140,7 @@ services:
       ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
       ALERT_WEBHOOK_SECRET: ${ALERT_WEBHOOK_SECRET:-}
       RECEIPT_PDF_SECRET: ${RECEIPT_PDF_SECRET:-}
-      DISCLOSURE_INTERVAL_SECONDS: ${DISCLOSURE_INTERVAL_SECONDS:-3600}
+      DISCLOSURE_INTERVAL_SECONDS: ${DISCLOSURE_INTERVAL_SECONDS:-}
       # Civic votes. Empty = whatever /setup chose. Setting any of these fixes it here.
       L1_RPC: ${L1_RPC:-}
       # Optional. Empty sends no Authorization header on L1 JSON-RPC.

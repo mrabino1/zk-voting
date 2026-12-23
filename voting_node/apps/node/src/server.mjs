@@ -35,6 +35,9 @@ import { installChainIdAccessor } from './setup.mjs';
 import { registerDemoPurgeSchedule } from './demoPurge.mjs';
 import { createPinService } from './pin.mjs';
 import { createTermsService } from './terms.mjs';
+import { createSettings } from './settings.mjs';
+import { createSiteTexts, withSiteTexts } from './siteTexts.mjs';
+import { HTML_LANG } from '../public/i18n.js';
 import { Store } from './store.mjs';
 import { applyPlatformEnv, recordFilled } from './platformEnv.mjs';
 import { applySiteIdentityHtml, resolveSiteIdentity, withIdentityMeta } from './siteIdentity.mjs';
@@ -71,6 +74,8 @@ import { createCeremonyService } from './ceremony/service.mjs';
 import { ceremonyCsp, ceremonyHtmlFile, snarkjsVendorRoute } from './ceremony/web.mjs';
 import { zkArtifactRoute } from './voteProof.mjs';
 import { layoutPublicRouter, siteAdminRouter } from './routes/siteAdmin.mjs';
+import { siteSettingsRouter } from './routes/siteSettings.mjs';
+import { siteTextsRouter } from './routes/siteTexts.mjs';
 import { backupRouter } from './routes/backup.mjs';
 import { escapeHtml, getBranding, renderBrandedHtml, setBrandingProvider } from './branding.mjs';
 import { createLayoutService, themeCss } from './layout.mjs';
@@ -305,6 +310,16 @@ function withNavPlacement(html, placement) {
 const NO_CUSTOM_CSS_RE = /^\/(admin|back-office|office|site-admin|setup)(\/|$)/i;
 const NO_CUSTOM_CSS_FILES = new Set(['admin.html', 'back-office.html', 'site-admin.html', 'admin-ceremony.html']);
 
+/**
+ * The site's own words, and its language for whoever has not chosen one (public/i18n.js). Not on
+ * the pages of whoever runs it, and not in safe mode: something odd in them must not lock anybody out.
+ */
+export function withLanguage(html, { pathname, file, safeMode, siteTexts, defaultLanguage = 'en' }) {
+  if (safeMode || !siteTexts || NO_CUSTOM_CSS_RE.test(pathname) || NO_CUSTOM_CSS_FILES.has(path.basename(file || ''))) return html;
+  const first = defaultLanguage === 'en' ? html : html.replace(/<html\b([^>]*?) lang="en"/i, (_m, rest) => `<html${rest} lang="${HTML_LANG[defaultLanguage]}"${defaultLanguage === 'ar' ? ' dir="rtl"' : ''}`);
+  return withSiteTexts(first, siteTexts.forPages());
+}
+
 /** `?safe_mode=1` (Discourse-style recovery): the built-in page, no custom CSS / HTML / sections. */
 export function isSafeMode(query) {
   return /^(1|true|yes|on)$/i.test(String(query?.safe_mode ?? query?.safeMode ?? ''));
@@ -345,7 +360,7 @@ export function withCustomCss(html, { pathname, file, safeMode, landingService }
   return linkAfterStyles(html, `<link rel="stylesheet" href="/site/custom-${landingService.cssVersion()}.css" data-custom-css />`);
 }
 
-function spaFallback(config, layoutService, store, landingService = null) {
+function spaFallback(config, layoutService, store, landingService = null, siteTexts = null) {
   const currentBranding = () => {
     const b = layoutService.effective().layout.branding;
     const client = config.clientBrand;
@@ -389,7 +404,9 @@ function spaFallback(config, layoutService, store, landingService = null) {
           identity = null;
         }
         fs.promises.readFile(file, 'utf8').then(
-          (html) => res.send(renderPublicHtml(withCustomCss(withThemeColors(withIdentityMeta(applySiteIdentityHtml(withNavPlacement(brandHtml(html, branding), placement), identity), identity), {
+          (page) => {
+            const html = withLanguage(page, { pathname: canonicalPublicPath(req.path), file, safeMode: isSafeMode(req.query), siteTexts, defaultLanguage: config.defaultLanguage });
+            res.send(renderPublicHtml(withCustomCss(withThemeColors(withIdentityMeta(applySiteIdentityHtml(withNavPlacement(brandHtml(html, branding), placement), identity), identity), {
             safeMode: isSafeMode(req.query),
             layout,
           }), {
@@ -406,7 +423,8 @@ function spaFallback(config, layoutService, store, landingService = null) {
             projectUrl: identity ? identity.projectUrl : undefined,
             contactEmail: identity ? identity.contactEmail : '',
             contractingCta: identity ? identity.contractingCta : false,
-          })),
+          }));
+          },
           (err) => next(err),
         );
         return;
@@ -432,15 +450,15 @@ export async function createApp(overrides = {}) {
   const writer = openNodeWriter(config);
   config.writerActive = writer.active;
   config.writerLeaseHandle = writer.lease;
-  const store = await Store.open(config);
+  // What is saved in the site's data goes on top of the environment as soon as the store is open.
+  const settings = createSettings({ config, overrides: configOverrides });
+  const store = await Store.open(config, { onLoaded: (opened) => settings.attach(opened) });
+  const siteTexts = createSiteTexts({ store, config });
   // One chain id accessor: env CHAIN_ID > first-run setup choice > 27427.
   installChainIdAccessor(config, store);
   store.writerActive = writer.active;
   store.lease = writer.lease;
   const runtime = store.data.runtime || {};
-  if (runtime.feedbackRateWindowSeconds) {
-    config.feedbackRateWindowSeconds = runtime.feedbackRateWindowSeconds;
-  }
   if (runtime.logLevel) {
     config.logLevel = runtime.logLevel;
     try {
@@ -492,6 +510,8 @@ export async function createApp(overrides = {}) {
   const alerts = createAlerts({ store, config, events, notifier, rollup, writer, mailer, log: (msg) => console.warn(msg), ...(alertFetch ? { fetchFn: alertFetch } : {}) });
   const deps = {
     config,
+    settings,
+    siteTexts,
     store,
     explorer,
     rollup,
@@ -542,6 +562,11 @@ export async function createApp(overrides = {}) {
     return { name: b.productName, shortName: b.shortName, tagline: b.tagline };
   });
   deps.plugins = plugins;
+  let updateInterval = config.pluginUpdateIntervalMs;
+  settings.onChange(() => {
+    if (updateInterval !== config.pluginUpdateIntervalMs) plugins.rearmUpdates();
+    updateInterval = config.pluginUpdateIntervalMs;
+  });
   // Token-poll tally job (src/pollTally.mjs). The tick is armed by startServer on the writer.
   deps.pollTally = createPollTallyService(deps);
   // A tally job that fails or needs review notifies the super admin and tally operators.
@@ -632,6 +657,8 @@ export async function createApp(overrides = {}) {
   app.use('/api', configRouter(deps));
   app.use('/api', botDocsRouter());
   app.use('/api/site-admin/backup', backupRouter(deps));
+  app.use('/api/site-admin/settings', siteSettingsRouter(deps));
+  app.use('/api/site-admin/texts', siteTextsRouter(deps));
   app.use('/api/site-admin', siteAdminRouter(deps));
   app.use('/api', layoutPublicRouter(deps));
   app.use('/api/landing', landingRouter(deps));
@@ -684,7 +711,7 @@ export async function createApp(overrides = {}) {
   app.use(versionedPublicScripts(config.publicDir, config.assetVersion));
   app.use(serveStaticNoHtml(config.distDir));
   app.use(serveStaticNoHtml(config.publicDir));
-  app.use(spaFallback(config, layoutService, store, deps.landingService));
+  app.use(spaFallback(config, layoutService, store, deps.landingService, siteTexts));
 
   app.use((req, res) => {
     if (req.path.startsWith('/api') || req.path === '/health') {
@@ -695,7 +722,7 @@ export async function createApp(overrides = {}) {
   });
 
   app.use(errorHandler);
-  return { app, store, explorer, rollup, config, mailer, mfa, terms, pin, votePass, writer, plugins, ceremonies: deps.ceremonies, events, notifier, lifecycle, alerts, pollTally: deps.pollTally };
+  return { app, store, settings, siteTexts, explorer, rollup, config, mailer, mfa, terms, pin, votePass, writer, plugins, ceremonies: deps.ceremonies, events, notifier, lifecycle, alerts, pollTally: deps.pollTally };
 }
 
 export async function startServer(overrides = {}) {
@@ -757,6 +784,7 @@ export async function startServer(overrides = {}) {
       clearInterval(timer);
       try {
         if (typeof created.store.reloadFromDisk === 'function') await created.store.reloadFromDisk();
+        created.settings.attach(created.store);
         if (typeof created.explorer.refresh === 'function') await created.explorer.refresh();
         if (typeof created.store.claimWriter === 'function') await created.store.claimWriter();
         if (typeof created.explorer.claimWriter === 'function') await created.explorer.claimWriter();

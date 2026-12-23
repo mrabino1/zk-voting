@@ -215,16 +215,16 @@ jobs:
           cache: npm
           cache-dependency-path: voting_node/package-lock.json
 
-      # The same path a self-hoster takes: every default, which is the local L1
-      # (Anvil + ZkVotingRollup), the bundled Postgres and generated secrets.
+      # The same path as everybody who installs it: one command.
       - name: ./setup.sh -y
-        run: ./setup.sh -y --deploy compose
+        run: ./setup.sh -y
 
-      - name: Validate compose file
-        run: docker compose config --quiet
-
-      - name: Build and start
-        run: docker compose up -d --build
+      # What the last step of /setup does for the practice chain.
+      - name: Choose the practice chain
+        run: |
+          set -euo pipefail
+          docker compose exec -T node node -e "require('/src/packages/chain-client/install.js').writeVotingConfig('/install', { mode: 'local-test' })"
+          docker compose restart node
 
       - name: Wait for Node /health with the rollup connected
         run: |
@@ -242,13 +242,15 @@ jobs:
           docker compose logs
           exit 1
 
-      - name: L2 operator follows ZkVotingRollup
+      - name: The site's own L2 answers through the site
         run: |
           set -euo pipefail
-          curl -fsS http://127.0.0.1:8546/health | tee /tmp/l2-health.json
-          curl -fsS http://127.0.0.1:8546/v1/status | tee /tmp/l2-status.json
-          grep -q '"rollup":"0x' /tmp/l2-status.json
-          grep -q '"desertMode":false' /tmp/l2-status.json
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:3000/l2/v2/status | tee /tmp/l2-status.json | grep -q '"rollup":"0x'; then exit 0; fi
+            sleep 5
+          done
+          docker compose logs l2
+          exit 1
 
       - name: Rolling overlap keeps the standby Node healthy
         run: |
