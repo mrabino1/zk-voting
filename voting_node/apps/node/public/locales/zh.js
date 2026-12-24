@@ -3,7 +3,9 @@
  * Website UI only. Smart-contract identifiers and operator docs stay English.
  */
 
-export default {
+import { CATALOGS } from "../languages.js";
+
+export default CATALOGS.zh = {
   lang: {
     group: "语言",
     choose: "选择语言",

@@ -337,8 +337,11 @@ const NO_CUSTOM_CSS_FILES = new Set(['admin.html', 'back-office.html', 'site-adm
  */
 export function withLanguage(html, { pathname, file, safeMode, siteTexts, defaultLanguage = 'en' }) {
   if (safeMode || !siteTexts || NO_CUSTOM_CSS_RE.test(pathname) || NO_CUSTOM_CSS_FILES.has(path.basename(file || ''))) return html;
+  const own = siteTexts.forPages();
   const first = defaultLanguage === 'en' ? html : html.replace(/<html\b([^>]*?) lang="en"/i, (_m, rest) => `<html${rest} lang="${HTML_LANG[defaultLanguage]}"${defaultLanguage === 'ar' ? ' dir="rtl"' : ''}`);
-  return withSiteTexts(first, siteTexts.forPages());
+  // For lang-init.js, which comes before the texts.
+  const offered = own.languages ? first.replace(/<html\b/i, `<html data-languages="${escapeHtml(own.languages.join(' '))}"`) : first;
+  return withSiteTexts(offered, own);
 }
 
 /** `?safe_mode=1` (Discourse-style recovery): the built-in page, no custom CSS / HTML / sections. */

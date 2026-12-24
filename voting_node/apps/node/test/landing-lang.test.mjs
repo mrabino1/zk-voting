@@ -1,8 +1,10 @@
 // NOT FOR PROFIT — civic public good, not a commercial product.
-// The public landing page loads, follows the browser language, and switches.
+// The public landing page loads, follows the browser language, and switches, under the same
+// security rule as on the server (site/nginx.conf).
 
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { extname, join, normalize } from 'node:path';
@@ -12,6 +14,10 @@ import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
 
 const siteDir = fileURLToPath(new URL('../../../../site/public/', import.meta.url));
+/** What nginx sends with every page and file. */
+const HEADERS = Object.fromEntries(
+  [...readFileSync(join(siteDir, '../nginx.conf'), 'utf8').matchAll(/^\s*add_header (\S+) "?([^"\n]+?)"? always;/gm)].map((m) => [m[1].toLowerCase(), m[2]]),
+);
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
@@ -40,6 +46,7 @@ function listen() {
       const url = new URL(req.url || '/', 'http://127.0.0.1');
       let pathname = decodeURIComponent(url.pathname);
       if (pathname.endsWith('/')) pathname += 'index.html';
+      else if (!extname(pathname)) pathname += '.html';
       const rel = pathname.replace(/^\/+/, '');
       const root = siteDir.endsWith('/') ? siteDir : `${siteDir}/`;
       const file = normalize(join(root, rel));
@@ -50,6 +57,7 @@ function listen() {
       }
       const body = await readFile(file);
       res.writeHead(200, {
+        ...HEADERS,
         'content-type': TYPES[extname(file)] || 'application/octet-stream',
         'cache-control': 'no-store',
       });
@@ -199,4 +207,24 @@ test('landing page detects Arabic, switches to Spanish, and keeps that choice', 
   const narrow = await unknown.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   assert.ok(narrow <= 1, `narrow overflow ${narrow}`);
   await unknown.browserContext().close();
+});
+
+test('the security rule stops nothing of ours, and a page has its direction before it is drawn', { timeout: 60_000 }, async () => {
+  assert.match(HEADERS['content-security-policy'], /script-src 'self'/);
+  for (const path of ['', 'faq']) {
+    const page = await openPage(browser, 'ar-SA,en;q=0.8');
+    const stopped = [];
+    page.on('console', (m) => m.type() === 'error' && stopped.push(m.text()));
+    page.on('pageerror', (err) => stopped.push(err.message));
+    await page.goto(base + path, { waitUntil: 'networkidle0' });
+    assert.deepEqual(stopped, [], `/${path}`);
+    assert.equal(await page.evaluate(() => document.documentElement.dir), 'rtl');
+
+    // Only the small script at the top of the page, as if the others were still on their way.
+    await page.setRequestInterception(true);
+    page.on('request', (req) => (/lang-init|\.css|\/(faq)?$/.test(req.url()) ? req.continue() : req.abort()));
+    await page.goto(base + path, { waitUntil: 'networkidle0' });
+    assert.deepEqual(await page.evaluate(() => [document.documentElement.lang, document.documentElement.dir]), ['ar', 'rtl'], `/${path}`);
+    await page.browserContext().close();
+  }
 });

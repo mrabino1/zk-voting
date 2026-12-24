@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { beforeEach, describe, test } from 'node:test';
 
 import { getConfig } from '../src/config.mjs';
+import '../src/notify.mjs'; // has all languages; a page has only the reader's
 import {
   DEFAULT_LOCALE,
   HTML_LANG,
