@@ -47,7 +47,7 @@ curl -fsS http://127.0.0.1:3000/l2/v2/status                     # the L2, as ev
 | `starting`, `degraded` | Only with `L2_ALLOW_DEGRADED=1`: it is up, but the contract cannot be used yet. `reason` says why. |
 | `unreachable` | It does not answer: `docker compose logs l2`. |
 
-`/l2/v2/status` says more: `troubles` lists what does not work right now and is empty when all is well, and `prover` is `running` or `stopped`.
+`/l2/v2/status` says more: `troubles` lists what does not work right now and is empty when all is well, and `prover` is `running` or `stopped`. On a site without civic votes it answers HTTP 503 and says so.
 
 **Around the end of a civic vote this matters most:** Ethereum takes its last ballots for a quarter of an hour, and what is not there by then is
 lost. If you watch your server with a tool of your own, let it call you at such a time. The site sends an urgent alert by itself

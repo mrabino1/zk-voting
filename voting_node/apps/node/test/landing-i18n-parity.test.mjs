@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
 
 import { RTL_LOCALES as APP_RTL, SUPPORTED_LOCALES } from '../public/i18n.js';
 import {
@@ -82,8 +83,6 @@ test('saved choice wins, then the browser language, then English', () => {
 
 test('translated markup sets lang, dir, alt text, title, and open graph copy', () => {
   const html = readFileSync(pagePath, 'utf8');
-  assert.match(html, /localStorage\.getItem\("site_lang"\)/);
-  assert.match(html, /fil", "tl"/);
   assert.match(html, /property="og:title"/);
   assert.match(html, /property="og:description"/);
   assert.match(html, /data-i18n-alt="nav\.logoAlt"/);
@@ -108,4 +107,22 @@ test('translated markup sets lang, dir, alt text, title, and open graph copy', (
   assert.doesNotMatch(spanish, /\brepublic\b/i);
   assert.doesNotMatch(spanish, /zkvoting\.com/i);
   assert.doesNotMatch(spanish, /ZK-VOTE/);
+});
+
+test('lang-init.js decides as i18n.js does, before anything is drawn', () => {
+  const source = readFileSync(join(root, 'site/public/lang-init.js'), 'utf8');
+  /** The language and direction of a page after this script, for somebody with this browser. */
+  const early = (stored, languages) => {
+    const documentElement = { lang: 'en', dir: '' };
+    const localStorage = { getItem: (key) => (key === 'site_lang' ? stored : null) };
+    vm.runInNewContext(source, { window: { localStorage }, navigator: { languages }, document: { documentElement } });
+    return documentElement;
+  };
+  const browsers = [['ar-SA', 'en'], ['tl-PH'], ['zh_TW'], ['de-DE', 'fr-CA'], ['de'], [], [''], ...LOCALE_CODES.map((c) => [c])];
+  for (const stored of [null, '', 'nope', 'toString', ...LOCALE_CODES]) {
+    for (const languages of browsers) {
+      const code = initialLocale(stored, languages);
+      assert.deepEqual({ ...early(stored, languages) }, { lang: HTML_LANG[code], dir: RTL_LOCALES.includes(code) ? 'rtl' : 'ltr' }, `${stored} ${languages}`);
+    }
+  }
 });

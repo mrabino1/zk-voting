@@ -3,7 +3,9 @@
  * Operator docs and Solidity stay English; only the Node UI is localized.
  */
 
-export default {
+import { CATALOGS } from "../languages.js";
+
+export default CATALOGS.en = {
   lang: {
     group: "Language",
     choose: "Choose language",

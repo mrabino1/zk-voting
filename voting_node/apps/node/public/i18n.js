@@ -15,16 +15,25 @@
  */
 
 import { brandName } from "./brand.js";
-import en from "./locales/en.js";
-import es from "./locales/es.js";
-import zh from "./locales/zh.js";
-import fil from "./locales/fil.js";
-import vi from "./locales/vi.js";
-import ar from "./locales/ar.js";
-import fr from "./locales/fr.js";
-import ko from "./locales/ko.js";
-import pt from "./locales/pt.js";
-import hi from "./locales/hi.js";
+import { CATALOGS } from "./languages.js";
+import "./locales/en.js"; // always here: it stands in for a text that another language lacks
+
+/**
+ * The other languages are some 65 KB each on the way, so a reader gets only their own: lang-init.js
+ * puts it before the scripts of the page. These are for choosing another one while reading. Do not
+ * `await` one at the top of this file: the scripts after it would run first, and find English.
+ */
+const FETCH = {
+  es: () => import("./locales/es.js"),
+  zh: () => import("./locales/zh.js"),
+  fil: () => import("./locales/fil.js"),
+  vi: () => import("./locales/vi.js"),
+  ar: () => import("./locales/ar.js"),
+  fr: () => import("./locales/fr.js"),
+  ko: () => import("./locales/ko.js"),
+  pt: () => import("./locales/pt.js"),
+  hi: () => import("./locales/hi.js"),
+};
 
 export const DEFAULT_LOCALE = "en";
 export const STORAGE_KEY = "zk_voting_lang";
@@ -47,7 +56,6 @@ export const HTML_LANG = {
 export const SUPPORTED_LOCALES = ["en", "es", "zh", "fil", "vi", "ar", "fr", "ko", "pt", "hi"];
 export const RTL_LOCALES = ["ar"];
 
-const CATALOGS = { en, es, zh, fil, vi, ar, fr, ko, pt, hi };
 const NAME_KEYS = {
   en: "lang.english",
   es: "lang.spanish",
@@ -71,6 +79,7 @@ const SITE = (() => {
 })();
 
 let currentLocale = DEFAULT_LOCALE;
+let chosen = null; // on this page
 const listeners = new Set();
 
 export function isSupportedLocale(code) {
@@ -89,6 +98,7 @@ export function firstLocale() {
   return offeredLocales().includes(DEFAULT_LOCALE) ? DEFAULT_LOCALE : offeredLocales()[0];
 }
 
+/** The reader's language: what they chose, else the site's first. lang-init.js decides alike. */
 function readStoredLocale() {
   try {
     const stored = typeof localStorage === "undefined" ? null : localStorage.getItem(STORAGE_KEY);
@@ -98,7 +108,20 @@ function readStoredLocale() {
   }
 }
 
-currentLocale = readStoredLocale();
+/** English, until the texts of the reader's language are here. */
+const readable = (locale) => (CATALOGS[locale] ? locale : DEFAULT_LOCALE);
+
+currentLocale = readable(readStoredLocale());
+
+/** Gets the texts of a language, unless they are here. False without a connection. */
+async function fetchLocale(locale) {
+  try {
+    if (!CATALOGS[locale]) await FETCH[locale]();
+  } catch {
+    /* the page stays in the language that it has */
+  }
+  return Boolean(CATALOGS[locale]);
+}
 
 function lookup(dict, key) {
   if (!dict || !key) return undefined;
@@ -249,8 +272,23 @@ function notify(locale) {
   }
 }
 
+/** Changes the language as soon as its texts are here. Resolves with the one that the page then has. */
+export async function chooseLocale(code) {
+  const next = isSupportedLocale(code) ? code : DEFAULT_LOCALE;
+  chosen = next;
+  const here = await fetchLocale(next);
+  // Somebody may have chosen another one in the meantime.
+  return here && chosen === next ? setLocale(next) : getLocale();
+}
+
+/** The same at once, for a language that is here. */
 export function setLocale(code) {
   const next = isSupportedLocale(code) ? code : DEFAULT_LOCALE;
+  if (!CATALOGS[next]) {
+    chooseLocale(next);
+    return getLocale();
+  }
+  chosen = next;
   if (next === currentLocale) {
     persist(next);
     applyDocumentLang(next);
@@ -550,10 +588,13 @@ function optionButton(locale) {
   name.className = "lang-option-name";
   name.textContent = t(NAME_KEYS[locale]);
   btn.append(mark, name);
-  btn.addEventListener("click", (event) => {
+  btn.addEventListener("click", async (event) => {
     event.stopPropagation();
-    setLocale(locale);
-    document.querySelector(".lang-toggle")?.focus();
+    // The menu stays open until the language is here, and when it cannot be had.
+    btn.setAttribute("aria-busy", "true");
+    const now = await chooseLocale(locale);
+    btn.removeAttribute("aria-busy");
+    if (now === locale) document.querySelector(".lang-toggle")?.focus();
   });
   return btn;
 }
@@ -656,10 +697,18 @@ export function mountLanguageSwitcher(root) {
 }
 
 export function bootI18n() {
-  currentLocale = readStoredLocale();
+  const own = readStoredLocale();
+  currentLocale = readable(own);
   applyDocumentLang(currentLocale);
   applyStatic();
   mountLanguageSwitcher();
+  if (currentLocale === own) return;
+  // A page without lang-init.js, or a file that did not arrive: once more, and then draw again.
+  fetchLocale(own).then((here) => {
+    if (!here || chosen || currentLocale === own) return;
+    currentLocale = own;
+    notify(own);
+  });
 }
 
 export function resetLocaleForTests(locale = DEFAULT_LOCALE) {
@@ -677,6 +726,7 @@ export const ZkVotingI18n = {
   t,
   getLocale,
   setLocale,
+  chooseLocale,
   localeTag,
   applyStatic,
   applyDocumentLang,
