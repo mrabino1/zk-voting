@@ -3,35 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <script>
-    /* html lang/dir before first paint. Same list as site/public/i18n.js.
-       Saved site_lang wins; otherwise the first supported navigator language; otherwise English.
-       Arabic is the only right-to-left language. */
-    (function () {
-      var tags = { en: "en", es: "es", zh: "zh-Hans", fil: "fil", vi: "vi", ar: "ar", fr: "fr", ko: "ko", pt: "pt-BR", hi: "hi" };
-      var prefixes = { en: ["en"], es: ["es"], zh: ["zh"], fil: ["fil", "tl"], vi: ["vi"], ar: ["ar"], fr: ["fr"], ko: ["ko"], pt: ["pt"], hi: ["hi"] };
-      function match(list) {
-        var langs = list || [];
-        for (var i = 0; i < langs.length; i++) {
-          var base = String(langs[i] || "").toLowerCase().replace(/_/g, "-").split("-")[0];
-          if (!base) continue;
-          for (var code in prefixes) {
-            if (prefixes[code].indexOf(base) !== -1) return code;
-          }
-        }
-        return "en";
-      }
-      var code = "en";
-      try {
-        var stored = window.localStorage.getItem("site_lang");
-        code = tags[stored] ? stored : match(navigator.languages || [navigator.language || "en"]);
-      } catch (err) {
-        try { code = match(navigator.languages || [navigator.language || "en"]); } catch (err2) { code = "en"; }
-      }
-      document.documentElement.lang = tags[code] || "en";
-      document.documentElement.dir = code === "ar" ? "rtl" : "ltr";
-    })();
-  </script>
+  <script src="lang-init.js?v=9c78f84e0e"></script>
   <meta name="brand-name" content="ZK-Voting">
   <title data-i18n="meta.title">ZK-Voting: private ballots, verifiable results, self-hosted</title>
   <meta name="description" data-i18n-content="meta.description" content="ZK-Voting is a not-for-profit, open-source voting system any group can run itself. Zero-knowledge proofs check eligibility and the tally without publishing anyone's choice.">

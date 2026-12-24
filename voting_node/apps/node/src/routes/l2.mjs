@@ -100,7 +100,7 @@ export function operatorDoor({ l2Url, fetchImpl = globalThis.fetch, asks = 600, 
       res.set({ 'Access-Control-Allow-Methods': 'GET, POST', 'Access-Control-Allow-Headers': 'content-type', 'Access-Control-Max-Age': '86400' });
       return res.status(204).end();
     }
-    if (!l2Url) return say(503, 'this site has no L2');
+    if (!l2Url) return say(503, 'civic votes are not set up on this site: see /setup');
     if (req.method === 'POST' && WORK.test(req.path)) {
       if (!mayWork(req)) return say(429, 'too much from this address at once; try again in a minute');
       if (!/^Bearer [A-Za-z0-9_-]{20,}$/.test(String(req.headers.authorization || ''))) return say(401, 'a code from Site admin > Civic votes: proofs is needed');
@@ -206,8 +206,10 @@ export function l2Router({ config, fetchImpl }) {
   const router = Router();
   const rollup = config.rollup;
   router.use('/packages/ballot', ballotFiles(config.assetVersion));
-  if (Number(rollup?.version) !== 2) return router;
-  router.use('/l2', operatorDoor({ l2Url: rollup.l2Url, fetchImpl }));
-  if (Number(rollup.chainId) === 31337) router.use('/l1', ethereumDoor({ rollup, fetchImpl }));
+  const v2 = Number(rollup?.version) === 2;
+  // Without civic votes both say so. A page of the site in their place would look like an answer.
+  router.use('/l2', operatorDoor({ l2Url: v2 ? rollup.l2Url : null, fetchImpl }));
+  if (v2 && Number(rollup.chainId) === 31337) router.use('/l1', ethereumDoor({ rollup, fetchImpl }));
+  else router.use('/l1', (_req, res) => res.status(404).json({ error: 'this site has no chain of its own', nfp: true }));
   return router;
 }

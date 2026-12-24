@@ -4,7 +4,9 @@
  * RTL is applied via html[dir=rtl]; this file is the string catalog.
  */
 
-export default {
+import { CATALOGS } from "../languages.js";
+
+export default CATALOGS.ar = {
   lang: {
     group: "اللغة",
     choose: "اختيار اللغة",

@@ -822,33 +822,7 @@ HEAD = r"""<!doctype html>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <script>
-    /* html lang/dir before first paint. Same list as site/public/i18n.js. */
-    (function () {
-      var tags = { en: "en", es: "es", zh: "zh-Hans", fil: "fil", vi: "vi", ar: "ar", fr: "fr", ko: "ko", pt: "pt-BR", hi: "hi" };
-      var prefixes = { en: ["en"], es: ["es"], zh: ["zh"], fil: ["fil", "tl"], vi: ["vi"], ar: ["ar"], fr: ["fr"], ko: ["ko"], pt: ["pt"], hi: ["hi"] };
-      function match(list) {
-        var langs = list || [];
-        for (var i = 0; i < langs.length; i++) {
-          var base = String(langs[i] || "").toLowerCase().replace(/_/g, "-").split("-")[0];
-          if (!base) continue;
-          for (var code in prefixes) {
-            if (prefixes[code].indexOf(base) !== -1) return code;
-          }
-        }
-        return "en";
-      }
-      var code = "en";
-      try {
-        var stored = window.localStorage.getItem("site_lang");
-        code = tags[stored] ? stored : match(navigator.languages || [navigator.language || "en"]);
-      } catch (err) {
-        try { code = match(navigator.languages || [navigator.language || "en"]); } catch (err2) { code = "en"; }
-      }
-      document.documentElement.lang = tags[code] || "en";
-      document.documentElement.dir = code === "ar" ? "rtl" : "ltr";
-    })();
-  </script>
+  <script src="/lang-init.js"></script>
   <meta name="brand-name" content="ZK-Voting">
   <title data-i18n="faq.meta.title">FAQ · ZK-Voting</title>
   <meta name="description" data-i18n-content="faq.meta.description" content="Questions about ZK-Voting: private ballots, polls and votes, self-hosting, and what this project does not do. There is nothing to deposit.">

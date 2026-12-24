@@ -1952,6 +1952,12 @@ label.choice {
   background: var(--info-bg);
 }
 
+/* Its texts are on their way (i18n.js). */
+.lang-option[aria-busy="true"] {
+  cursor: progress;
+  opacity: 0.6;
+}
+
 /* Product chrome. Tokens above stay semantic, so chrome text uses --ink on
    --sidebar / --canvas instead of the old navy/cream swap. */
 
