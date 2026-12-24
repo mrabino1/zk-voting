@@ -19,8 +19,11 @@ let base;
 let config;
 let browser;
 
-/** A reader with their own browser, what they loaded, and what went wrong. `lost`: does not arrive. */
-async function reader({ stored = null, lost = null } = {}) {
+/**
+ * A reader with their own browser, what they loaded, and what went wrong. `lost`: does not arrive.
+ * `slow`: arrives when the test says so.
+ */
+async function reader({ stored = null, lost = null, slow = null } = {}) {
   const context = await browser.createBrowserContext();
   const page = await context.newPage();
   const it = { page, languages: [], problems: [], lost, close: () => context.close() };
@@ -30,7 +33,9 @@ async function reader({ stored = null, lost = null } = {}) {
   page.on('request', (req) => {
     const name = /\/locales\/(\w+)\.js/.exec(req.url())?.[1];
     if (name) it.languages.push(name);
-    return it.lost?.test(req.url()) ? req.abort() : req.continue();
+    if (slow?.test(req.url())) it.arrive = () => req.continue();
+    else if (it.lost?.test(req.url())) req.abort();
+    else req.continue();
   });
   // Counts how often the page changes its language after it was drawn.
   await page.evaluateOnNewDocument((code) => {
@@ -152,11 +157,31 @@ describe('the languages of a page', () => {
     assert.ok((await ana.page.$eval('#main', (e) => e.innerText)).length > 40, 'the page is there');
 
     await ana.page.click('[data-testid="language-toggle"]');
+    // Spanish still does not come: the menu stays open. French does.
+    await ana.page.click('[data-testid="language-option-es"]');
+    await ana.page.waitForFunction(() => !document.querySelector('[data-testid="language-option-es"]').hasAttribute('aria-busy'));
+    assert.deepEqual(await ana.page.evaluate(() => [document.documentElement.lang, document.querySelector('#lang-menu').hidden]), ['en', false]);
     await ana.page.click('[data-testid="language-option-fr"]');
     await ana.page.waitForFunction(() => document.documentElement.lang === 'fr');
     ana.lost = null;
     await ana.page.evaluate(() => localStorage.setItem('zk_voting_lang', 'es'));
     assert.equal((await ana.go()).locale, 'es');
+    assert.deepEqual(ana.problems, []);
+    await ana.close();
+  });
+
+  test('on a slow line the menu shows that a language is on its way, and the last choice wins', async () => {
+    const ana = await reader({ slow: /\/locales\/ko\.js/ });
+    await ana.go();
+    await ana.page.click('[data-testid="language-toggle"]');
+    await ana.page.click('[data-testid="language-option-ko"]');
+    const waiting = await ana.page.$eval('[data-testid="language-option-ko"]', (e) => [e.getAttribute('aria-busy'), getComputedStyle(e).opacity]);
+    assert.deepEqual(waiting, ['true', '0.6']);
+    await ana.page.click('[data-testid="language-option-pt"]');
+    await ana.page.waitForFunction(() => document.documentElement.lang === 'pt-BR');
+    ana.arrive();
+    await ana.page.waitForNetworkIdle();
+    assert.deepEqual(await ana.now(), { locale: 'pt', lang: 'pt-BR', dir: 'ltr', changes: ['pt'], saved: 'pt' }, 'Korean came later, and changed nothing');
     assert.deepEqual(ana.problems, []);
     await ana.close();
   });
